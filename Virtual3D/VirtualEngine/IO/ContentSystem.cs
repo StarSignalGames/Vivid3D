@@ -35,7 +35,8 @@ namespace Virtual3D.IO
             if (!Directory.Exists(outputDir))
                 Directory.CreateDirectory(outputDir);
 
-            // Ensure project engine settings are loaded and present so TextureQuality cooks match the pack.
+            // Load project settings (resolution etc.). Embedded .tex sidecars are always Ultra
+            // so GamePlayer can rescale down at runtime from the highest resolution.
             EngineSettings.Load(sourceDir);
             string settingsPath = Path.Combine(sourceDir, EngineSettings.FileName);
             if (!File.Exists(settingsPath))
@@ -594,13 +595,18 @@ namespace Virtual3D.IO
         }
 
         /// <summary>
-        /// Builds pack entries. Cookable images with a valid <c>.tex</c> contribute:
-        /// the cooked <c>.tex</c> (full payload) plus a dataless stub for the original png/jpg key.
+        /// Builds pack entries. Cookable images are decoded and written to a build-local Ultra
+        /// <c>.tex</c> cache (same WxH as the PNG/JPG). Project sidecars are never packed —
+        /// they may be Mid/Low from the editor Texture Quality setting.
         /// </summary>
         private static List<ProjectPackItem> BuildProjectPackItems(string sourceDir, string contentPath, string indexPath)
         {
             var items = new List<ProjectPackItem>();
             var included = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string? outputDir = Path.GetDirectoryName(contentPath);
+            string packTexRoot = string.IsNullOrEmpty(outputDir)
+                ? Path.Combine(Path.GetTempPath(), "Virtual3DPackTex")
+                : Path.Combine(outputDir, ".pack_tex_cache");
 
             foreach (string file in EnumerateProjectPackCandidateFiles(sourceDir))
             {
@@ -611,22 +617,11 @@ namespace Virtual3D.IO
                 if (TexDiskCache.IsCookableImageExtension(ext))
                 {
                     string relativeImage = GetRelativePath(file, sourceDir).Replace('\\', '/');
-                    EnsureTextureSidecar(file, relativeImage);
-
                     string relativeTex = Path.ChangeExtension(relativeImage, ".tex")?.Replace('\\', '/') ?? string.Empty;
-                    string texPhysical = TexDiskCache.GetCachePath(file);
-                    // Prefer any existing cache location (overlay or beside source).
-                    foreach (string candidate in TexDiskCache.EnumerateCachePaths(file))
-                    {
-                        if (File.Exists(candidate))
-                        {
-                            texPhysical = candidate;
-                            break;
-                        }
-                    }
+                    string? texPhysical = CookFullResolutionPackTex(file, relativeImage, packTexRoot);
 
                     if (!string.IsNullOrEmpty(relativeTex)
-                        && TexDiskCache.TryLoad(file, out _, out _, out _, EngineSettings.Current.TextureQuality)
+                        && !string.IsNullOrEmpty(texPhysical)
                         && File.Exists(texPhysical))
                     {
                         if (included.Add(relativeTex))
@@ -637,7 +632,7 @@ namespace Virtual3D.IO
                                 RelativePath = relativeTex,
                                 DataLess = false
                             });
-                            Console.WriteLine($"[ContentSystem] Packing {relativeTex} (tex cache)");
+                            Console.WriteLine($"[ContentSystem] Packing {relativeTex} (full-res pack cache)");
                         }
 
                         if (included.Add(relativeImage))
@@ -661,6 +656,7 @@ namespace Virtual3D.IO
                             RelativePath = relativeImage,
                             DataLess = false
                         });
+                        Console.WriteLine($"[ContentSystem] Packing {relativeImage} (raw image — pack .tex cook failed)");
                     }
                     continue;
                 }
@@ -1129,28 +1125,73 @@ namespace Virtual3D.IO
         }
 
         /// <summary>
-        /// Ensures a current VTEX sidecar exists beside <paramref name="file"/> (cooks if missing/stale/wrong quality).
+        /// Decodes <paramref name="imagePath"/> and writes an Ultra VTEX under
+        /// <paramref name="packTexRoot"/> at the exact source pixel size (no downscale).
+        /// Returns the physical path, or null on failure.
         /// </summary>
-        private static void EnsureTextureSidecar(string file, string relativePath)
+        private static string? CookFullResolutionPackTex(string imagePath, string relativeImage, string packTexRoot)
         {
-            TextureQuality quality = EngineSettings.Current.TextureQuality;
-            if (TexDiskCache.TryLoad(file, out _, out _, out _, quality))
-                return;
+            string relativeTex = Path.ChangeExtension(relativeImage, ".tex")?.Replace('\\', '/') ?? "";
+            if (string.IsNullOrEmpty(relativeTex))
+                return null;
 
-            string cachePath = TexDiskCache.GetCachePath(file);
-            string reason = !File.Exists(cachePath) ? "missing-tex" : "stale-or-wrong-quality-tex";
-            Console.WriteLine($"[ContentSystem] Auto-Cooking texture {relativePath} ({reason}, quality={quality})...");
+            string destPath = Path.Combine(
+                packTexRoot,
+                relativeTex.Replace('/', Path.DirectorySeparatorChar));
+
             try
             {
-                using var fs = File.OpenRead(file);
+                using var fs = File.OpenRead(imagePath);
                 var image = StbImageSharp.ImageResult.FromStream(fs, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
-                if (image == null || image.Data == null)
+                if (image == null || image.Data == null || image.Width <= 0 || image.Height <= 0)
                     throw new InvalidOperationException("StbImageSharp returned no pixels.");
-                TexDiskCache.Save(file, image.Width, image.Height, image.Data, quality);
+
+                // Reuse a prior pack cook only when it is Ultra and matches the PNG/JPG size.
+                if (File.Exists(destPath)
+                    && File.GetLastWriteTimeUtc(destPath) >= File.GetLastWriteTimeUtc(imagePath)
+                    && IsFullResolutionUltraTex(destPath, image.Width, image.Height))
+                {
+                    return destPath;
+                }
+
+                Console.WriteLine(
+                    $"[ContentSystem] Pack-cooking full-res Ultra .tex: {relativeImage} ({image.Width}x{image.Height})");
+
+                // Ultra = same WxH as the PNG/JPG — never reuse editor Mid/Low project sidecars.
+                if (!TexDiskCache.WriteToPath(destPath, image.Width, image.Height, image.Data, TextureQuality.Ultra))
+                    return null;
+
+                if (!IsFullResolutionUltraTex(destPath, image.Width, image.Height))
+                {
+                    Console.WriteLine(
+                        $"[ContentSystem] Warning: pack .tex size mismatch for {relativeImage} " +
+                        $"(expected {image.Width}x{image.Height}).");
+                    return null;
+                }
+
+                return destPath;
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[ContentSystem] Warning: Texture cook failed for {relativePath}: {ex.Message}");
+                Console.WriteLine($"[ContentSystem] Warning: Pack texture cook failed for {relativeImage}: {ex.Message}");
+                return null;
+            }
+        }
+
+        private static bool IsFullResolutionUltraTex(string texPath, int sourceW, int sourceH)
+        {
+            if (!File.Exists(texPath))
+                return false;
+            try
+            {
+                byte[] bytes = File.ReadAllBytes(texPath);
+                if (!TexDiskCache.TryLoadFromBytes(bytes, out int w, out int h, out _, out TextureQuality quality))
+                    return false;
+                return quality == TextureQuality.Ultra && w == sourceW && h == sourceH;
+            }
+            catch
+            {
+                return false;
             }
         }
 

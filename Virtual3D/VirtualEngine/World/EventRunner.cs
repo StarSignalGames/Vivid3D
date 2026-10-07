@@ -16,6 +16,8 @@ namespace Virtual3D.World
         public float WaitTimer { get; set; }
         /// <summary>True when the runner was blocked on the action at <see cref="ActionIndex"/>.</summary>
         public bool IsBlocking { get; set; }
+        /// <summary>When blocked on <see cref="GameActionType.StartConversation"/>, mid-dialogue resume data.</summary>
+        public ConversationRuntimeSnapshot? Conversation { get; set; }
     }
 
     public class EventRunner : GameObject
@@ -37,6 +39,9 @@ namespace Virtual3D.World
         /// <summary>UI that received the current Fade In/Out (may differ from CurrentUI).</summary>
         private GameUI? _fadeHost;
         private bool _waitingOnDisplayText;
+        /// <summary>Set when a save restored a StartConversation wait before the HUD existed.</summary>
+        private ConversationRuntimeSnapshot? _pendingConversationResume;
+        private bool _awaitingConversationMount;
 
         /// <summary>True while this runner is still registered with <see cref="GlobalEventHost"/>.</summary>
         public bool IsRunning => _running;
@@ -66,13 +71,37 @@ namespace Virtual3D.World
             Name = $"EventRunner_{ev.EventID}";
             IsEditorTransient = true; // Don't save this to the map/scene file
 
+            // Isolate a copy of the action list so this runner never shares mutable
+            // GameAction instances with EventPrecache or another runner.
             _actions.Clear();
-            _actions.AddRange(ev.Actions);
+            GameEvent isolated = CloneEventGraph(ev);
+            if (isolated.Actions != null)
+                _actions.AddRange(isolated.Actions);
             if (!deferStart)
             {
                 RebuildQueueFrom(0);
                 _running = true;
                 GlobalEventHost.Register(this);
+            }
+        }
+
+        private static GameEvent CloneEventGraph(GameEvent? source)
+        {
+            if (source == null)
+                return new GameEvent();
+            try
+            {
+                var options = new System.Text.Json.JsonSerializerOptions();
+                options.Converters.Add(new Vector2Converter());
+                options.Converters.Add(new Vector3Converter());
+                options.Converters.Add(new Vector4Converter());
+                string json = System.Text.Json.JsonSerializer.Serialize(source, options);
+                return System.Text.Json.JsonSerializer.Deserialize<GameEvent>(json, options) ?? new GameEvent();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[EventRunner] Event clone failed, using live actions: {ex.Message}");
+                return source;
             }
         }
 
@@ -83,12 +112,17 @@ namespace Virtual3D.World
                 return null;
 
             int index = ResolveResumeActionIndex();
+            ConversationRuntimeSnapshot? conv = null;
+            if (_isBlocking && _currentAction?.Type == GameActionType.StartConversation)
+                conv = ConversationRuntime.CaptureSnapshot();
+
             return new EventRunnerSnapshot
             {
                 EventPath = _eventPath,
                 ActionIndex = index,
                 WaitTimer = _waitTimer,
-                IsBlocking = _isBlocking && _currentAction != null
+                IsBlocking = _isBlocking && _currentAction != null,
+                Conversation = conv
             };
         }
 
@@ -133,6 +167,61 @@ namespace Virtual3D.World
                     if (_waitTimer <= 0f && _currentAction.Duration > 0f)
                         _waitTimer = _currentAction.Duration;
                 }
+                else if (_currentAction.Type == GameActionType.StartConversation)
+                {
+                    // HUD is usually not ready yet during ApplyLoadedSave — mount after play HUD starts.
+                    _pendingConversationResume = snap.Conversation;
+                    _awaitingConversationMount = true;
+                }
+            }
+        }
+
+        /// <summary>
+        /// After save load remounts the play HUD, resume any StartConversation waits
+        /// (mid-dialogue snapshot, or restart from root if the snapshot was missing).
+        /// </summary>
+        public static void ResumePendingConversations()
+        {
+            foreach (EventRunner runner in GlobalEventHost.ActiveRunners)
+                runner.TryMountPendingConversation();
+        }
+
+        private void TryMountPendingConversation()
+        {
+            if (!_awaitingConversationMount || _currentAction?.Type != GameActionType.StartConversation)
+                return;
+
+            var graph = _graph ?? CurrentScene.Graph;
+            var hud = SceneHudRuntime.Current;
+            string? uiPath = _pendingConversationResume?.ConversationUiPath ?? graph?.ConversationUI;
+            string? convPath = _pendingConversationResume?.ConversationPath ?? _currentAction.ConversationPath;
+
+            // Snapshot may predate ConversationUiPath — fill from the scene.
+            if (_pendingConversationResume != null
+                && string.IsNullOrWhiteSpace(_pendingConversationResume.ConversationUiPath)
+                && !string.IsNullOrWhiteSpace(uiPath))
+            {
+                _pendingConversationResume.ConversationUiPath = uiPath;
+            }
+
+            bool started = false;
+            if (_pendingConversationResume != null)
+                started = ConversationRuntime.ResumeFromSnapshot(_pendingConversationResume, graph);
+
+            if (!started && hud != null && !string.IsNullOrEmpty(uiPath) && !string.IsNullOrEmpty(convPath))
+            {
+                started = ConversationRuntime.Start(hud, uiPath, convPath!, graph: graph);
+                if (started)
+                    Console.WriteLine($"[EventRunner] Re-started conversation '{convPath}' after load (no mid-node snapshot).");
+            }
+
+            _pendingConversationResume = null;
+            _awaitingConversationMount = false;
+
+            if (!started)
+            {
+                Console.WriteLine("[EventRunner] Failed to remount conversation after load — unblocking StartConversation.");
+                _isBlocking = false;
             }
         }
 
@@ -160,6 +249,9 @@ namespace Virtual3D.World
                 if (graph != null)
                 {
                     var runner = new EventRunner(graph, ev, eventPath);
+                    // Run until first block so PostEvent / CompleteEvent side-effects
+                    // (e.g. AddQuest) land in the same call — not deferred a frame.
+                    runner.PumpUntilBlockedOrDone();
                     Console.WriteLine($"[EventRunner] Started global '{eventPath}'.");
                     return runner;
                 }
@@ -167,6 +259,7 @@ namespace Virtual3D.World
                 if (map != null)
                 {
                     var runner = new EventRunner(map, ev, eventPath);
+                    runner.PumpUntilBlockedOrDone();
                     Console.WriteLine($"[EventRunner] Started global '{eventPath}'.");
                     return runner;
                 }
@@ -399,6 +492,9 @@ namespace Virtual3D.World
                     return _subRunner == null || !_subRunner.IsRunning;
 
                 case GameActionType.StartConversation:
+                    // Do not complete while waiting for post-load HUD remount.
+                    if (_awaitingConversationMount)
+                        return false;
                     return !ConversationRuntime.IsActive;
 
                 case GameActionType.CustomEvent:
@@ -440,6 +536,31 @@ namespace Virtual3D.World
 
             _currentAction = _queue.Dequeue();
             ExecuteAction(_currentAction);
+        }
+
+        /// <summary>
+        /// Advance non-blocking actions immediately after <see cref="Start"/>.
+        /// Stops when blocked (wait / conversation / cine) or the queue is empty.
+        /// </summary>
+        private void PumpUntilBlockedOrDone()
+        {
+            const int maxSteps = 64;
+            for (int i = 0; i < maxSteps; i++)
+            {
+                if (!_running)
+                    return;
+                if (_isBlocking)
+                    return;
+                if (_currentAction == null && _queue.Count == 0)
+                {
+                    DetachFromHost();
+                    return;
+                }
+                if (_currentAction == null && _queue.Count > 0)
+                    ProcessNext();
+                else
+                    return;
+            }
         }
 
         /// <summary>Stops this runner immediately — remaining actions are discarded.</summary>

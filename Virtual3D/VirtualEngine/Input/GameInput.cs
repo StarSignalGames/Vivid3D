@@ -92,6 +92,10 @@ namespace Virtual3D.Input
         public static void SetMouseMode(MouseMode mode, IStateHost? host = null)
         {
             MouseMode = mode;
+            // Game look needs host grab / warp. Leaving SuppressHostCursorGrab true after
+            // main-menu Exit→Play confines deltas to the screen and clamps yaw.
+            if (mode == MouseMode.Game)
+                SuppressHostCursorGrab = false;
             SuppressLookDeltaInGuiMode();
             SyncHostCursor(host ?? GameManager.StateHost);
         }

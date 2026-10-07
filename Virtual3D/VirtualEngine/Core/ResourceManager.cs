@@ -1233,6 +1233,14 @@ namespace Virtual3D.Core
                             source = "image-as-tex";
                             return true;
                         }
+
+                        if (applyTextureQuality)
+                        {
+                            rgba = TexDiskCache.RescaleCookedRgba8(
+                                rgba, width, height, embeddedQuality, quality, out width, out height);
+                            source = $"image-as-tex→{quality}";
+                            return true;
+                        }
                     }
                     else
                     {
@@ -1258,15 +1266,24 @@ namespace Virtual3D.Core
                 }
             }
 
-            // Fallback: any .tex (packed games may only ship the sidecar).
+            // Packed games often only ship one .tex tier. Rescale that buffer to the
+            // requested quality so Settings → Texture Quality actually changes pixels.
             if (vfsHasTex)
             {
                 byte[]? texData = LoadVFileData(texKey);
                 if (texData != null
                     && texData.Length > 0
-                    && TexDiskCache.TryLoadFromBytes(texData, out width, out height, out rgba, out _))
+                    && TexDiskCache.TryLoadFromBytes(texData, out width, out height, out rgba, out TextureQuality cachedQuality))
                 {
-                    source = ".tex/fallback";
+                    if (!applyTextureQuality || cachedQuality == quality)
+                    {
+                        source = cachedQuality == quality ? $".tex/{quality}" : ".tex/fallback";
+                        return true;
+                    }
+
+                    rgba = TexDiskCache.RescaleCookedRgba8(
+                        rgba, width, height, cachedQuality, quality, out width, out height);
+                    source = $".tex/{cachedQuality}→{quality}";
                     return true;
                 }
             }

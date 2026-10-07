@@ -3137,15 +3137,18 @@ namespace VirtualEditor.States
 
         private void OnEngineSettingsChanged()
         {
-            // Always rebuild quality-managed textures (cache + scene materials).
             // Settings are already saved by EngineSettings setters for future loads.
             // AA / GamePlayer resolution are applied inside EngineSettings.NotifyChanged.
-            ResourceManager.RebuildQualityScaledTextures(EditorGlobals.CurrentGraph);
-            if (ProjectInfo.CurrentRunMode == RunMode.Playing
-                && CurrentScene.Graph != null
-                && !ReferenceEquals(CurrentScene.Graph, EditorGlobals.CurrentGraph))
+            // SettingsMenu Apply owns the chunked rebuild + progress bar — skip the sync path.
+            if (!EngineSettings.SuppressTextureRebuildOnChanged)
             {
-                ResourceManager.RebuildQualityScaledTextures(CurrentScene.Graph);
+                ResourceManager.RebuildQualityScaledTextures(EditorGlobals.CurrentGraph);
+                if (ProjectInfo.CurrentRunMode == RunMode.Playing
+                    && CurrentScene.Graph != null
+                    && !ReferenceEquals(CurrentScene.Graph, EditorGlobals.CurrentGraph))
+                {
+                    ResourceManager.RebuildQualityScaledTextures(CurrentScene.Graph);
+                }
             }
 
             var graph = EditorGlobals.CurrentGraph;

@@ -44,6 +44,12 @@ namespace Virtual3D.Core
         public static InGameUI? ActiveInGameUI => _activeInGameUi;
 
         /// <summary>
+        /// True while inventory / pause / save / settings overlays are up.
+        /// Event waits, notifications, and similar play systems should not advance.
+        /// </summary>
+        public static bool ArePlaySystemsPaused => _activeInGameUi != null;
+
+        /// <summary>
         /// Load a designer <c>.ui</c> onto the play surface and switch the mouse to GUI mode.
         /// Pass null/empty to clear the overlay and restore the previous mouse mode.
         /// </summary>
@@ -496,6 +502,9 @@ namespace Virtual3D.Core
 
         private static void OnStandaloneEngineSettingsChanged()
         {
+            // SettingsMenu Apply owns the chunked rebuild + progress bar.
+            if (EngineSettings.SuppressTextureRebuildOnChanged)
+                return;
             EngineSettings.RebuildTextures();
         }
 

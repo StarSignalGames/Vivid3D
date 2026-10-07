@@ -1,3 +1,8 @@
+07/10/2026 - EventRunner clones GameAction trees so Precache/reload never shares a finished action graph
+07/10/2026 - EventRunner.Start pumps until blocked so PostEvent/CompleteEvent AddQuest runs in-call (not next frame)
+07/10/2026 - Mid-conversation save/load: remount dialogue after HUD starts so the final-node PostEvent still fires (e.g. AddPierQuest)
+07/10/2026 - GameInput.SetMouseMode(Game) clears SuppressHostCursorGrab (menu→play look was screen-clamped)
+07/10/2026 - Texture quality Apply: VFS .tex rescales to the chosen tier (GamePlayer builds); SuppressTextureRebuildOnChanged for chunked Settings progress
 07/10/2026 - NavMesh A*: clear closed cells each search so the next path is not stuck on the previous one
 07/10/2026 - Save load: reattach the scene .navigation sidecar (was looking beside the .npsave, so Q pathfinding had no nav mesh)
 07/10/2026 - Conversation/Event Editor: menu always shows + raises window (no toggle-hide under Quest/Event)

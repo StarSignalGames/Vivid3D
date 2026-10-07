@@ -195,12 +195,30 @@ namespace Virtual3D.Draw
 
         /// <summary>
         /// Cooks <paramref name="rgba"/> to the active quality scale and returns the scaled buffer.
+        /// Input is treated as full-resolution (Ultra) source pixels.
         /// </summary>
         public static byte[] CookRgba8(
             byte[] rgba,
             int width,
             int height,
             TextureQuality quality,
+            out int outW,
+            out int outH)
+        {
+            return RescaleCookedRgba8(rgba, width, height, TextureQuality.Ultra, quality, out outW, out outH);
+        }
+
+        /// <summary>
+        /// Rescales pixels already cooked at <paramref name="fromQuality"/> to <paramref name="toQuality"/>.
+        /// Used when a packed game only ships one .tex tier and Settings changes quality at runtime.
+        /// Cannot invent detail when upscaling — returns the source buffer unchanged.
+        /// </summary>
+        public static byte[] RescaleCookedRgba8(
+            byte[] rgba,
+            int width,
+            int height,
+            TextureQuality fromQuality,
+            TextureQuality toQuality,
             out int outW,
             out int outH)
         {
@@ -213,12 +231,17 @@ namespace Virtual3D.Draw
                 return rgba ?? Array.Empty<byte>();
             }
 
-            int divisor = EngineSettings.GetScaleDivisor(quality);
-            if (divisor <= 1)
+            if (fromQuality == toQuality)
                 return rgba;
 
-            outW = Math.Max(1, width / divisor);
-            outH = Math.Max(1, height / divisor);
+            int fromDiv = EngineSettings.GetScaleDivisor(fromQuality);
+            int toDiv = EngineSettings.GetScaleDivisor(toQuality);
+            if (toDiv <= fromDiv)
+                return rgba;
+
+            int relative = toDiv / Math.Max(1, fromDiv);
+            outW = Math.Max(1, width / relative);
+            outH = Math.Max(1, height / relative);
             if (outW == width && outH == height)
                 return rgba;
 
@@ -237,12 +260,29 @@ namespace Virtual3D.Draw
             if (string.IsNullOrEmpty(cachePath))
                 return;
 
+            WriteToPath(cachePath, width, height, rgba, quality);
+        }
+
+        /// <summary>
+        /// Writes a VTEX file to an explicit path. <see cref="TextureQuality.Ultra"/> keeps
+        /// <paramref name="width"/>×<paramref name="height"/> (same as the source PNG/JPG).
+        /// </summary>
+        public static bool WriteToPath(
+            string destPath,
+            int width,
+            int height,
+            byte[] rgba,
+            TextureQuality quality = TextureQuality.Ultra)
+        {
+            if (string.IsNullOrEmpty(destPath) || rgba == null || width <= 0 || height <= 0)
+                return false;
+
             try
             {
                 byte[] pixels = CookRgba8(rgba, width, height, quality, out int outW, out int outH);
                 int rgbaLen = outW * outH * 4;
                 if (pixels.Length < rgbaLen)
-                    return;
+                    return false;
 
                 byte[] chunk = new byte[HeaderSizeV3 + rgbaLen];
                 Magic.CopyTo(chunk, 0);
@@ -252,25 +292,27 @@ namespace Virtual3D.Draw
                 BinaryPrimitives.WriteUInt32LittleEndian(chunk.AsSpan(16), (uint)quality);
                 Buffer.BlockCopy(pixels, 0, chunk, HeaderSizeV3, rgbaLen);
 
-                string? dir = Path.GetDirectoryName(cachePath);
+                string? dir = Path.GetDirectoryName(destPath);
                 if (!string.IsNullOrEmpty(dir))
                     Directory.CreateDirectory(dir);
 
-                string tmpPath = cachePath + ".tmp";
+                string tmpPath = destPath + ".tmp";
                 File.WriteAllBytes(tmpPath, chunk);
-                File.Move(tmpPath, cachePath, overwrite: true);
-                Console.WriteLine($"[TexDiskCache] Saved {cachePath} ({outW}x{outH} RGBA, quality={quality}, {chunk.Length / 1024} KB)");
+                File.Move(tmpPath, destPath, overwrite: true);
+                Console.WriteLine($"[TexDiskCache] Wrote {destPath} ({outW}x{outH} RGBA, quality={quality}, {chunk.Length / 1024} KB)");
+                return true;
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[TexDiskCache] Failed to save cache for {sourcePath}: {ex.Message}");
+                Console.WriteLine($"[TexDiskCache] Failed to write {destPath}: {ex.Message}");
                 try
                 {
-                    string tmpPath = cachePath + ".tmp";
+                    string tmpPath = destPath + ".tmp";
                     if (File.Exists(tmpPath))
                         File.Delete(tmpPath);
                 }
                 catch { /* ignore cleanup errors */ }
+                return false;
             }
         }
 

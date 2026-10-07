@@ -36,6 +36,10 @@ namespace Virtual3D.World
         /// <summary>Advance all active global event runners.</summary>
         public static void Update(float dt)
         {
+            // Inventory / system menus freeze waits and nested StartEvent runners.
+            if (Virtual3D.Core.GameManager.ArePlaySystemsPaused)
+                return;
+
             for (int i = Runners.Count - 1; i >= 0; i--)
             {
                 if (i >= Runners.Count)

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Virtual3D.Audio;
 using Virtual3D.Core;
 using Virtual3D.Input;
@@ -6,6 +7,15 @@ using Virtual3D.UI;
 
 namespace Virtual3D.World
 {
+    /// <summary>Save/load snapshot of an in-progress conversation (path + node choice trail).</summary>
+    public sealed class ConversationRuntimeSnapshot
+    {
+        public string? ConversationPath { get; set; }
+        public string? ConversationUiPath { get; set; }
+        /// <summary>Choice indices from <see cref="Conversation.RootNode"/> to the active node.</summary>
+        public int[] NodePath { get; set; } = Array.Empty<int>();
+    }
+
     /// <summary>
     /// Interactive conversation player. Loads the scene's ConversationUI (.ui) onto the
     /// active HUD and binds widgets by name:
@@ -26,6 +36,8 @@ namespace Virtual3D.World
         private static UICollection? _ui;
         private static Conversation? _conversation;
         private static ConversationNode? _current;
+        private static string? _conversationPath;
+        private static string? _conversationUiPath;
         private static UIControl? _conversationText;
         private static readonly UIControl?[] _replies = new UIControl?[3];
         private static IImage? _speakerImage;
@@ -83,6 +95,70 @@ namespace Virtual3D.World
                 return false;
             }
 
+            return BeginConversation(hud, conversationUiPath, conversationPath, onFinished, graph,
+                nodePath: null, firePreEvent: true);
+        }
+
+        /// <summary>Capture the active conversation for save games, or null when idle.</summary>
+        public static ConversationRuntimeSnapshot? CaptureSnapshot()
+        {
+            if (!IsActive || _conversation?.RootNode == null || _current == null
+                || string.IsNullOrWhiteSpace(_conversationPath)
+                || string.IsNullOrWhiteSpace(_conversationUiPath))
+                return null;
+
+            var path = new List<int>(8);
+            if (!TryBuildNodePath(_conversation.RootNode, _current, path))
+            {
+                Console.WriteLine("[ConversationRuntime] CaptureSnapshot: could not resolve node path.");
+                return null;
+            }
+
+            return new ConversationRuntimeSnapshot
+            {
+                ConversationPath = _conversationPath,
+                ConversationUiPath = _conversationUiPath,
+                NodePath = path.ToArray()
+            };
+        }
+
+        /// <summary>
+        /// Resume a saved conversation at the recorded node. Skips PreEvent on that node
+        /// (already fired) so PostEvent still runs when the player leaves / finishes.
+        /// </summary>
+        public static bool ResumeFromSnapshot(ConversationRuntimeSnapshot snap, GameGraph? graph = null)
+        {
+            if (snap == null
+                || string.IsNullOrWhiteSpace(snap.ConversationPath)
+                || string.IsNullOrWhiteSpace(snap.ConversationUiPath))
+                return false;
+
+            HudBase? hud = SceneHudRuntime.Current;
+            if (hud == null)
+            {
+                Console.WriteLine("[ConversationRuntime] ResumeFromSnapshot: no HUD.");
+                return false;
+            }
+
+            bool ok = BeginConversation(hud, snap.ConversationUiPath!, snap.ConversationPath!, null, graph,
+                snap.NodePath, firePreEvent: false);
+            if (ok)
+            {
+                Console.WriteLine(
+                    $"[ConversationRuntime] Resumed '{snap.ConversationPath}' at node path [{string.Join(",", snap.NodePath ?? Array.Empty<int>())}].");
+            }
+            return ok;
+        }
+
+        private static bool BeginConversation(
+            HudBase hud,
+            string conversationUiPath,
+            string conversationPath,
+            Action? onFinished,
+            GameGraph? graph,
+            int[]? nodePath,
+            bool firePreEvent)
+        {
             Stop(invokeFinished: false, restoreMouse: false);
 
             EventPrecache.PrecacheConversationAssets(conversationPath);
@@ -92,6 +168,14 @@ namespace Virtual3D.World
             {
                 Console.WriteLine($"[ConversationRuntime] Failed to load conversation: {conversationPath}");
                 return false;
+            }
+
+            ConversationNode? startNode = ResolveNodeByPath(conversation.RootNode, nodePath);
+            if (startNode == null)
+            {
+                Console.WriteLine("[ConversationRuntime] Node path invalid — using root.");
+                startNode = conversation.RootNode;
+                firePreEvent = true;
             }
 
             UICollection collection;
@@ -109,11 +193,12 @@ namespace Virtual3D.World
             _graph = graph ?? CurrentScene.Graph;
             _ui = collection;
             _conversation = conversation;
+            _conversationPath = conversationPath;
+            _conversationUiPath = conversationUiPath;
             _onFinished = onFinished;
 
             hud.MarkConversationUI(collection);
 
-            // Conversations need a visible cursor. While playing, always resume Game look after.
             if (_savedMouseMode == null)
             {
                 _savedMouseMode = ProjectInfo.CurrentRunMode == RunMode.Playing
@@ -127,8 +212,41 @@ namespace Virtual3D.World
                               $"(text={_conversationText?.GetType().Name ?? "missing"}, " +
                               $"replies={(_replies[0] != null ? 1 : 0)+(_replies[1] != null ? 1 : 0)+(_replies[2] != null ? 1 : 0)}, " +
                               $"speaker={(_speakerImage != null ? "ok" : "missing")})");
-            ShowNode(conversation.RootNode);
+            ShowNode(startNode, firePreEvent);
             return true;
+        }
+
+        private static bool TryBuildNodePath(ConversationNode root, ConversationNode target, List<int> path)
+        {
+            if (ReferenceEquals(root, target))
+                return true;
+
+            for (int i = 0; i < root.Choices.Count; i++)
+            {
+                path.Add(i);
+                if (TryBuildNodePath(root.Choices[i], target, path))
+                    return true;
+                path.RemoveAt(path.Count - 1);
+            }
+
+            return false;
+        }
+
+        private static ConversationNode? ResolveNodeByPath(ConversationNode root, int[]? path)
+        {
+            ConversationNode node = root;
+            if (path == null || path.Length == 0)
+                return node;
+
+            for (int i = 0; i < path.Length; i++)
+            {
+                int idx = path[i];
+                if (idx < 0 || idx >= node.Choices.Count)
+                    return null;
+                node = node.Choices[idx];
+            }
+
+            return node;
         }
 
         /// <summary>
@@ -235,6 +353,8 @@ namespace Virtual3D.World
             _ui = null;
             _conversation = null;
             _current = null;
+            _conversationPath = null;
+            _conversationUiPath = null;
             _conversationText = null;
             _replies[0] = _replies[1] = _replies[2] = null;
             _speakerImage = null;
@@ -291,10 +411,11 @@ namespace Virtual3D.World
             return choiceCount == 0 && string.IsNullOrWhiteSpace(node.LongText);
         }
 
-        private static void ShowNode(ConversationNode node)
+        private static void ShowNode(ConversationNode node, bool firePreEvent = true)
         {
             _current = node;
-            StartNodeEvent(node.PreEvent);
+            if (firePreEvent)
+                StartNodeEvent(node.PreEvent);
 
             // Empty leaf = conversation over: tear down UI and restore mouse mode.
             if (IsEmptyEndNode(node))
@@ -312,9 +433,11 @@ namespace Virtual3D.World
                 // Leaf with text: click to continue/end — fire PostEvent then dismiss.
                 if (node.Choices == null || node.Choices.Count == 0)
                 {
+                    // Capture path now — _current can be cleared if Stop races the click.
+                    string? leafPost = node.PostEvent;
                     BindClick(_conversationText, () =>
                     {
-                        StartNodeEvent(_current?.PostEvent);
+                        StartNodeEvent(leafPost ?? _current?.PostEvent);
                         Stop(invokeFinished: true);
                     });
                 }
@@ -765,7 +888,10 @@ namespace Virtual3D.World
                 return;
             }
 
-            EventRunner.Start(eventPath, graph);
+            Console.WriteLine($"[ConversationRuntime] Node event → '{eventPath}'");
+            var runner = EventRunner.Start(eventPath, graph);
+            if (runner == null)
+                Console.WriteLine($"[ConversationRuntime] Node event failed to start '{eventPath}'.");
         }
 
         private static void ClearWidgetHandlers()

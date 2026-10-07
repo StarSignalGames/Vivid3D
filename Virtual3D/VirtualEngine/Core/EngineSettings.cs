@@ -340,6 +340,12 @@ namespace Virtual3D.Core
         /// <summary>Raised after a user-facing property change is saved (not during <see cref="Load"/>).</summary>
         public static event Action? Changed;
 
+        /// <summary>
+        /// When true, <see cref="Changed"/> listeners must not rebuild textures synchronously.
+        /// Settings Apply owns the chunked rebuild so progress can track each asset.
+        /// </summary>
+        public static bool SuppressTextureRebuildOnChanged { get; set; }
+
         private GraphicsPreset _graphicsPreset = GraphicsPreset.Custom;
         private TextureQuality _textureQuality = TextureQuality.Ultra;
         private ShaderQuality _shaderQuality = ShaderQuality.High;

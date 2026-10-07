@@ -1,3 +1,6 @@
+07/10/2026 - Play menus: ArePlaySystemsPaused freezes GlobalEventHost waits while inventory/system UI is open
+07/10/2026 - Create Build / Rebuild: cook pack-local Ultra .tex at exact PNG/JPG size (ignore editor Mid/Low sidecars)
+07/10/2026 - Create Build / Rebuild: embed Ultra (full-res) .tex sidecars so GamePlayer can downscale at runtime
 07/10/2026 - NavMesh bake: recast down through overlapping upper geo so pier floors fill under bridge edges
 07/10/2026 - Script compile MessageBox: defer until chrome ready; force visible overlay (not OS-float host)
 07/10/2026 - S3DEditor: compile Code/Editor + EditorWindows plugins; failures show in console + MessageBox
