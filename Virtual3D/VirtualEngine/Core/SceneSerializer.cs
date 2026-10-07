@@ -337,6 +337,8 @@ namespace Virtual3D.Core
             public string? GuiTheme { get; set; }
             public string? GuiFontPath { get; set; }
             public string? NavigationPath { get; set; }
+            /// <summary>Project-relative .scene this graph came from. Saves store it so a reload can find the nav sidecar.</summary>
+            public string? SourceScenePath { get; set; }
             public Vector3Data? EditorCameraPosition { get; set; }
             public float EditorCameraYaw { get; set; }
             public float EditorCameraPitch { get; set; }
@@ -1175,7 +1177,8 @@ namespace Virtual3D.Core
             scene.SceneName = graph.SceneName;
             scene.SceneImage = TexturePathForScene(graph.SceneImage);
             scene.SceneScenario = graph.SceneScenario;
-            scene.NavigationPath = navigationPath;
+            scene.NavigationPath = navigationPath ?? graph.NavigationPath;
+            scene.SourceScenePath = graph.SourceScenePath;
             scene.SceneHud = graph.SceneHud;
             scene.ConversationUI = graph.ConversationUI;
             scene.StartEvent = graph.StartEvent;
@@ -1375,6 +1378,7 @@ namespace Virtual3D.Core
         {
             try
             {
+                graph.SourceScenePath = ResourceManager.NormalizePath(filePath);
                 string absolutePath = ResourceManager.ResolveWritablePath(filePath);
                 string navRelativePath = ResourceManager.GetNavigationRelativePath(absolutePath);
                 string navPhysicalPath = ResourceManager.GetNavigationPhysicalPath(absolutePath);
@@ -1392,6 +1396,8 @@ namespace Virtual3D.Core
                 {
                     File.Delete(navPhysicalPath);
                 }
+
+                graph.NavigationPath = navigationPathToStore;
 
                 string json = SaveSceneToString(
                     graph,
@@ -1566,6 +1572,47 @@ namespace Virtual3D.Core
         [ThreadStatic] private static SceneLoadOptions? _activeLoadOptions;
         [ThreadStatic] private static int _loadNodeTotal;
         [ThreadStatic] private static int _loadNodeDone;
+
+        private static bool IsSceneFile(string? path)
+        {
+            return !string.IsNullOrEmpty(path)
+                && path.EndsWith(".scene", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Nav sidecar for this load. A .npsave path is not a scene file, so it must not be
+        /// turned into slot.navigation. Prefer the path stored on the save, then the scene
+        /// this graph was opened from, then a SceneName match on disk.
+        /// </summary>
+        private static string? ResolveNavigationPathForLoad(string filePath, SceneData scene, GameGraph graph)
+        {
+            if (IsSceneFile(filePath))
+                graph.SourceScenePath = ResourceManager.NormalizePath(filePath);
+            else if (!string.IsNullOrEmpty(scene.SourceScenePath))
+                graph.SourceScenePath = ResourceManager.NormalizePath(scene.SourceScenePath);
+
+            if (!string.IsNullOrEmpty(scene.NavigationPath))
+                return scene.NavigationPath;
+
+            string? sceneFile = null;
+            if (IsSceneFile(filePath))
+                sceneFile = filePath;
+            else if (!string.IsNullOrEmpty(scene.SourceScenePath))
+                sceneFile = scene.SourceScenePath;
+            else if (!string.IsNullOrEmpty(graph.SourceScenePath))
+                sceneFile = graph.SourceScenePath;
+            else if (!string.IsNullOrEmpty(scene.SceneName))
+                sceneFile = ResourceManager.FindSceneFileByDisplayName(scene.SceneName);
+
+            if (!string.IsNullOrEmpty(sceneFile))
+            {
+                if (string.IsNullOrEmpty(graph.SourceScenePath))
+                    graph.SourceScenePath = ResourceManager.NormalizePath(sceneFile);
+                return ResourceManager.GetNavigationRelativePath(sceneFile);
+            }
+
+            return IsSceneFile(filePath) ? null : graph.NavigationPath;
+        }
 
         public static LoadSceneResult? LoadSceneFromJson(GameGraph graph, string json, IGameRenderer? renderer = null, string filePath = "", SceneLoadOptions? options = null)
         {
@@ -1898,12 +1945,16 @@ namespace Virtual3D.Core
                     }
                 }
 
-                string? navigationPath = scene.NavigationPath;
-                if (string.IsNullOrEmpty(navigationPath) && !string.IsNullOrEmpty(filePath))
-                    navigationPath = ResourceManager.GetNavigationRelativePath(filePath);
-
+                string? navigationPath = ResolveNavigationPathForLoad(filePath, scene, graph);
                 if (!string.IsNullOrEmpty(navigationPath))
-                    ResourceManager.LoadNavigation(graph, navigationPath);
+                {
+                    if (!ResourceManager.LoadNavigation(graph, navigationPath))
+                        Console.WriteLine($"[SceneSerializer] Navigation not applied from: {navigationPath}");
+                }
+                else if (!IsSceneFile(filePath))
+                {
+                    Console.WriteLine("[SceneSerializer] Save load has no navigation path (Q pathfinding needs the scene .navigation sidecar).");
+                }
 
                 Console.WriteLine($"[SceneSerializer] Loaded scene successfully from: {filePath}");
 

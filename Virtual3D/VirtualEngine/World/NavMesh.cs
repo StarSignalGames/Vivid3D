@@ -367,6 +367,10 @@ namespace Virtual3D.World
 
             int cells = _mapW * _mapH;
             EnsurePathScratch(cells);
+            // Closed flags must not survive the previous query. A dirty set makes the
+            // next A* (the first Q after another search, or the second FindPath in one
+            // stitch) refuse to leave the start.
+            Array.Clear(_closed!, 0, cells);
             _searchStamp++;
             if (_searchStamp == int.MaxValue)
             {

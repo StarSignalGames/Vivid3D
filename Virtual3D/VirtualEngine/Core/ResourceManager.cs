@@ -2718,6 +2718,7 @@ namespace Virtual3D.Core
             if (!NavigationSerializer.ApplyToGraph(graph, data))
                 return false;
 
+            graph.NavigationPath = NormalizePath(path);
             NavigationSerializer.PersistBinaryUpgradeIfNeeded(path, graph, data);
 
             OnNavigationLoaded?.Invoke(graph, data);
@@ -2842,6 +2843,34 @@ namespace Virtual3D.Core
             catch (Exception ex)
             {
                 Console.WriteLine($"[ResourceManager] PeekSceneName failed for '{path}': {ex.Message}");
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Project-relative .scene whose <c>SceneName</c> matches. Used when a save has no stored scene path.
+        /// </summary>
+        public static string? FindSceneFileByDisplayName(string? sceneName)
+        {
+            if (string.IsNullOrWhiteSpace(sceneName) || string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
+                return null;
+            if (!Directory.Exists(ProjectInfo.CurrentProjectPath))
+                return null;
+
+            string wanted = sceneName.Trim();
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(ProjectInfo.CurrentProjectPath, "*.scene", SearchOption.AllDirectories))
+                {
+                    string? name = PeekSceneName(file);
+                    if (string.Equals(name?.Trim(), wanted, StringComparison.OrdinalIgnoreCase))
+                        return NormalizePath(file);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ResourceManager] FindSceneFileByDisplayName: {ex.Message}");
             }
 
             return null;

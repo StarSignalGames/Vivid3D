@@ -1,3 +1,5 @@
+07/10/2026 - NavMesh A*: clear closed cells each search so the next path is not stuck on the previous one
+07/10/2026 - Save load: reattach the scene .navigation sidecar (was looking beside the .npsave, so Q pathfinding had no nav mesh)
 07/10/2026 - Conversation/Event Editor: menu always shows + raises window (no toggle-hide under Quest/Event)
 07/10/2026 - GamePlayer: pack+load custom material SPIR-V (project .frag→.spv at Create Build; VFS materialize) — fixes black LadderMat
 07/10/2026 - NegPlus Quests: GamePlayer VFS load for quest JSON + empty Quests panel text overlap

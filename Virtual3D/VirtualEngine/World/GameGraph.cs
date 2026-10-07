@@ -813,6 +813,14 @@ namespace Virtual3D.World
         [System.ComponentModel.Description("Name shown while the scene loads in-game.")]
         public string? SceneName { get; set; }
 
+        /// <summary>Project-relative .scene this graph was loaded from. A save reload uses it to find the nav sidecar.</summary>
+        [System.ComponentModel.Browsable(false)]
+        public string? SourceScenePath { get; set; }
+
+        /// <summary>Project-relative .navigation last applied to this graph.</summary>
+        [System.ComponentModel.Browsable(false)]
+        public string? NavigationPath { get; set; }
+
         /// <summary>Optional loading-screen image (Tools â†’ Scene Settings). Drag a texture from the Content Browser.</summary>
         [ShowInEditor]
         [System.ComponentModel.Category("Scene")]
