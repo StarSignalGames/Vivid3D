@@ -105,11 +105,18 @@ namespace Virtual3D.UI
                 throw new ArgumentNullException(nameof(ui));
 
             var msgBox = new IMessageBox(title, message);
+            // Stay on the main editor canvas — never treat as an OS-floating overlay host child.
+            msgBox.ExternalOverlayHost = null;
+            msgBox.IsVisible = true;
+            msgBox.IsEnabled = true;
             msgBox.Position = new Vector2(400, 250);
 
             var host = Virtual3D.Core.GameManager.StateHost;
             if (host != null && host.ClientSize.X > 0 && host.ClientSize.Y > 0)
             {
+                float w = MathF.Min(720f, MathF.Max(500f, host.ClientSize.X * 0.55f));
+                float h = MathF.Min(480f, MathF.Max(300f, host.ClientSize.Y * 0.45f));
+                msgBox.Size = new Vector2(w, h);
                 msgBox.Position = new Vector2(
                     MathF.Max(20f, (host.ClientSize.X - msgBox.Size.X) * 0.5f),
                     MathF.Max(20f, (host.ClientSize.Y - msgBox.Size.Y) * 0.5f));
@@ -117,6 +124,7 @@ namespace Virtual3D.UI
 
             // Overlay renders above Dock / roots / menu — Roots-only dialogs were easy to miss.
             ui.AddOverlay(msgBox);
+            msgBox.ExternalOverlayHost = null;
             return msgBox;
         }
     }

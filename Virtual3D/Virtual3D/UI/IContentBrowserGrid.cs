@@ -30,6 +30,10 @@ namespace VirtualEditor.UI
     {
         public static string? CategoryForExtension(string ext)
         {
+            var project = ContentBrowserFileTypes.MatchExtension(ext);
+            if (project != null)
+                return project.Category;
+
             return ext switch
             {
                 ".cs" => "script",
@@ -54,55 +58,89 @@ namespace VirtualEditor.UI
 
         public static string? CategoryForPath(string path)
         {
+            var project = ContentBrowserFileTypes.MatchPath(path);
+            if (project != null)
+                return project.Category;
+
             if (ParticleFXNode.IsParticleFxPath(path))
                 return "pfx";
             return CategoryForExtension(Path.GetExtension(path).ToLowerInvariant());
         }
 
-        public static Tex2D? GetIconForCategory(string category) => category switch
+        public static Tex2D? GetIconForCategory(string category)
         {
-            "script" => ProceduralIcons.Script32,
-            "image" => ProceduralIcons.Image32,
-            "model" => ProceduralIcons.Model32,
-            "audio" => ProceduralIcons.Audio32,
-            "video" => ProceduralIcons.Cinematic32,
-            "pfx" => ProceduralIcons.PFX32,
-            "event" => ProceduralIcons.Event32,
-            "conversation" => ProceduralIcons.Conversation32,
-            "ui" => ProceduralIcons.Window32,
-            "cinematic" => ProceduralIcons.Cinematic32,
-            "logicgraph" => ProceduralIcons.LogicGraph32,
-            "scene" => ProceduralIcons.Scene128,
-            "node" => ProceduralIcons.Node32,
-            "hdr" => ProceduralIcons.Hdr32,
-            "map" => ProceduralIcons.File32,
-            "font" => ProceduralIcons.File32,
-            _ => ProceduralIcons.File32
-        };
+            var project = ContentBrowserFileTypes.FindByCategory(category);
+            if (project?.IconFactory != null)
+            {
+                try
+                {
+                    Tex2D? icon = project.IconFactory();
+                    if (icon != null)
+                        return icon;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[ContentBrowserIcons] Project icon for '{category}' failed: {ex.Message}");
+                }
+            }
+
+            return category switch
+            {
+                "script" => ProceduralIcons.Script32,
+                "image" => ProceduralIcons.Image32,
+                "model" => ProceduralIcons.Model32,
+                "audio" => ProceduralIcons.Audio32,
+                "video" => ProceduralIcons.Cinematic32,
+                "pfx" => ProceduralIcons.PFX32,
+                "event" => ProceduralIcons.Event32,
+                "conversation" => ProceduralIcons.Conversation32,
+                "ui" => ProceduralIcons.Window32,
+                "cinematic" => ProceduralIcons.Cinematic32,
+                "logicgraph" => ProceduralIcons.LogicGraph32,
+                "scene" => ProceduralIcons.Scene128,
+                "node" => ProceduralIcons.Node32,
+                "hdr" => ProceduralIcons.Hdr32,
+                "map" => ProceduralIcons.File32,
+                "font" => ProceduralIcons.File32,
+                "quest" => ProceduralIcons.Event32, // fallback if project icon missing
+                _ => ProceduralIcons.File32
+            };
+        }
 
         public static Tex2D? GetIconForExtension(string ext) =>
             GetIconForCategory(CategoryForExtension(ext) ?? "");
 
-        public static string LabelForCategory(string category) => category switch
+        public static Tex2D? GetIconForPath(string path) =>
+            GetIconForCategory(CategoryForPath(path) ?? "");
+
+        public static string LabelForCategory(string category)
         {
-            "script" => "scripts",
-            "image" => "images",
-            "model" => "models",
-            "audio" => "audio",
-            "video" => "videos",
-            "pfx" => "effects",
-            "event" => "events",
-            "conversation" => "conversations",
-            "ui" => "ui",
-            "cinematic" => "cinematics",
-            "logicgraph" => "logic graphs",
-            "scene" => "scenes",
-            "node" => "nodes",
-            "hdr" => "HDR skyboxes",
-            "map" => "maps",
-            "font" => "fonts",
-            _ => "files"
-        };
+            var project = ContentBrowserFileTypes.FindByCategory(category);
+            if (project != null)
+                return project.LabelPlural;
+
+            return category switch
+            {
+                "script" => "scripts",
+                "image" => "images",
+                "model" => "models",
+                "audio" => "audio",
+                "video" => "videos",
+                "pfx" => "effects",
+                "event" => "events",
+                "conversation" => "conversations",
+                "ui" => "ui",
+                "cinematic" => "cinematics",
+                "logicgraph" => "logic graphs",
+                "scene" => "scenes",
+                "node" => "nodes",
+                "hdr" => "HDR skyboxes",
+                "map" => "maps",
+                "font" => "fonts",
+                "quest" => "quests",
+                _ => "files"
+            };
+        }
     }
 
     public class IContentBrowserGrid : UIControl
@@ -227,7 +265,7 @@ namespace VirtualEditor.UI
                     QueueFolderPeekIcons(item, iconPos, iconSize);
                     continue;
                 }
-                var tex = ContentBrowserIcons.GetIconForExtension(Path.GetExtension(item.Path).ToLowerInvariant());
+                var tex = ContentBrowserIcons.GetIconForPath(item.Path);
                 if (tex != null)
                     QueueIcon(tex, iconPos, iconSize, atlasThumbnails: false);
             }
@@ -521,7 +559,7 @@ namespace VirtualEditor.UI
             }
             else
             {
-                var tex = ContentBrowserIcons.GetIconForExtension(Path.GetExtension(item.Path).ToLowerInvariant());
+                var tex = ContentBrowserIcons.GetIconForPath(item.Path);
                 if (tex != null)
                     renderer.DrawRect(iconPos, iconSize, Vector4.One, tex);
             }

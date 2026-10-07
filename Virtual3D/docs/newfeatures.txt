@@ -1,3 +1,4 @@
+10/2026 - Content Browser: IContentBrowserTypeProvider — projects register visible file ext + icons
 10/2026 - Project Manager: Rebuild — incremental data.content + refresh GamePlayer/launcher/Settings/branding on last Create Build folder
 10/2026 - Settings.exe: full EngineSettings parity (presets/display/quality/AA/post); embeds build icon; writes game/engineSettings.json + Fullscreen
 10/2026 - Game cursor: engine .ani importer (RIFF ACON → Draw2D frames); browser BMP/PNG/JPG/JPEG/ANI

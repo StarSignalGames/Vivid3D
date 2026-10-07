@@ -132,6 +132,9 @@ namespace VirtualEditor.States
             {
                 scriptsDir = GameManager.ProjectPath;
             }
+            // Compile IEditorWindow plugins (Code/Editor, EditorWindows) with game scripts so
+            // project menus like NegPlus → Quest Editor appear; GamePlayer keeps them excluded.
+            Virtual3D.Scripting.ScriptManager.Instance.IncludeEditorScripts = true;
             Virtual3D.Scripting.ScriptManager.Instance.Init(scriptsDir);
             Virtual3D.Scripting.ScriptManager.Instance.OnScriptsReloaded += OnScriptsReloaded;
 
@@ -169,8 +172,6 @@ namespace VirtualEditor.States
             // 4. Setup Main Menu & Toolbar
             SetupChrome();
             LoadEditorPlugins();
-            // Init compiles before chrome exists; force any failure into a visible overlay message box.
-            Virtual3D.Scripting.ScriptManager.Instance.EnsureCompileErrorVisible();
 
             // 5. Setup Window Dock Manager (leave bottom strip for status bar)
             _dockManager = new WindowDockManager
@@ -270,6 +271,9 @@ namespace VirtualEditor.States
 
             EditorConsole.WriteLine("Editor ready.", 0.45f, 0.95f, 0.55f);
             VulkanRTManager.EnableSkeletalPickGpuReadback = true;
+
+            // After dock/chrome exist — Init compile failures must MessageBox here, not mid-setup.
+            Virtual3D.Scripting.ScriptManager.Instance.EnsureCompileErrorVisible();
 
             RegisterDocsCaptureTargets();
         }
@@ -746,11 +750,13 @@ namespace VirtualEditor.States
             if (window == null) return;
 
             window.IsVisible = true;
+            window.IsEnabled = true;
             
             if (window.Parent == null && !UI.Roots.Contains(window) && !UI.EditorRoots.Contains(window))
             {
                 Virtual3D.UI.GameUI.EnsureFullyUndocked(window);
                 window.IsVisible = true;
+                window.IsEnabled = true;
                 window.Size = window.DefaultSize;
                 if (Window != null)
                 {
@@ -780,7 +786,36 @@ namespace VirtualEditor.States
                         hostWindow.ActiveDockIndex = index;
                     }
                 }
+                else
+                {
+                    // Already floating — raise above other tools (Quest / Event / plugins).
+                    BringFloatingRootToFront(window);
+                }
             }
+        }
+
+        /// <summary>
+        /// Move a floating root to the end of Roots/EditorRoots so it paints and receives input on top.
+        /// </summary>
+        private void BringFloatingRootToFront(Virtual3D.UI.IWindow window)
+        {
+            if (window == null || UI == null)
+                return;
+
+            if (UI.Roots.Contains(window))
+            {
+                UI.Roots.Remove(window);
+                UI.Roots.Add(window);
+            }
+            else if (UI.EditorRoots.Contains(window))
+            {
+                UI.EditorRoots.Remove(window);
+                UI.EditorRoots.Add(window);
+            }
+
+            window.IsVisible = true;
+            window.IsEnabled = true;
+            window.ExternalOverlayHost = null;
         }
 
         private void LoadEditorPlugins()
@@ -3683,34 +3718,33 @@ namespace VirtualEditor.States
 
         private void OpenConversationEditor()
         {
+            // Reuse an instance already in the UI (e.g. opened from Cinematic keyframes)
+            // so menu open raises that window instead of stacking a second one underneath.
+            _conversationEditor ??= UI.Roots.OfType<IConversationEditor>().FirstOrDefault()
+                ?? UI.EditorRoots.OfType<IConversationEditor>().FirstOrDefault();
+
             if (_conversationEditor == null)
             {
-                _conversationEditor = new IConversationEditor();
-                _conversationEditor.Position = new Vector2(Window.ClientSize.X / 2 - 450, Window.ClientSize.Y / 2 - 300);
-                _conversationEditor.ShowCloseButton = true;
-                UI.AddControl(_conversationEditor);
+                _conversationEditor = new IConversationEditor { ShowCloseButton = true };
             }
-            else
-            {
-                _conversationEditor.IsVisible = !_conversationEditor.IsVisible;
-                _conversationEditor.IsEnabled = _conversationEditor.IsVisible;
-            }
+
+            // Always show + raise — do not toggle (toggle hid the editor when it was already open under others).
+            ShowWindow(_conversationEditor);
+            BringFloatingRootToFront(_conversationEditor);
         }
 
         private void OpenEventEditor()
         {
+            _eventEditor ??= UI.Roots.OfType<IEventEditor>().FirstOrDefault()
+                ?? UI.EditorRoots.OfType<IEventEditor>().FirstOrDefault();
+
             if (_eventEditor == null)
             {
-                _eventEditor = new IEventEditor();
-                _eventEditor.Position = new Vector2(Window.ClientSize.X / 2 - 450, Window.ClientSize.Y / 2 - 300);
-                _eventEditor.ShowCloseButton = true;
-                UI.AddControl(_eventEditor);
+                _eventEditor = new IEventEditor { ShowCloseButton = true };
             }
-            else
-            {
-                _eventEditor.IsVisible = !_eventEditor.IsVisible;
-                _eventEditor.IsEnabled = _eventEditor.IsVisible;
-            }
+
+            ShowWindow(_eventEditor);
+            BringFloatingRootToFront(_eventEditor);
         }
 
         private void SetViewportRenderMode(ViewportRenderMode mode)

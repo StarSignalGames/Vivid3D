@@ -35,6 +35,13 @@ namespace Virtual3D.Scripting
 
         public string LastCompilationError { get; private set; } = string.Empty;
 
+        /// <summary>
+        /// When true (S3DEditor), also compile <c>Code/Editor</c> / <c>EditorWindows</c> plugin scripts
+        /// into <see cref="CurrentAssembly"/> so <c>IEditorWindow</c> menus appear. GamePlayer / packs
+        /// leave this false so editor tools never ship in the runtime assembly.
+        /// </summary>
+        public bool IncludeEditorScripts { get; set; }
+
         /// <summary>Absolute paths of the scripts included in the last compile attempt.</summary>
         public IReadOnlyList<string> LastCompiledFiles { get; private set; } = Array.Empty<string>();
 
@@ -45,6 +52,7 @@ namespace Virtual3D.Scripting
         private bool _initialized;
         private string _lastReportedError = string.Empty;
         private string? _pendingErrorMessage;
+        private string _pendingErrorTitle = "Script Compilation Failed";
 
         // Material types compiled on demand — kept separate from the game-script assembly so a
         // game class with the same name (e.g. States/test1.cs) cannot shadow assets/materials/test1.cs.
@@ -110,7 +118,7 @@ namespace Virtual3D.Scripting
             if (string.IsNullOrEmpty(_scriptsDirectory) || !Directory.Exists(_scriptsDirectory))
                 return map;
 
-            foreach (string file in EnumerateProjectScriptFiles(_scriptsDirectory))
+            foreach (string file in EnumerateProjectScriptFiles(_scriptsDirectory, IncludeEditorScripts))
             {
                 try
                 {
@@ -157,8 +165,13 @@ namespace Virtual3D.Scripting
             return false;
         }
 
-        /// <summary>All project <c>*.cs</c> files eligible for game-script compilation.</summary>
-        public static IEnumerable<string> EnumerateProjectScriptFiles(string projectDirectory)
+        /// <summary>
+        /// Project <c>*.cs</c> files for Roslyn. Game scripts always; editor-window plugins when
+        /// <paramref name="includeEditorScripts"/> is true (S3DEditor).
+        /// </summary>
+        public static IEnumerable<string> EnumerateProjectScriptFiles(
+            string projectDirectory,
+            bool includeEditorScripts = false)
         {
             if (string.IsNullOrEmpty(projectDirectory) || !Directory.Exists(projectDirectory))
                 yield break;
@@ -166,6 +179,8 @@ namespace Virtual3D.Scripting
             foreach (string file in Directory.GetFiles(projectDirectory, "*.cs", SearchOption.AllDirectories))
             {
                 if (ShouldCompileGameScript(file))
+                    yield return file;
+                else if (includeEditorScripts && ShouldCompileEditorScript(file))
                     yield return file;
             }
         }
@@ -247,6 +262,17 @@ namespace Virtual3D.Scripting
                 {
                     _lastReportedError = string.Empty;
                     _pendingErrorMessage = null;
+                    _pendingErrorTitle = "Script Compilation Failed";
+                    // Project Content Browser types (e.g. .quest.json) before UI refresh handlers run.
+                    try
+                    {
+                        Virtual3D.UI.ContentBrowserFileTypes.ReloadFromScriptAssembly(_currentScriptAssembly);
+                    }
+                    catch (Exception ex)
+                    {
+                        EngineDiagnostics.PrintWarning(
+                            $"[ScriptManager] ContentBrowserFileTypes reload failed: {ex.Message}");
+                    }
                     OnScriptsReloaded?.Invoke();
                 }
                 else
@@ -267,6 +293,7 @@ namespace Virtual3D.Scripting
                 return;
 
             _lastReportedError = errorText;
+            _pendingErrorTitle = ResolveCompileErrorTitle(errorText);
             _pendingErrorMessage = errorText;
             TryShowCompileErrorBox(errorText);
         }
@@ -294,21 +321,50 @@ namespace Virtual3D.Scripting
                 return;
             }
 
-            // Avoid stacking identical dialogs if Init + Update both flush.
-            if (ui.Overlays.OfType<IMessageBox>().Any(b => b.Title == "Script Compilation Failed"))
+            // Init compiles before dock/chrome finish — showing then can leave a dialog that never paints.
+            // Keep pending until MainMenu exists (S3DEditor calls EnsureCompileErrorVisible after ready).
+            if (ui.MainMenu == null)
             {
+                _pendingErrorMessage = errorText;
+                EngineDiagnostics.PrintWarning(
+                    "[ScriptManager] Compile failed; deferring message box until editor chrome is ready.");
+                return;
+            }
+
+            string title = string.IsNullOrEmpty(_pendingErrorTitle)
+                ? "Script Compilation Failed"
+                : _pendingErrorTitle;
+
+            // Already visible — keep pending cleared only when the box is still on this UI.
+            var existing = ui.Overlays.OfType<IMessageBox>().FirstOrDefault(b => b.Title == title);
+            if (existing != null)
+            {
+                existing.IsVisible = true;
+                existing.IsEnabled = true;
+                existing.ExternalOverlayHost = null;
                 _pendingErrorMessage = null;
                 return;
             }
 
-            _pendingErrorMessage = null;
-
             int errorCount = errorText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Length;
             string header = errorCount == 1
-                ? "Script compilation failed with 1 error:\n\n"
-                : $"Script compilation failed with {errorCount} errors:\n\n";
+                ? "Compilation failed with 1 error:\n\n"
+                : $"Compilation failed with {errorCount} errors:\n\n";
 
-            IMessageBox.Show(ui, "Script Compilation Failed", header + errorText);
+            EngineDiagnostics.PrintError($"[ScriptManager] {title}");
+            try
+            {
+                var box = IMessageBox.Show(ui, title, header + errorText);
+                box.ExternalOverlayHost = null;
+                box.IsVisible = true;
+                box.IsEnabled = true;
+                _pendingErrorMessage = null;
+            }
+            catch (Exception ex)
+            {
+                _pendingErrorMessage = errorText;
+                EngineDiagnostics.PrintError($"[ScriptManager] Failed to show compile error MessageBox: {ex.Message}");
+            }
         }
 
         /// <summary>
@@ -320,8 +376,28 @@ namespace Virtual3D.Scripting
             if (string.IsNullOrEmpty(LastCompilationError))
                 return;
 
+            _pendingErrorTitle = ResolveCompileErrorTitle(LastCompilationError);
             _pendingErrorMessage = LastCompilationError;
             TryShowCompileErrorBox(LastCompilationError);
+        }
+
+        private static string ResolveCompileErrorTitle(string errorText)
+        {
+            if (string.IsNullOrEmpty(errorText))
+                return "Script Compilation Failed";
+
+            // Prefer an editor-window title when any failing path looks like a plugin script.
+            foreach (string line in errorText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string norm = line.Replace('\\', '/');
+                if (IsEditorOnlyScript(norm) ||
+                    norm.Contains("/Editor/", StringComparison.OrdinalIgnoreCase) ||
+                    norm.Contains("/EditorWindows/", StringComparison.OrdinalIgnoreCase) ||
+                    norm.Contains("Code/Editor/", StringComparison.OrdinalIgnoreCase))
+                    return "Editor Window Compilation Failed";
+            }
+
+            return "Script Compilation Failed";
         }
 
         private void CompileScriptsInternal()
@@ -333,7 +409,7 @@ namespace Virtual3D.Scripting
                 return;
             }
 
-            string[] files = EnumerateProjectScriptFiles(_scriptsDirectory)
+            string[] files = EnumerateProjectScriptFiles(_scriptsDirectory, IncludeEditorScripts)
                 .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
             LastCompiledFiles = files;
@@ -345,13 +421,20 @@ namespace Virtual3D.Scripting
                 return;
             }
 
-            EngineDiagnostics.Print($"[ScriptManager] Compiling {files.Length} script(s) from '{_scriptsDirectory}':");
+            int editorCount = files.Count(IsEditorOnlyScript);
+            EngineDiagnostics.Print(
+                $"[ScriptManager] Compiling {files.Length} script(s) from '{_scriptsDirectory}'" +
+                (IncludeEditorScripts
+                    ? $" (include editor windows: {editorCount})"
+                    : " (game scripts only)") +
+                ":");
             foreach (string file in files)
             {
                 string rel;
                 try { rel = Path.GetRelativePath(_scriptsDirectory, file); }
                 catch { rel = file; }
-                EngineDiagnostics.Print($"  - {rel}");
+                string tag = IsEditorOnlyScript(file) ? " [editor]" : "";
+                EngineDiagnostics.Print($"  - {rel}{tag}");
             }
 
             List<SyntaxTree> syntaxTrees = new List<SyntaxTree>(files.Length)
@@ -517,49 +600,76 @@ namespace Virtual3D.Scripting
         }
 
         /// <summary>
-        /// Game-node / state scripts only. Material shaders and build artifacts live elsewhere.
+        /// True for <c>IEditorWindow</c> plugin paths (<c>Code/Editor</c>, <c>Editor/</c>, <c>EditorWindows/</c>).
         /// </summary>
-        public static bool ShouldCompileGameScript(string filePath)
+        public static bool IsEditorOnlyScript(string filePath)
+        {
+            string normalized = filePath.Replace('\\', '/');
+            return normalized.StartsWith("Editor/", StringComparison.OrdinalIgnoreCase) ||
+                   normalized.Contains("/Editor/", StringComparison.OrdinalIgnoreCase) ||
+                   normalized.StartsWith("EditorWindows/", StringComparison.OrdinalIgnoreCase) ||
+                   normalized.Contains("/EditorWindows/", StringComparison.OrdinalIgnoreCase) ||
+                   normalized.StartsWith("Code/Editor/", StringComparison.OrdinalIgnoreCase) ||
+                   normalized.Contains("/Code/Editor/", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Shared exclusions (bin/obj, VCS, materials, MSBuild generated) for any project script compile.
+        /// </summary>
+        public static bool IsExcludedScriptPath(string filePath)
         {
             string normalized = filePath.Replace('\\', '/');
 
             // Exclude absolute-path or relative-path references to build intermediates.
-            // Check both "/obj/" (substring in an abs path) and "obj/" prefix (relative path).
             if (normalized.Contains("/obj/", StringComparison.OrdinalIgnoreCase) ||
                 normalized.Contains("/bin/", StringComparison.OrdinalIgnoreCase) ||
                 normalized.StartsWith("obj/", StringComparison.OrdinalIgnoreCase) ||
                 normalized.StartsWith("bin/", StringComparison.OrdinalIgnoreCase))
-                return false;
+                return true;
 
             if (normalized.Contains("/.git/", StringComparison.OrdinalIgnoreCase) ||
                 normalized.Contains("/.vs/", StringComparison.OrdinalIgnoreCase))
-                return false;
+                return true;
 
             if (normalized.Contains("/assets/Materials/", StringComparison.OrdinalIgnoreCase) ||
                 normalized.Contains("/temp/", StringComparison.OrdinalIgnoreCase) ||
                 normalized.Contains("/New folder/", StringComparison.OrdinalIgnoreCase))
-                return false;
+                return true;
 
-            // Editor-only plugins / tools — not for GamePlayer or Test Project runtime packs.
-            if (normalized.StartsWith("Editor/", StringComparison.OrdinalIgnoreCase) ||
-                normalized.Contains("/Editor/", StringComparison.OrdinalIgnoreCase) ||
-                normalized.StartsWith("EditorWindows/", StringComparison.OrdinalIgnoreCase) ||
-                normalized.Contains("/EditorWindows/", StringComparison.OrdinalIgnoreCase) ||
-                normalized.StartsWith("Code/Editor/", StringComparison.OrdinalIgnoreCase))
-                return false;
-
-            // Exclude MSBuild auto-generated files by filename pattern regardless of path.
-            // These appear in obj/Debug and obj/Release and contain duplicate assembly-level
-            // attributes that cause Roslyn to report CS0579 errors at compile time.
             string fileName = normalized.Contains('/') ? normalized[(normalized.LastIndexOf('/') + 1)..] : normalized;
             if (fileName.EndsWith(".AssemblyInfo.cs", StringComparison.OrdinalIgnoreCase) ||
                 fileName.EndsWith(".AssemblyAttributes.cs", StringComparison.OrdinalIgnoreCase) ||
                 fileName.EndsWith(".GlobalUsings.g.cs", StringComparison.OrdinalIgnoreCase) ||
                 normalized.Contains(".NETCoreApp,", StringComparison.OrdinalIgnoreCase) ||
                 normalized.Contains(".NETFramework,", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            return false;
+        }
+
+        /// <summary>
+        /// Game-node / state scripts only. Material shaders, build artifacts, and editor plugins are out.
+        /// </summary>
+        public static bool ShouldCompileGameScript(string filePath)
+        {
+            if (IsExcludedScriptPath(filePath))
+                return false;
+
+            // Editor-only plugins / tools — not for GamePlayer or Test Project runtime packs.
+            if (IsEditorOnlyScript(filePath))
                 return false;
 
             return true;
+        }
+
+        /// <summary>
+        /// Editor-window plugin scripts for S3DEditor (<see cref="IncludeEditorScripts"/>).
+        /// </summary>
+        public static bool ShouldCompileEditorScript(string filePath)
+        {
+            if (IsExcludedScriptPath(filePath))
+                return false;
+            return IsEditorOnlyScript(filePath);
         }
 
         /// <summary>

@@ -1152,7 +1152,8 @@ namespace VirtualEditor.UI
         }
 
         private static bool IsBrowserListedFile(string filePath, string ext) =>
-            ext == ".cs" || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga"
+            ContentBrowserFileTypes.IsListed(filePath)
+            || ext == ".cs" || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga"
             || ext == ".mp3" || ext == ".wav" || ext == ".pfx" || ext == ".event" || ext == ".conv"
             || ext == ".ui" || ext == ".obj" || ext == ".cine" || ext == ".fbx" || ext == ".v3d" || ext == ".scene"
             || ext == ".node" || ext == ".pk3" || ext == ".ttf" || ext == ".otf" || ext == ".hdr"
@@ -1162,7 +1163,15 @@ namespace VirtualEditor.UI
 
         private void SetIconColor(ContentItem item, string ext, string? filePath = null)
         {
-            if (ParticleFXNode.IsParticleFxPath(filePath ?? item.Path))
+            string path = filePath ?? item.Path;
+            var projectType = ContentBrowserFileTypes.MatchPath(path);
+            if (projectType?.IconTint is Vector4 tint)
+            {
+                item.IconColor = tint;
+                return;
+            }
+
+            if (ParticleFXNode.IsParticleFxPath(path))
                 item.IconColor = new Vector4(0.35f, 0.85f, 0.95f, 1.0f); // Cyan for 3D particle FX
             else if (ext == ".cs") item.IconColor = new Vector4(0.2f, 0.6f, 0.2f, 1.0f); // Green for scripts
             else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga") item.IconColor = new Vector4(0.6f, 0.2f, 0.6f, 1.0f); // Purple for images

@@ -1,3 +1,6 @@
+07/10/2026 - NavMesh bake: recast down through overlapping upper geo so pier floors fill under bridge edges
+07/10/2026 - Script compile MessageBox: defer until chrome ready; force visible overlay (not OS-float host)
+07/10/2026 - S3DEditor: compile Code/Editor + EditorWindows plugins; failures show in console + MessageBox
 07/10/2026 - Company intro video: skip only after LMB/key press+release (no click-through to next state)
 07/10/2026 - Rebuild: patch data.content in place (only changed entries + rewrite index; no full content rewrite)
 07/10/2026 - Project Manager Rebuild: also refresh GamePlayer / launcher / Settings (plus incremental content pack)

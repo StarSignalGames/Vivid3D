@@ -28,10 +28,12 @@ namespace VirtualEditor.UI
         private ISelector _customClassSelector;
         private TextButton _addActionBtn;
 
+        public override Vector2 DefaultSize => new Vector2(1000, 700);
+
         public IEventEditor()
         {
             Title = "Event Editor";
-            Size = new Vector2(1000, 700);
+            Size = DefaultSize;
             _event = new GameEvent();
 
             var mainSplitter = new ISplitter { Orientation = SplitterOrientation.Horizontal, SplitPoint = 300 };

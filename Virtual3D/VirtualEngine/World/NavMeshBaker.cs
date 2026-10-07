@@ -239,6 +239,66 @@ namespace Virtual3D.World
             return scene.RayCastBatch(starts, ends, ignoreNodes: null, ignoreSubtrees: true, RayCastQuery.NavBake);
         }
 
+        /// <summary>
+        /// Downward probes. A hit well above <paramref name="floorY"/> is overlapping
+        /// geometry (bridge edge over the pier). Cast again from just below it, up to
+        /// <paramref name="maxExtraLayers"/> times, until the floor under that overlap is hit.
+        /// </summary>
+        private static RayCastHit[] ResolveDownToFloor(
+            GameGraph scene,
+            Vector3[] starts,
+            Vector3[] ends,
+            float[] floorY,
+            float floorEpsilon,
+            int maxExtraLayers)
+        {
+            if (starts.Length == 0)
+                return Array.Empty<RayCastHit>();
+
+            var result = BakeRayBatch(scene, starts, ends);
+            var pending = new List<int>();
+            for (int i = 0; i < result.Length; i++)
+            {
+                if (i < floorY.Length && result[i].Hit && result[i].Position.Y > floorY[i] + floorEpsilon)
+                    pending.Add(i);
+            }
+
+            for (int layer = 0; layer < maxExtraLayers && pending.Count > 0; layer++)
+            {
+                var s = new Vector3[pending.Count];
+                var e = new Vector3[pending.Count];
+                for (int p = 0; p < pending.Count; p++)
+                {
+                    int i = pending[p];
+                    Vector3 hit = result[i].Position;
+                    s[p] = new Vector3(starts[i].X, hit.Y - 0.2f, starts[i].Z);
+                    e[p] = ends[i];
+                }
+
+                var next = BakeRayBatch(scene, s, e);
+                var still = new List<int>();
+                for (int p = 0; p < pending.Count; p++)
+                {
+                    int i = pending[p];
+                    if (!next[p].Hit)
+                    {
+                        result[i] = new RayCastHit { Hit = false };
+                        continue;
+                    }
+
+                    result[i] = next[p];
+                    if (next[p].Position.Y > floorY[i] + floorEpsilon)
+                        still.Add(i);
+                }
+                pending = still;
+            }
+
+            for (int p = 0; p < pending.Count; p++)
+                result[pending[p]] = new RayCastHit { Hit = false };
+
+            return result;
+        }
+
         private static void AdaptCellSize(BoundingBox bounds, ref float cellSize, out int gridX, out int gridZ)
         {
             float requested = cellSize;
@@ -320,11 +380,12 @@ namespace Virtual3D.World
             float[] passStartY = new float[gridX * gridZ];
             for (int i = 0; i < passStartY.Length; i++) passStartY[i] = bounds.Max.Y + 1.0f;
 
-            for (int pass = 0; pass < 4; pass++) // Support up to 4 layers of vertical geometry
+            const int maxVerticalPasses = 8; // Deck, beams, then the floor below
+            for (int pass = 0; pass < maxVerticalPasses; pass++)
             {
                 if (activeScanRays.Count == 0) break;
 
-                float passBase = 0.08f + pass * 0.20f;
+                float passBase = 0.08f + pass * (0.75f / maxVerticalPasses);
                 EngineJobProgress.ReportCurrent(passBase, $"Pass {pass}: probing {activeScanRays.Count} columns…");
 
                 // 1. Prepare Primary Batch (Vertical Sky-Scan)
@@ -360,6 +421,7 @@ namespace Virtual3D.World
                 // 3. Footprint Volume Scan (Robust AgentRadius Enforcement)
                 var footprintStarts = new List<Vector3>();
                 var footprintEnds = new List<Vector3>();
+                var footprintFloorY = new List<float>();
                 var footprintCandidateIndices = new List<int>();
 
                 int raysPerCandidate = 9; // Center + 8 circle points
@@ -376,6 +438,7 @@ namespace Virtual3D.World
                             // 1 Center + 8 Perimeter rays
                             footprintStarts.Add(new Vector3(center.X, sY, center.Z));
                             footprintEnds.Add(new Vector3(center.X, bounds.Min.Y - 1.0f, center.Z));
+                            footprintFloorY.Add(center.Y);
 
                             for (int k = 0; k < 8; k++)
                             {
@@ -384,13 +447,22 @@ namespace Virtual3D.World
                                 float oz = MathF.Sin(ang) * r;
                                 footprintStarts.Add(new Vector3(center.X + ox, sY, center.Z + oz));
                                 footprintEnds.Add(new Vector3(center.X + ox, bounds.Min.Y - 1.0f, center.Z + oz));
+                                footprintFloorY.Add(center.Y);
                             }
                             footprintCandidateIndices.Add(i);
                         }
                     }
                 }
 
-                var footHits = BakeRayBatch(scene, footprintStarts.ToArray(), footprintEnds.ToArray());
+                // Perimeter rays near a bridge edge hit the deck above first. Keep casting
+                // down through that overlap until the sample is on the same floor as the center.
+                var footHits = ResolveDownToFloor(
+                    scene,
+                    footprintStarts.ToArray(),
+                    footprintEnds.ToArray(),
+                    footprintFloorY.ToArray(),
+                    floorEpsilon: 0.4f,
+                    maxExtraLayers: 6);
 
                 // 4. Headroom Check for Footprint
                 var fpHrStarts = new List<Vector3>();

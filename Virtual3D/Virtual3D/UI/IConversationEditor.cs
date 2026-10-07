@@ -30,6 +30,8 @@ namespace VirtualEditor.UI
         private IVBox _rightPane = null!;
         private bool _splitInitialized;
 
+        public override Vector2 DefaultSize => new Vector2(1000, 640);
+
         private class ConversationTreeProvider : ITreeProvider<ConversationNode>
         {
             public string GetLabel(ConversationNode item) => string.IsNullOrEmpty(item.ShortText) ? "New Node" : item.ShortText;
@@ -43,7 +45,7 @@ namespace VirtualEditor.UI
         public IConversationEditor()
         {
             Title = "Conversation Editor";
-            Size = new Vector2(1000, 640);
+            Size = DefaultSize;
             DisableScrollbar = true; // Panes scroll independently; do not scroll the whole window.
             _conversation = new Conversation();
 
