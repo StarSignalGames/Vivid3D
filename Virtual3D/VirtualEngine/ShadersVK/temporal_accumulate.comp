@@ -7,8 +7,8 @@ layout(rgba16f, binding = 3) uniform readonly image2D normalImage_sampled;
 layout(binding = 7, rgba16f) uniform image2D albedoImage; // Guide: Current Albedo + Roughness
 layout(binding = 8, rgba16f) uniform image2D historyImage; // Previous Color + Depth
 layout(binding = 9, rgba16f) uniform image2D historyNormalImage; // Previous Normal
-layout(binding = 10, rg16f) uniform readonly image2D historyVarianceImage; // Previous Variance
-layout(binding = 11, rg16f) uniform writeonly image2D currentVarianceImage; // Current Variance
+layout(binding = 10, rgba16f) uniform readonly image2D historyVarianceImage; // Previous Variance
+layout(binding = 11, rgba16f) uniform writeonly image2D currentVarianceImage; // Current Variance
 
 layout(push_constant) uniform TemporalConstants {
     mat4 prevViewProj;
@@ -18,6 +18,10 @@ layout(push_constant) uniform TemporalConstants {
     float historyAlpha;
     vec3 prevCamForward;
     int frameCount;
+    int enableDistanceAa;
+    int pad0;
+    int pad1;
+    int pad2;
 } push;
 
 vec3 worldFromDistance(vec2 uv, float dist) {
@@ -86,10 +90,19 @@ void main() {
     float depthDiff = abs(expectedPrevDistance - prevDepth) / max(currentDepth, 0.1);
     float normalDiff = dot(currentNormal, historyNormal);
 
+    // Far hits (Distance RT AA): looser depth reject + stronger history so Halton/RGSS
+    // primary AA can settle thin geometry instead of shimmering each frame.
+    float farW = (push.enableDistanceAa != 0)
+        ? smoothstep(35.0, 140.0, currentDepth)
+        : 0.0;
+    float depthTol = mix(0.02, 0.055, farW);
+
     // Color Alpha (scene RT settings; default 0.92 / 0.75 by roughness)
     float hi = clamp(push.historyAlpha, 0.0, 0.99);
     float alpha = mix(hi, hi * 0.815, currentRoughness);
-    if (depthDiff > 0.02 || normalDiff < 0.9) alpha = 0.0;
+    if (depthDiff > depthTol || normalDiff < mix(0.9, 0.82, farW)) alpha = 0.0;
+    if (alpha > 0.0)
+        alpha = mix(alpha, min(0.975, hi + 0.035), farW);
 
     // Neighborhood Clamping
     // Only include in-bounds pixels that hit geometry (miss pixels have sentinel depth 9999).

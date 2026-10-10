@@ -19,7 +19,8 @@ namespace Virtual3D.World
 
     /// <summary>
     /// Hollywood-style ACES tone mapper with per-scene exposure, contrast and saturation.
-    /// Runs as the last post-process (HDR → SDR). Raster no longer tonemaps on its own.
+    /// Choosable post-process only — the renderer does not apply the ACES film curve unless
+    /// this PP is enabled. When off, present uses a linear HDR→SDR resolve.
     /// </summary>
     public class AcesTonemapPostProcess : PostProcess
     {

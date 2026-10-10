@@ -328,25 +328,26 @@ namespace Virtual3D.Draw
 
             _shadowIndirectDrawCount = _shadowIndirectCmds.Count;
             _shadowIndirectReady = true;
-            // Both frame slots get the same list. Leaving the other slot on an older
-            // pack made spot and point shadows alternate as the frame index flipped.
-            int slots = unresolved == 0 ? 2 : 1;
-            for (int s = 0; s < slots; s++)
+            // Only write the current frame slot. Updating the other set/buffer while its
+            // early-shadow CB is still pending is VUID-vkUpdateDescriptorSets-None-03047
+            // (fullscreen play recreate + dual-slot refresh was the crash). Mark the other
+            // slot invalid so the next frame flip rebuilds it with the same pack.
+            UpdateBuffer(ref _shadowIndirectInstanceBuffers[frame], _shadowIndirectInstances, BufferUsageFlags.StorageBufferBit);
+            UpdateBuffer(ref _shadowIndirectCmdBuffers[frame], _shadowIndirectCmds, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit);
+            if (_shadowIndirectInstances.Count > 0)
+                UpdateShadowIndirectDescriptor(frame);
+            if (unresolved == 0)
             {
-                int slot = unresolved == 0 ? s : frame;
-                UpdateBuffer(ref _shadowIndirectInstanceBuffers[slot], _shadowIndirectInstances, BufferUsageFlags.StorageBufferBit);
-                UpdateBuffer(ref _shadowIndirectCmdBuffers[slot], _shadowIndirectCmds, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit);
-                if (_shadowIndirectInstances.Count > 0)
-                    UpdateShadowIndirectDescriptor(slot);
-                if (unresolved == 0)
-                {
-                    _shadowIndirectCachedDraws[slot] = _shadowIndirectDrawCount;
-                    _shadowIndirectCachedTranslucent[slot] = _shadowTranslucentCasterCount;
-                    _shadowIndirectSig[slot] = sig;
-                    _shadowIndirectSlotValid[slot] = true;
-                }
-                else
-                    _shadowIndirectSlotValid[slot] = false;
+                _shadowIndirectCachedDraws[frame] = _shadowIndirectDrawCount;
+                _shadowIndirectCachedTranslucent[frame] = _shadowTranslucentCasterCount;
+                _shadowIndirectSig[frame] = sig;
+                _shadowIndirectSlotValid[frame] = true;
+                _shadowIndirectSlotValid[frame ^ 1] = false;
+            }
+            else
+            {
+                _shadowIndirectSlotValid[frame] = false;
+                _shadowIndirectSlotValid[frame ^ 1] = false;
             }
         }
 
@@ -768,8 +769,10 @@ namespace Virtual3D.Draw
                     dst[b] = src[b];
                 di++;
             }
+            // No drawable water this frame (e.g. mesh still importing). Fall through to
+            // the C# path — returning true here used to skip water entirely (black water).
             if (di == 0)
-                return true;
+                return false;
 
             var pass = new VirtualRenderNative.WaterPass
             {
@@ -778,6 +781,7 @@ namespace Virtual3D.Draw
                 PipelineLayout = (ulong)_waterLayout.Handle,
                 DescriptorSet = _waterSets[_frameIndex].Handle,
                 ColorView = _rt.RenderColorView.Handle,
+                LinearDepthView = HalImageView(GBuffer.LinearDepthView).Handle,
                 DepthView = HalImageView(GBuffer.DepthView).Handle,
                 Width = (uint)_rt.RenderWidth,
                 Height = (uint)_rt.RenderHeight,
@@ -785,7 +789,7 @@ namespace Virtual3D.Draw
                 DrawCount = (uint)di,
                 Draws = (nint)draws
             };
-            if (pass.DescriptorSet == 0 || pass.ColorView == 0 || pass.DepthView == 0)
+            if (pass.DescriptorSet == 0 || pass.ColorView == 0 || pass.LinearDepthView == 0 || pass.DepthView == 0)
                 return false;
 
             if (!VirtualRenderNative.RecordWater(ref pass))

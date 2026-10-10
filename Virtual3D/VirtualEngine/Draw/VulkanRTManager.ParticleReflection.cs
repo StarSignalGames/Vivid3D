@@ -219,6 +219,7 @@ namespace Virtual3D.Draw
             ParticleSystemManager particles,
             List<RTGeometryInfo> geometryInfos,
             List<int> geoIndices,
+            List<int> tlasGeoIndices,
             List<RTMaterialData> materials,
             List<(Matrix4 transform, AccelerationStructureKHR blas, uint sbtOffset, uint mask)> instList)
         {
@@ -296,10 +297,12 @@ namespace Virtual3D.Draw
                 IndexAddress = _particleRtIndexBuffer.GetDeviceAddress(),
                 MaterialIdx = matIdx,
                 BoneOffset = -1,
-                IndexCount = (int)indexCount
+                IndexCount = (int)indexCount,
+                VertexCount = (int)vertexCount
             });
 
             geoIndices.Add(geoIdx);
+            tlasGeoIndices.Add(geoIdx);
             instList.Add((Matrix4.Identity, _particleRtBlas, ParticleReflectionSbtOffset, ParticleReflectionInstanceMask));
             return true;
         }

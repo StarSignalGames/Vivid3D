@@ -1,6 +1,5 @@
 ﻿#version 460
 #extension GL_GOOGLE_include_directive : require
-#extension GL_EXT_shader_invocation_reorder : require
 #extension GL_EXT_ray_tracing : require
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_scalar_block_layout : require
@@ -45,7 +44,7 @@ struct GeometryInfo {
     int materialIdx;
     int boneOffset;
     int indexCount;
-    int _pad0;
+    int vertexCount;
 };
 
 struct MaterialData {
@@ -87,10 +86,14 @@ struct RTLight {
     float outerAngle;
     int   shadowMapIdx;
     int   isVolumetric;
-    int   hasSpecular;
-    int   pad;
-    int   pad1;
-    int   pad2;
+    int   hasSpecular;      // 192
+    float shadowTexelX;     // 196
+    float shadowTexelY;     // 200
+    int   pad2;             // 204
+    float sourceRadius;     // 208
+    float padR1;
+    float padR2;
+    float padR3;
 };
 
 layout(buffer_reference, scalar) buffer Vertices { Vertex v[]; };
@@ -117,11 +120,43 @@ float GeometrySmith(vec3 N, vec3 V, vec3 L, float roughness) { float NdotV = max
 #include "rt_chit_util.glsl"
 
 void main() {
+    if (push.geometryCount <= 0 || gl_InstanceCustomIndexEXT >= uint(push.geometryCount))
+    {
+        payloadIn.stop = 1;
+        payloadIn.hitT = 1e6;
+        payloadIn.color = vec3(0.0);
+        return;
+    }
+
     GeometryBuffer gBuf = GeometryBuffer(push.geometryBufferAddress);
     GeometryInfo geo = gBuf.geometries[gl_InstanceCustomIndexEXT];
+    if (geo.vertexAddress == 0ul || geo.indexAddress == 0ul || geo.materialIdx < 0)
+    {
+        payloadIn.stop = 1;
+        payloadIn.hitT = 1e6;
+        payloadIn.color = vec3(0.0);
+        return;
+    }
+
+    uint vCount = uint(max(geo.vertexCount, 0));
+    uint iCount = uint(max(geo.indexCount, 0));
+    if (vCount == 0u || gl_PrimitiveID * 3u + 2u >= iCount)
+    {
+        payloadIn.stop = 1;
+        payloadIn.hitT = 1e6;
+        payloadIn.color = vec3(0.0);
+        return;
+    }
 
     Indices iBuf = Indices(geo.indexAddress);
-    uvec3 ind = uvec3(iBuf.i[gl_PrimitiveID * 3 + 0], iBuf.i[gl_PrimitiveID * 3 + 1], iBuf.i[gl_PrimitiveID * 3 + 2]);
+    uvec3 ind = uvec3(iBuf.i[gl_PrimitiveID * 3u], iBuf.i[gl_PrimitiveID * 3u + 1u], iBuf.i[gl_PrimitiveID * 3u + 2u]);
+    if (ind.x >= vCount || ind.y >= vCount || ind.z >= vCount)
+    {
+        payloadIn.stop = 1;
+        payloadIn.hitT = 1e6;
+        payloadIn.color = vec3(0.0);
+        return;
+    }
     vec3 barycentricCoords = vec3(1.0f - attribs.x - attribs.y, attribs.x, attribs.y);
     Vertices vBuf = Vertices(geo.vertexAddress);
     Vertex v0 = vBuf.v[ind.x];
@@ -135,21 +170,21 @@ void main() {
     MaterialData mat = mBuf.materials[geo.materialIdx];
     vec3 vColor = unpackColor(v0.color) * barycentricCoords.x + unpackColor(v1.color) * barycentricCoords.y + unpackColor(v2.color) * barycentricCoords.z;
     vec3 albedo;
-    if (mat.albedoMapIdx >= 0) {
-        albedo = pow(texture(textures[nonuniformEXT(mat.albedoMapIdx)], uv).rgb, vec3(2.2)) * pow(mat.albedoColor.rgb, vec3(2.2)) * vColor;
+    if (rtTexOk(mat.albedoMapIdx)) {
+        albedo = pow(rtSample2D(textures[nonuniformEXT(mat.albedoMapIdx)], uv).rgb, vec3(2.2)) * pow(mat.albedoColor.rgb, vec3(2.2)) * vColor;
     } else {
         albedo = pow(mat.albedoColor.rgb, vec3(2.2)) * vColor;
     }
-    float metallic  = (mat.metallicMapIdx >= 0)  ? texture(textures[nonuniformEXT(mat.metallicMapIdx)], uv).r  : mat.metallic;
-    float roughness = (mat.roughnessMapIdx >= 0) ? texture(textures[nonuniformEXT(mat.roughnessMapIdx)], uv).r : mat.roughness;
+    float metallic  = rtTexOk(mat.metallicMapIdx)  ? rtSample2D(textures[nonuniformEXT(mat.metallicMapIdx)], uv).r  : mat.metallic;
+    float roughness = rtTexOk(mat.roughnessMapIdx) ? rtSample2D(textures[nonuniformEXT(mat.roughnessMapIdx)], uv).r : mat.roughness;
     if ((mat.flags & 1) != 0) roughness = 1.0 - roughness;
     rtApplyMaterialOverrides(metallic, roughness);
     float lightRough = rtLightingRoughness(roughness);
-    float ao        = (mat.aoMapIdx >= 0)        ? texture(textures[nonuniformEXT(mat.aoMapIdx)], uv).r        : mat.ao;
+    float ao        = rtTexOk(mat.aoMapIdx)        ? rtSample2D(textures[nonuniformEXT(mat.aoMapIdx)], uv).r        : mat.ao;
     vec3 N = worldNormal;
-    if (mat.normalMapIdx >= 0) {
+    if (rtTexOk(mat.normalMapIdx)) {
         mat3 TBN = rtBuildWorldTBN(worldNormal, getPos(v0), getPos(v1), getPos(v2), getUV(v0), getUV(v1), getUV(v2));
-        vec3 mapNormal = texture(textures[nonuniformEXT(mat.normalMapIdx)], uv).xyz * 2.0 - 1.0;
+        vec3 mapNormal = rtSample2D(textures[nonuniformEXT(mat.normalMapIdx)], uv).xyz * 2.0 - 1.0;
         N = normalize(TBN * mapNormal);
     }
     vec3 V = -gl_WorldRayDirectionEXT;
@@ -158,15 +193,13 @@ void main() {
     vec3 totalLo = vec3(0.0);
     LightBuffer lBuf = LightBuffer(push.lightBufferAddress);
 
-    for (int l = 0; l < push.lightCount; l++) {
+    for (int l = 0; l < rtLightLimit(); l++) {
         RTLight light = lBuf.lights[l];
-        vec3 L = normalize(light.position - worldPos);
-        vec3 H = normalize(V + L);
-        float dist = length(light.position - worldPos);
-        float x = dist / max(light.range, 0.01);
-        float attenuation = (x < 1.0) ? (1.0 - x * x) * (1.0 - x * x) : 0.0;
-        
+        vec3 L;
+        float dist;
+        float attenuation = rtDirectLight(light, worldPos, L, dist);
         if (attenuation <= 0.0) continue;
+        vec3 H = normalize(V + L);
 
         vec3 radiance = light.color * light.intensity * attenuation;
         float NDF = DistributionGGX(N, H, lightRough);
@@ -186,7 +219,8 @@ void main() {
         if (push.enableShadows != 0 && NdotL > 0.0) {
             shadowPayload = 1.0;
             float bias = max(push.shadowRayBias, 0.0001);
-            traceRayEXT(topLevelAS, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT | gl_RayFlagsSkipClosestHitShaderEXT, 0x01, 0, 0, 1, worldPos + N * bias, 0.001, L, max(dist - bias, 0.001), 1);
+            // 0x03 = Raytraced|RasterizerRT (same as bounce). 0x01 missed RasterizerRT casters.
+            traceRayEXT(topLevelAS, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT | gl_RayFlagsSkipClosestHitShaderEXT, 0x03, 0, 0, 1, worldPos + N * bias, 0.001, L, max(dist - bias, 0.001), 1);
             shadow = (shadowPayload > 0.5) ? 1.0 : 0.0;
         }
         
@@ -194,8 +228,8 @@ void main() {
     }
 
     vec3 emissive = mat.emissiveColor;
-    if (mat.emissiveMapIdx >= 0) {
-        emissive *= texture(textures[nonuniformEXT(mat.emissiveMapIdx)], uv).rgb;
+    if (rtTexOk(mat.emissiveMapIdx)) {
+        emissive *= rtSample2D(textures[nonuniformEXT(mat.emissiveMapIdx)], uv).rgb;
     }
 
     if ((mat.flags & 4) != 0) {
@@ -203,7 +237,8 @@ void main() {
             v0.boneWeights[0] * barycentricCoords.x + v1.boneWeights[0] * barycentricCoords.y + v2.boneWeights[0] * barycentricCoords.z,
             v0.boneWeights[1] * barycentricCoords.x + v1.boneWeights[1] * barycentricCoords.y + v2.boneWeights[1] * barycentricCoords.z
         );
-        totalLo = texture(textures[nonuniformEXT(mat.lightmapMapIdx)], lightmapUv).rgb * albedo;
+        if (rtTexOk(mat.lightmapMapIdx))
+            totalLo = rtSample2D(textures[nonuniformEXT(mat.lightmapMapIdx)], lightmapUv).rgb * albedo;
     } else {
         totalLo += emissive;
 
@@ -213,8 +248,8 @@ void main() {
     }
 
     float alpha = mat.albedoColor.a;
-    if (mat.albedoMapIdx >= 0) {
-        alpha *= texture(textures[nonuniformEXT(mat.albedoMapIdx)], uv).a;
+    if (rtTexOk(mat.albedoMapIdx)) {
+        alpha *= rtSample2D(textures[nonuniformEXT(mat.albedoMapIdx)], uv).a;
     }
 
     rtFinishPayload(totalLo, N, albedo, roughness, metallic, alpha, worldPos, V, F0, false);

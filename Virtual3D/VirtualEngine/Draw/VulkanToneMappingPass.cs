@@ -33,7 +33,8 @@ namespace Virtual3D.Draw
             public float OutputMode;
             public float PaperWhite;
             public float MaxNits;
-            public float Pad1;
+            /// <summary>1 = ACES film (ACES Tone Mapping PP); 0 = linear HDR→present resolve.</summary>
+            public float ApplyAces;
             public float Pad2;
         }
 
@@ -139,7 +140,16 @@ namespace Virtual3D.Draw
             }
         }
 
-        private void RenderToneMapPass(CommandBuffer cmd, int descriptorSetIndex = -1, float exposure = 1.0f, float contrast = 1.0f, float saturation = 1.0f)
+        /// <param name="applyAces">
+        /// True only for the ACES Tone Mapping PP. False = linear HDR→present (no film curve).
+        /// </param>
+        private void RenderToneMapPass(
+            CommandBuffer cmd,
+            int descriptorSetIndex = -1,
+            float exposure = 1.0f,
+            float contrast = 1.0f,
+            float saturation = 1.0f,
+            bool applyAces = false)
         {
             EnsureToneMapPipelineForPresentFormat();
             if (!_toneMapReady || _toneMapPipeline.Handle == 0)
@@ -148,8 +158,7 @@ namespace Virtual3D.Draw
             if (descriptorSetIndex < 0)
                 descriptorSetIndex = _frameIndex;
 
-            // Tonemap the buffer that actually received deferred/skybox/clouds this frame.
-            // HasAnyRTNodes alone is wrong — Hybrid is only written when LastOutputIsHybrid.
+            // Sample the buffer that received deferred/skybox/clouds (or hybrid compose) this frame.
             bool useHybrid = _rt.LastOutputIsHybrid && _rt.HybridHdrImage.Handle != 0;
             var sourceImage = useHybrid ? _rt.HybridHdrImage : _rt.RenderColorImage;
             var sourceView = useHybrid ? _rt.HybridHdrView : _rt.RenderColorView;
@@ -215,7 +224,8 @@ namespace Virtual3D.Draw
                 Saturation = saturation,
                 OutputMode = HdrDisplay.TonemapOutputMode,
                 PaperWhite = HdrDisplay.PaperWhiteNits,
-                MaxNits = HdrDisplay.MaxNits
+                MaxNits = HdrDisplay.MaxNits,
+                ApplyAces = applyAces ? 1f : 0f
             };
             Hal(cmd).PushConstantsRaw(_toneMapLayout, ShaderStageFlags.FragmentBit, 0, (uint)sizeof(ToneMapPush), &push);
             Hal(cmd).DrawRaw(3, 1, 0, 0);
@@ -235,10 +245,27 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// Rebuild MainSdr after HDR post-processes (or when ACES is the only PP).
-        /// Outline + gizmos land on SDR after the tone map.
+        /// ACES Tone Mapping PP → MainSdr (film curve). Outline + gizmos after.
         /// </summary>
         public void RenderToneMapAfterPostProcessing(CommandBuffer cmd, float exposure = 1.0f, float contrast = 1.0f, float saturation = 1.0f)
+        {
+            PresentToSdrAfterPostProcessing(cmd, exposure, contrast, saturation, applyAces: true);
+        }
+
+        /// <summary>
+        /// Linear HDR→present when ACES PP is off (no film curve). Outline + gizmos after.
+        /// </summary>
+        public void RenderLinearPresentAfterPostProcessing(CommandBuffer cmd)
+        {
+            PresentToSdrAfterPostProcessing(cmd, 1f, 1f, 1f, applyAces: false);
+        }
+
+        private void PresentToSdrAfterPostProcessing(
+            CommandBuffer cmd,
+            float exposure,
+            float contrast,
+            float saturation,
+            bool applyAces)
         {
             var outlineIds = ((uint)_frameIndex < (uint)_outlineEntitySnapshots.Length)
                 ? _outlineEntitySnapshots[_frameIndex]
@@ -246,7 +273,7 @@ namespace Virtual3D.Draw
             if (outlineIds != null && outlineIds.Count > 0)
                 RecordSelectionOutlinePass?.Invoke(cmd, _outlineView, _outlineProj, _frameIndex, outlineIds);
 
-            RenderToneMapPass(cmd, _frameIndex + 2, exposure, contrast, saturation);
+            RenderToneMapPass(cmd, _frameIndex + 2, exposure, contrast, saturation, applyAces);
             if (_gizmoMatricesValid && !Renderer.EmissiveBloomDebugViewActive)
             {
                 RenderGizmo(cmd, _gizmoProj, _gizmoView);

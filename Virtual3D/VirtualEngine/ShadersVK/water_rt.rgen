@@ -1,0 +1,196 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_ray_tracing : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_nonuniform_qualifier : require
+
+layout(binding = 0, set = 0) uniform accelerationStructureEXT topLevelAS;
+// Reflect / refract targets — rebound for the water RT pass.
+layout(binding = 1, set = 0, rgba16f) uniform image2D reflectImage;
+layout(binding = 5, set = 0, rgba16f) uniform image2D refractImage;
+// Scene linear depth (abs view Z) for occlusion against non-water geo.
+layout(binding = 2, set = 0) uniform sampler2D sceneLinearDepth;
+layout(binding = 12, set = 0) uniform samplerCube uEnvMap;
+
+layout(set = 1, binding = 0) uniform sampler2D textures[];
+
+#include "rt_push.glsl"
+
+struct HitPayload {
+    vec3 color;
+    float hitT;
+    vec3 normal;
+    float roughness;
+    vec3 albedo;
+    vec3 attenuation;
+    int depth;
+    int stop;
+    vec3 nextOrigin;
+    vec3 nextDir;
+    int lastParticleIdx;
+};
+
+layout(location = 0) rayPayloadEXT HitPayload payload;
+
+bool HasUsableNormalMap(vec3 nm)
+{
+    if (dot(nm, nm) < 0.05)
+        return false;
+    vec3 flatN = nm - vec3(0.5, 0.5, 1.0);
+    return dot(flatN, flatN) > 0.002;
+}
+
+vec3 BlendRnm(vec3 n1, vec3 n2)
+{
+    n1.z += 1.0;
+    n2.xy *= -1.0;
+    return n1 * dot(n1, n2) / max(n1.z, 1e-4) - n2;
+}
+
+vec3 SampleEnv(vec3 dir)
+{
+    if ((push.enableSkyboxReflections & 1) != 0)
+        return textureLod(uEnvMap, dir, 0.0).rgb;
+    if (push.envIntensity > 0.0)
+        return textureLod(uEnvMap, dir, 0.0).rgb * push.envIntensity;
+    return vec3(0.0);
+}
+
+// Planar water uses Lambert without /PI, so the same lights read ~π brighter than
+// energy-conserving RT chit. Scale hit radiance so RT water matches planar brightness.
+const float kPlanarMatchGain = 3.14159265;
+
+vec3 TraceShaded(vec3 origin, vec3 dir, float tMax)
+{
+    // Single hit only — no bounce loop / nested shadow TraceRays (those TDRs).
+    payload.depth = 0;
+    payload.stop = 0;
+    payload.hitT = tMax;
+    payload.color = vec3(0.0);
+    payload.normal = vec3(0.0, 1.0, 0.0);
+    payload.albedo = vec3(0.0);
+    payload.roughness = 1.0;
+    payload.lastParticleIdx = -1;
+    payload.attenuation = vec3(1.0);
+
+    // 0x03 = Raytraced | RasterizerRT
+    traceRayEXT(topLevelAS, gl_RayFlagsOpaqueEXT, 0x03u, 0, 0, 0,
+        origin, 0.02, dir, tMax, 0);
+
+    if (payload.hitT >= 9999.0)
+    {
+        vec3 missCol = payload.color;
+        if (dot(missCol, missCol) < 1e-8)
+            missCol = SampleEnv(dir);
+        return missCol;
+    }
+
+    vec3 lit = payload.color;
+    // Cheap glossy IBL stand-in for a second TraceRay bounce (planar-bright metals/glass).
+    vec3 N = payload.normal;
+    if (dot(N, N) > 1e-6)
+    {
+        vec3 V = -dir;
+        if (dot(N, V) < 0.0)
+            N = -N;
+        vec3 R = reflect(-V, N);
+        float gloss = pow(clamp(1.0 - payload.roughness, 0.0, 1.0), 2.0);
+        vec3 Fapprox = mix(vec3(0.08), max(payload.albedo, vec3(0.04)), clamp(gloss * 1.25, 0.0, 1.0));
+        lit += SampleEnv(R) * Fapprox * max(gloss, 0.35);
+    }
+
+    // Clamp so π-boosted hits stay in rgba16f and do not poison HDR/temporal.
+    return clamp(lit * kPlanarMatchGain, vec3(0.0), vec3(64.0));
+}
+
+void main()
+{
+    ivec2 launchID = ivec2(gl_LaunchIDEXT.xy);
+    ivec2 launchSize = ivec2(gl_LaunchSizeEXT.xy);
+    ivec2 glCoords = launchID;
+
+    // Water params packed into RTConstants for this pass only (must not touch
+    // roughnessBias/metallicBias — chit applies those to every hit material):
+    // camPos.w = waterY, frameIndex = floatBits(uvScale), reflectionSoftness = time,
+    // enableBillboardReflections = normal map texture index (-1 = none).
+    // geometryCount must stay as the real TLAS geo count (chit bounds-checks it).
+    float waterY = push.camPos.w;
+    float uvScale = max(intBitsToFloat(push.frameIndex), 0.02);
+    float time = push.reflectionSoftness;
+    int normalIdx = push.enableBillboardReflections;
+
+    vec2 uv = (vec2(launchID) + vec2(0.5)) / vec2(launchSize);
+    vec2 d = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    vec4 target = push.invProj * vec4(d.x, d.y, 1.0, 1.0);
+    vec3 rayDirView = normalize(target.xyz / target.w);
+    vec3 rayDir = normalize((push.invView * vec4(rayDirView, 0.0)).xyz);
+    vec3 rayOrigin = push.camPos.xyz;
+
+    // Analytic water plane (y = waterY).
+    if (abs(rayDir.y) < 1e-5)
+    {
+        imageStore(reflectImage, glCoords, vec4(0.0));
+        imageStore(refractImage, glCoords, vec4(0.0));
+        return;
+    }
+    float tHit = (waterY - rayOrigin.y) / rayDir.y;
+    if (tHit < 0.05)
+    {
+        imageStore(reflectImage, glCoords, vec4(0.0));
+        imageStore(refractImage, glCoords, vec4(0.0));
+        return;
+    }
+
+    vec3 worldPos = rayOrigin + rayDir * tHit;
+    // Match water.frag / hybrid: abs view-Z via camera forward.
+    vec3 camForward = normalize((push.invView * vec4(0.0, 0.0, -1.0, 0.0)).xyz);
+    float waterEyeZ = abs(dot(worldPos - rayOrigin, camForward));
+
+    float sceneDepth = textureLod(sceneLinearDepth, uv, 0.0).r;
+    if (sceneDepth > 0.01 && sceneDepth < 9999.0 && sceneDepth + 0.15 < waterEyeZ)
+    {
+        // Opaque geo in front of the water plane for this pixel.
+        imageStore(reflectImage, glCoords, vec4(0.0));
+        imageStore(refractImage, glCoords, vec4(0.0));
+        return;
+    }
+
+    vec3 N = vec3(0.0, 1.0, 0.0);
+    if (normalIdx >= 0)
+    {
+        vec2 uv1 = worldPos.xz * vec2(uvScale) + time * vec2(0.05, 0.04);
+        vec2 uv2 = worldPos.xz * vec2(uvScale * 0.67) + time * vec2(-0.03, -0.02);
+        float dist = length(worldPos - rayOrigin);
+        float normalLod = clamp(log2(max(dist, 1.0) * uvScale) - 1.0, 0.0, 5.0);
+        vec3 nm1s = textureLod(textures[nonuniformEXT(normalIdx)], uv1, normalLod).rgb;
+        if (HasUsableNormalMap(nm1s))
+        {
+            vec3 nm1 = nm1s * 2.0 - 1.0;
+            vec3 nm2 = textureLod(textures[nonuniformEXT(normalIdx)], uv2, normalLod).rgb * 2.0 - 1.0;
+            float strength = 0.45;
+            nm1.xy *= strength;
+            nm2.xy *= strength;
+            // Plane TBN: X = tangent, Z = bitangent, Y = normal.
+            mat3 TBN = mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0));
+            N = normalize(TBN * BlendRnm(nm1, nm2));
+        }
+    }
+
+    vec3 I = normalize(rayDir);
+    if (dot(N, -I) < 0.0)
+        N = -N;
+
+    float tMax = max(push.maxRayDistance, 1.0);
+    vec3 R = reflect(I, N);
+    // One TraceRay per pixel (reflect). A second full-screen TraceShaded for refract
+    // doubled cost and TDRd; approximate refraction with env along the refract dir.
+    vec3 reflectCol = TraceShaded(worldPos + N * 0.05, R, tMax);
+
+    vec3 T = refract(I, N, 1.0 / 1.33);
+    if (dot(T, T) < 1e-6)
+        T = normalize(I - N * dot(I, N));
+    vec3 refractCol = SampleEnv(normalize(T));
+
+    imageStore(reflectImage, glCoords, vec4(reflectCol, 1.0));
+    imageStore(refractImage, glCoords, vec4(refractCol, 1.0));
+}

@@ -148,6 +148,10 @@ namespace VirtualEditor.UI
         private NumberInput _txtRtEnvIntensity = null!;
         private NumberInput _txtRtDenoisePasses = null!;
         private ICheckbox _chkRtDielectric = null!;
+        private ICheckbox _chkRtSkyboxReflections = null!;
+        private ICheckbox _chkRtAntiAliasing = null!;
+        private ICheckbox _chkRtDistanceAa = null!;
+        private ICheckbox _chkRtWater = null!;
         private ICheckbox _chkRtFirefly = null!;
         private NumberInput _txtRtFireflyThreshold = null!;
         private NumberInput _txtRtFireflyMix = null!;
@@ -354,6 +358,8 @@ namespace VirtualEditor.UI
             _chkRtShadows.OnValueChanged = v => { RtSettings.EnableShadows = v; MarkRtCustom(); DirtyRt(); };
             _chkRtDielectric = AddCheckbox(rayTracing, "Glossy dielectric reflections", RtSettings.EnableDielectricReflections);
             _chkRtDielectric.OnValueChanged = v => { RtSettings.EnableDielectricReflections = v; MarkRtReflectionCustom(); DirtyRt(); };
+            _chkRtSkyboxReflections = AddCheckbox(rayTracing, "Cubemap sky in reflections", RtSettings.EnableSkyboxReflections);
+            _chkRtSkyboxReflections.OnValueChanged = v => { RtSettings.EnableSkyboxReflections = v; DirtyRt(); };
             _txtRtBounces = AddIntField(rayTracing, "Bounce Count", RtSettings.BounceCount, RtSettings.MinBounces, RtSettings.MaxBounces);
             _txtRtBounces.OnTextChanged = _ => ApplyRtFields();
             _txtRtMaxDistance = AddFloatField(rayTracing, "Max Ray Distance", RtSettings.MaxRayDistance, 1f, 1_000_000f);
@@ -406,6 +412,12 @@ namespace VirtualEditor.UI
             _chkRtTemporal = AddCheckbox(rayTracing, "Temporal Accumulate", RtSettings.EnableTemporal);
             _chkRtTemporal.OnValueChanged = v => { RtSettings.EnableTemporal = v; MarkRtCustom(); DirtyRt(); };
             _txtRtTemporalHistory = AddFloatField(rayTracing, "Temporal History", RtSettings.TemporalHistory, 0f, 0.99f);
+            _chkRtAntiAliasing = AddCheckbox(rayTracing, "RT Anti-Aliasing", RtSettings.EnableRtAntiAliasing);
+            _chkRtAntiAliasing.OnValueChanged = v => { RtSettings.EnableRtAntiAliasing = v; DirtyRt(); };
+            _chkRtDistanceAa = AddCheckbox(rayTracing, "Distance RT AA", RtSettings.EnableDistanceRtAa);
+            _chkRtDistanceAa.OnValueChanged = v => { RtSettings.EnableDistanceRtAa = v; DirtyRt(); };
+            _chkRtWater = AddCheckbox(rayTracing, "Enable RT Water", RtSettings.EnableRtWater);
+            _chkRtWater.OnValueChanged = v => { RtSettings.EnableRtWater = v; DirtyRt(); };
             _txtRtTemporalHistory.OnTextChanged = _ => ApplyRtFields();
 
             var environment = CreateCategoryPanel(RenderSettingsCategory.Environment);
@@ -1283,9 +1295,13 @@ namespace VirtualEditor.UI
             if (_chkRtBillboardReflections != null) _chkRtBillboardReflections.IsChecked = RtSettings.EnableBillboardReflections;
             if (_chkRtShadows != null) _chkRtShadows.IsChecked = RtSettings.EnableShadows;
             if (_chkRtDielectric != null) _chkRtDielectric.IsChecked = RtSettings.EnableDielectricReflections;
+            if (_chkRtSkyboxReflections != null) _chkRtSkyboxReflections.IsChecked = RtSettings.EnableSkyboxReflections;
             if (_chkRtDenoise != null) _chkRtDenoise.IsChecked = RtSettings.EnableDenoise;
             if (_chkRtFirefly != null) _chkRtFirefly.IsChecked = RtSettings.EnableFireflyClamp;
             if (_chkRtTemporal != null) _chkRtTemporal.IsChecked = RtSettings.EnableTemporal;
+            if (_chkRtAntiAliasing != null) _chkRtAntiAliasing.IsChecked = RtSettings.EnableRtAntiAliasing;
+            if (_chkRtDistanceAa != null) _chkRtDistanceAa.IsChecked = RtSettings.EnableDistanceRtAa;
+            if (_chkRtWater != null) _chkRtWater.IsChecked = RtSettings.EnableRtWater;
             if (_txtRtBounces != null && !_txtRtBounces.IsEditing)
                 _txtRtBounces.SetValue(RtSettings.BounceCount, notify: false);
             if (_txtRtMaxDistance != null && !_txtRtMaxDistance.IsEditing)
@@ -1494,6 +1510,7 @@ namespace VirtualEditor.UI
         private static void DirtyRt()
         {
             MarkSceneRenderSettingsDirty();
+            VulkanRTManager.Current?.RequestRtQualitySettle();
             InvalidateRenderer();
         }
 

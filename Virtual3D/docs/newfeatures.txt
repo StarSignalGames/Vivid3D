@@ -1,3 +1,7 @@
+10/2026 - Enable RT Water: water plane RT reflections/refractions (Raytraced|RasterizerRT) + normal-map ripples; Render Settings toggle
+10/2026 - Full RT distance AA: 2–4 primary rays/pixel past ~25–120m (RGSS) + stronger far temporal/denoise
+10/2026 - Ray Tracing: Cubemap sky in reflections toggle — reflection misses sample CubeMap skybox (independent of PBR/IBL Env Intensity)
+10/2026 - S3D Mesh menu: Flip Normals (negate all vertex normals on the selected mesh; undoable)
 10/2026 - Content Browser: IContentBrowserTypeProvider — projects register visible file ext + icons
 10/2026 - Project Manager: Rebuild — incremental data.content + refresh GamePlayer/launcher/Settings/branding on last Create Build folder
 10/2026 - Settings.exe: full EngineSettings parity (presets/display/quality/AA/post); embeds build icon; writes game/engineSettings.json + Fullscreen

@@ -206,8 +206,9 @@ namespace Virtual3D.Draw
         public static bool IsMinimalToolPreview => Current?.MinimalToolPreview == true;
 
         /// <summary>
-        /// When true, tonemap/gizmos run on the post-process CB (enabled ACES, HDR PP, or DoF).
-        /// When false, raster tonemaps in-place and the idle PP CB is skipped.
+        /// When true, present-resolve / gizmos run on the post-process CB (enabled ACES, HDR PP,
+        /// DoF, or RT hybrid). When false, raster does a linear present-resolve in-place.
+        /// ACES film curve runs only when the ACES Tone Mapping PP is enabled.
         /// </summary>
         public bool NeedsSeparatePostProcessPass { get; private set; }
 
@@ -351,11 +352,11 @@ namespace Virtual3D.Draw
         public static int DirectionalCsmAtlasResolution { get; set; } = 4096;
 
         /// <summary>
-        /// Max view-space distance covered by directional CSM cascades.
-        /// Zero means use the active camera far plane, so shadows do not silently stop at
-        /// an engine-wide fixed distance. Positive values remain an optional scene cap.
+        /// Max view-space distance for directional CSM cascades.
+        /// Zero = use camera far (uncapped). Default 500 keeps PSSM stable on large
+        /// outdoor fars (e.g. NYBridge FarPlane 10000).
         /// </summary>
-        public static float DirectionalCsmMaxDistance { get; set; } = 0f;
+        public static float DirectionalCsmMaxDistance { get; set; } = 500f;
 
         /// <summary>
         /// Applies renderer defaults for standalone game builds.
@@ -1308,7 +1309,11 @@ namespace Virtual3D.Draw
         {
             Profiler.BeginSampleIfCapturing("VK: WaitForPresentation");
             int fIdx = _lastSubmitFrameIndex;
-            _rasterManager?.WaitForFrameGpuComplete(fIdx);
+            if (_rasterManager != null && !_rasterManager.WaitForFrameGpuComplete(fIdx, 2_000_000_000UL))
+            {
+                Console.WriteLine($"[GameRenderer] Raster fence wait timed out (frame {fIdx}).");
+                RtHangDiag.OnRasterTimeout(fIdx);
+            }
             if (!SkipRaytracePass)
                 VulkanRTManager.Current?.WaitForPostProcessGpuComplete(fIdx);
             if (DeferPresentationSemaphoreSignal())
@@ -1941,10 +1946,18 @@ namespace Virtual3D.Draw
                 Profiler.EndSampleIfCapturing("VK: PreWaitFences");
             }
 
-            bool needsFullRtPass = snapshot.HasAnyRTNodes && !SkipRaytracePass;
+            bool wantsRtWater = !SkipRaytracePass
+                && RtSettings.EnableRtWater
+                && Rm != null
+                && Rm.WantsRtWater;
+            bool needsFullRtPass = (snapshot.HasAnyRTNodes || wantsRtWater) && !SkipRaytracePass;
             bool needsRtSubmit = needsFullRtPass;
-            rt.LastOutputIsHybrid = needsFullRtPass && rt.HybridHdrImage.Handle != 0;
-            NeedsSeparatePostProcessPass = ComputeNeedsSeparatePostProcessPass(camera, snapshot.PostProcesses);
+            // Stay on raster until RenderECS confirms TraceRays ran (avoids black hybrid after RT skip/hang).
+            rt.LastOutputIsHybrid = false;
+            // Hybrid compose lands in HybridHdr after raster. Defer present-resolve / ACES PP
+            // until after RT so MainSdr samples HybridHdr (ACES only when that PP is enabled).
+            NeedsSeparatePostProcessPass = ComputeNeedsSeparatePostProcessPass(camera, snapshot.PostProcesses)
+                || needsFullRtPass;
 
             // Passes read Renderer.CurrentJitter while recording. Pin it to the snapshot so the
             // pushed offsets always describe the projection this frame was actually drawn with.
@@ -1989,6 +2002,13 @@ namespace Virtual3D.Draw
             Profiler.BeginSampleIfCapturing("VK: RecordPass");
             recordedRaster = Rm?.RenderECS(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.Near, snapshot.Far, submit: false, record: true, frameIdx: submitFrameIdx) ?? false;
 
+            // Raster skip leaves RasterComplete unset — do not record/submit RT or PP on this slot.
+            if (!recordedRaster)
+            {
+                Profiler.EndSampleIfCapturing("VK: RecordPass");
+                return;
+            }
+
             if (needsFullRtPass)
             {
                 var tempWorld = new ECSWorld(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot);
@@ -2005,21 +2025,25 @@ namespace Virtual3D.Draw
 
             if (SkipRaytracePass)
             {
-                // Only submit when RenderECS actually recorded (not GPU-busy skip).
-                if (recordedRaster)
-                    Rm?.SubmitECS();
+                Rm?.SubmitECS();
                 return;
             }
 
             Profiler.BeginSampleIfCapturing("VK: Submit");
             // Sequentially submit recorded command buffers in strict Vulkan semaphore sequence
             // 1. Submit Rasterizer
+            RtHangDiag.Note($"PIPELINE submit begin frame={submitFrameIdx} needsRt={needsRtSubmit} needsFullRt={needsFullRtPass} hybridFlag={rt.LastOutputIsHybrid}");
             Rm?.SubmitECS();
+            RtHangDiag.NoteRasterSubmit(submitFrameIdx, recordedRaster);
 
             // 2. Submit Raytracing (if active)
             if (needsRtSubmit)
             {
                 rt.SubmitRenderECS(submitFrameIdx);
+            }
+            else
+            {
+                RtHangDiag.Note($"RT SUBMIT skipped frame={submitFrameIdx} (needsRtSubmit=false)");
             }
 
             // 3. Submit Post-Processing, or alias PpComplete → RasterComplete when idle.
@@ -2098,10 +2122,27 @@ namespace Virtual3D.Draw
         /// <summary>
         /// Blocks until the in-flight render task finishes so resolve/ODO/raster CPU state
         /// is not mutated concurrently (InvalidateAllCaches runs from the UI thread).
+        /// Does not wait UiStable ContinueWith — that stalls Bake/Invalidate against
+        /// WaitForPresentationComplete and left SceneView black.
         /// </summary>
         private void WaitForActiveRenderTask()
         {
-            var task = _activeRenderTask;
+            WaitRenderRelatedTask(_activeRenderTask, "cache invalidation");
+        }
+
+        /// <summary>
+        /// Like <see cref="WaitForActiveRenderTask"/> plus frame-slot UiStable copies.
+        /// Call before destroying PresentImage (resize / present-format recreate).
+        /// </summary>
+        private void WaitForActiveRenderTaskAndUiStable()
+        {
+            WaitRenderRelatedTask(_activeRenderTask, "resize");
+            WaitRenderRelatedTask(_frameSlotTasks[0], "frame-slot UiStable");
+            WaitRenderRelatedTask(_frameSlotTasks[1], "frame-slot UiStable");
+        }
+
+        private static void WaitRenderRelatedTask(System.Threading.Tasks.Task? task, string context)
+        {
             if (task == null || task.IsCompleted)
                 return;
 
@@ -2116,7 +2157,9 @@ namespace Virtual3D.Draw
             catch (AggregateException ex)
             {
                 var root = ex.GetBaseException();
-                Console.WriteLine($"[GameRenderer] Render task failed during cache invalidation: {root.GetType().Name}: {root.Message}");
+                Console.WriteLine($"[GameRenderer] Render task failed during {context}: {root.GetType().Name}: {root.Message}");
+                if (context.Contains("UiStable", StringComparison.Ordinal))
+                    return;
                 throw;
             }
         }
@@ -2124,6 +2167,7 @@ namespace Virtual3D.Draw
         /// <summary>
         /// Drain overlapped record/submit tasks that may still be writing into
         /// <paramref name="rt"/> before that RT destroys images (resize / recreate).
+        /// Includes UiStable ContinueWith so CopySdrToUiStable cannot barrier a freed MainSdr.
         /// </summary>
         public static void WaitForRenderTasksUsingRt(VulkanRTManager rt)
         {
@@ -2150,7 +2194,7 @@ namespace Virtual3D.Draw
                 return;
 
             for (int i = 0; i < toWait.Count; i++)
-                toWait[i].WaitForActiveRenderTask();
+                toWait[i].WaitForActiveRenderTaskAndUiStable();
         }
 
         private static void EnsureUserMaterialTexturesImported(ECSRegistry registry)

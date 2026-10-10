@@ -13,7 +13,11 @@ const float kDepthClear = 9999.0;
 
 float resolveSceneLinearDepth(float rDepth, float rayDepth)
 {
-    if (rayDepth > 0.0 && rayDepth < kDepthClear && (rayDepth < rDepth + 0.1 || rDepth >= kDepthClear))
+    // Match hybrid_compose: never treat raster sky as replaced by a miss/bogus ray depth.
+    if (rDepth >= kDepthClear)
+        return rDepth;
+    if (rayDepth > 0.0 && rayDepth < kDepthClear && !isnan(rayDepth) && !isinf(rayDepth)
+        && rayDepth < rDepth + max(0.25, rDepth * 0.005))
         return rayDepth;
     return rDepth;
 }

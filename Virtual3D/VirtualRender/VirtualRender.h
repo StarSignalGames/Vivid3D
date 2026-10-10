@@ -185,6 +185,7 @@ struct VrWaterPass
     uint64_t PipelineLayout;
     uint64_t DescriptorSet;
     uint64_t ColorView;
+    uint64_t LinearDepthView;
     uint64_t DepthView;
     uint32_t Width;
     uint32_t Height;

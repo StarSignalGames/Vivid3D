@@ -1,3 +1,11 @@
+10/10/2026 - Render Settings > Ray Tracing: RT Anti-Aliasing + Distance RT AA toggles (default on; scene-serialized)
+10/10/2026 - Full RT far hits: looser temporal depth reject + slightly wider à-trous (supports distance primary AA)
+10/10/2026 - Full RT AA: Halton primary-ray jitter with temporal + hybrid_compose softens silhouette edges vs hard replace
+10/10/2026 - Water planar: full-res reflections (half-res refraction kept for idle cache)
+10/10/2026 - RT defaults: Setup/Reflections Custom; Reflections/Billboard/Shadows/Dielectric on; Cubemap sky in reflections toggle (default on)
+10/10/2026 - RT defaults: Reflection Quality ClearCoat, Env Intensity 0.4; dielectric bounce roughness gate 0.75
+10/10/2026 - Hybrid compose: wider nearer-wins slack so Full RT primary shading replaces raster fallback more reliably
+10/10/2026 - ACES Tone Mapping: film curve only when that PP is enabled; renderer uses linear HDR->present when off (no silent ACES in raster/PP fallback)
 07/10/2026 - Play menus: ArePlaySystemsPaused freezes GlobalEventHost waits while inventory/system UI is open
 07/10/2026 - Create Build / Rebuild: cook pack-local Ultra .tex at exact PNG/JPG size (ignore editor Mid/Low sidecars)
 07/10/2026 - Create Build / Rebuild: embed Ultra (full-res) .tex sidecars so GamePlayer can downscale at runtime

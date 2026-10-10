@@ -379,6 +379,7 @@ namespace Virtual3D.Draw
             public ulong PipelineLayout;
             public ulong DescriptorSet;
             public ulong ColorView;
+            public ulong LinearDepthView;
             public ulong DepthView;
             public uint Width;
             public uint Height;

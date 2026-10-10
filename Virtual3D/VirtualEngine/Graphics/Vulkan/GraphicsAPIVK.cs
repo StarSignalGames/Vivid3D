@@ -234,11 +234,22 @@ namespace Virtual3D.Graphics.Vulkan
             if (!_frameActive)
                 throw new InvalidOperationException("EndFrame called without BeginFrame.");
 
-            VulkanEngine.TransitionSwapchainImage(
+            var layoutResult = VulkanEngine.TransitionSwapchainImage(
                 _imageIndex,
                 ImageLayout.ColorAttachmentOptimal,
                 ImageLayout.PresentSrcKhr,
                 async: false);
+            // Timed-out PresentSrc poisons Acquire semaphores if we Present+advance — recreate.
+            if (layoutResult != Virtual3D.Vulkan.OneTimeCommandResult.Succeeded)
+            {
+                _frameActive = false;
+                if (layoutResult == Virtual3D.Vulkan.OneTimeCommandResult.SubmittedTimedOut)
+                {
+                    try { Swapchain.Recreate(Swapchain.Extent.Width, Swapchain.Extent.Height); }
+                    catch (Exception ex) { Console.WriteLine($"[GraphicsAPIVK] Swapchain recreate: {ex.Message}"); }
+                }
+                return;
+            }
 
             var presentResult = Swapchain.Present(_imageIndex);
             _frameActive = false;

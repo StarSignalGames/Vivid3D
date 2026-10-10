@@ -171,6 +171,13 @@ vec2 GetUV(vec2 pixelPos, vec2 res, mat4 invProj, vec3 v0vs, vec3 v1vs, vec3 v2v
     float b1 = dot(cross(v2vs - P, v0vs - P), N_plane) / area;
     float b2 = dot(cross(v0vs - P, v1vs - P), N_plane) / area;
     float b0 = 1.0 - b1 - b2;
+    // Offset rays for dFdx/dFdy can miss the triangle at mid-range / grazing —
+    // unconstrained barycentrics explode UVs and textureGrad hits the top mip (flat color).
+    b0 = clamp(b0, 0.0, 1.0);
+    b1 = clamp(b1, 0.0, 1.0);
+    b2 = clamp(b2, 0.0, 1.0);
+    float bSum = max(b0 + b1 + b2, 1e-5);
+    b0 /= bSum; b1 /= bSum; b2 /= bSum;
     return uv0 * b0 + uv1 * b1 + uv2 * b2;
 }
 
@@ -326,6 +333,10 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
     vec2 uv_dy = GetUV(pixelPos + vec2(0.0, derivScale), res, resData.uInverseProjection, v0vs, v1vs, v2vs, N_plane, area, v0.uv, v1.uv, v2.uv, d_plane);
     vec2 duv_dx = uv_dx - uv;
     vec2 duv_dy = uv_dy - uv;
+    // Cap so a bad offset sample cannot force the coarsest mip across the bridge.
+    const float kMaxDuv = 0.25;
+    duv_dx = clamp(duv_dx, vec2(-kMaxDuv), vec2(kMaxDuv));
+    duv_dy = clamp(duv_dy, vec2(-kMaxDuv), vec2(kMaxDuv));
     linearDepth = abs(P.z);
 
     vec3 PprevWorld = (prevModelMat * vec4(v0.pos * b0 + v1.pos * b1 + v2.pos * b2, 1.0)).xyz;

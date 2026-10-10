@@ -24,6 +24,13 @@ namespace VirtualEditor.UI
 {
     public class SceneView : IWindow, IDisposable
     {
+        /// <summary>
+        /// Docked/tabbed scene view is square so the 3D blit covers the client.
+        /// A rounded bottom leaves the parent gradient showing under the water.
+        /// </summary>
+        public override float VisualCornerRadius =>
+            (IsTabbed || IsDocked || IsDockedGuest) ? 0f : base.VisualCornerRadius;
+
         private float _cameraPitch
         {
             get => EditorGlobals.EditorCameraPitch;
@@ -1602,7 +1609,8 @@ namespace VirtualEditor.UI
                         Vector4.One,
                         sdrTex,
                         new Vector2(0, 0),
-                        new Vector2(1, 1)
+                        new Vector2(1, 1),
+                        BlendMode.Solid
                     );
                 }
 
@@ -3416,25 +3424,44 @@ namespace VirtualEditor.UI
             }
             else if (EditorGlobals.CurrentSelectMode == SelectMode.Material)
             {
-                object? mat = null;
-                if (sceneHit.HitComponent is StaticMeshComponent smc) mat = smc.Material;
-                else if (sceneHit.HitComponent is SkeletalMeshComponent skmc) mat = skmc.Material;
-
-                if (mat == null)
+                // All mesh materials on the node, in child order (not just the first / hit).
+                var materials = new List<object>();
+                void AddMaterial(Material? m)
                 {
-                    var sm = hitNode.GetComponent<StaticMeshComponent>();
-                    if (sm != null) mat = sm.Material;
-                    else
+                    if (m == null) return;
+                    for (int i = 0; i < materials.Count; i++)
                     {
-                        var skm = hitNode.GetComponent<SkeletalMeshComponent>();
-                        if (skm != null) mat = skm.Material;
+                        if (ReferenceEquals(materials[i], m))
+                            return;
                     }
+                    materials.Add(m);
                 }
 
-                if (mat != null)
+                var children = hitNode.Children;
+                for (int i = 0; i < children.Count; i++)
+                {
+                    if (children[i] is StaticMeshComponent sm)
+                        AddMaterial(sm.Material);
+                    else if (children[i] is SkeletalMeshComponent sk)
+                        AddMaterial(sk.Material);
+                }
+
+                Material? primary = null;
+                if (sceneHit.HitComponent is StaticMeshComponent hitSm)
+                    primary = hitSm.Material;
+                else if (sceneHit.HitComponent is SkeletalMeshComponent hitSk)
+                    primary = hitSk.Material;
+                if (primary == null && materials.Count > 0)
+                    primary = materials[0] as Material;
+
+                if (primary != null)
+                    AddMaterial(primary);
+
+                if (materials.Count > 0)
                 {
                     MaterialEditNotify.HintOwnerNode = hitNode;
-                    EditorGlobals.SetSelection(hitNode, mat, pinPropertyTarget: true);
+                    EditorGlobals.SetSelection(hitNode, primary ?? materials[0], pinPropertyTarget: true);
+                    EditorGlobals.SetPropertyTargets(materials, primary ?? materials[0], pinPropertyTarget: true);
                 }
             }
         }
@@ -4762,8 +4789,8 @@ namespace VirtualEditor.UI
             long epoch = Virtual3D.Draw.GameRenderer.ContentEpoch;
             if (epoch != _idleContentEpoch)
                 return true;
-            // Pending lightmap assigns / mesh invalidations must force a kick even if epoch
-            // has not advanced yet (drain happens just before this check).
+            // Pending lightmap assigns / mesh invalidations / BLAS / RT quality settle must
+            // force a kick even if epoch has not advanced (drain + TAA warm-up at rest).
             if (VulkanRTManager.Current != null && VulkanRTManager.Current.HasPendingMainThreadWork)
                 return true;
 

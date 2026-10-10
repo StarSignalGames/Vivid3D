@@ -12,7 +12,7 @@ layout(push_constant) uniform ToneMapPush {
     float uOutputMode;   // 0 = SDR sRGB, 1 = scRGB linear, 2 = HDR10 PQ
     float uPaperWhite;   // nits (Windows SDR reference white, typically ~200)
     float uMaxNits;      // peak nits
-    float uPad1;
+    float uApplyAces;    // 1 = ACES film curve (ACES Tone Mapping PP); 0 = linear present resolve
     float uPad2;
 } push;
 
@@ -62,14 +62,13 @@ void main() {
     color *= max(push.uExposure, 0.0);
     color = pow(color, vec3(1.0 / max(push.uContrast, 0.01)));
 
+    bool aces = push.uApplyAces >= 0.5;
     int mode = int(push.uOutputMode + 0.5);
     if (mode == 1 || mode == 2) {
         float paper = max(push.uPaperWhite, 80.0);
         float peak = max(push.uMaxNits, paper);
 
-        // HDR filmic curve in scRGB units (ref white = 80 nits), then lift to the
-        // Windows SDR reference white so diffuse/UI paper match (MS docs: * paper/80).
-        vec3 scrgb = ACESFilmHdrScrgb(color);
+        vec3 scrgb = aces ? ACESFilmHdrScrgb(color) : color;
         scrgb *= (paper / 80.0);
         scrgb = min(scrgb, vec3(peak / 80.0));
 
@@ -85,8 +84,11 @@ void main() {
         return;
     }
 
-    // SDR UNORM — classic ACES + approx sRGB encode.
-    color = ACESFilm(color);
+    // SDR UNORM — ACES only when the ACES Tone Mapping PP is enabled.
+    if (aces)
+        color = ACESFilm(color);
+    else
+        color = clamp(color, 0.0, 1.0);
     float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
     color = mix(vec3(luminance), color, max(push.uSaturation, 0.0));
     color = pow(color, vec3(1.0 / 2.2));

@@ -9,8 +9,9 @@ namespace Virtual3D.Draw
 {
     /// <summary>
     /// Scene-MSAA terrain: draw into MSAA G-buffer + vis MSAA depth, then shader-resolve
-    /// coverage into the existing 1× G-buffer. Uses vkCmdResolveImage only for depth (Min via
-    /// dynamic rendering, same as vis). Color resolve is a fullscreen shader (not inline attachments).
+    /// coverage into the existing 1× G-buffer. Depth min-reduce is a fullscreen shader
+    /// (not dynamic-rendering ResolveMode MinBit — that hung AMD, same as Overlay MSAA).
+    /// Color resolve is a fullscreen shader (not inline attachments).
     /// </summary>
     public unsafe partial class VulkanRasterManager
     {
@@ -33,6 +34,11 @@ namespace Virtual3D.Draw
         private DescriptorSetLayout _terrainMsaaResolveLayout;
         private DescriptorSet _terrainMsaaResolveSet;
         private bool _terrainMsaaPipelinesReady;
+
+        /// <summary>Shared Scene/terrain MSAA depth min-reduce (vis + forward + terrain).</summary>
+        private Virtual3D.Graphics.PipelineState? _halMsaaDepthMinPipeline;
+        private DescriptorSetLayout _msaaDepthMinLayout;
+        private DescriptorSet _msaaDepthMinSet;
 
         private bool TerrainMsaaReady =>
             _rt.HasSceneMsaa
@@ -150,6 +156,101 @@ namespace Virtual3D.Draw
             _appliedTerrainMsaaSamples = 1;
             _terrainMsaaWidth = 0;
             _terrainMsaaHeight = 0;
+        }
+
+        private void DestroyMsaaDepthMinResolve()
+        {
+            _halMsaaDepthMinPipeline?.Dispose();
+            _halMsaaDepthMinPipeline = null;
+            if (_msaaDepthMinLayout.Handle != 0)
+            {
+                _vk.DestroyDescriptorSetLayout(_device, _msaaDepthMinLayout, null);
+                _msaaDepthMinLayout = default;
+            }
+            _msaaDepthMinSet = default;
+        }
+
+        private void EnsureMsaaDepthMinResolve()
+        {
+            if (_halMsaaDepthMinPipeline != null && _msaaDepthMinSet.Handle != 0)
+            {
+                RefreshMsaaDepthMinDescriptors();
+                return;
+            }
+
+            if (_msaaDepthMinLayout.Handle == 0)
+            {
+                var binding = new DescriptorSetLayoutBinding
+                {
+                    Binding = 0,
+                    DescriptorType = DescriptorType.CombinedImageSampler,
+                    DescriptorCount = 1,
+                    StageFlags = ShaderStageFlags.FragmentBit
+                };
+                var layoutInfo = new DescriptorSetLayoutCreateInfo
+                {
+                    SType = StructureType.DescriptorSetLayoutCreateInfo,
+                    BindingCount = 1,
+                    PBindings = &binding
+                };
+                if (_vk.CreateDescriptorSetLayout(_device, &layoutInfo, null, out _msaaDepthMinLayout) != Result.Success)
+                    throw new Exception("Failed to create MSAA depth-min descriptor layout.");
+
+                var setLayout = _msaaDepthMinLayout;
+                var alloc = new DescriptorSetAllocateInfo
+                {
+                    SType = StructureType.DescriptorSetAllocateInfo,
+                    DescriptorPool = _descriptorPool,
+                    DescriptorSetCount = 1,
+                    PSetLayouts = &setLayout
+                };
+                DescriptorSet set;
+                if (_vk.AllocateDescriptorSets(_device, &alloc, &set) != Result.Success)
+                    throw new Exception("Failed to allocate MSAA depth-min descriptor set.");
+                _msaaDepthMinSet = set;
+            }
+
+            var fsVert = VulkanShaderCompiler.LoadShaderBytes("fullscreen.vert.spv");
+            var depthFrag = VulkanShaderCompiler.LoadShaderBytes("vis_msaa_depth_min.frag.spv");
+            _halMsaaDepthMinPipeline = CreateGraphicsPipeline(
+                fsVert, depthFrag, new[] { _msaaDepthMinLayout }, 0, true, true,
+                new[] { new Virtual3D.Graphics.PushConstantRangeDesc
+                {
+                    Stages = Virtual3D.Graphics.ShaderStage.Fragment,
+                    Offset = 0,
+                    Size = 16
+                } },
+                cull: Virtual3D.Graphics.CullMode.None,
+                additiveBlend: false,
+                colorFormats: Array.Empty<Virtual3D.Graphics.GPUFormat>(),
+                depthCompare: Virtual3D.Graphics.CompareOp.Always,
+                hasDepthAttachment: true);
+
+            RefreshMsaaDepthMinDescriptors();
+        }
+
+        private void RefreshMsaaDepthMinDescriptors()
+        {
+            if (_msaaDepthMinSet.Handle == 0 || !_rt.HasSceneMsaa || _rt.MainDepthMsaaView.Handle == 0)
+                return;
+
+            var sampler = _visMsaaNearestSampler.Handle != 0 ? _visMsaaNearestSampler : _rt.NearestSampler;
+            var info = new DescriptorImageInfo
+            {
+                Sampler = sampler,
+                ImageView = _rt.MainDepthMsaaView,
+                ImageLayout = ImageLayout.ShaderReadOnlyOptimal
+            };
+            var write = new WriteDescriptorSet
+            {
+                SType = StructureType.WriteDescriptorSet,
+                DstSet = _msaaDepthMinSet,
+                DstBinding = 0,
+                DescriptorCount = 1,
+                DescriptorType = DescriptorType.CombinedImageSampler,
+                PImageInfo = &info
+            };
+            UpdateDeferredDescriptorSet(_msaaDepthMinSet, new ReadOnlySpan<WriteDescriptorSet>(&write, 1));
         }
 
         private static Virtual3D.Graphics.VertexLayout TerrainVertexLayout() => new()
@@ -404,21 +505,29 @@ namespace Virtual3D.Draw
 
         private void ResolveMsaaDepthMinToMain(CommandBuffer cmd, int w, int h)
         {
+            if (!_rt.HasSceneMsaa || _rt.MainDepthMsaaView.Handle == 0)
+                return;
+
+            EnsureMsaaDepthMinResolve();
+            if (_halMsaaDepthMinPipeline == null || _msaaDepthMinSet.Handle == 0)
+                return;
+
+            // Sample MSAA depth, write min into 1× depth — no inline ResolveMode MinBit.
+            TransitionTrackedLayout(cmd, _rt.MainDepthMsaaImage, Format.D32Sfloat, ref _mainDepthMsaaLayout,
+                ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);
             TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout,
                 ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit);
-            TransitionTrackedLayout(cmd, _rt.MainDepthMsaaImage, Format.D32Sfloat, ref _mainDepthMsaaLayout,
-                ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit);
+            RefreshMsaaDepthMinDescriptors();
 
+            var depthClear = new ClearValue { DepthStencil = new ClearDepthStencilValue(1, 0) };
             var depthAttachment = new RenderingAttachmentInfo
             {
                 SType = StructureType.RenderingAttachmentInfo,
-                ImageView = _rt.MainDepthMsaaView,
+                ImageView = HalImageView(GBuffer.DepthView),
                 ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
-                LoadOp = AttachmentLoadOp.Load,
+                LoadOp = AttachmentLoadOp.Clear,
                 StoreOp = AttachmentStoreOp.Store,
-                ResolveMode = ResolveModeFlags.MinBit,
-                ResolveImageView = HalImageView(GBuffer.DepthView),
-                ResolveImageLayout = ImageLayout.DepthStencilAttachmentOptimal
+                ClearValue = depthClear
             };
             var info = new RenderingInfo
             {
@@ -427,9 +536,22 @@ namespace Virtual3D.Draw
                 LayerCount = 1,
                 PDepthAttachment = &depthAttachment
             };
-            Hal(cmd).BeginRenderingRaw(&info);
+            BeginHalRendering(cmd, &info);
+            var viewport = new Viewport(0, (float)h, (float)w, -(float)h, 0, 1);
+            SetViewport(cmd, in viewport);
+            var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)w, (uint)h));
+            SetScissor(cmd, in scissor);
+
+            Hal(cmd).BindPipeline(_halMsaaDepthMinPipeline);
+            var set = _msaaDepthMinSet;
+            BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halMsaaDepthMinPipeline, 0, 1, &set);
+            uint samples = (uint)Math.Max(1, _rt.SceneMsaaSamples);
+            uint* pushSamples = stackalloc uint[4];
+            pushSamples[0] = samples;
+            Hal(cmd).PushConstants(_halMsaaDepthMinPipeline, Virtual3D.Graphics.ShaderStage.Fragment, 0, 16, pushSamples);
+            Hal(cmd).Draw(3, 1, 0, 0);
             Hal(cmd).EndRendering();
-            _mainDepthMsaaLayout = ImageLayout.DepthStencilAttachmentOptimal;
+
             _mainDepthLayout = ImageLayout.DepthStencilAttachmentOptimal;
             TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout,
                 ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);

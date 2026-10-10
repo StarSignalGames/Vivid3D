@@ -25,7 +25,15 @@ layout(set = 0, binding = 12) uniform samplerCube uEnvMap;
 
 void main()
 {
-    payload.color = textureLod(uEnvMap, gl_WorldRayDirectionEXT, 0.0).rgb * push.envIntensity;
-    payload.hitT = 1e6;
+    // Cubemap sky reflections (CubeMap environment) — independent of PBR/IBL EnvIntensity.
+    // enableSkyboxReflections is a packed flag int; sky is bit0 only.
+    if ((push.enableSkyboxReflections & 1) != 0)
+        payload.color = textureLod(uEnvMap, gl_WorldRayDirectionEXT, 0.0).rgb;
+    else if (push.envIntensity > 0.0)
+        payload.color = textureLod(uEnvMap, gl_WorldRayDirectionEXT, 0.0).rgb * push.envIntensity;
+    else
+        payload.color = vec3(0.0);
+    // rgba16f-safe miss sentinel (matches raster linear-depth clear / hybrid_compose).
+    payload.hitT = 10000.0;
     payload.stop = 1;
 }

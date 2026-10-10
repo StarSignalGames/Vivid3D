@@ -5,7 +5,8 @@ using OpenTK.Mathematics;
 
 namespace Virtual3D.Draw
 {
-    [StructLayout(LayoutKind.Sequential)]
+    /// <summary>64-byte RT / raster vertex — must match shadersVK rt_chit Vertex layout.</summary>
+    [StructLayout(LayoutKind.Sequential, Size = 64, Pack = 4)]
     public struct RTVertex
     {
         public Vector3 Pos;
@@ -223,7 +224,7 @@ namespace Virtual3D.Draw
         public int MaterialIdx;       // 16-19
         public int BoneOffset;        // 20-23
         public int IndexCount;        // 24-27
-        private int _pad0;            // 28-31
+        public int VertexCount;       // 28-31
     }
 
     public class VulkanMeshResource : IDisposable

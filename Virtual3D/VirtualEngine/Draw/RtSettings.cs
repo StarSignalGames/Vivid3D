@@ -45,8 +45,8 @@ namespace Virtual3D.Draw
         public const int MinDenoisePasses = 1;
         public const int MaxDenoisePasses = 4;
 
-        public static RaytracingSetup Setup { get; set; } = RaytracingSetup.Default;
-        public static RtReflectionQuality ReflectionQuality { get; set; } = RtReflectionQuality.LookingGlass;
+        public static RaytracingSetup Setup { get; set; } = RaytracingSetup.Custom;
+        public static RtReflectionQuality ReflectionQuality { get; set; } = RtReflectionQuality.Custom;
 
         public static int BounceCount { get; set; } = 2;
         public static float MaxRayDistance { get; set; } = 10000f;
@@ -55,6 +55,11 @@ namespace Virtual3D.Draw
         /// <summary>When true, camera-facing billboard particles appear in RT reflection bounces (not primary rays).</summary>
         public static bool EnableBillboardReflections { get; set; } = true;
         public static bool EnableShadows { get; set; } = true;
+        /// <summary>
+        /// Reflection misses sample the CubeMap sky cubemap (same as the skybox pass).
+        /// Independent of <see cref="EnvIntensity"/> / PBR IBL. No-op under PBR sky.
+        /// </summary>
+        public static bool EnableSkyboxReflections { get; set; } = true;
 
         public static float RoughnessScale { get; set; } = 1f;
         public static float RoughnessBias { get; set; } = 0f;
@@ -64,14 +69,14 @@ namespace Virtual3D.Draw
         /// <summary>Multiplies material roughness when spreading reflection rays (0 = mirror).</summary>
         public static float ReflectionSoftness { get; set; } = 0f;
         /// <summary>Only fire a reflection bounce when metallic is at least this (matches previous 0.01 cutoff).</summary>
-        public static float ReflectionMetallicMin { get; set; } = 0.01f;
+        public static float ReflectionMetallicMin { get; set; } = 0f;
         /// <summary>Also reflect glossy dielectrics (wet floors, varnish) using Fresnel, not just metals.</summary>
-        public static bool EnableDielectricReflections { get; set; } = false;
+        public static bool EnableDielectricReflections { get; set; } = true;
         /// <summary>Scales energy carried into the next bounce.</summary>
         public static float IndirectScale { get; set; } = 1f;
 
-        /// <summary>IBL / environment map contribution on ray-traced surfaces. 0 matches the previous hardcoded ambient (none).</summary>
-        public static float EnvIntensity { get; set; } = 0f;
+        /// <summary>IBL / environment map contribution on ray-traced surfaces. 0 = none (misses stay black).</summary>
+        public static float EnvIntensity { get; set; } = 0.4f;
 
         /// <summary>Master switch. Off = raw ray image, no temporal and no spatial filter.</summary>
         public static bool EnableDenoise { get; set; } = true;
@@ -86,6 +91,20 @@ namespace Virtual3D.Draw
         public static bool EnableTemporal { get; set; } = true;
         public static float TemporalHistory { get; set; } = 0.92f;
 
+        /// <summary>
+        /// Halton primary-ray subpixel jitter (with temporal) and soft hybrid silhouette blend.
+        /// </summary>
+        public static bool EnableRtAntiAliasing { get; set; } = true;
+        /// <summary>
+        /// Extra primary rays at distance (2–4 spp) plus far temporal/denoise widening.
+        /// </summary>
+        public static bool EnableDistanceRtAa { get; set; } = true;
+        /// <summary>
+        /// Water plane uses RT for reflection/refraction (hits Raytraced|RasterizerRT).
+        /// Normal-map ripples stay in the water shader; planar raster frames are skipped.
+        /// </summary>
+        public static bool EnableRtWater { get; set; } = true;
+
         public static void NotifyManualEdit()
         {
             Setup = RaytracingSetup.Custom;
@@ -98,8 +117,19 @@ namespace Virtual3D.Draw
 
         public static void Reset()
         {
-            ApplySetup(RaytracingSetup.Default);
-            ApplyReflectionQuality(RtReflectionQuality.LookingGlass);
+            ApplyPipelineDefaults();
+            Setup = RaytracingSetup.Custom;
+            ReflectionQuality = RtReflectionQuality.Custom;
+            EnableReflections = true;
+            EnableBillboardReflections = true;
+            EnableShadows = true;
+            EnableDielectricReflections = true;
+            EnableSkyboxReflections = true;
+            EnableRtAntiAliasing = true;
+            EnableDistanceRtAa = true;
+            EnableRtWater = true;
+            ReflectionMetallicMin = 0f;
+            Clamp();
         }
 
         public static void ApplyReflectionQuality(RtReflectionQuality quality)
@@ -317,7 +347,13 @@ namespace Virtual3D.Draw
             MetallicScale = 1f;
             MetallicBias = 0f;
             IndirectScale = 1f;
-            EnvIntensity = 0f;
+            EnvIntensity = 0.4f;
+            EnableReflections = true;
+            EnableBillboardReflections = true;
+            EnableShadows = true;
+            EnableDielectricReflections = true;
+            EnableSkyboxReflections = true;
+            ReflectionMetallicMin = 0f;
             EnableDenoise = true;
             DenoisePasses = 4;
             EnableFireflyClamp = true;
@@ -329,6 +365,9 @@ namespace Virtual3D.Draw
             LumaSensitivity = 1f;
             EnableTemporal = true;
             TemporalHistory = 0.92f;
+            EnableRtAntiAliasing = true;
+            EnableDistanceRtAa = true;
+            EnableRtWater = true;
         }
     }
 }

@@ -1080,6 +1080,15 @@ namespace VirtualEditor.States
             });
             var modifiersTab = new IMenuItem(Loc.T("Modifiers"), null) { SubMenu = modifiersMenu };
 
+            var meshMenu = new IVerticalMenu();
+            meshMenu.AddItem(new IMenuItem
+            {
+                Text = Loc.T("Flip Normals"),
+                Tooltip = Loc.T("Negate every vertex normal on the selected mesh"),
+                OnClick = FlipSelectedMeshNormals
+            });
+            var meshTab = new IMenuItem(Loc.T("Mesh"), null) { SubMenu = meshMenu };
+
             _mainMenu = new IMainMenu();
             _mainMenu.Size = new Vector2(Window.ClientSize.X, 24);
             _mainMenu.Position = new Vector2(0, 0);
@@ -1087,6 +1096,7 @@ namespace VirtualEditor.States
             _mainMenu.AddItem(editTab);
             _mainMenu.AddItem(createTab);
             _mainMenu.AddItem(nodeTab);
+            _mainMenu.AddItem(meshTab);
             _mainMenu.AddItem(modifiersTab);
             _mainMenu.AddItem(viewTab);
             _mainMenu.AddItem(renderTab);
@@ -3302,6 +3312,94 @@ namespace VirtualEditor.States
 
             ModifierSession.Begin(modifier);
             ShowWindow(_propertiesWindow);
+        }
+
+        /// <summary>Mesh → Flip Normals: negate every packed vertex normal on the selected mesh.</summary>
+        private void FlipSelectedMeshNormals()
+        {
+            var node = EditorNodeCommands.GetSelectedSceneNode();
+            if (node == null || node is SceneFolderNode)
+            {
+                Console.WriteLine("[Mesh] Flip Normals: select a mesh node first.");
+                return;
+            }
+
+            NodeComponent? comp = (NodeComponent?)node.GetComponent<StaticMeshComponent>()
+                ?? node.GetComponent<SkeletalMeshComponent>();
+            Mesh? mesh = comp switch
+            {
+                StaticMeshComponent sm => sm.Mesh,
+                SkeletalMeshComponent sk => sk.Mesh,
+                _ => null
+            };
+            if (comp == null || mesh?.Vertices == null || mesh.Vertices.Length == 0)
+            {
+                Console.WriteLine("[Mesh] Flip Normals: selected node has no mesh.");
+                return;
+            }
+
+            Mesh working = mesh;
+            Mesh? previous = null;
+            var graph = EditorGlobals.CurrentGraph;
+            if (graph != null && CountSceneMeshUsers(graph, mesh) > 1)
+            {
+                previous = mesh;
+                var vertsClone = (Vertex[])mesh.Vertices.Clone();
+                var idxClone = mesh.Indices != null ? (uint[])mesh.Indices.Clone() : Array.Empty<uint>();
+                working = new Mesh(vertsClone, idxClone);
+                if (comp is StaticMeshComponent smAssign)
+                {
+                    smAssign.Mesh = working;
+                    smAssign.EntityID = -1;
+                }
+                else if (comp is SkeletalMeshComponent skAssign)
+                {
+                    skAssign.Mesh = working;
+                    skAssign.EntityID = -1;
+                }
+            }
+
+            Vertex[] oldVerts = (Vertex[])working.Vertices.Clone();
+            Vertex[] newVerts = (Vertex[])working.Vertices.Clone();
+            for (int i = 0; i < newVerts.Length; i++)
+            {
+                Vector3 n = Vertex.UnpackNormal(newVerts[i].PackedNormal);
+                newVerts[i].PackedNormal = Vertex.PackNormal(-n);
+            }
+
+            working.ReplaceGeometry(newVerts, working.Indices ?? Array.Empty<uint>());
+            MeshEditTransform.NotifyMeshGpu(working);
+            if (comp.Owner != null)
+                comp.Owner.HasMoved = true;
+
+            HistoryManager.PushExecuted(new MeshEditGeomCommand(
+                comp, previous, working, oldVerts, newVerts, "Flip Normals"));
+            Console.WriteLine($"[Mesh] Flip Normals: flipped {newVerts.Length} vertex normal(s) on '{node.Name}'.");
+        }
+
+        private static int CountSceneMeshUsers(GameGraph graph, Mesh mesh)
+        {
+            int n = 0;
+            foreach (GraphNode root in graph.Roots)
+                CountSceneMeshUsers(root, mesh, ref n);
+            return n;
+        }
+
+        private static void CountSceneMeshUsers(GraphNode node, Mesh mesh, ref int n)
+        {
+            foreach (var c in node.Components)
+            {
+                if (c is StaticMeshComponent sm && ReferenceEquals(sm.Mesh, mesh))
+                    n++;
+                else if (c is SkeletalMeshComponent sk && ReferenceEquals(sk.Mesh, mesh))
+                    n++;
+            }
+
+            foreach (var child in node.Children)
+            {
+                if (child is GraphNode gn)
+                    CountSceneMeshUsers(gn, mesh, ref n);
+            }
         }
 
         private void OpenEngineSettings()

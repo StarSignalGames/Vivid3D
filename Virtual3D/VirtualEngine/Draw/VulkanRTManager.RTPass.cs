@@ -46,8 +46,12 @@ namespace Virtual3D.Draw
             float near,
             float far,
             int lightCount,
-            bool hasRtGeometry)
+            bool hasRtGeometry,
+            int frameIdx = -1)
         {
+            if (frameIdx < 0)
+                frameIdx = GameRenderer.FrameIndex;
+
             var rw = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit;
             var caW = AccessFlags.ColorAttachmentWriteBit;
             var dsW = AccessFlags.DepthStencilAttachmentWriteBit;
@@ -59,7 +63,17 @@ namespace Virtual3D.Draw
             InsertRTImageBarrier(cmd, _renderNormalImage, ImageLayout.General, ImageLayout.General, caW, rw, ColorSubresource);
             InsertRTImageBarrier(cmd, _renderAlbedoImage, ImageLayout.General, ImageLayout.General, caW, rw, ColorSubresource);
             InsertRTImageBarrier(cmd, _renderVelocityImage, ImageLayout.General, ImageLayout.General, caW, rw, ColorSubresource);
-            InsertRTImageBarrier(cmd, _renderDepthImage, ImageLayout.ShaderReadOnlyOptimal, ImageLayout.ShaderReadOnlyOptimal, dsW, shR, DepthSubresource);
+            // Grid/gizmo leave depth in DepthStencilReadOnlyOptimal. A barrier that claims
+            // ShaderReadOnlyOptimal is an illegal transition and hangs TraceRays.
+            var depthLayout = ImageLayout.ShaderReadOnlyOptimal;
+            var raster = VulkanRasterManager.FindForRt(this);
+            if (raster != null)
+            {
+                var tracked = raster.MainDepthLayout;
+                if (tracked == ImageLayout.ShaderReadOnlyOptimal || tracked == ImageLayout.DepthStencilReadOnlyOptimal)
+                    depthLayout = tracked;
+            }
+            InsertRTImageBarrier(cmd, _renderDepthImage, depthLayout, depthLayout, dsW, shR, DepthSubresource);
             InsertRTImageBarrier(cmd, _rayResultImage, ImageLayout.General, ImageLayout.General, 0, shW, ColorSubresource);
             InsertRTImageBarrier(cmd, _renderLinearDepthImage, ImageLayout.General, ImageLayout.General, caW, shR, ColorSubresource);
 
@@ -68,6 +82,9 @@ namespace Virtual3D.Draw
             var zRemap = Matrix4.CreateScale(1, 1, 0.5f) * Matrix4.CreateTranslation(0, 0, 0.5f);
             var vProj = proj * zRemap;
             var finalInvProj = Matrix4.Invert(vProj);
+
+            var rasterForWater = VulkanRasterManager.FindForRt(this);
+            bool wantsRtWater = RtSettings.EnableRtWater && rasterForWater != null && rasterForWater.WantsRtWater;
 
             if (hasRtGeometry)
             {
@@ -85,7 +102,7 @@ namespace Virtual3D.Draw
                     && _ctx.RTPipeline != null)
                 {
                     _ctx.Vk.CmdBindPipeline(cmd, PipelineBindPoint.RayTracingKhr, rtPipeline);
-                    BindRtTraceDescriptorSets(cmd, GameRenderer.FrameIndex);
+                    BindRtTraceDescriptorSets(cmd, frameIdx);
 
                     var constants = new RTConstants
                     {
@@ -99,6 +116,7 @@ namespace Virtual3D.Draw
                         BoneBufferAddress = _boneBuffer?.GetDeviceAddress() ?? 0
                     };
                     constants.ApplyRtSettings();
+                    constants.GeometryCount = _rtGeometryCount;
                     // Must match pipeline layout push range (rgen|chit|miss) — VUID-vkCmdPushConstants-offset-01796.
                     _ctx.Vk.CmdPushConstants(
                         cmd,
@@ -113,6 +131,7 @@ namespace Virtual3D.Draw
                     fixed (StridedDeviceAddressRegionKHR* pHit = &_hitRegion)
                     fixed (StridedDeviceAddressRegionKHR* pCallable = &_callableRegion)
                     {
+                        RtHangDiag.Note($"TraceRays RECORD extent={_renderWidth}x{_renderHeight} lights={lightCount}");
                         _ctx.RTPipeline.CmdTraceRays(
                             cmd, pRaygen, pMiss, pHit, pCallable,
                             (uint)_renderWidth, (uint)_renderHeight, 1);
@@ -121,12 +140,35 @@ namespace Virtual3D.Draw
                     ApplyRtPostFilters(cmd, view, vProj, camPos, camForward);
                 }
             }
+            else if (_rayResultImage.Handle != 0)
+            {
+                // No TLAS instances: clear ray buffer so hybrid compose keeps raster (stale
+                // depths would otherwise paint the whole Scene View black).
+                // Alpha 10000 matches rgba16f-safe miss sentinel / raster sky clear.
+                var clear = new ClearColorValue(0f, 0f, 0f, 10000f);
+                var range = ColorSubresource;
+                InsertRTImageBarrier(cmd, _rayResultImage, ImageLayout.General, ImageLayout.TransferDstOptimal, shW, AccessFlags.TransferWriteBit, ColorSubresource);
+                _ctx.Vk.CmdClearColorImage(cmd, _rayResultImage, ImageLayout.TransferDstOptimal, &clear, 1, &range);
+                InsertRTImageBarrier(cmd, _rayResultImage, ImageLayout.TransferDstOptimal, ImageLayout.General, AccessFlags.TransferWriteBit, shR, ColorSubresource);
+            }
 
-            ComposeHybrid(cmd, proj, near, far);
+            // Water RT needs HybridHdr even when there are no Full-RT primaries (RasterizerRT-only).
+            if (hasRtGeometry || wantsRtWater)
+            {
+                if (wantsRtWater && !hasRtGeometry && _hybridHdrImage.Handle != 0)
+                    LastOutputIsHybrid = true;
+                ComposeHybrid(cmd, proj, near, far, frameIdx);
+            }
+
+            if (wantsRtWater)
+                RecordWaterRtPass(cmd, view, proj, camPos, frameIdx, lightCount);
+
             RenderHybridParticleOverlay(cmd, view, proj);
 
             InsertRTImageBarrier(cmd, _renderColorImage, ImageLayout.General, ImageLayout.General, memRw, memRw, ColorSubresource);
-            InsertRTImageBarrier(cmd, _renderDepthImage, ImageLayout.ShaderReadOnlyOptimal, ImageLayout.ShaderReadOnlyOptimal, memRw, memRw, DepthSubresource);
+            // Must match the start barrier layout — claiming ShaderReadOnly when depth is
+            // DepthStencilReadOnlyOptimal is an illegal transition and hangs the queue.
+            InsertRTImageBarrier(cmd, _renderDepthImage, depthLayout, depthLayout, memRw, memRw, DepthSubresource);
             InsertRTImageBarrier(cmd, _hybridHdrImage, ImageLayout.General, ImageLayout.General, memRw, memRw, ColorSubresource);
             InsertRTImageBarrier(cmd, _renderAlbedoImage, ImageLayout.General, ImageLayout.General, memRw, memRw, ColorSubresource);
             InsertRTImageBarrier(cmd, _renderVelocityImage, ImageLayout.General, ImageLayout.General, memRw, memRw, ColorSubresource);

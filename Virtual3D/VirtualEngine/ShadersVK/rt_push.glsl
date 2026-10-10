@@ -1,4 +1,4 @@
-// Shared RT push constants. Must match Virtual3D.Draw.RTConstants (256-byte range, used prefix).
+// Shared RT push constants. Must match Virtual3D.Draw.RTConstants (exactly 256 bytes).
 // Do NOT put #version here — this file is #include'd.
 
 layout(push_constant) uniform RTConstants {
@@ -6,7 +6,9 @@ layout(push_constant) uniform RTConstants {
     mat4 invProj;
     vec4 camPos;
     int lightCount;
-    int padLights; // matches C# _pad; uint64_t is 8-byte aligned
+    // Packed flags (former padLights — block must stay ≤256 bytes):
+    // bit0 = cubemap sky reflections, bit1 = RT anti-aliasing, bit2 = distance RT AA.
+    int enableSkyboxReflections;
     uint64_t lightBufferAddress;
     uint64_t materialBufferAddress;
     uint64_t geometryBufferAddress;
@@ -28,5 +30,5 @@ layout(push_constant) uniform RTConstants {
     int enableDielectricReflections;
     int frameIndex;
     int enableBillboardReflections;
-    int _padBillboard;
+    int geometryCount;
 } push;

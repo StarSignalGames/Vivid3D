@@ -161,6 +161,7 @@ namespace Virtual3D.Vulkan
 
             // Present ids are per-swapchain; reset when the swapchain handle changes.
             _nextPresentId = 1;
+            _currentFrame = 0;
             if (_pendingPresentIds.Length > 0)
                 Array.Clear(_pendingPresentIds, 0, _pendingPresentIds.Length);
 
@@ -372,6 +373,19 @@ namespace Virtual3D.Vulkan
                     return (0, waitRes);
                 _ctx.Vk.ResetFences(_ctx.Device, 1, &fence);
             }
+            else
+            {
+                // Editor uncapped path: never Acquire while the previous PresentSrc InFlightFence
+                // is still live. That re-signals ImageAvailable while ColorAttachment / PresentSrc
+                // (queued behind a heavy SceneView frame) still wait on it → VUID-01779 crash.
+                // Do not ResetFences here — Transfer resets before PresentSrc submit. Resetting
+                // without a later signal would leave the slot NotReady forever after a skipped frame.
+                Result status = _ctx.Vk.GetFenceStatus(_ctx.Device, fence);
+                if (status == Result.NotReady)
+                    return (0, Result.Timeout);
+                if (status != Result.Success)
+                    return (0, status);
+            }
 
             uint imageIndex;
             Result result;
@@ -450,8 +464,17 @@ namespace Virtual3D.Vulkan
             if (_presentWaitEnabled && res == Result.Success && _pendingPresentIds.Length == _maxFramesInFlight)
                 _pendingPresentIds[_currentFrame] = presentId;
 
-            _currentFrame = (_currentFrame + 1) % _maxFramesInFlight;
+            AdvanceFrame();
             return res;
+        }
+
+        /// <summary>
+        /// Rotate the in-flight frame slot without QueuePresent. Used when PresentSrc
+        /// transition timed out — otherwise Draw2D reuses the same CB while it is still pending.
+        /// </summary>
+        public void AdvanceFrame()
+        {
+            _currentFrame = (_currentFrame + 1) % _maxFramesInFlight;
         }
 
         /// <summary>

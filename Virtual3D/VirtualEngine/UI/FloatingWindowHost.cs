@@ -578,11 +578,20 @@ namespace Virtual3D.UI
                 _ownerUi.RenderExternalPanelTooltip(_renderer, _panel, clientMouse);
             _renderer.End();
 
-            VulkanEngine.TransitionSwapchainImage(
+            var layoutResult = VulkanEngine.TransitionSwapchainImage(
                 _swapchain, imageIndex,
                 Silk.NET.Vulkan.ImageLayout.ColorAttachmentOptimal,
                 Silk.NET.Vulkan.ImageLayout.PresentSrcKhr,
                 false);
+            if (layoutResult != OneTimeCommandResult.Succeeded)
+            {
+                if (layoutResult == OneTimeCommandResult.SubmittedTimedOut)
+                {
+                    try { _swapchain.Recreate((uint)FramebufferSize.X, (uint)FramebufferSize.Y); }
+                    catch (Exception ex) { Console.WriteLine($"[FloatingWindowHost] Swapchain recreate: {ex.Message}"); }
+                }
+                return;
+            }
 
             var presentResult = _swapchain.Present(imageIndex);
             if (presentResult == Silk.NET.Vulkan.Result.ErrorDeviceLost)

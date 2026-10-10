@@ -1,3 +1,57 @@
+10/10/2026 - RT Water: DeviceLost — equal full-res maps before record (was writing half-res refract OOB); recursion depth 2; reflect-only TraceRay
+10/10/2026 - RT Water: full-res again; single-hit + env gloss + π gain (no bounce TraceRays — TDR-safe, bright like planar)
+10/10/2026 - RT Water: half-res single-hit TraceRays (no bounce/shadows, ≤4 lights, clamp) — multi-bounce/full-res still TDR’d
+10/10/2026 - RT Water: no shadow TraceRays + bounce cap 2 (reflect×refract×bounces×lights was TDR/DeviceLost after first frame)
+10/10/2026 - RT Water: bounce accumulation + π hit gain so reflections match planar Lambert brightness
+10/10/2026 - RT Water: stop packing waterY/uvScale into roughness/metallic bias (chit forced metals → dark reflections vs planar)
+10/10/2026 - RT Water: keep real GeometryCount for chit (normal map idx was overwriting it → only first few TLAS nodes reflected)
+10/10/2026 - RT Water: dedicated descriptor sets so water TraceRays no longer rebinds main RT storage (black Full-RT buildings when camera idle)
+10/10/2026 - Full RT: SceneView keeps rendering after load/BLAS until temporal+AA settle (was one raw frame until camera moved)
+10/10/2026 - Water: reflections always update again (idle pose only caches refraction); full-res reflect + 2×2 sample cuts planar aliasing
+10/10/2026 - Material select mode: Properties lists every mesh material on the node in child order (was first only)
+10/10/2026 - SceneView black: Invalidate/Bake no longer waits UiStable ContinueWith (deadlocked against WaitForPresentationComplete); UiStableSdrTex only exposed after a successful copy; frame-slot drain kept for resize only
+10/10/2026 - UiStable copy: do not bail when PresentImage flips (upscale overlap) — that left a blank UiStable preferred over SdrOutputTex (SceneView fully black)
+10/10/2026 - Leave fullscreen Play: WaitForActiveRenderTask drains UiStable frame-slot ContinueWith; CopySdrToUiStable skips only destroyed MainSdr/Upscale handles (was barrier on destroyed image after Shift+Esc resize)
+10/10/2026 - RT push constants: EnableSkyboxReflections packed into former padLights slot (extra int made shader range 260 > layout 256 → vkCreateRayTracingPipelinesKHR VUID-layout-10069)
+10/10/2026 - Full RT shadows: shadow rays use mask 0x03 (Raytraced|RasterizerRT) — 0x01 ignored RasterizerRT occluders so RT nodes received no shadows
+10/10/2026 - Full RT textures: closest-hit samples via distance-based textureLod (bare texture() was mip0 → grainy grass/aliases)
+10/10/2026 - Full RT reflections: default ClearCoat + EnvIntensity 0.4 (LookingGlass+Env 0 had no dielectric bounce and black IBL/misses)
+10/10/2026 - Selection outline: draw on HybridHdr when LastOutputIsHybrid (was writing RenderColor while present sampled HybridHdr — green outline vanished)
+10/10/2026 - Hybrid RT: TraceRays/HybridHdr only when a Raytraced (0x01) BLAS is in the TLAS — RasterizerRT-only TraceRays presented HybridHdr with all-primary-miss and wiped outline while looking identical to raster
+10/10/2026 - RenderKind→Raytraced: prioritize Full-RT meshes in the BLAS queue so they are not stuck behind RasterizerRT bounce backlogs
+10/10/2026 - Hybrid compose: never replace raster sky (linear depth≥9999) with RT misses; rgba16f-safe miss depth 10000 (1e6→Inf was wiping sky once HybridHdr was presented)
+10/10/2026 - Hybrid RT: force post-RT tonemap when HasAnyRTNodes (was tonemapping raster before TraceRays/compose, so Raytraced looked pure raster with no reflections)
+10/10/2026 - Raytraced: keep meshes in deferred raster (IsRasterVisibleKind) so hybrid fallback works — hard Rasterizer|RasterizerRT filters made RT nodes invisible (outline+shadow only)
+10/10/2026 - RenderKind→Raytraced: ECS bake always syncs RenderKind/materials (was skipped unless HasMoved/StructureDirty); TraceRays no longer waits for unrelated BLAS quarantine
+10/10/2026 - Play fullscreen: wait both frame fences before recreate descriptor writes; shadow-indirect only updates the current frame slot (was vkUpdateDescriptorSets on a pending early-shadow set)
+10/10/2026 - Vis resolve: clamp GetUV barycentrics + cap UV derivatives (mid-range textureGrad mip blow-up → flat color); DirectionalCsmMaxDistance default 500 again (PSSM over FarPlane 10000)
+10/10/2026 - Skybox coverage: use resolve linear depth (clear=10000) instead of hardware depth>=0.999 — mid-distance bridge was painted solid sky (~100m with near=0.1)
+10/10/2026 - Hybrid compose: restore nearer-wins depth test; water MRT writes linear depth so Full RT buildings show without wiping water/sky
+10/10/2026 - Hybrid compose: do not treat clear linear-depth (sky/water) as empty — was wiping skybox and water with RT hits; native water di==0 no longer skips the draw; sky coverage threshold loosened
+10/10/2026 - Scene MSAA: vis draw no longer uses inline SampleZero/Min resolve (AMD GPU hang when Rasterizer geo entered frustum); post-pass vkCmdResolveImage + shader depth min-reduce
+10/10/2026 - Present: PresentSrc behind heavy SceneView (Rasterizer geo/CSM) joins up to 30s then Presents; Acquire skips while InFlightFence live (no ImageAvailable VUID-01779)
+10/10/2026 - RtHangDiag: ring-buffer milestones + dump on raster/RT/PresentSrc fence timeout; PresentSrc timeout skips Present (no swapchain recreate)
+10/10/2026 - Present: PresentSrc SubmittedTimedOut recreates swapchain instead of Present (was poisoning ImageAvailable semaphores → Acquire crash)
+10/10/2026 - Present: SubmittedTimedOut PresentSrc presents without ColorAttachment retry (was double-barrier after fence timeout)
+10/10/2026 - Present: if InFlightFence is busy, PresentSrc uses transfer sync fence; never AdvanceFrame without Present (was exhausting acquired swapchain images); recreate on total present failure
+10/10/2026 - Draw2D: per-slot fences before ResetCommandBuffer; AdvanceFrame when PresentSrc is skipped (no pending-CB reset crash after RT hang)
+10/10/2026 - RT: BLAS only for Raytraced/RasterizerRT (raster imports skip CreateBLAS); RT depth end-barrier matches tracked layout; rain volume no longer lies about depth layout
+10/10/2026 - RT: CreateBLAS never returns an AS until TryTake (no post-submit fence race); skip TLAS/TraceRays while BLAS quarantined; skeletal BLAS rebuild skips null handles; chit template bounds-checks InstanceCustomIndex
+10/10/2026 - VulkanTransfer: timed-out PresentSrc transition skips QueuePresent (no COLOR_ATTACHMENT present crash); sync fence still 2s-capped
+10/10/2026 - VulkanTransfer: ExecuteOneTimeCommand uses a 2s fence timeout (was ulong.MaxValue — froze Stop Debugging on RT hang)
+10/10/2026 - RT: never expose in-flight BLAS to TLAS (quarantine until fence idle), TLAS instance host-write barrier, TraceRays only after TLAS rebuild this frame; recover timed-out one-time CB pools
+09/10/2026 - RT: RenderECS uses timed fence waits (no infinite hang after raster timeout), skip submit when raster skipped, BLAS host-write barrier, no TLAS/TraceRays while BLAS fence live
+09/10/2026 - RT: directional/spot lights in closest-hit (sun was dropped as a point light), BLAS build no longer blocks the UI for 5s, compute fence honors the frame timeout; docked Scene View is square so the parent gradient does not show under the water
+09/10/2026 - RT: depth barrier uses the raster layout, unused sampler2D is not the depth image, mesh invalidation no longer QueueWaitIdle
+09/10/2026 - RT: variance images are RGBA16F (R16G16 storage hung TraceRays), two TLAS descriptor slots, dummy env cube when intensity is 0, PP fence timeout
+09/10/2026 - VulkanASManager: pin quarantined BLAS command buffer before FreeCommandBuffers (CS0212)
+09/10/2026 - RT: closest-hit bounds, env sample when intensity is 0, no fence recreate / BLAS free while the GPU is still tracing (NYBridge2 hang)
+09/10/2026 - RT: hybrid/denoise/history barriers stay General (Undefined every frame hung the GPU once TraceRays ran)
+09/10/2026 - RT: dual TLAS/instance buffers per frame + fence-based CreateBLAS; re-enable TraceRays for Raytraced/RasterizerRT
+09/10/2026 - RT: destroy TLAS on mesh-cache clear; drain both RT fences before TLAS rebuild; hybrid only after TraceRays (NYBridge2 black/hang)
+09/10/2026 - RT: TLAS InstanceCustomIndex aligned to filtered Raytraced/RasterizerRT instances (NYBridge2 black Scene View + 2–3s hang)
+09/10/2026 - RT: destroy BLAS before freeing mesh buffers on ClearMeshCache (reload black view + selection freeze)
+09/10/2026 - RT: skip null/zero-mask TLAS instances; RT fence 2s timeout (selection freeze after bad reload)
 07/10/2026 - EventRunner clones GameAction trees so Precache/reload never shares a finished action graph
 07/10/2026 - EventRunner.Start pumps until blocked so PostEvent/CompleteEvent AddQuest runs in-call (not next frame)
 07/10/2026 - Mid-conversation save/load: remount dialogue after HUD starts so the final-node PostEvent still fires (e.g. AddPierQuest)

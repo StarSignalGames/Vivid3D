@@ -176,11 +176,20 @@ namespace Virtual3D.UI
 
             _renderer.End();
 
-            VulkanEngine.TransitionSwapchainImage(
+            var layoutResult = VulkanEngine.TransitionSwapchainImage(
                 _swapchain, imageIndex,
                 Silk.NET.Vulkan.ImageLayout.ColorAttachmentOptimal,
                 Silk.NET.Vulkan.ImageLayout.PresentSrcKhr,
                 false);
+            if (layoutResult != OneTimeCommandResult.Succeeded)
+            {
+                if (layoutResult == OneTimeCommandResult.SubmittedTimedOut)
+                {
+                    try { _swapchain.Recreate((uint)ClientSize.X, (uint)ClientSize.Y); }
+                    catch (Exception ex) { Console.WriteLine($"[NotificationHost] Swapchain recreate: {ex.Message}"); }
+                }
+                return;
+            }
 
             _swapchain.Present(imageIndex);
         }

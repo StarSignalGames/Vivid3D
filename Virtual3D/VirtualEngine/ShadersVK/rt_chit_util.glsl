@@ -1,4 +1,30 @@
 // Closest-hit helpers that read `push` from rt_push.glsl. Do NOT put #version here.
+// Included after RTLight. Type 1 is directional (no range), type 2 is a spot.
+// Inner/outer angles are already cosines.
+
+float rtDirectLight(RTLight light, vec3 worldPos, out vec3 L, out float dist)
+{
+    if (light.type == 1) {
+        vec3 dir = light.direction;
+        if (dot(dir, dir) < 1e-8)
+            dir = vec3(0.0, -1.0, 0.0);
+        L = normalize(-dir);
+        dist = 10000.0;
+        return 1.0;
+    }
+    vec3 toL = light.position - worldPos;
+    dist = length(toL);
+    L = toL / max(dist, 1e-4);
+    float range = max(light.range, 0.01);
+    float x = dist / range;
+    float atten = (x < 1.0) ? (1.0 - x * x) * (1.0 - x * x) : 0.0;
+    if (light.type == 2) {
+        float spot = dot(-L, normalize(light.direction));
+        float denom = max(light.innerAngle - light.outerAngle, 0.001);
+        atten *= clamp((spot - light.outerAngle) / denom, 0.0, 1.0);
+    }
+    return atten;
+}
 
 // World-space TBN for normal maps from triangle positions + UVs (cotangent frame).
 // Vertex tangents are unreliable on spheres / mirrored UV islands.
@@ -72,8 +98,37 @@ float rtLightingRoughness(float roughness)
     return max(roughness, 0.04);
 }
 
+bool rtTexOk(int idx)
+{
+    return idx >= 0 && idx < 1024;
+}
+
+// Closest-hit has no screen-space derivatives — bare texture() samples mip 0 and
+// aliases (grainy grass). Approximate a cone LOD from hit distance + texture size.
+float rtTextureLod(sampler2D tex)
+{
+    float hitDist = max(gl_HitTEXT, 0.05);
+    ivec2 sz = textureSize(tex, 0);
+    float texDim = float(max(max(sz.x, sz.y), 1));
+    float coneWidth = hitDist * 0.0035;
+    return clamp(log2(max(coneWidth * texDim, 1.0)), 0.0, 12.0);
+}
+
+vec4 rtSample2D(sampler2D tex, vec2 uv)
+{
+    return textureLod(tex, uv, rtTextureLod(tex));
+}
+
+int rtLightLimit()
+{
+    return clamp(push.lightCount, 0, 16);
+}
+
 vec3 rtEnvironmentLighting(vec3 N, vec3 V, vec3 albedo, float metallic, float roughness, float ao, vec3 F0)
 {
+    // Intensity 0 still executed textureLod. A cube that IBL replaces mid-frame TDRs the GPU.
+    if (push.envIntensity <= 0.0)
+        return vec3(0.0);
     float lod = clamp(roughness * 6.0, 0.0, 8.0);
     vec3 R = reflect(-V, N);
     vec3 irradiance = textureLod(uEnvMap, N, 6.0).rgb;
@@ -88,7 +143,7 @@ void rtFinishPayload(vec3 litColor, vec3 N, vec3 albedo, float roughness, float 
     payloadIn.color = litColor * alpha;
     if (payloadIn.depth == 0) {
         vec3 camForward = normalize((push.invView * vec4(0, 0, -1, 0)).xyz);
-        payloadIn.hitT = dot(worldPos - push.camPos.xyz, camForward);
+        payloadIn.hitT = abs(dot(worldPos - push.camPos.xyz, camForward));
     }
     payloadIn.normal = N;
     payloadIn.albedo = albedo;
@@ -101,7 +156,7 @@ void rtFinishPayload(vec3 litColor, vec3 N, vec3 albedo, float roughness, float 
         payloadIn.stop = 0;
     } else if (!unlit && push.enableReflections != 0 && payloadIn.depth < max(push.bounceCount, 1)
                && (metallic > push.reflectionMetallicMin
-                   || (push.enableDielectricReflections != 0 && roughness < 0.55))) {
+                   || (push.enableDielectricReflections != 0 && roughness < 0.75))) {
         payloadIn.nextOrigin = worldPos + N * max(push.shadowRayBias, 0.001);
         payloadIn.nextDir = rtSoftReflectionDir(V, N, roughness);
         vec3 F_refl = fresnelSchlick(max(dot(N, V), 0.0), F0);

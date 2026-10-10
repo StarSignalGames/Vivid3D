@@ -43,26 +43,48 @@ namespace Virtual3D.Vulkan
             Swapchain = new VulkanSwapchain(Context, window, width, height);
         }
 
-        public static unsafe void TransitionSwapchainImage(uint imageIndex, Silk.NET.Vulkan.ImageLayout oldLayout, Silk.NET.Vulkan.ImageLayout newLayout, bool async = false, Vector4? clearColor = null, Silk.NET.Vulkan.Semaphore waitSemaphore = default)
+        public static unsafe OneTimeCommandResult TransitionSwapchainImage(uint imageIndex, Silk.NET.Vulkan.ImageLayout oldLayout, Silk.NET.Vulkan.ImageLayout newLayout, bool async = false, Vector4? clearColor = null, Silk.NET.Vulkan.Semaphore waitSemaphore = default, bool useInFlightFenceForPresent = true)
         {
-            TransitionSwapchainImage(Swapchain, imageIndex, oldLayout, newLayout, async, clearColor, waitSemaphore);
+            return TransitionSwapchainImage(Swapchain, imageIndex, oldLayout, newLayout, async, clearColor, waitSemaphore, useInFlightFenceForPresent);
         }
 
-        public static unsafe void TransitionSwapchainImage(VulkanSwapchain swapchain, uint imageIndex, Silk.NET.Vulkan.ImageLayout oldLayout, Silk.NET.Vulkan.ImageLayout newLayout, bool async = false, Vector4? clearColor = null, Silk.NET.Vulkan.Semaphore waitSemaphore = default)
+        /// <returns>
+        /// <see cref="OneTimeCommandResult.Succeeded"/> when the transition fence signaled;
+        /// <see cref="OneTimeCommandResult.SubmittedTimedOut"/> when PresentSrc was queued but the
+        /// wait timed out (safe to Present — do not re-barrier from ColorAttachment);
+        /// <see cref="OneTimeCommandResult.Failed"/> when nothing was submitted.
+        /// </returns>
+        public static unsafe OneTimeCommandResult TransitionSwapchainImage(VulkanSwapchain swapchain, uint imageIndex, Silk.NET.Vulkan.ImageLayout oldLayout, Silk.NET.Vulkan.ImageLayout newLayout, bool async = false, Vector4? clearColor = null, Silk.NET.Vulkan.Semaphore waitSemaphore = default, bool useInFlightFenceForPresent = true)
         {
             var wait = oldLayout == Silk.NET.Vulkan.ImageLayout.Undefined
                 ? swapchain.ImageAvailableSemaphore
                 : waitSemaphore;
             var signal = default(Silk.NET.Vulkan.Semaphore);
 
-            // Present transition must CPU-join. Use the swapchain InFlightFence on the
-            // sync path so Game Acquire(nonBlocking:false) can wait/reset it next frame — without
-            // this, fences stay unsignaled after Reset and Acquire hangs after maxFramesInFlight.
+            // Present transition must CPU-join. Prefer InFlightFence so game Acquire can wait it —
+            // but if that fence is still live after a prior hang, fall back to the transfer sync
+            // fence so we can still Present and release the acquired swapchain image.
             // Never pass InFlightFence through the async pool (slot recycling desync).
-            // Do NOT make present transition async + Present-wait-on-semaphore: Windows WSI
-            // vblank-paces QueuePresent waits and tanks uncapped editor/play FPS.
             bool presentTransition = newLayout == Silk.NET.Vulkan.ImageLayout.PresentSrcKhr;
-            var submitFence = presentTransition ? swapchain.InFlightFence : default(Silk.NET.Vulkan.Fence);
+            var submitFence = default(Silk.NET.Vulkan.Fence);
+            if (presentTransition && useInFlightFenceForPresent)
+            {
+                var inFlight = swapchain.InFlightFence;
+                var status = Context.Vk.GetFenceStatus(Context.Device, inFlight);
+                if (status == Result.Success)
+                {
+                    submitFence = inFlight;
+                }
+                else if (status == Result.NotReady)
+                {
+                    // ~1 frame — do not burn 2s here; LightWindow falls back to sync fence.
+                    const ulong quickWaitNs = 16_000_000UL;
+                    if (Context.Vk.WaitForFences(Context.Device, 1, &inFlight, true, quickWaitNs) == Result.Success)
+                        submitFence = inFlight;
+                    else
+                        Console.WriteLine("[Vulkan] PresentSrc: InFlightFence busy — using transfer sync fence.");
+                }
+            }
             
             var waitStage = (oldLayout == ImageLayout.Undefined)
                 ? PipelineStageFlags.AllCommandsBit
@@ -87,9 +109,12 @@ namespace Virtual3D.Vulkan
             };
 
             if (async && !presentTransition)
+            {
                 Transfer.ExecuteOneTimeCommandAsync(record, wait, signal, submitFence, waitStage);
-            else
-                Transfer.ExecuteOneTimeCommand(record, wait, signal, submitFence, waitStage);
+                return OneTimeCommandResult.Succeeded;
+            }
+
+            return Transfer.ExecuteOneTimeCommand(record, wait, signal, submitFence, waitStage);
         }
 
         public static unsafe void TransitionImage(VulkanCommandBuffer cmd, Silk.NET.Vulkan.Image image, Silk.NET.Vulkan.ImageLayout oldLayout, Silk.NET.Vulkan.ImageLayout newLayout)

@@ -7,6 +7,7 @@ layout(location = 5) in vec4 vClip;
 layout(location = 6) in vec4 vReflectClip;
 
 layout(location = 0) out vec4 FragColor;
+layout(location = 1) out float OutLinearDepth;
 
 // Binding 0 = lit HDR scene grab (refraction). Binding 1 = planar reflection frame.
 layout(set = 0, binding = 0) uniform sampler2D uRefractionMap;
@@ -119,8 +120,14 @@ void main()
 
     // A point on the mirror plane occupies the same screen pixel in the real and
     // reflected cameras. The same wave offset distorts the planar image.
+    // 2x2 box + slight LOD softens stair-steps from planar edges / thin cables.
     vec2 reflectUV = clamp(screenUV + waveOffset, vec2(0.002), vec2(0.998));
-    vec4 planarSample = textureLod(uReflectionMap, reflectUV, 0.0);
+    vec2 reflectTexel = 1.0 / vec2(textureSize(uReflectionMap, 0));
+    vec4 planarSample =
+        (textureLod(uReflectionMap, reflectUV + reflectTexel * vec2(-0.5, -0.5), 0.25) +
+         textureLod(uReflectionMap, reflectUV + reflectTexel * vec2( 0.5, -0.5), 0.25) +
+         textureLod(uReflectionMap, reflectUV + reflectTexel * vec2(-0.5,  0.5), 0.25) +
+         textureLod(uReflectionMap, reflectUV + reflectTexel * vec2( 0.5,  0.5), 0.25)) * 0.25;
 
     // Same environment reflection as the backup: the wave normal bends the sky,
     // which is the blue ripple. A flat tint is not.
@@ -148,4 +155,8 @@ void main()
                      smoothstep(90.0, 360.0, dist) * 0.4);
 
     FragColor = vec4(finalColor, 1.0);
+    // Eye-space |Z| via clip.w (same as vis resolve / grid overlay). Hybrid compose
+    // depth-tests Full RT against this so water is not wiped, and RT can still win
+    // over sky (clear depth 10000).
+    OutLinearDepth = max(abs(vClip.w), 0.01);
 }

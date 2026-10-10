@@ -291,15 +291,16 @@ namespace Virtual3D.Core
             public bool RtEnableReflections { get; set; } = true;
             public bool RtEnableBillboardReflections { get; set; } = true;
             public bool RtEnableShadows { get; set; } = true;
+            public bool RtEnableSkyboxReflections { get; set; } = true;
             public float RtRoughnessScale { get; set; } = 1f;
             public float RtRoughnessBias { get; set; } = 0f;
             public float RtMetallicScale { get; set; } = 1f;
             public float RtMetallicBias { get; set; } = 0f;
             public float RtReflectionSoftness { get; set; } = 0f;
-            public float RtReflectionMetallicMin { get; set; } = 0.01f;
-            public bool RtEnableDielectricReflections { get; set; } = false;
+            public float RtReflectionMetallicMin { get; set; } = 0f;
+            public bool RtEnableDielectricReflections { get; set; } = true;
             public float RtIndirectScale { get; set; } = 1f;
-            public float RtEnvIntensity { get; set; } = 0f;
+            public float RtEnvIntensity { get; set; } = 0.4f;
             public bool RtEnableDenoise { get; set; } = true;
             public int RtDenoisePasses { get; set; } = 4;
             public bool RtEnableFireflyClamp { get; set; } = true;
@@ -311,6 +312,9 @@ namespace Virtual3D.Core
             public float RtLumaSensitivity { get; set; } = 1f;
             public bool RtEnableTemporal { get; set; } = true;
             public float RtTemporalHistory { get; set; } = 0.92f;
+            public bool RtEnableRtAntiAliasing { get; set; } = true;
+            public bool RtEnableDistanceRtAa { get; set; } = true;
+            public bool RtEnableRtWater { get; set; } = true;
         }
 
         /// <summary>Serialized post-process instance (type + Enabled + all writable public properties).</summary>
@@ -1299,6 +1303,7 @@ namespace Virtual3D.Core
                 RtShadowRayBias = RtSettings.ShadowRayBias,
                 RtEnableReflections = RtSettings.EnableReflections,
                 RtEnableBillboardReflections = RtSettings.EnableBillboardReflections,
+                RtEnableSkyboxReflections = RtSettings.EnableSkyboxReflections,
                 RtEnableShadows = RtSettings.EnableShadows,
                 RtRoughnessScale = RtSettings.RoughnessScale,
                 RtRoughnessBias = RtSettings.RoughnessBias,
@@ -1319,6 +1324,9 @@ namespace Virtual3D.Core
                 RtNormalSensitivity = RtSettings.NormalSensitivity,
                 RtLumaSensitivity = RtSettings.LumaSensitivity,
                 RtEnableTemporal = RtSettings.EnableTemporal,
+                RtEnableRtAntiAliasing = RtSettings.EnableRtAntiAliasing,
+                RtEnableDistanceRtAa = RtSettings.EnableDistanceRtAa,
+                RtEnableRtWater = RtSettings.EnableRtWater,
                 RtTemporalHistory = RtSettings.TemporalHistory
             };
 
@@ -1829,6 +1837,7 @@ namespace Virtual3D.Core
                     RtSettings.EnableReflections = scene.RenderSettings.RtEnableReflections;
                     RtSettings.EnableBillboardReflections = scene.RenderSettings.RtEnableBillboardReflections;
                     RtSettings.EnableShadows = scene.RenderSettings.RtEnableShadows;
+                    RtSettings.EnableSkyboxReflections = scene.RenderSettings.RtEnableSkyboxReflections;
                     RtSettings.RoughnessScale = scene.RenderSettings.RtRoughnessScale;
                     RtSettings.RoughnessBias = scene.RenderSettings.RtRoughnessBias;
                     RtSettings.MetallicScale = scene.RenderSettings.RtMetallicScale;
@@ -1849,6 +1858,18 @@ namespace Virtual3D.Core
                     RtSettings.LumaSensitivity = scene.RenderSettings.RtLumaSensitivity;
                     RtSettings.EnableTemporal = scene.RenderSettings.RtEnableTemporal;
                     RtSettings.TemporalHistory = scene.RenderSettings.RtTemporalHistory;
+                    RtSettings.EnableRtAntiAliasing = scene.RenderSettings.RtEnableRtAntiAliasing;
+                    RtSettings.EnableDistanceRtAa = scene.RenderSettings.RtEnableDistanceRtAa;
+                    RtSettings.EnableRtWater = scene.RenderSettings.RtEnableRtWater;
+                    // Old Default+LookingGlass factory left EnvIntensity 0 and dielectrics off —
+                    // Full RT looked flat (no IBL, no glossy bounce). Promote that combo only.
+                    if (RtSettings.Setup == RaytracingSetup.Default
+                        && RtSettings.EnvIntensity <= 0f
+                        && !RtSettings.EnableDielectricReflections)
+                    {
+                        RtSettings.EnvIntensity = 0.4f;
+                        RtSettings.ApplyReflectionQuality(RtReflectionQuality.ClearCoat);
+                    }
                     RtSettings.Clamp();
 
                     // Do NOT invoke OnSceneRenderSettingsApplied here. That restarts IBL HDR

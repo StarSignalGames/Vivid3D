@@ -452,6 +452,8 @@ namespace Virtual3D.Draw
         private ImageLayout _mainVelocityLayout = ImageLayout.Undefined;
         private ImageLayout _mainVisLayout = ImageLayout.Undefined;
         private ImageLayout _mainDepthLayout = ImageLayout.Undefined;
+        /// <summary>Layout left by the last raster pass. Ray tracing must barrier from this, not a guessed one.</summary>
+        public ImageLayout MainDepthLayout => _mainDepthLayout;
         private uint _lastRenderTargetEpoch = uint.MaxValue;
 
         private Virtual3D.Graphics.CommandPool _halCommandPool;
@@ -908,8 +910,15 @@ namespace Virtual3D.Draw
             _rt.UpdateLightBuffer(_shadowRegistryThisFrame);
         }
 
-        private static bool IsRasterVisibleKind(RenderKind kind) =>
-            kind == RenderKind.Rasterizer || kind == RenderKind.RasterizerRT;
+        private static bool IsRasterVisibleKind(RenderKind kind)
+        {
+            // Raytraced stays in the raster G-buffer as hybrid fallback. Compose nearer-wins
+            // replaces primary TraceRays hits; excluding Raytraced whenever hybrid was expected
+            // made nodes vanish (outline+shadow only) while BLAS/TLAS lagged or rays missed.
+            return kind == RenderKind.Rasterizer
+                || kind == RenderKind.RasterizerRT
+                || kind == RenderKind.Raytraced;
+        }
 
         /// <summary>
         /// Returns true when the instance pool or ODO candidate list still references entities
@@ -1187,15 +1196,17 @@ namespace Virtual3D.Draw
 
         private void InitSkyboxPipeline()
         {
-            // Descriptor Set Layout for Skybox (Set 0): cube, froxel, transmittance, multi-scatter, depth1x, depthMS
-            var bindings = stackalloc DescriptorSetLayoutBinding[6];
+            // Descriptor Set Layout for Skybox (Set 0): cube, froxel, transmittance, multi-scatter,
+            // depth1x, depthMS, linearDepth (coverage — must not use nonlinear depth).
+            var bindings = stackalloc DescriptorSetLayoutBinding[7];
             bindings[0] = new DescriptorSetLayoutBinding { Binding = 0, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.FragmentBit };
             bindings[1] = new DescriptorSetLayoutBinding { Binding = 1, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.FragmentBit };
             bindings[2] = new DescriptorSetLayoutBinding { Binding = 2, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.FragmentBit };
             bindings[3] = new DescriptorSetLayoutBinding { Binding = 3, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.FragmentBit };
             bindings[4] = new DescriptorSetLayoutBinding { Binding = 4, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.FragmentBit };
             bindings[5] = new DescriptorSetLayoutBinding { Binding = 5, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.FragmentBit };
-            var layoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 6, PBindings = bindings };
+            bindings[6] = new DescriptorSetLayoutBinding { Binding = 6, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.FragmentBit };
+            var layoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 7, PBindings = bindings };
             _vk.CreateDescriptorSetLayout(_device, &layoutInfo, null, out _skyboxDescriptorLayout);
 
             var pushRange = new PushConstantRange { StageFlags = ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit, Offset = 0, Size = (uint)sizeof(SkyboxPushConstants) };
@@ -1893,7 +1904,8 @@ namespace Virtual3D.Draw
             var transInfo = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = transView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
             var multiInfo = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = multiView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
 
-            var covInfo = new DescriptorImageInfo
+            // Binding 4: hardware depth for froxel matching. Binding 6: linear depth for sky coverage.
+            var depth1xInfo = new DescriptorImageInfo
             {
                 Sampler = _rt.NearestSampler,
                 ImageView = Sampled2DView(_rt.MainDepthView, _rt.Dummy2DView),
@@ -1906,15 +1918,22 @@ namespace Virtual3D.Draw
                 ImageView = _rt.HasSceneMsaa ? _rt.MainDepthMsaaView : _dummyDepthMsaaView,
                 ImageLayout = ImageLayout.ShaderReadOnlyOptimal
             };
+            var linearDepthInfo = new DescriptorImageInfo
+            {
+                Sampler = _rt.NearestSampler,
+                ImageView = Sampled2DView(_rt.MainLinearDepthView, _rt.Dummy2DView),
+                ImageLayout = ImageLayout.General
+            };
 
-            var writes = stackalloc WriteDescriptorSet[6];
+            var writes = stackalloc WriteDescriptorSet[7];
             writes[0] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _skyboxDescriptorSets[frameIdx], DstBinding = 0, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &skyInfo };
             writes[1] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _skyboxDescriptorSets[frameIdx], DstBinding = 1, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &froxelInfo };
             writes[2] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _skyboxDescriptorSets[frameIdx], DstBinding = 2, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &transInfo };
             writes[3] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _skyboxDescriptorSets[frameIdx], DstBinding = 3, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &multiInfo };
-            writes[4] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _skyboxDescriptorSets[frameIdx], DstBinding = 4, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &covInfo };
+            writes[4] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _skyboxDescriptorSets[frameIdx], DstBinding = 4, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &depth1xInfo };
             writes[5] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _skyboxDescriptorSets[frameIdx], DstBinding = 5, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &depthMsInfo };
-            UpdateDeferredDescriptorSet(_skyboxDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(writes, 6));
+            writes[6] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _skyboxDescriptorSets[frameIdx], DstBinding = 6, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &linearDepthInfo };
+            UpdateDeferredDescriptorSet(_skyboxDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(writes, 7));
             if ((uint)frameIdx < 2)
                 _skyboxBoundEnvView[frameIdx] = envImageView.Handle;
             _skyboxBoundEnvType = Renderer.ActiveEnvironmentType;
@@ -2534,7 +2553,8 @@ namespace Virtual3D.Draw
                 TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout,
                     ImageLayout.DepthStencilReadOnlyOptimal, ImageAspectFlags.DepthBit);
                 _rainGpu.CaptureVolumeDepth(cmd, _rt.MainDepthImage, _rt, ImageLayout.DepthStencilReadOnlyOptimal);
-                _mainDepthLayout = ImageLayout.ShaderReadOnlyOptimal;
+                // Keep tracker honest — RT barriers use MainDepthLayout; lying as
+                // ShaderReadOnlyOptimal without a transition hangs TraceRays.
             }
 
             if (ShouldDeferParticleDrawForHybrid)
@@ -3913,12 +3933,19 @@ namespace Virtual3D.Draw
 
         public void OnRenderTargetsRecreated()
         {
+            // Play → fullscreen recreates targets while the previous editor frame's CBs
+            // (including early-shadow) may still be pending. Descriptor writes must wait.
+            WaitForFrameGpuComplete(0);
+            WaitForFrameGpuComplete(1);
+
             ResetRenderTargetLayoutTracking();
             _volHistoryValid = false;
             _volLastCamValid = false;
             _froxelHistoryLayout = ImageLayout.Undefined;
             _clustersGenerated = false;
             _bypassHiZFrames = 2;
+            _shadowIndirectSlotValid[0] = false;
+            _shadowIndirectSlotValid[1] = false;
             _rasterDescriptorDirty[0] = RasterDescriptorDirty.Bloom | RasterDescriptorDirty.ClusteredG | RasterDescriptorDirty.Skybox | RasterDescriptorDirty.VRS;
             _rasterDescriptorDirty[1] = RasterDescriptorDirty.Bloom | RasterDescriptorDirty.ClusteredG | RasterDescriptorDirty.Skybox | RasterDescriptorDirty.VRS;
             _resolveBufferValidMask = 0;
@@ -4667,12 +4694,16 @@ namespace Virtual3D.Draw
                 InitVisPipeline();
                 if (!_minimalToolPreview && GameRenderer.OdoRuntimeEnabled)
                     InitOdoVisPipelines();
+                if (samples > 1)
+                    EnsureMsaaDepthMinResolve();
+                else
+                    DestroyMsaaDepthMinResolve();
                 UpdateResolveDescriptorSet(0);
                 UpdateResolveDescriptorSet(1);
                 _rasterDescriptorDirty[0] |= RasterDescriptorDirty.Skybox;
                 _rasterDescriptorDirty[1] |= RasterDescriptorDirty.Skybox;
                 _pendingSceneMsaaPipelineRecreate = false;
-                Console.WriteLine($"[SceneMSAA] Vis pipelines ready at {samples}×.");
+                Console.WriteLine($"[SceneMSAA] Vis pipelines ready at {samples}× (post-pass resolve).");
             }
             catch (Exception ex)
             {
@@ -5436,9 +5467,8 @@ namespace Virtual3D.Draw
             RenderingAttachmentInfo depthAttachment;
             if (useMsaa)
             {
-                // Resolve targets must be in attachment layouts before inline SampleZero resolve.
-                TransitionTrackedLayout(cmd, _rt.MainVisImage, Format.R32G32Uint, ref _mainVisLayout, ImageLayout.ColorAttachmentOptimal);
-                TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout, ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit);
+                // Overlay-safe: MSAA draw only — no inline SampleZero/Min resolve (hung AMD).
+                // Resolve after EndRendering via vkCmdResolveImage (vis) + shader min-reduce (depth).
                 TransitionTrackedLayout(cmd, _rt.MainVisMsaaImage, Format.R32G32Uint, ref _mainVisMsaaLayout, ImageLayout.ColorAttachmentOptimal);
                 TransitionTrackedLayout(cmd, _rt.MainDepthMsaaImage, Format.D32Sfloat, ref _mainDepthMsaaLayout, ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit);
 
@@ -5449,10 +5479,7 @@ namespace Virtual3D.Draw
                     ImageLayout = ImageLayout.ColorAttachmentOptimal,
                     LoadOp = AttachmentLoadOp.Clear,
                     StoreOp = AttachmentStoreOp.Store,
-                    ClearValue = clearVal,
-                    ResolveMode = ResolveModeFlags.SampleZeroBit,
-                    ResolveImageView = HalImageView(GBuffer.VisView),
-                    ResolveImageLayout = ImageLayout.ColorAttachmentOptimal
+                    ClearValue = clearVal
                 };
                 depthAttachment = new RenderingAttachmentInfo
                 {
@@ -5461,10 +5488,7 @@ namespace Virtual3D.Draw
                     ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
                     LoadOp = AttachmentLoadOp.Clear,
                     StoreOp = AttachmentStoreOp.Store,
-                    ClearValue = depthClear,
-                    ResolveMode = ResolveModeFlags.MinBit,
-                    ResolveImageView = HalImageView(GBuffer.DepthView),
-                    ResolveImageLayout = ImageLayout.DepthStencilAttachmentOptimal
+                    ClearValue = depthClear
                 };
             }
             else
@@ -5514,11 +5538,7 @@ namespace Virtual3D.Draw
 
                 if (!visRecordedByNative && !visRecordedByRust)
                 {
-                    // MSAA vis uses inline SampleZero resolve — HAL BeginRendering drops Resolve* fields.
-                    if (useMsaa)
-                        Hal(cmd).BeginRenderingRaw(&renderingInfo);
-                    else
-                        BeginHalRendering(cmd, &renderingInfo);
+                    BeginHalRendering(cmd, &renderingInfo);
 
                     var viewport = new Viewport(0, (float)ActiveRasterHeight, (float)ActiveRasterWidth, -(float)ActiveRasterHeight, 0, 1);
                     SetViewport(cmd, in viewport);
@@ -5592,10 +5612,7 @@ namespace Virtual3D.Draw
                     && VirtualRenderNative.UsesNative(VirtualRenderNative.PassVisBuffer);
                 if (!(nativeVis && TryRecordVisBufferNative(cmd, view, vulkanProj)))
                 {
-                    if (useMsaa)
-                        Hal(cmd).BeginRenderingRaw(&renderingInfo);
-                    else
-                        BeginHalRendering(cmd, &renderingInfo);
+                    BeginHalRendering(cmd, &renderingInfo);
                     Hal(cmd).EndRendering();
                 }
                 _lastOdoRasterPath = "none";
@@ -5603,17 +5620,20 @@ namespace Virtual3D.Draw
 
             if (useMsaa)
             {
-                // Inline SampleZero wrote 1× vis/depth; keep MSAA vis for usampler2DMS.
-                _mainVisLayout = ImageLayout.ColorAttachmentOptimal;
-                _mainDepthLayout = ImageLayout.DepthStencilAttachmentOptimal;
                 _mainVisMsaaLayout = ImageLayout.ColorAttachmentOptimal;
                 _mainDepthMsaaLayout = ImageLayout.DepthStencilAttachmentOptimal;
+                // Integer vis: vkCmdResolveImage uses sample 0 (same as former SampleZeroBit).
+                ResolveMsaaColor(cmd, _rt.MainVisMsaaImage, ref _mainVisMsaaLayout, Format.R32G32Uint,
+                    _rt.MainVisImage, ref _mainVisLayout);
                 TransitionTrackedLayout(cmd, _rt.MainVisMsaaImage, Format.R32G32Uint, ref _mainVisMsaaLayout, ImageLayout.ShaderReadOnlyOptimal);
                 TransitionTrackedLayout(cmd, _rt.MainVisImage, Format.R32G32Uint, ref _mainVisLayout, ImageLayout.General);
+                ResolveMsaaDepthMinToMain(cmd, ActiveRasterWidth, ActiveRasterHeight);
             }
-
-            // Depth transitioned to ShaderReadOnly for Resolve pass
-            TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);
+            else
+            {
+                // Depth transitioned to ShaderReadOnly for Resolve pass
+                TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);
+            }
 
             // SYNC: Ensure Visibility Buffer writes are finished and visible to the Resolve pass (which reads it as a storage image)
             var visBarrier = new ImageMemoryBarrier
@@ -7417,8 +7437,9 @@ namespace Virtual3D.Draw
                     if (IsDeferredVisExcluded(renderable))
                         continue;
 
-                    var rKind = renderable.RenderKind;
-                    if (rKind != RenderKind.Rasterizer && rKind != RenderKind.RasterizerRT)
+                    // Use IsRasterVisibleKind so Raytraced stays in the pool when hybrid is off
+                    // (BLAS pending / TraceRays skipped) — hard Rasterizer|RasterizerRT left holes.
+                    if (!IsRasterVisibleKind(renderable.RenderKind))
                         continue;
 
                     outEntities.Add(i);
@@ -8707,9 +8728,10 @@ namespace Virtual3D.Draw
             var cmd = ((CommandBufferVK)_halCommandBuffers[_frameIndex]).VkHandle;
             var fence = _halRenderFences[_frameIndex];
  
-            // Tool previews share the graphics queue with swapchain UI. An infinite WaitFence here
-            // parks the preview worker for seconds while the editor UI keeps running at 1000+ FPS.
-            // Skip the frame if the previous submit is still in flight — retry next present.
+            // After a presentation timeout the slot fence stays unsignaled. An infinite wait
+            // here freezes the editor on the next frame. Cap at 2s and skip — retry later.
+            const ulong slotWaitNs = 2_000_000_000UL;
+
             if (_minimalToolPreview)
             {
                 if (!Graphics!.IsFenceSignaled(fence)
@@ -8724,7 +8746,12 @@ namespace Virtual3D.Draw
             // Reset immediately before SubmitECS / SubmitCompute instead.
             lock (_renderFenceHostSync[_frameIndex])
             {
-                Graphics!.WaitFence(fence);
+                Graphics!.WaitFence(fence, slotWaitNs);
+                if (!Graphics.IsFenceSignaled(fence))
+                {
+                    Console.WriteLine($"[VulkanRaster] RenderECS skipped — frame {_frameIndex} still in flight.");
+                    return false;
+                }
                 CaptureCompletedOdoGpuStats(_frameIndex);
                 CaptureCompletedOdoGpuProfile(_frameIndex);
                 CaptureSceneGpuTimestamps(_frameIndex);
@@ -8735,7 +8762,14 @@ namespace Virtual3D.Draw
             if (_halShadowFences[_frameIndex] != null)
             {
                 lock (_shadowFenceHostSync[_frameIndex])
-                    Graphics.WaitFence(_halShadowFences[_frameIndex]);
+                {
+                    Graphics.WaitFence(_halShadowFences[_frameIndex], slotWaitNs);
+                    if (!Graphics.IsFenceSignaled(_halShadowFences[_frameIndex]!))
+                    {
+                        Console.WriteLine($"[VulkanRaster] RenderECS skipped — shadow slot {_frameIndex} still in flight.");
+                        return false;
+                    }
+                }
             }
 
             // Wait for post-process fences when a separate PP CB is active, or on the first
@@ -8747,8 +8781,14 @@ namespace Virtual3D.Draw
                 for (int slot = 0; slot < 2; slot++)
                 {
                     var ppFence = _renderContext.GetPostProcessFence(slot);
-                    if (ppFence != null)
-                        Graphics.WaitFence(ppFence);
+                    if (ppFence == null)
+                        continue;
+                    Graphics.WaitFence(ppFence, slotWaitNs);
+                    if (!Graphics.IsFenceSignaled(ppFence))
+                    {
+                        Console.WriteLine($"[VulkanRaster] RenderECS skipped — PP slot {slot} still in flight.");
+                        return false;
+                    }
                 }
             }
             _ppWasActiveLastFrame = GameRenderer.Current?.NeedsSeparatePostProcessPass == true;
@@ -8855,8 +8895,10 @@ namespace Virtual3D.Draw
                 for (int i = 0; i < visibleEntities.Count; i++)
                 {
                     int e = visibleEntities[i];
-                    var rKind = registry.Renderables[e].RenderKind;
-                    if ((rKind == RenderKind.Rasterizer || rKind == RenderKind.RasterizerRT)
+                    // Raytraced must remain raster-visible when LastOutputIsHybrid is false so
+                    // hybrid compose can fall back; excluding them here made RT nodes invisible
+                    // (outline+shadow only) while BLAS builds or TraceRays misses.
+                    if (IsRasterVisibleKind(registry.Renderables[e].RenderKind)
                         && !IsDeferredVisExcluded(registry.Renderables[e]))
                     {
                         _rasterVisibleEntitiesScratch.Add(e);
@@ -9049,6 +9091,11 @@ namespace Virtual3D.Draw
                 EnsureForwardMsaaResources();
                 EnsureRefractionGrabResources();
                 EnsureWaterPlanarResources();
+                // RT Water TraceRays writes both maps at one launch size — must recreate
+                // matching full-res targets before the CB records (PrepareRtWaterTargets
+                // cannot allocate while _graphicsCbRecording).
+                if (WantsRtWater)
+                    EnsureWaterPlanarResourcesForRt();
             }
 
             if (earlyShadowAsync)
@@ -9117,9 +9164,9 @@ namespace Virtual3D.Draw
             UpdateShadowDescriptors(_frameIndex);
             _rt.UpdateLightBuffer(registry);
 
-            // Direct planar water frames: ambient/base geometry plus additive light passes.
-            // They own their color/depth targets and never touch the main G-buffer.
-            if (!minimalPreview && hasSceneGeo && _waterSurfacesActive)
+            // Direct planar water frames — skipped when RT Water will fill reflect/refract.
+            bool skipPlanarForRtWater = !minimalPreview && WantsRtWater;
+            if (!minimalPreview && hasSceneGeo && _waterSurfacesActive && !skipPlanarForRtWater)
             {
                 try
                 {
@@ -9278,8 +9325,9 @@ namespace Virtual3D.Draw
                 RenderTransparentUserMaterials(cmd, registry, view, vulkanProj);
 
             // Water before particles: plane depth-writes and rain streaks composite over it.
-            // Drawing water after particles overwrote rain on the open water background.
-            RenderWaterSurfaces(cmd, registry, view, vulkanProj);
+            // RT Water defers the draw until after TraceRays fills reflect/refract maps.
+            if (!(_deferWaterDrawForRt && WantsRtWater))
+                RenderWaterSurfaces(cmd, registry, view, vulkanProj);
 
             // After sky + clouds + water: draw particles into raster HDR, or defer draws to the RT
             // hybrid pass when RT nodes are active (compose would otherwise erase them).
@@ -9324,8 +9372,10 @@ namespace Virtual3D.Draw
                 }
             }
 
+            // ACES film curve is only applied by the ACES Tone Mapping PP. Without it,
+            // write a linear HDR→present resolve so MainSdr stays valid for SceneView.
             if (!deferSdrToPostProcess)
-                RenderToneMapPass(cmd);
+                RenderToneMapPass(cmd, applyAces: false);
 
             if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
             {
@@ -9719,30 +9769,48 @@ namespace Virtual3D.Draw
 
         public void WaitForFrameGpuComplete(int frameIdx)
         {
+            WaitForFrameGpuComplete(frameIdx, ulong.MaxValue);
+        }
+
+        /// <summary>False when a fence does not signal before <paramref name="timeoutNs"/>.</summary>
+        public bool WaitForFrameGpuComplete(int frameIdx, ulong timeoutNs)
+        {
             if ((uint)frameIdx >= (uint)_halRenderFences.Length)
-                return;
+                return true;
             if (_halRenderFences[frameIdx] != null)
             {
                 lock (_renderFenceHostSync[frameIdx])
-                    Graphics!.WaitFence(_halRenderFences[frameIdx]);
+                    Graphics!.WaitFence(_halRenderFences[frameIdx], timeoutNs);
+                if (timeoutNs != ulong.MaxValue && !Graphics!.IsFenceSignaled(_halRenderFences[frameIdx]))
+                    return false;
             }
             if ((uint)frameIdx < (uint)_halShadowFences.Length && _halShadowFences[frameIdx] != null)
             {
                 lock (_shadowFenceHostSync[frameIdx])
-                    Graphics!.WaitFence(_halShadowFences[frameIdx]);
+                    Graphics!.WaitFence(_halShadowFences[frameIdx], timeoutNs);
+                if (timeoutNs != ulong.MaxValue && !Graphics!.IsFenceSignaled(_halShadowFences[frameIdx]))
+                    return false;
             }
-            WaitForComputeGpuComplete(frameIdx);
+            if (!WaitForComputeGpuComplete(frameIdx, timeoutNs))
+                return false;
+            return true;
         }
 
         public void WaitForComputeGpuComplete(int frameIdx)
+            => WaitForComputeGpuComplete(frameIdx, ulong.MaxValue);
+
+        public bool WaitForComputeGpuComplete(int frameIdx, ulong timeoutNs)
         {
             if ((uint)frameIdx >= (uint)_halComputeFences.Length)
-                return;
+                return true;
             if (_halComputeFences[frameIdx] != null)
             {
                 lock (_computeFenceHostSync[frameIdx])
-                    Graphics!.WaitFence(_halComputeFences[frameIdx]);
+                    Graphics!.WaitFence(_halComputeFences[frameIdx], timeoutNs);
+                if (timeoutNs != ulong.MaxValue && !Graphics!.IsFenceSignaled(_halComputeFences[frameIdx]))
+                    return false;
             }
+            return true;
         }
 
         /// <summary>
@@ -10006,7 +10074,7 @@ namespace Virtual3D.Draw
                 if (registry.EntityActive[e] && (registry.ComponentMask[e] & ECSRegistry.MaskRenderable) != 0)
                 {
                     var r = registry.Renderables[e];
-                    if (r.Mesh != null && (r.RenderKind == RenderKind.Rasterizer || r.RenderKind == RenderKind.RasterizerRT))
+                    if (r.Mesh != null && IsRasterVisibleKind(r.RenderKind))
                     {
                         // Ensure cache is big enough
                         if (_sortedEntityCount >= _sortedEntityCache.Length)
@@ -12944,6 +13012,7 @@ namespace Virtual3D.Draw
 
                 try { DestroyOverlayMsaaResources(); } catch { }
                 try { DestroyTerrainMsaaResources(); } catch { }
+                try { DestroyMsaaDepthMinResolve(); } catch { }
                 try { DestroyForwardMsaaResources(); } catch { }
                 try { DestroyRefractionGrabResources(); } catch { }
                 try { DestroyWaterPipeline(); } catch { }

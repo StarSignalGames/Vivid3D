@@ -72,6 +72,10 @@ namespace Virtual3D.Draw
     {
         private readonly Virtual3D.Graphics.GraphicsAPI _api;
         private readonly Virtual3D.Graphics.CommandBuffer[] _halCmdBuffers;
+        /// <summary>Per-slot CPU fences so Begin never resets a still-pending OneTimeSubmit CB.</summary>
+        private readonly Virtual3D.Graphics.Fence[] _slotFences;
+        private int _activeSlot = -1;
+        private const ulong SlotFenceTimeoutNs = 2_000_000_000UL;
         /// <summary>
         /// One host-visible VBO per in-flight frame. A single shared upload buffer races with
         /// buffered frames on DX12 (GPU still reading late draws while the next frame overwrites
@@ -127,8 +131,10 @@ namespace Virtual3D.Draw
         private ImageView? _offscreenColorView;
         private Extent2D _offscreenExtent;
         private Virtual3D.Graphics.ColorTargetInfo? _offscreenHalTarget;
+        private int CurrentSlotIndex => (int)(_api.CurrentFrameIndex % (uint)_halCmdBuffers.Length);
+
         private Virtual3D.Graphics.CommandBuffer CurrentHalCommandBuffer =>
-            _externalHalCommandBuffer ?? _halCmdBuffers[(int)(_api.CurrentFrameIndex % (uint)_halCmdBuffers.Length)];
+            _externalHalCommandBuffer ?? _halCmdBuffers[CurrentSlotIndex];
         private Virtual3D.Graphics.GPUBuffer CurrentHalVbo =>
             _halVbos[(int)(_api.CurrentFrameIndex % (uint)_halVbos.Length)];
         private VulkanCommandBuffer CurrentCommandBuffer =>
@@ -268,9 +274,13 @@ namespace Virtual3D.Draw
 
             uint frames = Math.Max(1u, _api.MaxFramesInFlight);
             _halCmdBuffers = new Virtual3D.Graphics.CommandBuffer[frames];
+            _slotFences = new Virtual3D.Graphics.Fence[frames];
             _halVbos = new Virtual3D.Graphics.GPUBuffer[frames];
             for (int i = 0; i < _halCmdBuffers.Length; i++)
+            {
                 _halCmdBuffers[i] = _api.CreateCommandBuffer();
+                _slotFences[i] = _api.CreateFence(new Virtual3D.Graphics.FenceDesc { Signaled = true });
+            }
 
             ulong vboBytes = (ulong)(MaxVertices * sizeof(Draw2DVertex));
             for (int i = 0; i < _halVbos.Length; i++)
@@ -1057,11 +1067,26 @@ namespace Virtual3D.Draw
             _currentPipeline = _halPipelineDefault;
             _isInsideRenderPass = false;
             _stateReset = true;
+            _activeSlot = -1;
 
             if (_externalCommandBuffer == null && !_isRecording)
             {
-                CurrentHalCommandBuffer.Begin();
-                _isRecording = true;
+                int slot = CurrentSlotIndex;
+                var slotFence = _slotFences[slot];
+                _api.WaitFence(slotFence, SlotFenceTimeoutNs);
+                if (!_api.IsFenceSignaled(slotFence))
+                {
+                    // Queue wedged (e.g. TraceRays hang) — do not ResetCommandBuffer a pending CB.
+                    Console.WriteLine($"[Draw2D] Begin skipped — slot {slot} fence still live.");
+                    _isRecording = false;
+                }
+                else
+                {
+                    _api.ResetFence(slotFence);
+                    CurrentHalCommandBuffer.Begin();
+                    _isRecording = true;
+                    _activeSlot = slot;
+                }
             }
             else if (_externalCommandBuffer != null)
             {
@@ -1137,16 +1162,14 @@ namespace Virtual3D.Draw
                 halCmd.End();
                 _isRecording = false;
 
-                if (_api.Backend != Virtual3D.Graphics.GraphicsBackend.Vulkan
-                    || (waitSemaphore.Handle == 0 && signalSemaphore.Handle == 0 && fence.Handle == 0))
-                {
-                    _api.Submit(halCmd);
-                }
-                else
-                {
-                    var vkApi = GraphicsAPIVK.TryGet(_api)
-                        ?? throw new NotSupportedException("Draw2D submit with Silk sync requires the Vulkan HAL.");
+                var vkApi = GraphicsAPIVK.TryGet(_api);
+                Virtual3D.Graphics.Fence? slotFence =
+                    _activeSlot >= 0 && _activeSlot < _slotFences.Length ? _slotFences[_activeSlot] : null;
 
+                // Always signal the slot fence on Vulkan so the next Begin can wait before reset.
+                if (_api.Backend == Virtual3D.Graphics.GraphicsBackend.Vulkan && vkApi != null
+                    && (waitSemaphore.Handle != 0 || signalSemaphore.Handle != 0 || fence.Handle != 0 || slotFence != null))
+                {
                     Virtual3D.Graphics.SubmitWait[]? waits = null;
                     Virtual3D.Graphics.SubmitSignal[]? signals = null;
                     Virtual3D.Graphics.Fence? cpuFence = null;
@@ -1180,7 +1203,11 @@ namespace Virtual3D.Draw
                         };
                     }
 
-                    if (fence.Handle != 0)
+                    // Slot fence owns CB lifetime. Caller fences (rare) are not substituted —
+                    // resetting a slot fence without signaling it wedges the next Begin.
+                    if (slotFence != null)
+                        cpuFence = slotFence;
+                    else if (fence.Handle != 0)
                         cpuFence = vkApi.WrapFence(fence);
 
                     _api.Submit(new Virtual3D.Graphics.SubmitInfo
@@ -1194,12 +1221,20 @@ namespace Virtual3D.Draw
 
                     waitTimeline?.Dispose();
                     signalTimeline?.Dispose();
-                    cpuFence?.Dispose();
+                    if (slotFence == null && fence.Handle != 0)
+                        cpuFence?.Dispose();
                 }
+                else
+                {
+                    _api.Submit(halCmd);
+                }
+
+                _activeSlot = -1;
             }
             else
             {
                 _isRecording = false;
+                _activeSlot = -1;
             }
 
             // Preview hosts nest into an already-open Draw2D by testing Current != renderer.
@@ -2013,6 +2048,8 @@ namespace Virtual3D.Draw
                 vbo.Dispose();
             foreach (var cmd in _halCmdBuffers)
                 cmd.Dispose();
+            foreach (var fence in _slotFences)
+                fence.Dispose();
             _halWhite.Dispose();
         }
     }

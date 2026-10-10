@@ -112,10 +112,12 @@ namespace VirtualEditor.Rendering
 
                 EnsureSelectionDepthTargets(rt, width, height, cmd);
 
-                // Same HDR target the raster pass just shaded (R16G16B16A16). Hybrid is composed
-                // later and would wipe an outline written there from this command buffer.
-                VkImage colorImage = rt.RenderColorImage;
-                ImageView colorView = rt.RenderColorView;
+                // Write the outline into whatever HDR present-resolve will sample. When hybrid
+                // compose ran, that is HybridHdr — outlining RenderColor alone left the green
+                // edge on a buffer that is never presented.
+                bool useHybrid = rt.LastOutputIsHybrid && rt.HybridHdrImage.Handle != 0;
+                VkImage colorImage = useHybrid ? rt.HybridHdrImage : rt.RenderColorImage;
+                ImageView colorView = useHybrid ? rt.HybridHdrView : rt.RenderColorView;
                 if (colorImage.Handle == 0 || colorView.Handle == 0 ||
                     _selectionDepthView.Handle == 0 || _sampler.Handle == 0)
                     return;

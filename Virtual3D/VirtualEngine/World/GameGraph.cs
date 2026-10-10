@@ -2991,6 +2991,19 @@ namespace Virtual3D.World
                 ref var r = ref ecs.Renderables[component.EntityID];
                 // Moving settle can change without HasMoved — always keep the flag current.
                 r.IsMoving = smc.Owner.Moving;
+                // RenderKind / materials / flags must sync every bake. Property edits only set
+                // Graph.IsDirty (not StructureDirty / HasMoved); skipping them left Raytraced
+                // stuck as Rasterizer in ECS so HasAnyRTNodes stayed false and hybrid never ran.
+                r.Material = smc.Material;
+                r.RaytracedMaterial = smc.RaytracedMaterial;
+                r.Mesh = smc.Mesh;
+                r.RenderKind = smc.Owner.RenderKind;
+                r.UseODO = smc.Owner.UseODO;
+                r.EnvironmentMapping = smc.Owner.EnvironmentMapping;
+                r.IsSkeletal = false;
+                r.IsStatic = smc.Owner.IsStatic || smc.Owner.PhysicsType == PhysicsType.Terrain;
+                r.SkeletalComp = null;
+                r.CastShadows = smc.CastShadows && smc.Owner.CastShadows;
 
                 if (!smc.Owner.HasMoved && !structureDirty)
                     return;
@@ -3002,16 +3015,6 @@ namespace Virtual3D.World
                     transform.WorldMatrix = smc.Owner.WorldMatrix;
                     transform.IsDirty = true;
                 }
-                r.Material = smc.Material;
-                r.RaytracedMaterial = smc.RaytracedMaterial;
-                r.Mesh = smc.Mesh;
-                r.RenderKind = smc.Owner.RenderKind;
-                r.UseODO = smc.Owner.UseODO;
-                r.EnvironmentMapping = smc.Owner.EnvironmentMapping;
-                r.IsSkeletal = false;
-                r.IsStatic = smc.Owner.IsStatic || smc.Owner.PhysicsType == PhysicsType.Terrain;
-                r.SkeletalComp = null;
-                r.CastShadows = smc.CastShadows && smc.Owner.CastShadows;
                 if (smc.Mesh != null && (smc.Owner.HasMoved || structureDirty))
                     r.WorldAABB = smc.Mesh.LocalAABB.Transform(smc.Owner.WorldMatrix);
                 return;

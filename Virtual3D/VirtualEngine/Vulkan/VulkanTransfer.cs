@@ -3,8 +3,19 @@ using Silk.NET.Vulkan;
 
 namespace Virtual3D.Vulkan
 {
+    public enum OneTimeCommandResult
+    {
+        Succeeded = 0,
+        Failed = 1,
+        /// <summary>Submit reached the queue but the fence wait timed out — GPU work may still finish.</summary>
+        SubmittedTimedOut = 2,
+    }
+
     public unsafe class VulkanTransfer : IDisposable
     {
+        /// <summary>2s for shared sync/async slots — infinite waits froze the editor on a wedged queue.</summary>
+        private const ulong FenceTimeoutNs = 2_000_000_000UL;
+
         private Draw.VulkanRTContext _ctx;
         private VulkanCommandPool _transferPool;
         private Fence _syncFence;
@@ -14,6 +25,11 @@ namespace Virtual3D.Vulkan
         /// used from the render thread and ThreadPool texture uploads at once.
         /// </summary>
         private readonly object _gate = new object();
+        /// <summary>CB left live after a timed-out sync submit until the fence signals.</summary>
+        private VulkanCommandBuffer? _pendingSyncCmd;
+        /// <summary>CB left live after a timed-out caller-fence (swapchain) submit.</summary>
+        private VulkanCommandBuffer? _pendingCallerCmd;
+        private Fence _pendingCallerFence;
 
         public VulkanTransfer(Draw.VulkanRTContext ctx)
         {
@@ -41,12 +57,18 @@ namespace Virtual3D.Vulkan
                 return _transferPool.AllocateCommandBuffer(level);
         }
 
-        public void ExecuteOneTimeCommand(Action<VulkanCommandBuffer> action)
+        public bool ExecuteOneTimeCommand(Action<VulkanCommandBuffer> action)
         {
-            ExecuteOneTimeCommand(action, default, default, default);
+            return ExecuteOneTimeCommand(action, default, default, default) == OneTimeCommandResult.Succeeded;
         }
 
-        public void ExecuteOneTimeCommand(
+        /// <returns>
+        /// <see cref="OneTimeCommandResult.Succeeded"/> when the fence signaled;
+        /// <see cref="OneTimeCommandResult.SubmittedTimedOut"/> when submit ran but the wait timed out
+        /// (PresentSrc may already be applied — do not re-barrier from ColorAttachment);
+        /// <see cref="OneTimeCommandResult.Failed"/> when nothing was submitted.
+        /// </returns>
+        public OneTimeCommandResult ExecuteOneTimeCommand(
             Action<VulkanCommandBuffer> action,
             Silk.NET.Vulkan.Semaphore waitSemaphore,
             Silk.NET.Vulkan.Semaphore signalSemaphore,
@@ -55,6 +77,85 @@ namespace Virtual3D.Vulkan
         {
             lock (_gate)
             {
+                EnsureSyncFence();
+                bool callerFence = fence.Handle != 0;
+
+                // Drain a prior timed-out sync submit before reusing the shared fence/pool.
+                if (_pendingSyncCmd != null)
+                {
+                    var pendingFence = _syncFence;
+                    var pendingDone = _ctx.Vk.WaitForFences(_ctx.Device, 1, &pendingFence, true, FenceTimeoutNs);
+                    if (pendingDone != Result.Success)
+                    {
+                        Console.WriteLine($"[VulkanTransfer] ExecuteOneTimeCommand skipped — prior sync fence still live ({pendingDone}).");
+                        return OneTimeCommandResult.Failed;
+                    }
+                    ReleasePendingSyncCmd();
+                }
+
+                if (_pendingCallerCmd != null)
+                {
+                    var pendingCaller = _pendingCallerFence;
+                    // Same fence reused for this present transition — must join before reset/submit.
+                    if (callerFence && pendingCaller.Handle == fence.Handle)
+                    {
+                        var pendingDone = _ctx.Vk.WaitForFences(_ctx.Device, 1, &pendingCaller, true, FenceTimeoutNs);
+                        if (pendingDone != Result.Success)
+                        {
+                            Console.WriteLine($"[VulkanTransfer] ExecuteOneTimeCommand skipped — prior caller fence still live ({pendingDone}).");
+                            return OneTimeCommandResult.Failed;
+                        }
+                        ReleasePendingCallerCmd();
+                    }
+                    else if (pendingCaller.Handle != 0)
+                    {
+                        var status = _ctx.Vk.GetFenceStatus(_ctx.Device, pendingCaller);
+                        if (status == Result.Success)
+                            ReleasePendingCallerCmd();
+                    }
+                }
+
+                Fence submitFence = fence;
+                if (!callerFence)
+                {
+                    submitFence = _syncFence;
+                    var idle = _ctx.Vk.WaitForFences(_ctx.Device, 1, &submitFence, true, FenceTimeoutNs);
+                    if (idle != Result.Success)
+                    {
+                        Console.WriteLine($"[VulkanTransfer] ExecuteOneTimeCommand skipped — sync fence still live ({idle}).");
+                        return OneTimeCommandResult.Failed;
+                    }
+                    _ctx.Vk.ResetFences(_ctx.Device, 1, &submitFence);
+                }
+                else
+                {
+                    // Caller-supplied fences (swapchain InFlightFence) may still be SIGNALED when
+                    // AcquireNextImage(nonBlocking:true) skipped wait/reset — editor hub / uncapped path.
+                    // Submitting a signaled fence is a validation abort (VUID-vkQueueSubmit2-fence-04894).
+                    // Never skip reset+submit without the caller also skipping Present — a dropped
+                    // PresentSrc transition leaves COLOR_ATTACHMENT and crashes QueuePresent.
+                    Result fenceStatus = _ctx.Vk.GetFenceStatus(_ctx.Device, submitFence);
+                    if (fenceStatus == Result.Success)
+                    {
+                        _ctx.Vk.ResetFences(_ctx.Device, 1, &submitFence);
+                    }
+                    else if (fenceStatus == Result.NotReady)
+                    {
+                        var callerIdle = _ctx.Vk.WaitForFences(_ctx.Device, 1, &submitFence, true, FenceTimeoutNs);
+                        if (callerIdle != Result.Success)
+                        {
+                            Console.WriteLine($"[VulkanTransfer] ExecuteOneTimeCommand aborted — caller fence still live ({callerIdle}); not presenting.");
+                            return OneTimeCommandResult.Failed;
+                        }
+                        _ctx.Vk.ResetFences(_ctx.Device, 1, &submitFence);
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[VulkanTransfer] ExecuteOneTimeCommand skipped — caller fence status {fenceStatus}.");
+                        return OneTimeCommandResult.Failed;
+                    }
+                }
+
                 var cmd = _transferPool.AllocateCommandBuffer();
                 cmd.Begin(CommandBufferUsageFlags.OneTimeSubmitBit);
                 action(cmd);
@@ -67,28 +168,89 @@ namespace Virtual3D.Vulkan
 
                 // Prefer waiting on a transfer fence — SafeWaitIdle stalls the whole device
                 // (editor UI + game) and causes video/texture upload micro-stutters.
-                Fence submitFence = fence;
-                if (submitFence.Handle == 0)
-                {
-                    EnsureSyncFence();
-                    submitFence = _syncFence;
-                    _ctx.Vk.ResetFences(_ctx.Device, 1, &submitFence);
-                }
-                else
-                {
-                    // Caller-supplied fences (swapchain InFlightFence) may still be SIGNALED when
-                    // AcquireNextImage(nonBlocking:true) skipped wait/reset — editor hub / uncapped path.
-                    // Submitting a signaled fence is a validation abort (VUID-vkQueueSubmit2-fence-04894).
-                    Result fenceStatus = _ctx.Vk.GetFenceStatus(_ctx.Device, submitFence);
-                    if (fenceStatus == Result.Success)
-                        _ctx.Vk.ResetFences(_ctx.Device, 1, &submitFence);
-                }
-
+                string fenceKind = callerFence ? "caller/InFlight" : "sync";
+                Virtual3D.Draw.RtHangDiag.Note($"Transfer SUBMIT fence={fenceKind} handle=0x{submitFence.Handle:X}");
                 _ctx.SafeSubmit(cb, submitFence, waitSems, waitStages, signalSems);
-                _ctx.Vk.WaitForFences(_ctx.Device, 1, &submitFence, true, ulong.MaxValue);
+                var done = _ctx.Vk.WaitForFences(_ctx.Device, 1, &submitFence, true, FenceTimeoutNs);
+                if (done != Result.Success)
+                {
+                    // GPU still owns the CB — freeing it device-lost. Hold until the next idle check.
+                    if (!callerFence)
+                        _pendingSyncCmd = cmd;
+                    else
+                    {
+                        _pendingCallerCmd = cmd;
+                        _pendingCallerFence = submitFence;
+                    }
+                    Console.WriteLine($"[VulkanTransfer] ExecuteOneTimeCommand fence wait failed ({done}) — leaving submit queued.");
+                    Virtual3D.Draw.RtHangDiag.OnTransferTimeout($"fence={fenceKind} result={done}");
+                    return OneTimeCommandResult.SubmittedTimedOut;
+                }
 
                 _ctx.Vk.ResetCommandBuffer(cb, 0);
                 cmd.Dispose();
+                return OneTimeCommandResult.Succeeded;
+            }
+        }
+
+        private void ReleasePendingSyncCmd()
+        {
+            if (_pendingSyncCmd == null)
+                return;
+            var cb = _pendingSyncCmd.Handle;
+            _ctx.Vk.ResetCommandBuffer(cb, 0);
+            _pendingSyncCmd.Dispose();
+            _pendingSyncCmd = null;
+        }
+
+        private void ReleasePendingCallerCmd()
+        {
+            if (_pendingCallerCmd == null)
+                return;
+            var cb = _pendingCallerCmd.Handle;
+            _ctx.Vk.ResetCommandBuffer(cb, 0);
+            _pendingCallerCmd.Dispose();
+            _pendingCallerCmd = null;
+            _pendingCallerFence = default;
+        }
+
+        /// <summary>
+        /// After <see cref="OneTimeCommandResult.SubmittedTimedOut"/>, PresentSrc is still
+        /// queued behind SceneView Raster+RT on the shared graphics queue. Join that fence
+        /// with a long wait so QueuePresent can run once the layout is PresentSrc — skipping
+        /// Present leaves ImageAvailable pending and crashes the next Acquire.
+        /// </summary>
+        public OneTimeCommandResult JoinPendingSubmit(ulong timeoutNs = 30_000_000_000UL)
+        {
+            lock (_gate)
+            {
+                if (_pendingCallerCmd != null && _pendingCallerFence.Handle != 0)
+                {
+                    var fence = _pendingCallerFence;
+                    var done = _ctx.Vk.WaitForFences(_ctx.Device, 1, &fence, true, timeoutNs);
+                    if (done != Result.Success)
+                    {
+                        Console.WriteLine($"[VulkanTransfer] JoinPendingSubmit caller fence still live ({done}).");
+                        return OneTimeCommandResult.SubmittedTimedOut;
+                    }
+                    ReleasePendingCallerCmd();
+                    return OneTimeCommandResult.Succeeded;
+                }
+
+                if (_pendingSyncCmd != null)
+                {
+                    var fence = _syncFence;
+                    var done = _ctx.Vk.WaitForFences(_ctx.Device, 1, &fence, true, timeoutNs);
+                    if (done != Result.Success)
+                    {
+                        Console.WriteLine($"[VulkanTransfer] JoinPendingSubmit sync fence still live ({done}).");
+                        return OneTimeCommandResult.SubmittedTimedOut;
+                    }
+                    ReleasePendingSyncCmd();
+                    return OneTimeCommandResult.Succeeded;
+                }
+
+                return OneTimeCommandResult.Succeeded;
             }
         }
 
@@ -112,14 +274,21 @@ namespace Virtual3D.Vulkan
             _ctx.Vk.CreateFence(_ctx.Device, &fenceInfo, null, out _slotFences[idx]);
         }
 
-        private void WaitForAsyncSlot(int idx)
+        /// <returns>False when the slot fence did not signal in time — caller must not reuse the slot.</returns>
+        private bool WaitForAsyncSlot(int idx)
         {
             var fence = _slotFences[idx];
-            _ctx.Vk.WaitForFences(_ctx.Device, 1, &fence, true, ulong.MaxValue);
+            var done = _ctx.Vk.WaitForFences(_ctx.Device, 1, &fence, true, FenceTimeoutNs);
+            if (done != Result.Success)
+            {
+                Console.WriteLine($"[VulkanTransfer] Async slot {idx} fence wait failed ({done}).");
+                return false;
+            }
             _ctx.Vk.ResetFences(_ctx.Device, 1, &fence);
 
             var cmd = _asyncCmds[idx].Handle;
             _ctx.Vk.ResetCommandBuffer(cmd, 0);
+            return true;
         }
 
         public void ExecuteOneTimeCommandAsync(Action<VulkanCommandBuffer> action, Silk.NET.Vulkan.Semaphore waitSemaphore = default, Silk.NET.Vulkan.Semaphore signalSemaphore = default, Fence fence = default, PipelineStageFlags waitStage = PipelineStageFlags.ColorAttachmentOutputBit)
@@ -130,7 +299,8 @@ namespace Virtual3D.Vulkan
                 _asyncIdx = (_asyncIdx + 1) % AsyncPoolSize;
 
                 EnsureAsyncSlot(idx);
-                WaitForAsyncSlot(idx);
+                if (!WaitForAsyncSlot(idx))
+                    return;
 
                 var cmd = _asyncCmds[idx];
                 cmd.Begin(CommandBufferUsageFlags.OneTimeSubmitBit);
@@ -152,6 +322,8 @@ namespace Virtual3D.Vulkan
         {
             lock (_gate)
             {
+                ReleasePendingSyncCmd();
+                ReleasePendingCallerCmd();
                 for (int i = 0; i < AsyncPoolSize; i++)
                 {
                     if (_slotFences[i].Handle != 0)

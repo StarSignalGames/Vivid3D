@@ -38,10 +38,16 @@ namespace Virtual3D.Draw
         private ImageLayout _waterRefractColorLayout = ImageLayout.Undefined;
         private ImageLayout _waterReflectDepthLayout = ImageLayout.Undefined;
         private ImageLayout _waterRefractDepthLayout = ImageLayout.Undefined;
+        /// <summary>Active planar pass extent (set per reflect/refract record).</summary>
         private int _waterPlanarW, _waterPlanarH;
-        private const int WaterPlanarResolutionDivisor = 2;
+        private int _waterReflectW, _waterReflectH;
+        private int _waterRefractW, _waterRefractH;
+        /// <summary>Reflections stay full-res to cut stair-stepping on thin geometry.</summary>
+        private const int WaterReflectResolutionDivisor = 1;
+        /// <summary>Refraction can stay cheaper — it is idle-cached when the camera is still.</summary>
+        private const int WaterRefractResolutionDivisor = 2;
 
-        /// <summary>Vis/resolve/lighting extent. Quarter-size while a planar frame is recording.</summary>
+        /// <summary>Vis/resolve/lighting extent. Planar size while a planar frame is recording.</summary>
         private int ActiveRasterWidth =>
             _waterPlanarPassActive && _waterPlanarW > 0 ? _waterPlanarW : _rt.RenderWidth;
 
@@ -56,11 +62,141 @@ namespace Virtual3D.Draw
                     Math.Max(1, (int)Math.Ceiling(_waterPlanarH / 16.0)),
                     Math.Max(1, _gridSize.Z));
         private bool _waterPlanarFramesValid;
+        private bool _waterRefractFrameValid;
         private Vector3 _waterPlanarCachedCamPos;
         private Vector3 _waterPlanarCachedCamForward;
         private float _waterPlanarCachedWaterY;
         private bool _waterPlanarCachePoseValid;
         private Matrix4 _waterReflectView = Matrix4.Identity;
+        /// <summary>When true, planar frames + early water draw are skipped; RT fills maps then redraws.</summary>
+        private bool _waterRtMapsReady;
+        private bool _deferWaterDrawForRt;
+
+        /// <summary>Water present and Enable RT Water is on (may still fall back if TLAS empty).</summary>
+        public bool WantsRtWater =>
+            RtSettings.EnableRtWater && _waterSurfacesActive && _waterScratch.Count > 0;
+
+        /// <summary>Set by the RT pass when water will be drawn after hybrid compose.</summary>
+        public void SetDeferWaterDrawForRt(bool defer) => _deferWaterDrawForRt = defer;
+
+        public bool PrepareRtWaterTargets(
+            out float waterY,
+            out float uvScale,
+            out float time,
+            out Tex2D? normalMap)
+        {
+            waterY = 0f;
+            uvScale = 0.12f;
+            time = (float)(DateTime.UtcNow.TimeOfDay.TotalSeconds % 1000.0);
+            normalMap = null;
+            if (!_waterSurfacesActive || _waterScratch.Count == 0)
+                return false;
+
+            // RT water needs full-res reflect + refract targets (raygen launch size).
+            EnsureWaterPlanarResourcesForRt();
+            if (_waterReflectColorView.Handle == 0 || _waterRefractColorView.Handle == 0)
+                return false;
+
+            var water = _waterScratch[0];
+            waterY = water.Owner?.WorldPosition.Y ?? 0f;
+            var mat = water.Material;
+            if (mat != null)
+            {
+                uvScale = Math.Max(mat.WorldUvScale1.X, 0.02f);
+                time = mat.Time > 0f ? mat.Time : time;
+                normalMap = mat.NormalMap;
+            }
+            return true;
+        }
+
+        public bool TryGetWaterRtImages(
+            out Image reflectImg, out ImageView reflectView,
+            out Image refractImg, out ImageView refractView,
+            out int mapW, out int mapH)
+        {
+            reflectImg = _waterReflectColor;
+            reflectView = _waterReflectColorView;
+            refractImg = _waterRefractColor;
+            refractView = _waterRefractColorView;
+            mapW = _waterReflectW;
+            mapH = _waterReflectH;
+            return reflectView.Handle != 0 && refractView.Handle != 0 && mapW > 0 && mapH > 0;
+        }
+
+        public void NotifyWaterRtMapsReady()
+        {
+            _waterPlanarFramesValid = true;
+            _waterRefractFrameValid = true;
+            _waterReflectColorLayout = ImageLayout.ShaderReadOnlyOptimal;
+            _waterRefractColorLayout = ImageLayout.ShaderReadOnlyOptimal;
+            _waterRtMapsReady = true;
+        }
+
+        /// <summary>Draw water into an HDR target after RT maps are filled (HybridHdr).</summary>
+        public void RenderWaterSurfacesAfterRt(CommandBuffer cmd, Matrix4 view, Matrix4 vulkanProj, ImageView colorTarget)
+        {
+            if (colorTarget.Handle == 0)
+                return;
+            var saved = _overrideLitColorView;
+            _overrideLitColorView = colorTarget;
+            _deferWaterDrawForRt = false;
+            try
+            {
+                RenderWaterSurfaces(cmd, null, view, vulkanProj);
+            }
+            finally
+            {
+                _overrideLitColorView = saved;
+            }
+        }
+
+        private void EnsureWaterPlanarResourcesForRt()
+        {
+            // Full-res reflect/refract maps (matches Scene View / water.frag UVs).
+            // Cost is controlled in water_rt.rgen (single hit, no shadow TraceRays).
+            if (_graphicsCbRecording)
+                return;
+            if (!_waterSurfacesActive)
+                return;
+
+            int w = Math.Max(1, _rt.RenderWidth);
+            int h = Math.Max(1, _rt.RenderHeight);
+            if (_waterReflectColorView.Handle != 0
+                && _waterRefractColorView.Handle != 0
+                && w == _waterReflectW && h == _waterReflectH
+                && w == _waterRefractW && h == _waterRefractH)
+                return;
+
+            WaitForOverlayGpuSafe();
+            DestroyWaterPlanarResources();
+
+            (_waterReflectColor, _waterReflectColorMem, _) = _rt.CreatePublicInternalImage(
+                (uint)w, (uint)h, Format.R16G16B16A16Sfloat,
+                ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.StorageBit | ImageUsageFlags.TransferDstBit);
+            _waterReflectColorView = _rt.CreatePublicView(_waterReflectColor, Format.R16G16B16A16Sfloat);
+
+            (_waterRefractColor, _waterRefractColorMem, _) = _rt.CreatePublicInternalImage(
+                (uint)w, (uint)h, Format.R16G16B16A16Sfloat,
+                ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.StorageBit | ImageUsageFlags.TransferDstBit);
+            _waterRefractColorView = _rt.CreatePublicView(_waterRefractColor, Format.R16G16B16A16Sfloat);
+
+            CreateWaterPlanarDepth(w, h, out _waterReflectDepth, out _waterReflectDepthMem, out _waterReflectDepthView);
+            CreateWaterPlanarDepth(w, h, out _waterRefractDepth, out _waterRefractDepthMem, out _waterRefractDepthView);
+
+            _waterReflectColorLayout = ImageLayout.Undefined;
+            _waterRefractColorLayout = ImageLayout.Undefined;
+            _waterReflectDepthLayout = ImageLayout.Undefined;
+            _waterRefractDepthLayout = ImageLayout.Undefined;
+            _waterReflectW = w;
+            _waterReflectH = h;
+            _waterRefractW = w;
+            _waterRefractH = h;
+            _waterPlanarW = 0;
+            _waterPlanarH = 0;
+            _waterPlanarFramesValid = false;
+            _waterRefractFrameValid = false;
+            _waterPlanarCachePoseValid = false;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct WaterPushConstants
@@ -255,7 +391,13 @@ namespace Virtual3D.Draw
                         DepthWriteEnable = true,
                         DepthCompareOp = CompareOp.LessOrEqual
                     };
-                    var blendAttach = new PipelineColorBlendAttachmentState
+                    var blendAttach = stackalloc PipelineColorBlendAttachmentState[2];
+                    blendAttach[0] = new PipelineColorBlendAttachmentState
+                    {
+                        ColorWriteMask = ColorComponentFlags.RBit | ColorComponentFlags.GBit | ColorComponentFlags.BBit | ColorComponentFlags.ABit,
+                        BlendEnable = false
+                    };
+                    blendAttach[1] = new PipelineColorBlendAttachmentState
                     {
                         ColorWriteMask = ColorComponentFlags.RBit | ColorComponentFlags.GBit | ColorComponentFlags.BBit | ColorComponentFlags.ABit,
                         BlendEnable = false
@@ -263,8 +405,8 @@ namespace Virtual3D.Draw
                     var colorBlend = new PipelineColorBlendStateCreateInfo
                     {
                         SType = StructureType.PipelineColorBlendStateCreateInfo,
-                        AttachmentCount = 1,
-                        PAttachments = &blendAttach
+                        AttachmentCount = 2,
+                        PAttachments = blendAttach
                     };
                     var dynStates = stackalloc DynamicState[5];
                     uint dynCount = BuildGraphicsDynamicStateCount(dynStates);
@@ -290,12 +432,12 @@ namespace Virtual3D.Draw
                         PDynamicState = &dynamicState,
                         Layout = _waterLayout
                     };
-                    var colorFmt = Format.R16G16B16A16Sfloat;
+                    var colorFmts = stackalloc Format[2] { Format.R16G16B16A16Sfloat, Format.R32Sfloat };
                     var renderingInfo = new PipelineRenderingCreateInfo
                     {
                         SType = StructureType.PipelineRenderingCreateInfo,
-                        ColorAttachmentCount = 1,
-                        PColorAttachmentFormats = &colorFmt,
+                        ColorAttachmentCount = 2,
+                        PColorAttachmentFormats = colorFmts,
                         DepthAttachmentFormat = Format.D32Sfloat
                     };
                     pipeInfo.PNext = &renderingInfo;
@@ -376,39 +518,48 @@ namespace Virtual3D.Draw
             if (!_waterSurfacesActive)
                 return;
 
-            // Half of the main view. The planar pass still covers the full frustum, so
-            // water UVs sample the whole image. Quarter-res turned thin bridge lines into mush.
-            int w = Math.Max(1, _rt.RenderWidth / WaterPlanarResolutionDivisor);
-            int h = Math.Max(1, _rt.RenderHeight / WaterPlanarResolutionDivisor);
+            // Reflect at full res (thin cables / RT glass edges). Refract stays half-res.
+            int rw = Math.Max(1, _rt.RenderWidth / WaterReflectResolutionDivisor);
+            int rh = Math.Max(1, _rt.RenderHeight / WaterReflectResolutionDivisor);
+            int fw = Math.Max(1, _rt.RenderWidth / WaterRefractResolutionDivisor);
+            int fh = Math.Max(1, _rt.RenderHeight / WaterRefractResolutionDivisor);
             if (_waterReflectColorView.Handle != 0
                 && _waterRefractColorView.Handle != 0
-                && w == _waterPlanarW
-                && h == _waterPlanarH)
+                && rw == _waterReflectW
+                && rh == _waterReflectH
+                && fw == _waterRefractW
+                && fh == _waterRefractH)
                 return;
 
             WaitForOverlayGpuSafe();
             DestroyWaterPlanarResources();
 
+            // StorageBit so Enable RT Water can TraceRays into the same maps.
             (_waterReflectColor, _waterReflectColorMem, _) = _rt.CreatePublicInternalImage(
-                (uint)w, (uint)h, Format.R16G16B16A16Sfloat,
-                ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit);
+                (uint)rw, (uint)rh, Format.R16G16B16A16Sfloat,
+                ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.StorageBit | ImageUsageFlags.TransferDstBit);
             _waterReflectColorView = _rt.CreatePublicView(_waterReflectColor, Format.R16G16B16A16Sfloat);
 
             (_waterRefractColor, _waterRefractColorMem, _) = _rt.CreatePublicInternalImage(
-                (uint)w, (uint)h, Format.R16G16B16A16Sfloat,
-                ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit);
+                (uint)fw, (uint)fh, Format.R16G16B16A16Sfloat,
+                ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.StorageBit | ImageUsageFlags.TransferDstBit);
             _waterRefractColorView = _rt.CreatePublicView(_waterRefractColor, Format.R16G16B16A16Sfloat);
 
-            CreateWaterPlanarDepth(w, h, out _waterReflectDepth, out _waterReflectDepthMem, out _waterReflectDepthView);
-            CreateWaterPlanarDepth(w, h, out _waterRefractDepth, out _waterRefractDepthMem, out _waterRefractDepthView);
+            CreateWaterPlanarDepth(rw, rh, out _waterReflectDepth, out _waterReflectDepthMem, out _waterReflectDepthView);
+            CreateWaterPlanarDepth(fw, fh, out _waterRefractDepth, out _waterRefractDepthMem, out _waterRefractDepthView);
 
             _waterReflectColorLayout = ImageLayout.Undefined;
             _waterRefractColorLayout = ImageLayout.Undefined;
             _waterReflectDepthLayout = ImageLayout.Undefined;
             _waterRefractDepthLayout = ImageLayout.Undefined;
-            _waterPlanarW = w;
-            _waterPlanarH = h;
+            _waterReflectW = rw;
+            _waterReflectH = rh;
+            _waterRefractW = fw;
+            _waterRefractH = fh;
+            _waterPlanarW = 0;
+            _waterPlanarH = 0;
             _waterPlanarFramesValid = false;
+            _waterRefractFrameValid = false;
             _waterPlanarCachePoseValid = false;
         }
 
@@ -429,7 +580,12 @@ namespace Virtual3D.Draw
             Kill(ref _waterRefractDepth, ref _waterRefractDepthMem, ref _waterRefractDepthView);
             _waterPlanarW = 0;
             _waterPlanarH = 0;
+            _waterReflectW = 0;
+            _waterReflectH = 0;
+            _waterRefractW = 0;
+            _waterRefractH = 0;
             _waterPlanarFramesValid = false;
+            _waterRefractFrameValid = false;
             _waterPlanarCachePoseValid = false;
         }
 
@@ -504,6 +660,8 @@ namespace Virtual3D.Draw
         {
             _waterSurfacesActive = false;
             _waterScratch.Clear();
+            _waterRtMapsReady = false;
+            _deferWaterDrawForRt = false;
             var graph = CurrentScene.Graph;
             if (graph == null)
                 return;
@@ -525,6 +683,7 @@ namespace Virtual3D.Draw
                         _waterSurfacesActive = true;
                     }
                 }
+                _deferWaterDrawForRt = WantsRtWater;
                 return;
             }
 
@@ -539,6 +698,8 @@ namespace Virtual3D.Draw
                     _rt.GetOrImportMesh(w.Mesh);
             }
             _waterSurfacesActive = _waterScratch.Count > 0;
+            // Defer color draw until the RT pass fills reflect/refract (same frame).
+            _deferWaterDrawForRt = WantsRtWater;
         }
 
         private static void CollectWaterRecursive(GraphNode? node, List<WaterComponent> dst)
@@ -601,6 +762,7 @@ namespace Virtual3D.Draw
                 || visibleEntities == null || visibleEntities.Count == 0)
             {
                 _waterPlanarFramesValid = false;
+                _waterRefractFrameValid = false;
                 _waterPlanarCachePoseValid = false;
                 WriteSceneGpuSpan(cmd, SceneGpuStamp.WaterReflectStart, SceneGpuStamp.WaterReflectEnd);
                 WriteSceneGpuSpan(cmd, SceneGpuStamp.WaterRefractStart, SceneGpuStamp.WaterRefractEnd);
@@ -613,19 +775,14 @@ namespace Virtual3D.Draw
             if (camForward.LengthSquared > 1e-8f)
                 camForward.Normalize();
 
-            // Standing still: reuse last reflect/refract frames. NYBridge water was redrawing
-            // the whole scene twice per play frame and dominated GPU time vs edit.
-            if (_waterPlanarFramesValid
-                && _waterPlanarCachePoseValid
+            // Idle camera: keep caching refraction (expensive below-water redraw), but
+            // always refresh reflections so moving / animating content stays live.
+            bool poseIdle = _waterPlanarCachePoseValid
                 && MathF.Abs(waterY - _waterPlanarCachedWaterY) < 0.01f
                 && (camPos - _waterPlanarCachedCamPos).LengthSquared < 0.04f * 0.04f
                 && (_waterPlanarCachedCamForward.LengthSquared < 1e-8f
-                    || Vector3.Dot(camForward, _waterPlanarCachedCamForward) > 0.999f))
-            {
-                WriteSceneGpuSpan(cmd, SceneGpuStamp.WaterReflectStart, SceneGpuStamp.WaterReflectEnd);
-                WriteSceneGpuSpan(cmd, SceneGpuStamp.WaterRefractStart, SceneGpuStamp.WaterRefractEnd);
-                return;
-            }
+                    || Vector3.Dot(camForward, _waterPlanarCachedCamForward) > 0.999f);
+            bool skipRefract = poseIdle && _waterRefractFrameValid;
 
             _waterReflectView = CreateWaterMirroredView(view, waterY);
 
@@ -635,6 +792,8 @@ namespace Virtual3D.Draw
             try
             {
                 WriteSceneGpuStamp(cmd, SceneGpuStamp.WaterReflectStart);
+                _waterPlanarW = _waterReflectW;
+                _waterPlanarH = _waterReflectH;
                 RecordOneWaterPlanarDeferredPass(
                     cmd, registry, visibleEntities,
                     _waterReflectColor, ref _waterReflectColorLayout, _waterReflectColorView,
@@ -642,13 +801,23 @@ namespace Virtual3D.Draw
                     _waterReflectView, proj, planarVulkanProj, waterY, reflect: true, near, far);
                 WriteSceneGpuStamp(cmd, SceneGpuStamp.WaterReflectEnd);
 
-                WriteSceneGpuStamp(cmd, SceneGpuStamp.WaterRefractStart);
-                RecordOneWaterPlanarDeferredPass(
-                    cmd, registry, visibleEntities,
-                    _waterRefractColor, ref _waterRefractColorLayout, _waterRefractColorView,
-                    _waterRefractDepth, ref _waterRefractDepthLayout, _waterRefractDepthView,
-                    view, proj, planarVulkanProj, waterY, reflect: false, near, far);
-                WriteSceneGpuStamp(cmd, SceneGpuStamp.WaterRefractEnd);
+                if (skipRefract)
+                {
+                    WriteSceneGpuSpan(cmd, SceneGpuStamp.WaterRefractStart, SceneGpuStamp.WaterRefractEnd);
+                }
+                else
+                {
+                    WriteSceneGpuStamp(cmd, SceneGpuStamp.WaterRefractStart);
+                    _waterPlanarW = _waterRefractW;
+                    _waterPlanarH = _waterRefractH;
+                    RecordOneWaterPlanarDeferredPass(
+                        cmd, registry, visibleEntities,
+                        _waterRefractColor, ref _waterRefractColorLayout, _waterRefractColorView,
+                        _waterRefractDepth, ref _waterRefractDepthLayout, _waterRefractDepthView,
+                        view, proj, planarVulkanProj, waterY, reflect: false, near, far);
+                    WriteSceneGpuStamp(cmd, SceneGpuStamp.WaterRefractEnd);
+                    _waterRefractFrameValid = true;
+                }
 
                 _waterPlanarFramesValid = true;
                 _waterPlanarCachedCamPos = camPos;
@@ -659,6 +828,8 @@ namespace Virtual3D.Draw
             finally
             {
                 _waterPlanarPassActive = false;
+                _waterPlanarW = 0;
+                _waterPlanarH = 0;
                 _waterPlanarClipPlane = default;
                 Renderer.IsReflectionPass = false;
                 Renderer.GlobalClipPlane = new Vector4(0, 0, 0, 1);
@@ -886,7 +1057,7 @@ namespace Virtual3D.Draw
                 return;
 
             // Binding 0: deferred-lit planar refraction (below-plane). Fall back to HDR grab.
-            ImageView refractView = (_waterPlanarFramesValid && _waterRefractColorView.Handle != 0)
+            ImageView refractView = (_waterRefractFrameValid && _waterRefractColorView.Handle != 0)
                 ? _waterRefractColorView
                 : (_refractionGrabView.Handle != 0 ? _refractionGrabView : _rt.Dummy2DView);
             ImageView reflectView = (_waterPlanarFramesValid && _waterReflectColorView.Handle != 0)
@@ -946,16 +1117,19 @@ namespace Virtual3D.Draw
             _vk.UpdateDescriptorSets(_device, 6, writes, 0, null);
         }
 
-        private void RenderWaterSurfaces(CommandBuffer cmd, ECSRegistry registry, Matrix4 view, Matrix4 vulkanProj)
+        private void RenderWaterSurfaces(CommandBuffer cmd, ECSRegistry? registry, Matrix4 view, Matrix4 vulkanProj)
         {
             if (!_waterReady || !_waterSurfacesActive || _waterScratch.Count == 0)
                 return;
             if (_waterPipeline.Handle == 0)
                 return;
+            // RT path draws water after hybrid compose once reflect/refract maps are filled.
+            if (_deferWaterDrawForRt)
+                return;
 
             try
             {
-                if (_refractionGrabView.Handle != 0)
+                if (!_waterRtMapsReady && _refractionGrabView.Handle != 0)
                 {
                     CopyHdrToRefractionGrab(cmd);
                     if (_refractionGrabLayout != ImageLayout.ShaderReadOnlyOptimal)
@@ -987,15 +1161,27 @@ namespace Virtual3D.Draw
                     ImageLayout.DepthStencilAttachmentOptimal,
                     ImageAspectFlags.DepthBit);
 
-                if (TryRecordWaterNative(cmd, view, vulkanProj))
+                if (_overrideLitColorView.Handle == 0 && TryRecordWaterNative(cmd, view, vulkanProj))
                 {
                     return;
                 }
 
-                var colorAttachment = new RenderingAttachmentInfo
+                ImageView colorTarget = _overrideLitColorView.Handle != 0
+                    ? _overrideLitColorView
+                    : _rt.RenderColorView;
+                var colorAttachments = stackalloc RenderingAttachmentInfo[2];
+                colorAttachments[0] = new RenderingAttachmentInfo
                 {
                     SType = StructureType.RenderingAttachmentInfo,
-                    ImageView = _rt.RenderColorView,
+                    ImageView = colorTarget,
+                    ImageLayout = ImageLayout.General,
+                    LoadOp = AttachmentLoadOp.Load,
+                    StoreOp = AttachmentStoreOp.Store
+                };
+                colorAttachments[1] = new RenderingAttachmentInfo
+                {
+                    SType = StructureType.RenderingAttachmentInfo,
+                    ImageView = HalImageView(GBuffer.LinearDepthView),
                     ImageLayout = ImageLayout.General,
                     LoadOp = AttachmentLoadOp.Load,
                     StoreOp = AttachmentStoreOp.Store
@@ -1013,8 +1199,8 @@ namespace Virtual3D.Draw
                     SType = StructureType.RenderingInfo,
                     RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight)),
                     LayerCount = 1,
-                    ColorAttachmentCount = 1,
-                    PColorAttachments = &colorAttachment,
+                    ColorAttachmentCount = 2,
+                    PColorAttachments = colorAttachments,
                     PDepthAttachment = &depthAttachment
                 };
 

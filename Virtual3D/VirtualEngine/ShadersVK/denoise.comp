@@ -6,7 +6,7 @@ layout(binding = 2) uniform sampler2D depthSampler;
 layout(rgba16f, binding = 3) uniform readonly image2D normalImage_sampled;
 layout(set = 0, binding = 6, rgba16f) uniform image2D normalImage;
 layout(set = 0, binding = 7, rgba16f) uniform image2D albedoImage;
-layout(set = 0, binding = 10, rg16f) uniform image2D varianceImage;
+layout(set = 0, binding = 10, rgba16f) uniform image2D varianceImage;
 layout(binding = 5, rgba16f) uniform image2D outputImage; // Output: Denoised result
 
 layout(push_constant) uniform DenoiseConstants {
@@ -21,7 +21,7 @@ layout(push_constant) uniform DenoiseConstants {
     int enableFirefly;
     int restoreAlbedo;
     int useVariance;
-    int pad;
+    int enableDistanceAa;
 } push;
 
 // Edge-Avoiding Weights
@@ -111,9 +111,8 @@ void main() {
     vec3 centerNormal = centerData.xyz * 2.0 - 1.0;
 
     if (centerDepth >= 9999.0) {
-        // Miss pixel: preserve the large miss-distance alpha so hybrid_compose
-        // rejects this pixel and falls back to raster output.
-        imageStore(outputImage, pix, vec4(centerColor.rgb, 1e6));
+        // Miss pixel: rgba16f-safe sentinel so hybrid_compose keeps raster sky.
+        imageStore(outputImage, pix, vec4(centerColor.rgb, 10000.0));
         return;
     }
 
@@ -139,6 +138,9 @@ void main() {
 
     float adaptiveStep = float(push.stepSize) * max(push.spatialStrength, 0.01);
     if (centerRoughness > 0.5) adaptiveStep *= 1.5;
+    // Distance RT AA: slightly wider à-trous so residual subpixel jaggies smear less.
+    if (push.enableDistanceAa != 0)
+        adaptiveStep *= mix(1.0, 1.35, smoothstep(40.0, 130.0, centerDepth));
 
     for (int y = -2; y <= 2; y++) {
         for (int x = -2; x <= 2; x++) {

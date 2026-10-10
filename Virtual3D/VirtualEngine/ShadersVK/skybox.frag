@@ -16,10 +16,13 @@ layout (set = 0, binding = 0) uniform samplerCube uSkybox;
 layout (set = 0, binding = 1) uniform sampler3D uFroxelVolume;
 layout (set = 0, binding = 2) uniform sampler2D uTransmittance;
 layout (set = 0, binding = 3) uniform sampler2D uMultiScatter;
-// 1× depth — used when Scene MSAA is off.
+// 1× hardware depth — froxel / volumetric matching only (NOT sky coverage).
 layout (set = 0, binding = 4) uniform sampler2D uDepth1x;
-// MSAA depth after all opaque (mesh + terrain). Clear samples = true sky.
+// MSAA depth after all opaque (mesh + terrain).
 layout (set = 0, binding = 5) uniform sampler2DMS uDepthMS;
+// Resolve linear eye-Z (clear = 10000). Sky coverage must use this: hardware
+// depth >= 0.999 already at ~100m with near=0.1, so mid-bridge was painted as sky.
+layout (set = 0, binding = 6) uniform sampler2D uLinearDepth;
 
 layout(push_constant) uniform Constants {
     mat4 uProjection;
@@ -46,22 +49,10 @@ layout(push_constant) uniform Constants {
 float SkyCoverage()
 {
     ivec2 p = ivec2(gl_FragCoord.xy);
-    int msaa = int(push.uMsaaSamples + 0.5);
-    if (msaa <= 1) {
-        float d = texelFetch(uDepth1x, p, 0).r;
-        return d >= 0.999999 ? 1.0 : 0.0;
-    }
-
-    // Constant bound — AMD hangs on non-uniform fragment loops.
-    const int kMaxMsaa = 8;
-    int n = min(msaa, kMaxMsaa);
-    float clear = 0.0;
-    for (int s = 0; s < kMaxMsaa; ++s) {
-        if (s >= n) break;
-        if (texelFetch(uDepthMS, p, s).r >= 0.999999)
-            clear += 1.0;
-    }
-    return clear / float(n);
+    // Linear depth clear is 10000; any shaded opaque/terrain/water writes a finite eye-Z.
+    // Do not use nonlinear hardware depth — it saturates near 1.0 by ~100m (near=0.1).
+    float ld = texelFetch(uLinearDepth, p, 0).r;
+    return ld >= 9999.0 ? 1.0 : 0.0;
 }
 
 void main()

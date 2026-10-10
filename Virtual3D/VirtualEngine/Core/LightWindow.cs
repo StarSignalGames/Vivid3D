@@ -715,6 +715,11 @@ namespace Virtual3D.Core
                 swapchain.Recreate((uint)FramebufferSize.X, (uint)FramebufferSize.Y);
                 return;
             }
+
+            // InFlightFence still owns the prior PresentSrc (SceneView Raster+RT ahead on the
+            // graphics queue). Skip without Acquire — re-Acquire would poison ImageAvailable.
+            if (result == Silk.NET.Vulkan.Result.Timeout)
+                return;
             
             if (result != Silk.NET.Vulkan.Result.Success && result != Silk.NET.Vulkan.Result.SuboptimalKhr)
             {
@@ -841,19 +846,61 @@ namespace Virtual3D.Core
             }
 
             Profiler.BeginSampleIfCapturing("Window: TransitionToPresent");
-            Vulkan.VulkanEngine.TransitionSwapchainImage(
+            var presentResult = Vulkan.VulkanEngine.TransitionSwapchainImage(
                 imageIndex,
                 Silk.NET.Vulkan.ImageLayout.ColorAttachmentOptimal,
                 Silk.NET.Vulkan.ImageLayout.PresentSrcKhr,
                 asyncSwapchain,
-                waitSemaphore: presentWaitSem);
+                waitSemaphore: presentWaitSem,
+                useInFlightFenceForPresent: true);
+            if (presentResult == Vulkan.OneTimeCommandResult.Failed)
+            {
+                Console.WriteLine("[LightWindow] PresentSrc via InFlightFence failed — retrying with sync fence.");
+                presentResult = Vulkan.VulkanEngine.TransitionSwapchainImage(
+                    imageIndex,
+                    Silk.NET.Vulkan.ImageLayout.ColorAttachmentOptimal,
+                    Silk.NET.Vulkan.ImageLayout.PresentSrcKhr,
+                    async: false,
+                    waitSemaphore: default,
+                    useInFlightFenceForPresent: false);
+            }
             Profiler.EndSampleIfCapturing("Window: TransitionToPresent");
 
             // Final transition is a sync one-time submit (CPU-joins). Do not
             // pass a wait semaphore into QueuePresent — Windows WSI vblank-paces
             // that wait as soon as the frame has real pixels (Content Browser / 3D).
+            //
+            // PresentSrc sits behind SceneView Raster+RT on the shared graphics queue.
+            // A heavy deferred/CSM frame (e.g. Rasterizer bridge entering view) often
+            // exceeds the 2s transfer wait without being wedged — join longer, then Present.
+            // Skipping Present leaves ImageAvailable pending → Acquire VUID-01779 crash.
+            if (presentResult == Vulkan.OneTimeCommandResult.SubmittedTimedOut)
+            {
+                Console.WriteLine("[LightWindow] PresentSrc 2s wait timed out — joining behind SceneView (up to 30s).");
+                Virtual3D.Draw.RtHangDiag.Note("PresentSrc join behind SceneView");
+                presentResult = Vulkan.VulkanEngine.Transfer.JoinPendingSubmit(30_000_000_000UL);
+                if (presentResult != Vulkan.OneTimeCommandResult.Succeeded)
+                {
+                    Console.WriteLine("[LightWindow] PresentSrc still live after 30s — DeviceWaitIdle then Present.");
+                    Virtual3D.Draw.RtHangDiag.Dump("PresentSrc join failed — DeviceWaitIdle");
+                    try { Vulkan.VulkanEngine.Context?.SafeDeviceWaitIdle(); }
+                    catch (Exception ex) { Console.WriteLine($"[LightWindow] DeviceWaitIdle: {ex.Message}"); }
+                    presentResult = Vulkan.VulkanEngine.Transfer.JoinPendingSubmit(1_000_000_000UL);
+                }
+            }
+
+            if (presentResult != Vulkan.OneTimeCommandResult.Succeeded)
+            {
+                Console.WriteLine($"[LightWindow] PresentSrc result={presentResult} — skipping Present (diag dump).");
+                Virtual3D.Draw.RtHangDiag.NotePresent($"skip:{presentResult}");
+                Virtual3D.Draw.RtHangDiag.Dump($"PresentSrc {presentResult} — Present skipped");
+                Draw.Draw2D.SetDefaultEndSignal(default);
+                return;
+            }
+
             Profiler.BeginSampleIfCapturing("Window: Present");
             Vulkan.VulkanEngine.Swapchain.Present(imageIndex, waitOnRenderFinished: false);
+            Virtual3D.Draw.RtHangDiag.NotePresent("Succeeded");
             Profiler.EndSampleIfCapturing("Window: Present");
 
             // AfterPresent kicks deferred SceneView 3D (sampled inside SceneView / GameRenderer).

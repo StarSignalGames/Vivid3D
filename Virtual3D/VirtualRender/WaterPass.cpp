@@ -6,7 +6,7 @@ VR_API int __cdecl vr_record_water(const VrWaterPass* pass)
 {
     if (pass == nullptr || pass->Cmd == 0 || pass->Pipeline == 0 || pass->PipelineLayout == 0)
         return 0;
-    if (pass->DescriptorSet == 0 || pass->ColorView == 0 || pass->DepthView == 0)
+    if (pass->DescriptorSet == 0 || pass->ColorView == 0 || pass->LinearDepthView == 0 || pass->DepthView == 0)
         return 0;
     if (pass->Width == 0 || pass->Height == 0)
         return 0;
@@ -17,12 +17,18 @@ VR_API int __cdecl vr_record_water(const VrWaterPass* pass)
 
     VkCommandBuffer cmd = (VkCommandBuffer)pass->Cmd;
 
-    VkRenderingAttachmentInfo color{};
-    color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    color.imageView = (VkImageView)pass->ColorView;
-    color.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-    color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingAttachmentInfo colors[2]{};
+    colors[0].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    colors[0].imageView = (VkImageView)pass->ColorView;
+    colors[0].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    colors[0].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    colors[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+    colors[1].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    colors[1].imageView = (VkImageView)pass->LinearDepthView;
+    colors[1].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    colors[1].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    colors[1].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 
     VkRenderingAttachmentInfo depth{};
     depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -35,8 +41,8 @@ VR_API int __cdecl vr_record_water(const VrWaterPass* pass)
     rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
     rendering.renderArea.extent = { pass->Width, pass->Height };
     rendering.layerCount = 1;
-    rendering.colorAttachmentCount = 1;
-    rendering.pColorAttachments = &color;
+    rendering.colorAttachmentCount = 2;
+    rendering.pColorAttachments = colors;
     rendering.pDepthAttachment = &depth;
 
     vkCmdBeginRendering(cmd, &rendering);

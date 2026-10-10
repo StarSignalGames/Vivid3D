@@ -9,6 +9,10 @@ layout(binding = 3, rgba16f) uniform writeonly image2D finalOutput;
 
 layout(push_constant) uniform Push {
     mat4 invProj;
+    int enableRtAa;
+    int pad0;
+    int pad1;
+    int pad2;
 } push;
 
 void main() {
@@ -16,24 +20,67 @@ void main() {
     ivec2 size = imageSize(finalOutput);
     if (coords.x >= size.x || coords.y >= size.y) return;
 
-    vec2 uv = (vec2(coords) + 0.5) / vec2(size);
-
-    // 1. Fetch Raster Data (1:1 Texel Fetch for bit-perfect alignment)
     vec4 rasterRGBA = texelFetch(rasterColor, coords, 0);
     float rDepth = texelFetch(rasterLinearDepth, coords, 0).r;
-    
-    // 2. Fetch Ray Data
+
     vec4 rayRGBA = texelFetch(rayColor, coords, 0);
-    float rayDepth = rayRGBA.a; // Alpha contains ray distance
-    
-    float rayLinearDepth = rayDepth;
-    
-    // 3. Compare depths and composite
+    float rayDepth = rayRGBA.a;
+
+    // Never punch out raster sky/background with RT misses (EnvIntensity 0 → black).
     vec4 finalColor = rasterRGBA;
-    if (rayDepth > 0.0 && rayDepth < 9999.0 && (rayLinearDepth < rDepth + 0.1 || rDepth >= 9999.0)) {
-        finalColor = vec4(rayRGBA.rgb, 1.0);
+    bool rasterIsSky = rDepth >= 9999.0;
+    bool rayHit = rayDepth > 0.0 && rayDepth < 9999.0
+        && !isnan(rayDepth) && !isinf(rayDepth);
+    if (rayHit && !rasterIsSky)
+    {
+        // Primary rays only hit RenderKind.Raytraced (mask 0x01). Prefer RT shading when
+        // the hit is at/nearer than the raster surface (same mesh fallback, or RT in front).
+        // Wide relative slack: planar hitT vs abs(view Z) can disagree by meters at range.
+        float slack = max(2.0, rDepth * 0.08);
+        if (rayDepth <= rDepth + slack)
+        {
+            if (push.enableRtAa == 0)
+            {
+                finalColor = vec4(rayRGBA.rgb, 1.0);
+            }
+            else
+            {
+                // Soften RT silhouettes: cross-filter when a neighbor is a miss or depth jump
+                // so 1spp edges do not stair-step against MSAA raster.
+                vec3 rtColor = rayRGBA.rgb;
+                float edge = 0.0;
+                vec3 sum = rtColor;
+                float wsum = 1.0;
+                ivec2 offs[4] = ivec2[](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+                for (int i = 0; i < 4; i++)
+                {
+                    ivec2 nc = coords + offs[i];
+                    if (nc.x < 0 || nc.y < 0 || nc.x >= size.x || nc.y >= size.y)
+                        continue;
+                    vec4 n = texelFetch(rayColor, nc, 0);
+                    bool nHit = n.a > 0.0 && n.a < 9999.0
+                        && !isnan(n.a) && !isinf(n.a);
+                    if (!nHit)
+                    {
+                        edge = 1.0;
+                        continue;
+                    }
+                    float dz = abs(n.a - rayDepth);
+                    if (dz > max(0.5, rayDepth * 0.02))
+                    {
+                        edge = 1.0;
+                        continue;
+                    }
+                    sum += n.rgb;
+                    wsum += 1.0;
+                }
+                rtColor = sum / max(wsum, 1.0);
+                float mixRt = mix(1.0, 0.7, edge);
+                finalColor = mix(rasterRGBA, vec4(rtColor, 1.0), mixRt);
+            }
+        }
     }
-    
+
     finalColor.a = 1.0;
     imageStore(finalOutput, coords, finalColor);
 }
