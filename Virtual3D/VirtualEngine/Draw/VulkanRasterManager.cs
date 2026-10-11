@@ -9264,10 +9264,8 @@ namespace Virtual3D.Draw
 
             RenderForwardPass(cmd, registry, view, vulkanProj);
 
-            if (!minimalPreview && ShouldRunEmissiveBloom())
-            {
-                RenderBloomCompositePass(cmd);
-            }
+            // Bloom composite is deferred until after sky/water (and after hybrid RT when used).
+            // Applying it here was overwritten by skybox / water / ComposeHybrid.
 
             if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
                 RecordCloudRaymarch(cmd, view, vulkanProj, invView, near, far);
@@ -9343,6 +9341,12 @@ namespace Virtual3D.Draw
                     Console.WriteLine($"[VulkanRaster] GPU particles skipped: {ex.Message}");
                 }
             }
+
+            // Emissive bloom halo must land after sky/water replace background pixels.
+            // When hybrid RT will rebuild HybridHdr (+ RT water), composite there instead
+            // so this pass is not wiped by ComposeHybrid / deferred water.
+            if (!minimalPreview && ShouldRunEmissiveBloom() && !ShouldDeferBloomCompositeToHybrid())
+                RenderBloomCompositePass(cmd);
 
             // Selection outline on HDR, then ACES, then gizmos on SDR.
             // When a Vulkan post-process (motion blur, SSR, DoF, …) will rebuild SDR on the

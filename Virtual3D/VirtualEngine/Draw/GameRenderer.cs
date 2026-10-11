@@ -107,18 +107,51 @@ namespace Virtual3D.Draw
             lock (_instances)
             {
                 foreach (var r in _instances)
+                {
                     r.WaitForActiveRenderTask();
+                    try
+                    {
+                        r.RasterManager?.WaitForFrameGpuComplete(0);
+                        r.RasterManager?.WaitForFrameGpuComplete(1);
+                    }
+                    catch { /* device already lost / fence torn down */ }
+                }
             }
 
-            VulkanRasterManager.ResetAllGlobalMeshAtlases();
-            VulkanRasterManager.ResetAllParticleSystems();
             var rt = VulkanRTManager.Current;
             if (rt != null)
             {
+                try { WaitForRenderTasksUsingRt(rt); }
+                catch { /* ignore */ }
+
+                // Force device idle — skipping teardown on busy RT left AS/atlases across LoadScene (Shift+Esc TDR).
+                bool drained = false;
+                try { drained = rt.DrainForSceneReload(forceDeviceIdle: true); }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[GameRenderer] ReleaseSceneGpuResources RT drain: {ex.Message}");
+                }
+
+                if (!drained)
+                {
+                    Console.WriteLine(
+                        "[GameRenderer] ReleaseSceneGpuResources: RT still busy after force idle — skip AS teardown.");
+                    rt.EnvMapView = default;
+                    // Still drop raster atlases/particles so play geometry cannot outlive the graph.
+                    try { VulkanRasterManager.ResetAllGlobalMeshAtlases(); }
+                    catch { /* ignore */ }
+                    try { VulkanRasterManager.ResetAllParticleSystems(); }
+                    catch { /* ignore */ }
+                    return;
+                }
+
                 rt.ClearMeshCache();
                 // Scene reload disposes IBL cubes; never leave a freed view in the RT descriptor cache.
                 rt.EnvMapView = default;
             }
+
+            VulkanRasterManager.ResetAllGlobalMeshAtlases();
+            VulkanRasterManager.ResetAllParticleSystems();
         }
 
         /// <summary>
@@ -152,10 +185,10 @@ namespace Virtual3D.Draw
             GtaoQuality = 1;
             EnableEmissiveBloom = true;
             EmissiveBloomIntensity = 1.35f;
-            EmissiveBloomBlurRadius = 2f;
-            EmissiveBloomBlurPasses = 2;
-            EmissiveBloomBoost = 1.7f;
-            EmissiveBloomThreshold = 0.02f;
+            EmissiveBloomBlurRadius = 3.5f;
+            EmissiveBloomBlurPasses = 3;
+            EmissiveBloomBoost = 1.8f;
+            EmissiveBloomThreshold = 0.05f;
             EnableCinematicSSR = false;
             ActiveEnvironmentType = EnvironmentType.CubeMap;
             EnableIBL = true;
@@ -777,24 +810,24 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// HDR emissive bloom (dual-filter). Applied after deferred lighting, before skybox/volumetrics composite.
+        /// HDR emissive bloom. Prefilter runs post-resolve; composite is after sky/water (or after hybrid RT).
         /// </summary>
         public static bool EnableEmissiveBloom { get; set; } = true;
 
         /// <summary>Strength of bloomed emissive added onto the lit scene.</summary>
         public static float EmissiveBloomIntensity { get; set; } = 1.35f;
 
-        /// <summary>Blur tap offset in half-res pixels (fixed 5-tap separable kernel).</summary>
-        public static float EmissiveBloomBlurRadius { get; set; } = 2.0f;
+        /// <summary>Separable blur tap offset in pixels (wider = softer halo).</summary>
+        public static float EmissiveBloomBlurRadius { get; set; } = 3.5f;
 
         /// <summary>Number of separable H/V blur iterations (more = wider glow).</summary>
-        public static int EmissiveBloomBlurPasses { get; set; } = 2;
+        public static int EmissiveBloomBlurPasses { get; set; } = 3;
 
         /// <summary>HDR multiplier applied to captured emissive before blur.</summary>
-        public static float EmissiveBloomBoost { get; set; } = 1.7f;
+        public static float EmissiveBloomBoost { get; set; } = 1.8f;
 
         /// <summary>Soft luminance knee — keeps dark gaps between panels out of the bloom chain.</summary>
-        public static float EmissiveBloomThreshold { get; set; } = 0.02f;
+        public static float EmissiveBloomThreshold { get; set; } = 0.05f;
 
         /// <summary>Debug: bloom apply pass replaces the whole framebuffer with solid green.</summary>
         public static bool EmissiveBloomDebugSolidGreen { get; set; } = false;

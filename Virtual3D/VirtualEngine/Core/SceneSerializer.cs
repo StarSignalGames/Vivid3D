@@ -224,10 +224,10 @@ namespace Virtual3D.Core
             public float VolumetricTemporalBlend { get; set; } = 0.07f;
             public bool EnableEmissiveBloom { get; set; } = true;
             public float EmissiveBloomIntensity { get; set; } = 1.35f;
-            public float EmissiveBloomBlurRadius { get; set; } = 2.0f;
-            public int EmissiveBloomBlurPasses { get; set; } = 2;
-            public float EmissiveBloomBoost { get; set; } = 1.7f;
-            public float EmissiveBloomThreshold { get; set; } = 0.02f;
+            public float EmissiveBloomBlurRadius { get; set; } = 3.5f;
+            public int EmissiveBloomBlurPasses { get; set; } = 3;
+            public float EmissiveBloomBoost { get; set; } = 1.8f;
+            public float EmissiveBloomThreshold { get; set; } = 0.05f;
             public string UpscaleMethod { get; set; } = "None";
             public float RenderScale { get; set; } = 1.0f;
             public string EnvironmentType { get; set; } = "CubeMap";

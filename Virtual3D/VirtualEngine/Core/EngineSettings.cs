@@ -922,24 +922,24 @@ namespace Virtual3D.Core
             {
                 case PostEffectQuality.High:
                     GameRenderer.EmissiveBloomIntensity = 1.55f;
-                    GameRenderer.EmissiveBloomBlurRadius = 2.6f;
+                    GameRenderer.EmissiveBloomBlurRadius = 4.0f;
                     GameRenderer.EmissiveBloomBlurPasses = 3;
-                    GameRenderer.EmissiveBloomBoost = 1.9f;
-                    GameRenderer.EmissiveBloomThreshold = 0.015f;
-                    break;
-                case PostEffectQuality.Low:
-                    GameRenderer.EmissiveBloomIntensity = 0.75f;
-                    GameRenderer.EmissiveBloomBlurRadius = 1.4f;
-                    GameRenderer.EmissiveBloomBlurPasses = 1;
-                    GameRenderer.EmissiveBloomBoost = 1.2f;
+                    GameRenderer.EmissiveBloomBoost = 2.0f;
                     GameRenderer.EmissiveBloomThreshold = 0.04f;
                     break;
-                default:
-                    GameRenderer.EmissiveBloomIntensity = 1.15f;
+                case PostEffectQuality.Low:
+                    GameRenderer.EmissiveBloomIntensity = 0.9f;
                     GameRenderer.EmissiveBloomBlurRadius = 2.0f;
                     GameRenderer.EmissiveBloomBlurPasses = 2;
-                    GameRenderer.EmissiveBloomBoost = 1.55f;
-                    GameRenderer.EmissiveBloomThreshold = 0.02f;
+                    GameRenderer.EmissiveBloomBoost = 1.4f;
+                    GameRenderer.EmissiveBloomThreshold = 0.08f;
+                    break;
+                default:
+                    GameRenderer.EmissiveBloomIntensity = 1.35f;
+                    GameRenderer.EmissiveBloomBlurRadius = 3.5f;
+                    GameRenderer.EmissiveBloomBlurPasses = 3;
+                    GameRenderer.EmissiveBloomBoost = 1.8f;
+                    GameRenderer.EmissiveBloomThreshold = 0.05f;
                     break;
             }
         }

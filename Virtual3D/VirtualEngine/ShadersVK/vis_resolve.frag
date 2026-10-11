@@ -401,11 +401,16 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
     roughness = float16_t(SpecularAARoughness(vec3(N), float(roughness)));
     roughness = clamp(roughness, 0.04hf, 1.0hf);
 
-    float16_t metallic = float16_t(mat.metallic);
-    if (mat.metallicMapIdx >= 0) {
+    // Preserve sentinels: metallic < -1.5 = skipLighting, (-1.5, 0) = skeletal.
+    // Clamping first wiped ProjectileEmissive Metallic=-2 → random lit/red VFX look in Play.
+    float metallicRaw = mat.metallic;
+    float16_t metallic = float16_t(metallicRaw);
+    if (metallicRaw >= 0.0 && mat.metallicMapIdx >= 0) {
         metallic = float16_t(textureGrad(uTextures[nonuniformEXT(mat.metallicMapIdx)], uv, duv_dx, duv_dy).r);
+        metallic = clamp(metallic, 0.0hf, 1.0hf);
+    } else if (metallicRaw >= 0.0) {
+        metallic = clamp(metallic, 0.0hf, 1.0hf);
     }
-    metallic = clamp(metallic, 0.0hf, 1.0hf);
 
     float16_t ao = float16_t(mat.ao);
     if (mat.aoMapIdx >= 0) {
@@ -437,8 +442,11 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
         metallic = -2.0hf;
     }
 
+    // Pure emissive → RenderColor for bloom prefilter (before deferred overwrites it).
     lit = vec4(vec3(emissive), 1.0);
-    albedoRough = vec4(vec3(albedo.rgb), float(roughness));
+    // Bake self-illumination into albedo so deferred / skipLighting shows a hard glow core
+    // (bloom alone was a soft halo with a dark surface).
+    albedoRough = vec4(vec3(albedo.rgb) + vec3(emissive), float(roughness));
     // Keep authored metallic for skeletal — -1 sentinel skipped IBL (hemi@1 vs IBL@envIntensity).
     normalMetallic = vec4(vec3(N) * 0.5 + 0.5, float(metallic));
     float skipEnv = ((instanceFlags & 2u) != 0u) ? 1.0 : 0.0;

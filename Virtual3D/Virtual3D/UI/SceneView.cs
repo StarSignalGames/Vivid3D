@@ -72,6 +72,7 @@ namespace VirtualEditor.UI
         private float _rmbHoldTime;
 
         private readonly SceneViewSelectionStrip _selectionStrip = new();
+        private SceneViewRenderDropdown? _renderDropdown;
         private const float CameraAltSlowFactor = 2.5f;
         private const float WheelDollyUnits = 2.0f;
         private const float MiddlePanUnitsPerPixel = 0.022f;
@@ -256,6 +257,8 @@ namespace VirtualEditor.UI
             // Ensure scroll container is visible and enabled to act as an overlay layer
             this._scrollContainer.IsEnabled = true;
             this._scrollContainer.IsVisible = true;
+
+            _renderDropdown = new SceneViewRenderDropdown(this);
 
             LightWindow.AfterSwapchainPresent += PumpDeferred3dAfterPresent;
         }
@@ -1394,6 +1397,13 @@ namespace VirtualEditor.UI
             }
             if (viewportSize.X <= 0 || viewportSize.Y <= 0) return;
 
+            // Always paint after 3D/loading fills — early returns below must not skip the eye button.
+            void DrawRenderDropdownOverlay()
+            {
+                try { _renderDropdown?.Draw(renderer, font, titleHeight); }
+                catch (Exception ex) { Console.WriteLine($"[SceneView] Render dropdown: {ex.Message}"); }
+            }
+
             if (GameRenderer == null)
             {
                 // Only tear down hidden tool previews — keep a visible Blend Space preview alive.
@@ -1465,6 +1475,7 @@ namespace VirtualEditor.UI
                         origin + new Vector2((viewportSize.X - m.X) * 0.5f, viewportSize.Y * 0.5f - 8f),
                         0.85f, Vector4.One);
                 }
+                DrawRenderDropdownOverlay();
                 return;
             }
 
@@ -1493,6 +1504,7 @@ namespace VirtualEditor.UI
                             0.65f, new Vector4(0.7f, 0.75f, 0.85f, 1f));
                     }
                 }
+                DrawRenderDropdownOverlay();
                 return;
             }
 
@@ -1627,53 +1639,62 @@ namespace VirtualEditor.UI
                 // Render 2D overlays for Cameras & Lights
                 if (ProjectInfo.CurrentRunMode != RunMode.Playing)
                 {
-                    // Draw camera icons
-                    _iconCamerasScratch.Clear();
-                    FindCamerasInGraph(EditorGlobals.CurrentGraph, _iconCamerasScratch);
-                    foreach (var cam in _iconCamerasScratch)
+                    if (EditorGlobals.ShowViewportCameraIcons)
                     {
-                        if (cam.Owner == null) continue;
-                        Vector2 screenPos = ProjectToScreen(cam.Owner.WorldPosition, activeCam, viewportSize);
-                        if (screenPos == Vector2.Zero) continue;
+                        _iconCamerasScratch.Clear();
+                        FindCamerasInGraph(EditorGlobals.CurrentGraph, _iconCamerasScratch);
+                        foreach (var cam in _iconCamerasScratch)
+                        {
+                            if (cam.Owner == null) continue;
+                            Vector2 screenPos = ProjectToScreen(cam.Owner.WorldPosition, activeCam, viewportSize);
+                            if (screenPos == Vector2.Zero) continue;
 
-                        Vector4 tint = (EditorGlobals.SelectedNode == cam.Owner) ? new Vector4(1, 1, 0, 1) : Vector4.One;
-                        DrawViewportIcon(renderer, screenPos, titleHeight, ProceduralIcons.Camera128, ProceduralIcons.Camera128Content, tint);
+                            Vector4 tint = (EditorGlobals.SelectedNode == cam.Owner) ? new Vector4(1, 1, 0, 1) : Vector4.One;
+                            DrawViewportIcon(renderer, screenPos, titleHeight, ProceduralIcons.Camera128, ProceduralIcons.Camera128Content, tint);
+                        }
                     }
 
-                    // Draw light icons
-                    _iconLightsScratch.Clear();
-                    FindLightsInGraph(EditorGlobals.CurrentGraph, _iconLightsScratch);
-                    foreach (var light in _iconLightsScratch)
+                    if (EditorGlobals.ShowViewportLightIcons)
                     {
-                        if (light.Owner == null) continue;
-                        Vector2 screenPos = ProjectToScreen(light.Owner.WorldPosition, activeCam, viewportSize);
-                        if (screenPos == Vector2.Zero) continue;
+                        _iconLightsScratch.Clear();
+                        FindLightsInGraph(EditorGlobals.CurrentGraph, _iconLightsScratch);
+                        foreach (var light in _iconLightsScratch)
+                        {
+                            if (light.Owner == null) continue;
+                            Vector2 screenPos = ProjectToScreen(light.Owner.WorldPosition, activeCam, viewportSize);
+                            if (screenPos == Vector2.Zero) continue;
 
-                        Vector4 tint = (EditorGlobals.SelectedNode == light.Owner) ? new Vector4(1, 1, 0, 1) : Vector4.One;
-                        DrawViewportIcon(renderer, screenPos, titleHeight, ProceduralIcons.Light128, ProceduralIcons.Light128Content, tint);
+                            Vector4 tint = (EditorGlobals.SelectedNode == light.Owner) ? new Vector4(1, 1, 0, 1) : Vector4.One;
+                            DrawViewportIcon(renderer, screenPos, titleHeight, ProceduralIcons.Light128, ProceduralIcons.Light128Content, tint);
+                        }
                     }
 
-                    _iconTransformsScratch.Clear();
-                    FindTransformNodesInGraph(EditorGlobals.CurrentGraph, _iconTransformsScratch);
-                    foreach (var transform in _iconTransformsScratch)
+                    if (EditorGlobals.ShowViewportEmptyNodeIcons)
                     {
-                        Vector2 screenPos = ProjectToScreen(transform.WorldPosition, activeCam, viewportSize);
-                        if (screenPos == Vector2.Zero) continue;
+                        _iconTransformsScratch.Clear();
+                        FindTransformNodesInGraph(EditorGlobals.CurrentGraph, _iconTransformsScratch);
+                        foreach (var transform in _iconTransformsScratch)
+                        {
+                            Vector2 screenPos = ProjectToScreen(transform.WorldPosition, activeCam, viewportSize);
+                            if (screenPos == Vector2.Zero) continue;
 
-                        Vector4 tint = (EditorGlobals.SelectedNode == transform) ? new Vector4(1, 1, 0, 1) : Vector4.One;
-                        DrawViewportIcon(renderer, screenPos, titleHeight, ProceduralIcons.Node128, ProceduralIcons.Node128Content, tint);
+                            Vector4 tint = (EditorGlobals.SelectedNode == transform) ? new Vector4(1, 1, 0, 1) : Vector4.One;
+                            DrawViewportIcon(renderer, screenPos, titleHeight, ProceduralIcons.Node128, ProceduralIcons.Node128Content, tint);
+                        }
                     }
 
-                    // Draw sound icons
-                    _iconSoundsScratch.Clear();
-                    FindSoundNodesInGraph(EditorGlobals.CurrentGraph, _iconSoundsScratch);
-                    foreach (var sound in _iconSoundsScratch)
+                    if (EditorGlobals.ShowViewportSoundIcons)
                     {
-                        Vector2 screenPos = ProjectToScreen(sound.WorldPosition, activeCam, viewportSize);
-                        if (screenPos == Vector2.Zero) continue;
+                        _iconSoundsScratch.Clear();
+                        FindSoundNodesInGraph(EditorGlobals.CurrentGraph, _iconSoundsScratch);
+                        foreach (var sound in _iconSoundsScratch)
+                        {
+                            Vector2 screenPos = ProjectToScreen(sound.WorldPosition, activeCam, viewportSize);
+                            if (screenPos == Vector2.Zero) continue;
 
-                        Vector4 tint = (EditorGlobals.SelectedNode == sound) ? new Vector4(1, 1, 0, 1) : Vector4.One;
-                        DrawViewportIcon(renderer, screenPos, titleHeight, ProceduralIcons.Audio128, ProceduralIcons.Audio128Content, tint);
+                            Vector4 tint = (EditorGlobals.SelectedNode == sound) ? new Vector4(1, 1, 0, 1) : Vector4.One;
+                            DrawViewportIcon(renderer, screenPos, titleHeight, ProceduralIcons.Audio128, ProceduralIcons.Audio128Content, tint);
+                        }
                     }
 
                     if (EditorGlobals.CurrentGizmo != null
@@ -1804,6 +1825,9 @@ namespace VirtualEditor.UI
                     renderer.PopScissor();
                 }
             }
+
+            // Above the 3D blit (normal child render runs before the viewport fill).
+            DrawRenderDropdownOverlay();
         }
 
         internal void UpdatePlayInputContext()
@@ -2199,6 +2223,11 @@ namespace VirtualEditor.UI
                 }
                 return;
             }
+
+            // Arm on press; menu opens on mouse-up so ProcessActiveContextMenu
+            // does not flash-dismiss the same left-click as an "outside" click.
+            if (button == MouseButton.Left && _renderDropdown != null && _renderDropdown.TryPress())
+                return;
 
             if (button == MouseButton.Left && _selectionStrip.IsInteractable && _selectionStrip.TryClick(this))
                 return;
@@ -2666,6 +2695,9 @@ namespace VirtualEditor.UI
             base.OnMouseUp(button);
             if (button == MouseButton.Middle)
                 _middlePanActive = false;
+
+            if (button == MouseButton.Left && _renderDropdown != null && _renderDropdown.TryRelease())
+                return;
 
             if (button == MouseButton.Right)
             {
@@ -3498,25 +3530,25 @@ namespace VirtualEditor.UI
             if (node is SoundNode)
             {
                 content = ProceduralIcons.Audio128Content;
-                return true;
+                return EditorGlobals.ShowViewportSoundIcons;
             }
 
             if (node.GetComponent<GameLight3D>() != null)
             {
                 content = ProceduralIcons.Light128Content;
-                return true;
+                return EditorGlobals.ShowViewportLightIcons;
             }
 
             if (node.GetComponent<CameraComponent>() != null && node.Name != "Editor Camera")
             {
                 content = ProceduralIcons.Camera128Content;
-                return true;
+                return EditorGlobals.ShowViewportCameraIcons;
             }
 
             if (node is TransformNode)
             {
                 content = ProceduralIcons.Node128Content;
-                return true;
+                return EditorGlobals.ShowViewportEmptyNodeIcons;
             }
 
             content = default;
@@ -3661,31 +3693,43 @@ namespace VirtualEditor.UI
                 }
             }
 
-            var lights = new List<GameLight3D>();
-            FindLightsInGraph(EditorGlobals.CurrentGraph!, lights);
-            foreach (var light in lights)
+            if (EditorGlobals.ShowViewportLightIcons)
             {
-                if (light.Owner == null) continue;
-                Consider(light.Owner, light.Owner.WorldPosition, ProceduralIcons.Light128Content);
+                var lights = new List<GameLight3D>();
+                FindLightsInGraph(EditorGlobals.CurrentGraph!, lights);
+                foreach (var light in lights)
+                {
+                    if (light.Owner == null) continue;
+                    Consider(light.Owner, light.Owner.WorldPosition, ProceduralIcons.Light128Content);
+                }
             }
 
-            var cameras = new List<CameraComponent>();
-            FindCamerasInGraph(EditorGlobals.CurrentGraph!, cameras);
-            foreach (var cam in cameras)
+            if (EditorGlobals.ShowViewportCameraIcons)
             {
-                if (cam.Owner == null) continue;
-                Consider(cam.Owner, cam.Owner.WorldPosition, ProceduralIcons.Camera128Content);
+                var cameras = new List<CameraComponent>();
+                FindCamerasInGraph(EditorGlobals.CurrentGraph!, cameras);
+                foreach (var cam in cameras)
+                {
+                    if (cam.Owner == null) continue;
+                    Consider(cam.Owner, cam.Owner.WorldPosition, ProceduralIcons.Camera128Content);
+                }
             }
 
-            var sounds = new List<SoundNode>();
-            FindSoundNodesInGraph(EditorGlobals.CurrentGraph!, sounds);
-            foreach (var sound in sounds)
-                Consider(sound, sound.WorldPosition, ProceduralIcons.Audio128Content);
+            if (EditorGlobals.ShowViewportSoundIcons)
+            {
+                var sounds = new List<SoundNode>();
+                FindSoundNodesInGraph(EditorGlobals.CurrentGraph!, sounds);
+                foreach (var sound in sounds)
+                    Consider(sound, sound.WorldPosition, ProceduralIcons.Audio128Content);
+            }
 
-            var transforms = new List<TransformNode>();
-            FindTransformNodesInGraph(EditorGlobals.CurrentGraph!, transforms);
-            foreach (var transform in transforms)
-                Consider(transform, transform.WorldPosition, ProceduralIcons.Node128Content);
+            if (EditorGlobals.ShowViewportEmptyNodeIcons)
+            {
+                var transforms = new List<TransformNode>();
+                FindTransformNodesInGraph(EditorGlobals.CurrentGraph!, transforms);
+                foreach (var transform in transforms)
+                    Consider(transform, transform.WorldPosition, ProceduralIcons.Node128Content);
+            }
 
             return bestNode;
         }
@@ -4893,6 +4937,12 @@ namespace VirtualEditor.UI
             _ppSettleFramesRemaining = 0;
         }
 
+        /// <summary>
+        /// Force the next frame to re-record 3D (shading / grid / gizmo) instead of idle-blitting
+        /// the last SDR until the camera moves.
+        /// </summary>
+        public void RequestViewportRefresh() => InvalidateIdle3dCache();
+
         private void MarkIdleFrameCaptured(CameraComponent cam)
         {
             _idleHasValidFrame = true;
@@ -5097,6 +5147,9 @@ namespace VirtualEditor.UI
             Console.WriteLine("[SceneView] Dispose begin");
             ReleaseCinematicExportTarget();
             BeginEditorTeardown();
+
+            try { _renderDropdown?.Dispose(); } catch { }
+            _renderDropdown = null;
 
             // Block bindless imports before IBL rebind / GameRenderer dispose (was loading particle.png).
             try { _rt?.BeginDispose(); } catch { }

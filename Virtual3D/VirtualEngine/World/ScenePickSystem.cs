@@ -822,6 +822,11 @@ namespace Virtual3D.World
             SinglePush* pPush = stackalloc SinglePush[1];
             *pPush = push;
             IntPtr pushPtr = (IntPtr)pPush;
+            // After Shift+Esc, RT/BLAS may still be rebuilding — one-time pick submits during
+            // that window DeviceLost the queue. Skip until TraceRays is allowed again.
+            if (VulkanRTManager.Current is { IsTraceSuspendedForReload: true })
+                return false;
+
             try
             {
                 _api.ExecuteComputeAndWait(cmd =>
@@ -897,6 +902,9 @@ namespace Virtual3D.World
 
             var set = _batchSet!;
             _api!.UpdateDescriptorSet(set, writes);
+
+            if (VulkanRTManager.Current is { IsTraceSuspendedForReload: true })
+                return false;
 
             uint groups = ((uint)push.RayCount + 63u) / 64u;
             BatchPush* pPush = stackalloc BatchPush[1];

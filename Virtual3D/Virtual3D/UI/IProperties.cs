@@ -108,7 +108,11 @@ namespace VirtualEditor.UI
                     _lastTarget = null;
                     _lastAttachStamp = 0;
                     _lastTargetsHash = 0;
-                    _editor.BannerSource = null;
+                    // FX editor drives the panel via GlobalProperties with PropertyTarget cleared;
+                    // still show the selected FX name in the banner (not "No selection").
+                    _editor.BannerSource = GlobalProperties != null && GlobalProperties.Count > 0
+                        ? EditorGlobals.SelectedObject ?? EditorGlobals.SelectedNode
+                        : null;
                     _editor.ManualProperties = GlobalProperties;
                 }
             }

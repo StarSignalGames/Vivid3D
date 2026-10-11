@@ -84,7 +84,13 @@ namespace VirtualEditor
     public class EditorConfig
     {
         public string ProjectPath { get; set; } = "";
-        public bool ShowViewportGrid { get; set; }
+        public bool ShowViewportGrid { get; set; } = true;
+
+        /// <summary>Scene View billboard icons (lights / cameras / sounds / empty nodes).</summary>
+        public bool ShowViewportLightIcons { get; set; } = true;
+        public bool ShowViewportCameraIcons { get; set; } = true;
+        public bool ShowViewportSoundIcons { get; set; } = true;
+        public bool ShowViewportEmptyNodeIcons { get; set; } = true;
 
         // Display HDR (editor-global, Vulkan)
         public bool EnableDisplayHdr { get; set; }
@@ -551,6 +557,28 @@ namespace VirtualEditor
         /// <summary>Show the floor reference grid in the 3D scene view (overlay only).</summary>
         public static bool ShowViewportGrid { get; set; } = true;
 
+        /// <summary>Scene View billboard icons for lights / cameras / sounds / empty transform nodes.</summary>
+        public static bool ShowViewportLightIcons { get; set; } = true;
+        public static bool ShowViewportCameraIcons { get; set; } = true;
+        public static bool ShowViewportSoundIcons { get; set; } = true;
+        public static bool ShowViewportEmptyNodeIcons { get; set; } = true;
+
+        /// <summary>Fired when <see cref="ViewportRenderMode"/> changes (menu bar + Scene View dropdown).</summary>
+        public static event Action? ViewportRenderModeChanged;
+
+        public static void SetViewportRenderMode(Virtual3D.Draw.ViewportRenderMode mode)
+        {
+            if (ViewportRenderMode == mode)
+            {
+                ViewportRenderModeChanged?.Invoke();
+                return;
+            }
+            ViewportRenderMode = mode;
+            ViewportRenderModeChanged?.Invoke();
+            // Idle Scene View otherwise keeps the last SDR until the camera moves.
+            GlobalWindows.SceneView?.RequestViewportRefresh();
+        }
+
         /// <summary>Persisted play chrome mode (Full / Editor). Used by the S3DEditor play toolbar.</summary>
         public static PlayDisplayMode PreferredPlayDisplayMode { get; set; } = PlayDisplayMode.Editor;
 
@@ -573,6 +601,10 @@ namespace VirtualEditor
                 {
                     ProjectPath = ProjectInfo.CurrentProjectPath,
                     ShowViewportGrid = ShowViewportGrid,
+                    ShowViewportLightIcons = ShowViewportLightIcons,
+                    ShowViewportCameraIcons = ShowViewportCameraIcons,
+                    ShowViewportSoundIcons = ShowViewportSoundIcons,
+                    ShowViewportEmptyNodeIcons = ShowViewportEmptyNodeIcons,
                     EnableDisplayHdr = Virtual3D.Draw.HdrDisplay.Enable,
                     HdrOutputMode = Virtual3D.Draw.HdrDisplay.PreferredMode.ToString(),
                     HdrPaperWhiteNits = Virtual3D.Draw.HdrDisplay.PaperWhiteNits,
@@ -610,6 +642,10 @@ namespace VirtualEditor
                     if (config != null)
                     {
                         ShowViewportGrid = config.ShowViewportGrid;
+                        ShowViewportLightIcons = config.ShowViewportLightIcons;
+                        ShowViewportCameraIcons = config.ShowViewportCameraIcons;
+                        ShowViewportSoundIcons = config.ShowViewportSoundIcons;
+                        ShowViewportEmptyNodeIcons = config.ShowViewportEmptyNodeIcons;
                         // Restore last hub project only when nothing was passed on the command line.
                         // Manager Open / CLI paths set ProjectPathFromCommandLine first; overwriting
                         // them here made VirtualEditor always reopen the previous project.

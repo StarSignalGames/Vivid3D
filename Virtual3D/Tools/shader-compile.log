@@ -1,4 +1,4 @@
-Vulkan shader build started 2026-10-05T08:57:17.0858947Z
+Vulkan shader build started 2026-10-11T10:09:14.8153767Z
 
 [ShadersVK] Compiler: C:\VulkanSDK\1.4.357.0\Bin\glslangValidator.exe
 [ShadersVK] atmosphere_multiscatter.comp -> atmosphere_multiscatter.comp.spv
@@ -75,17 +75,10 @@ C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\default.frag
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\default.vert
 [ShadersVK] deferred_light_clustered.frag -> deferred_light_clustered.frag.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_light_clustered.frag
+[ShadersVK] deferred_light_clustered.frag -DVOLUMETRIC_PIXEL_MARCH=1 -> deferred_light_clustered_vol.frag.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_light_clustered.frag
 [ShadersVK] denoise.comp -> denoise.comp.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\denoise.comp
-[ShadersVK] depth_pyramid.frag -> depth_pyramid.frag.spv
-C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\depth_pyramid.frag
-ERROR: C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\depth_pyramid.frag:2: 'location' : SPIR-V requires location for user input/output 
-ERROR: 1 compilation errors.  No code generated.
-
-
-ERROR: Linking fragment stage: Missing entry point: Each stage requires one entry point
-
-SPIR-V is not generated for failed compile or link
 [ShadersVK] epipolar_shaft_march.comp -> epipolar_shaft_march.comp.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\epipolar_shaft_march.comp
 [ShadersVK] epipolar_shaft_resolve.comp -> epipolar_shaft_resolve.comp.spv
@@ -282,6 +275,8 @@ C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\shadow_indirect.vert
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\skinning.comp
 [ShadersVK] skybox.frag -> skybox.frag.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\skybox.frag
+[ShadersVK] skybox.frag -DVOLUMETRIC_SKYBOX=1 -> skybox_vol.frag.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\skybox.frag
 [ShadersVK] skybox.vert -> skybox.vert.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\skybox.vert
 [ShadersVK] ssr.comp -> ssr.comp.spv
@@ -316,6 +311,8 @@ C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\vis_buffer.vert
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\vis_buffer_attr.frag
 [ShadersVK] vis_buffer_test.frag -> vis_buffer_test.frag.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\vis_buffer_test.frag
+[ShadersVK] vis_msaa_depth_min.frag -> vis_msaa_depth_min.frag.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\vis_msaa_depth_min.frag
 [ShadersVK] vis_resolve.frag -> vis_resolve.frag.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\vis_resolve.frag
 [ShadersVK] volumetric_blur.comp -> volumetric_blur.comp.spv
@@ -324,16 +321,6 @@ C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\volumetric_blur.comp
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\volumetric_froxel.comp
 [ShadersVK] volumetric_inject.comp -> volumetric_inject.comp.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\volumetric_inject.comp
-ERROR: C:/GameProjects/Virtual3D/VirtualEngine/ShadersVK/volumetric_scatter.glsl:29: 'lights' : undeclared identifier 
-ERROR: C:/GameProjects/Virtual3D/VirtualEngine/ShadersVK/volumetric_scatter.glsl:29: 'lights' :  left of '[' is not of type array, matrix, or vector  
-ERROR: C:/GameProjects/Virtual3D/VirtualEngine/ShadersVK/volumetric_scatter.glsl:29: '=' :  cannot convert from ' const float' to ' temp structure{ global highp 4X4 matrix of float ShadowView,  global highp 4X4 matrix of float ShadowProj,  global highp 3-component vector of float Position,  global highp float Intensity,  global highp 3-component vector of float Color,  global highp float Range,  global highp 3-component vector of float Direction,  global highp int Type,  global highp float InnerAngle,  global highp float OuterAngle,  global highp int ShadowMapIdx,  global highp int IsVolumetric,  global highp int HasSpecular,  global highp float ShadowTexelSizeX,  global highp float ShadowTexelSizeY,  global highp int Pad2,  global highp float SourceRadius,  global highp float _padRadius0,  global highp float _padRadius1,  global highp float _padRadius2}'
-ERROR: C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\volumetric_inject.comp:10: '' : compilation terminated 
-ERROR: 4 compilation errors.  No code generated.
-
-
-ERROR: Linking compute stage: Missing entry point: Each stage requires one entry point
-
-SPIR-V is not generated for failed compile or link
 [ShadersVK] volumetric_integrate.comp -> volumetric_integrate.comp.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\volumetric_integrate.comp
 [ShadersVK] volumetric_temporal.comp -> volumetric_temporal.comp.spv
@@ -352,7 +339,6 @@ C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\water.vert
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\water_planar.frag
 [ShadersVK] water_planar.vert -> water_planar.vert.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\water_planar.vert
-[ShadersVK] Compiled 165 shader(s) with C:\VulkanSDK\1.4.357.0\Bin\glslangValidator.exe
-[ShadersVK] FAILED: Shader compilation failed for:
- - C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\depth_pyramid.frag (exit 2)
- - C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\volumetric_inject.comp (exit 2)
+[ShadersVK] water_rt.rgen -> water_rt.rgen.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\water_rt.rgen
+[ShadersVK] Compiled 170 shader(s) with C:\VulkanSDK\1.4.357.0\Bin\glslangValidator.exe

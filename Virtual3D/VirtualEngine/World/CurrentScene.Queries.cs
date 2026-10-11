@@ -227,10 +227,15 @@ namespace Virtual3D.World
             if (node == null || Graph == null) return;
             ShutdownParticleFxInSubtree(node);
             if (node.Parent is GraphNode parent)
+            {
                 parent.RemoveChild(node);
+                node.SetGraphInternal(null);
+            }
             else
-                Graph.Roots.Remove(node);
-            node.SetGraphInternal(null);
+            {
+                // RemoveRoot clears Graph + StructureDirty (Roots.Remove alone left stale BVH/ECS).
+                Graph.RemoveRoot(node);
+            }
         }
 
         private static void ShutdownParticleFxInSubtree(GraphNode node)

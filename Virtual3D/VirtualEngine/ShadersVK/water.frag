@@ -65,7 +65,9 @@ void main()
     float roughness = clamp(push.uParams.y, 0.04, 1.0);
     float depthFade = max(push.uParams.w, 0.2);
     vec3 absorption = push.uAbsorptionEnv.xyz;
+    // AbsorptionEnv.w: 0 = no IBL, 1 = planar+env, 2 = RT water+env.
     bool hasEnv = push.uAbsorptionEnv.w > 0.5;
+    bool isRtWater = push.uAbsorptionEnv.w > 1.5;
     vec3 waterTint = push.uAlbedo.rgb;
 
     vec3 V = normalize(camPos - vWorldPos);
@@ -107,7 +109,10 @@ void main()
     vec2 screenUV = clamp(ClipToUv(vClip), vec2(0.002), vec2(0.998));
     float eyeDepth = max(abs(vClip.w), 1.0);
     float perspectiveScale = clamp(10.0 / eyeDepth, 0.18, 1.0);
-    vec2 waveOffset = N.xz * (0.018 * perspectiveScale);
+    // RT already bends rays with normals — keep only a light UV ripple (or none at range)
+    // so we do not double-warp and reintroduce sparkle.
+    float rtRippleScale = isRtWater ? mix(0.35, 0.08, smoothstep(20.0, 100.0, dist)) : 1.0;
+    vec2 waveOffset = N.xz * (0.018 * perspectiveScale * rtRippleScale);
     vec2 refractUV = clamp(screenUV + waveOffset, vec2(0.002), vec2(0.998));
     vec4 refractedSample = textureLod(uRefractionMap, refractUV, 0.0);
 
@@ -120,14 +125,38 @@ void main()
 
     // A point on the mirror plane occupies the same screen pixel in the real and
     // reflected cameras. The same wave offset distorts the planar image.
-    // 2x2 box + slight LOD softens stair-steps from planar edges / thin cables.
+    // RT: wider 3x3 + higher LOD to denoise 1-spp TraceRay sparkle at glancing angles.
     vec2 reflectUV = clamp(screenUV + waveOffset, vec2(0.002), vec2(0.998));
     vec2 reflectTexel = 1.0 / vec2(textureSize(uReflectionMap, 0));
-    vec4 planarSample =
-        (textureLod(uReflectionMap, reflectUV + reflectTexel * vec2(-0.5, -0.5), 0.25) +
-         textureLod(uReflectionMap, reflectUV + reflectTexel * vec2( 0.5, -0.5), 0.25) +
-         textureLod(uReflectionMap, reflectUV + reflectTexel * vec2(-0.5,  0.5), 0.25) +
-         textureLod(uReflectionMap, reflectUV + reflectTexel * vec2( 0.5,  0.5), 0.25)) * 0.25;
+    float reflectLod = isRtWater ? 0.85 : 0.25;
+    vec4 planarSample;
+    if (isRtWater)
+    {
+        vec4 acc = vec4(0.0);
+        float wSum = 0.0;
+        for (int oy = -1; oy <= 1; oy++)
+        {
+            for (int ox = -1; ox <= 1; ox++)
+            {
+                float w = (ox == 0 && oy == 0) ? 2.0 : 1.0;
+                acc += textureLod(uReflectionMap, reflectUV + reflectTexel * vec2(float(ox), float(oy)), reflectLod) * w;
+                wSum += w;
+            }
+        }
+        planarSample = acc / max(wSum, 1.0);
+        // Soft-knee HDR after the spatial filter (1-spp TraceRay fireflies).
+        float luma = max(Luma(planarSample.rgb), 1e-4);
+        float soft = luma / (1.0 + max(luma - 3.5, 0.0) * 0.4);
+        planarSample.rgb *= soft / luma;
+    }
+    else
+    {
+        planarSample =
+            (textureLod(uReflectionMap, reflectUV + reflectTexel * vec2(-0.5, -0.5), reflectLod) +
+             textureLod(uReflectionMap, reflectUV + reflectTexel * vec2( 0.5, -0.5), reflectLod) +
+             textureLod(uReflectionMap, reflectUV + reflectTexel * vec2(-0.5,  0.5), reflectLod) +
+             textureLod(uReflectionMap, reflectUV + reflectTexel * vec2( 0.5,  0.5), reflectLod)) * 0.25;
+    }
 
     // Same environment reflection as the backup: the wave normal bends the sky,
     // which is the blue ripple. A flat tint is not.

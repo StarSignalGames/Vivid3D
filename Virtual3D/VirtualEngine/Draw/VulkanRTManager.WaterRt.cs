@@ -289,7 +289,8 @@ namespace Virtual3D.Draw
         /// Trace water reflection/refraction into the planar water maps, then redraw water into HybridHdr.
         /// Always redraws deferred water so the surface is not missing when TLAS is empty.
         /// </summary>
-        private void RecordWaterRtPass(
+        /// <returns>True when water RT maps were traced this frame.</returns>
+        private bool RecordWaterRtPass(
             CommandBuffer cmd,
             Matrix4 view,
             Matrix4 proj,
@@ -299,7 +300,7 @@ namespace Virtual3D.Draw
         {
             var raster = VulkanRasterManager.FindForRt(this);
             if (raster == null || !raster.WantsRtWater)
-                return;
+                return false;
 
             var zRemap = Matrix4.CreateScale(1, 1, 0.5f) * Matrix4.CreateTranslation(0, 0, 0.5f);
             var vProj = proj * zRemap;
@@ -402,10 +403,12 @@ namespace Virtual3D.Draw
             if (!traced)
                 Console.WriteLine("[VulkanRT] RT Water: draw without RT maps (TLAS/pipeline unavailable)");
 
-            ImageView colorTarget = (_hybridHdrView.Handle != 0 && LastOutputIsHybrid)
+            // Only draw onto HybridHdr when maps were actually traced this frame.
+            ImageView colorTarget = (_hybridHdrView.Handle != 0 && LastOutputIsHybrid && traced)
                 ? _hybridHdrView
                 : _renderColorView;
             raster.RenderWaterSurfacesAfterRt(cmd, view, vProj, colorTarget);
+            return traced;
         }
     }
 }

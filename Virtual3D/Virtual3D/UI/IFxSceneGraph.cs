@@ -205,6 +205,12 @@ namespace VirtualEditor.UI
             RefreshRoots();
         }
 
+        public void EnsureExpanded(ParticleEffectInstance? node)
+        {
+            if (node != null)
+                _provider.EnsureExpanded(node);
+        }
+
         public override void OnUpdate(FrameEventArgs args)
         {
             base.OnUpdate(args);

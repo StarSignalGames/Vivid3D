@@ -550,6 +550,20 @@ namespace VirtualEditor.States
 
         private void BindGizmoToFx(ParticleEffectInstance? fx)
         {
+            // Graph root ("Untitled FX") has no emitters — Properties would stay empty.
+            // Prefer the first placed effect under the root so the inspector can bind.
+            if (fx != null && fx.IsGraphRoot)
+            {
+                var first = fx.FxChildren.FirstOrDefault();
+                if (first != null)
+                {
+                    _fxSceneGraph?.EnsureExpanded(fx);
+                    _fxGraph.Selected = first;
+                    _fxSceneGraph?.Select(first);
+                    fx = first;
+                }
+            }
+
             _gizmoBoundFx = fx;
             if (fx == null)
             {

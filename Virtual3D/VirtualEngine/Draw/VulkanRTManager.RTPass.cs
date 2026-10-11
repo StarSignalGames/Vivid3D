@@ -160,10 +160,21 @@ namespace Virtual3D.Draw
                 ComposeHybrid(cmd, proj, near, far, frameIdx);
             }
 
+            bool waterTraced = false;
             if (wantsRtWater)
-                RecordWaterRtPass(cmd, view, proj, camPos, frameIdx, lightCount);
+                waterTraced = RecordWaterRtPass(cmd, view, proj, camPos, frameIdx, lightCount);
+
+            // Water without RT maps must not keep HybridHdr present + bloom (boot DeviceLost).
+            if (LastOutputIsHybrid && !hasRtGeometry && !waterTraced)
+                LastOutputIsHybrid = false;
 
             RenderHybridParticleOverlay(cmd, view, proj);
+
+            // Bloom was deferred from raster so skybox / ComposeHybrid / RT water cannot wipe it.
+            // Composite onto HybridHdr (LastOutputIsHybrid) after those passes.
+            // Skip while suspended / mid-reload — recording BeginRendering on a dying HybridHdr DeviceLost.
+            if (LastOutputIsHybrid && !_rtTraceSuspended)
+                (rasterForWater ?? VulkanRasterManager.FindForRt(this))?.RenderBloomCompositeForPresent(cmd, frameIdx);
 
             InsertRTImageBarrier(cmd, _renderColorImage, ImageLayout.General, ImageLayout.General, memRw, memRw, ColorSubresource);
             // Must match the start barrier layout — claiming ShaderReadOnly when depth is

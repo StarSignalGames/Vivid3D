@@ -47,12 +47,13 @@ vec3 BlendRnm(vec3 n1, vec3 n2)
     return n1 * dot(n1, n2) / max(n1.z, 1e-4) - n2;
 }
 
-vec3 SampleEnv(vec3 dir)
+vec3 SampleEnv(vec3 dir, float lod)
 {
+    lod = clamp(lod, 0.0, 8.0);
     if ((push.enableSkyboxReflections & 1) != 0)
-        return textureLod(uEnvMap, dir, 0.0).rgb;
+        return textureLod(uEnvMap, dir, lod).rgb;
     if (push.envIntensity > 0.0)
-        return textureLod(uEnvMap, dir, 0.0).rgb * push.envIntensity;
+        return textureLod(uEnvMap, dir, lod).rgb * push.envIntensity;
     return vec3(0.0);
 }
 
@@ -60,7 +61,15 @@ vec3 SampleEnv(vec3 dir)
 // energy-conserving RT chit. Scale hit radiance so RT water matches planar brightness.
 const float kPlanarMatchGain = 3.14159265;
 
-vec3 TraceShaded(vec3 origin, vec3 dir, float tMax)
+vec3 SoftClampHdr(vec3 c)
+{
+    // Soft knee kills cyan/white fireflies without crushing mid-tones.
+    float luma = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+    float soft = luma / (1.0 + luma * 0.08);
+    return c * (soft / luma);
+}
+
+vec3 TraceShaded(vec3 origin, vec3 dir, float tMax, float smoothAmt)
 {
     // Single hit only — no bounce loop / nested shadow TraceRays (those TDRs).
     payload.depth = 0;
@@ -77,12 +86,15 @@ vec3 TraceShaded(vec3 origin, vec3 dir, float tMax)
     traceRayEXT(topLevelAS, gl_RayFlagsOpaqueEXT, 0x03u, 0, 0, 0,
         origin, 0.02, dir, tMax, 0);
 
+    // Distant / glancing water: bias env LOD up so miss + gloss IBL are not sparkly LOD-0.
+    float envLodBias = mix(0.5, 2.5, clamp(smoothAmt, 0.0, 1.0));
+
     if (payload.hitT >= 9999.0)
     {
         vec3 missCol = payload.color;
         if (dot(missCol, missCol) < 1e-8)
-            missCol = SampleEnv(dir);
-        return missCol;
+            missCol = SampleEnv(dir, envLodBias);
+        return SoftClampHdr(missCol);
     }
 
     vec3 lit = payload.color;
@@ -96,11 +108,13 @@ vec3 TraceShaded(vec3 origin, vec3 dir, float tMax)
         vec3 R = reflect(-V, N);
         float gloss = pow(clamp(1.0 - payload.roughness, 0.0, 1.0), 2.0);
         vec3 Fapprox = mix(vec3(0.08), max(payload.albedo, vec3(0.04)), clamp(gloss * 1.25, 0.0, 1.0));
-        lit += SampleEnv(R) * Fapprox * max(gloss, 0.35);
+        float envLod = clamp(payload.roughness * 6.0 + envLodBias, 0.0, 8.0);
+        // No hard gloss floor — that forced sharp env sparkle on every hit.
+        lit += SampleEnv(R, envLod) * Fapprox * gloss;
     }
 
     // Clamp so π-boosted hits stay in rgba16f and do not poison HDR/temporal.
-    return clamp(lit * kPlanarMatchGain, vec3(0.0), vec3(64.0));
+    return SoftClampHdr(clamp(lit * kPlanarMatchGain, vec3(0.0), vec3(32.0)));
 }
 
 void main()
@@ -155,19 +169,27 @@ void main()
         return;
     }
 
+    float dist = length(worldPos - rayOrigin);
+    vec3 I = normalize(rayDir);
+    // Flatten ripple normals with distance + elevated/glancing views so 1-spp
+    // reflect rays do not sparkle across building façades.
+    float viewUp = clamp(abs(I.y), 0.0, 1.0);          // high when looking down / shallow graze from above
+    float distFlatten = smoothstep(25.0, 140.0, dist);
+    float angleFlatten = smoothstep(0.12, 0.55, viewUp);
+    float smoothAmt = clamp(distFlatten * 0.55 + angleFlatten * 0.65, 0.0, 0.92);
+
     vec3 N = vec3(0.0, 1.0, 0.0);
     if (normalIdx >= 0)
     {
         vec2 uv1 = worldPos.xz * vec2(uvScale) + time * vec2(0.05, 0.04);
         vec2 uv2 = worldPos.xz * vec2(uvScale * 0.67) + time * vec2(-0.03, -0.02);
-        float dist = length(worldPos - rayOrigin);
-        float normalLod = clamp(log2(max(dist, 1.0) * uvScale) - 1.0, 0.0, 5.0);
+        float normalLod = clamp(log2(max(dist, 1.0) * uvScale) - 1.0 + smoothAmt * 1.5, 0.0, 6.0);
         vec3 nm1s = textureLod(textures[nonuniformEXT(normalIdx)], uv1, normalLod).rgb;
         if (HasUsableNormalMap(nm1s))
         {
             vec3 nm1 = nm1s * 2.0 - 1.0;
             vec3 nm2 = textureLod(textures[nonuniformEXT(normalIdx)], uv2, normalLod).rgb * 2.0 - 1.0;
-            float strength = 0.45;
+            float strength = mix(0.45, 0.12, smoothAmt);
             nm1.xy *= strength;
             nm2.xy *= strength;
             // Plane TBN: X = tangent, Z = bitangent, Y = normal.
@@ -176,7 +198,8 @@ void main()
         }
     }
 
-    vec3 I = normalize(rayDir);
+    // Blend toward flat plane normal for stable reflections at difficult angles.
+    N = normalize(mix(N, vec3(0.0, 1.0, 0.0), smoothAmt));
     if (dot(N, -I) < 0.0)
         N = -N;
 
@@ -184,12 +207,12 @@ void main()
     vec3 R = reflect(I, N);
     // One TraceRay per pixel (reflect). A second full-screen TraceShaded for refract
     // doubled cost and TDRd; approximate refraction with env along the refract dir.
-    vec3 reflectCol = TraceShaded(worldPos + N * 0.05, R, tMax);
+    vec3 reflectCol = TraceShaded(worldPos + N * 0.05, R, tMax, smoothAmt);
 
     vec3 T = refract(I, N, 1.0 / 1.33);
     if (dot(T, T) < 1e-6)
         T = normalize(I - N * dot(I, N));
-    vec3 refractCol = SampleEnv(normalize(T));
+    vec3 refractCol = SampleEnv(normalize(T), mix(1.0, 3.0, smoothAmt));
 
     imageStore(reflectImage, glCoords, vec4(reflectCol, 1.0));
     imageStore(refractImage, glCoords, vec4(refractCol, 1.0));

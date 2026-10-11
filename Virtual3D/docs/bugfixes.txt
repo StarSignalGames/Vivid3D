@@ -1,3 +1,30 @@
+11/10/2026 - RT particle reflections: dual-buffer BLAS per frame slot (shared rebuild DeviceLost on muzzle FX / first laser)
+11/10/2026 - Play/RT: no TraceRays while BLAS quarantined; StartPlay suspends+drains then post-reload hold (Play click DeviceLost)
+11/10/2026 - Post-reload RT hold: require BLAS idle streak (not one empty-queue frame); skip hybrid bloom when RT water has no maps
+11/10/2026 - StopPlay/Shift+Esc: hold TraceRays until BLAS rebuild idle; skip ScenePick during hold (quick UI after Esc DeviceLost)
+11/10/2026 - StopPlay/Shift+Esc: bloom→HybridHdr barrier after ComposeHybrid; skip bloom while RT suspended; drain again after play restore
+11/10/2026 - Emissive bloom: composite after sky/water (and after hybrid RT water) so halo is not wiped over sky/water
+11/10/2026 - Emissive bloom: removed broken dual-filter mip path (descriptor reuse + additive upsample → green/black mess); restored separable blur + sane defaults
+11/10/2026 - vis_resolve: keep Metallic skipLighting/skeletal sentinels (clamp wiped -2 → Play bolts lost unlit emissive)
+11/10/2026 - Color picker: HDR Intensity scale (emissive 33+ no longer crushed to 0–1 on swatch edit)
+11/10/2026 - Emissive bloom: luminance overdrive in prefilter + stronger defaults (HDR factors bloom harder)
+11/10/2026 - vis_resolve: keep Metallic skipLighting/skeletal sentinels (clamp was forcing 0 — Play bolts lit wrong)
+11/10/2026 - ItemProjectile: map-free light-blue emissive (Metallic=-2); HasCustomMaterial forced on spawn
+11/10/2026 - Emissive bloom: prefilter 1:1 sample (mip0 is full-res; outPx*2 half-res leftover shifted glow top-left)
+11/10/2026 - Emissive bloom: composite onto RenderColor only (HybridHdr target was wiped by ComposeHybrid → no glow on RT/water scenes)
+11/10/2026 - Emissive: resolve bakes emissive into albedo (deferred/skipLighting showed dark core; bloom-only halo)
+11/10/2026 - StopPlay (Shift+Esc): SuspendTrace + force DeviceWaitIdle before AS/atlas teardown; drop play Projectiles first
+11/10/2026 - GameItem recoil: CreateRotationZ barrel-up (Rx was roll → right jolt); kick along −fire in mount space
+11/10/2026 - ItemProjectile: fire along Muzzle.Right (barrel +X); drop +X yaw on Z-long BlasterFire (was end-on flash)
+11/10/2026 - ItemProjectile: one-frame laser — despawn by distance not Range/speed time; activate after AddRoot; skip Play()
+11/10/2026 - StopPlay (Shift+Esc): drain RT/raster fences before restore; ClearMeshCache skips AS destroy if TraceRays still live (TDR)
+11/10/2026 - GameItem: drop DataAnnotations.Range on ProjectileSpeed (ScriptManager had no ref; clashed with Range property → blaster import failed)
+11/10/2026 - RT particle reflections: AllocateBLAS + skip null-handle build (CreateBLAS quarantine returned 0 → DeviceLost on muzzle/inventory FX)
+11/10/2026 - Particle FX editor: selecting graph root binds first child + document Name props (Properties was empty / No selection)
+10/10/2026 - Scene View: Render tip taller padding; shading/grid/icon toggles RequestViewportRefresh (no camera nudge)
+10/10/2026 - S3DEditor: Recovery Scene menu attach uses GameObject.Children reorder (UIChildList has no Insert/Remove)
+10/10/2026 - Scene View: Render menu opens on mouse-up + overlay (LMB open was flash-dismissed as outside click)
+10/10/2026 - Scene View: Render eye button draws as viewport overlay after 3D blit (was child UI covered / skipped on loading early-outs)
 10/10/2026 - RT Water: DeviceLost — equal full-res maps before record (was writing half-res refract OOB); recursion depth 2; reflect-only TraceRay
 10/10/2026 - RT Water: full-res again; single-hit + env gloss + π gain (no bounce TraceRays — TDR-safe, bright like planar)
 10/10/2026 - RT Water: half-res single-hit TraceRays (no bounce/shadows, ≤4 lights, clamp) — multi-bounce/full-res still TDR’d

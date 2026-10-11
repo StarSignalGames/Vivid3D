@@ -911,6 +911,10 @@ namespace Virtual3D.UI
             if (prop.Name.Contains("Threshold")) return (0, 1);
             if (prop.Name.Contains("Range")) return (0, 1500);
             if (prop.Name.Contains("MaxSteps") || prop.Name.Contains("StepCount")) return (1, 512);
+            // HDR emissive factors (neon / lasers) — default (0,10) crushed overdrive edits.
+            if (prop.Name.Contains("Emissive", StringComparison.OrdinalIgnoreCase)) return (0, 256);
+            // GameItem projectile flight (m/s) — default (0,10) was too low for blaster bolts.
+            if (prop.Name.Contains("ProjectileSpeed", StringComparison.OrdinalIgnoreCase)) return (0, 50);
             return (0, 10);
         }
 
@@ -1867,7 +1871,8 @@ namespace Virtual3D.UI
                         sortedCategoryNames.Count <= 4
                         || catName.Equals("Particle FX Control", StringComparison.OrdinalIgnoreCase)
                         || catName.Equals("Transform", StringComparison.OrdinalIgnoreCase)
-                        || catName.Equals("Particle FX", StringComparison.OrdinalIgnoreCase);
+                        || catName.Equals("Particle FX", StringComparison.OrdinalIgnoreCase)
+                        || catName.StartsWith("Item ", StringComparison.OrdinalIgnoreCase);
                     _categoryExpanded[catName] = keepOpen;
                 }
 
@@ -2800,11 +2805,14 @@ namespace Virtual3D.UI
 
         private void ApplyStringPropertyDrop(PropertyData prop, string path)
         {
-            if (prop.Name.Equals("CollisionFxPath", StringComparison.OrdinalIgnoreCase) &&
+            if ((prop.Name.Equals("CollisionFxPath", StringComparison.OrdinalIgnoreCase)
+                    || prop.Name.Equals("FireVfxPath", StringComparison.OrdinalIgnoreCase)) &&
                 !Virtual3D.World.ParticleFXNode.IsParticleFxPath(path))
                 return;
 
-            if (prop.Name.Equals("CollisionSoundPath", StringComparison.OrdinalIgnoreCase) &&
+            if ((prop.Name.Equals("CollisionSoundPath", StringComparison.OrdinalIgnoreCase)
+                    || prop.Name.Equals("FirePrimarySoundPath", StringComparison.OrdinalIgnoreCase)
+                    || prop.Name.Equals("FireSecondarySoundPath", StringComparison.OrdinalIgnoreCase)) &&
                 !Virtual3D.World.SoundNode.IsAudioPath(path))
                 return;
 
@@ -2885,10 +2893,13 @@ namespace Virtual3D.UI
 
             if (name.EndsWith("FXPath", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("PFXPath", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("CollisionFxPath", StringComparison.OrdinalIgnoreCase))
+                name.Equals("CollisionFxPath", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("FireVfxPath", StringComparison.OrdinalIgnoreCase))
                 return new[] { ".particlefx.json", ".pfx", ".json" };
 
             if (name.Equals("CollisionSoundPath", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("FirePrimarySoundPath", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("FireSecondarySoundPath", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("KeypadKeySound", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("KeypadErrorSound", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("KeypadSuccessSound", StringComparison.OrdinalIgnoreCase))
@@ -3012,7 +3023,10 @@ namespace Virtual3D.UI
                 || prop.Name.EndsWith("FXPath", StringComparison.OrdinalIgnoreCase)
                 || prop.Name == "PFXPath"
                 || prop.Name == "CollisionFxPath"
+                || prop.Name == "FireVfxPath"
                 || prop.Name == "CollisionSoundPath"
+                || prop.Name == "FirePrimarySoundPath"
+                || prop.Name == "FireSecondarySoundPath"
                 || prop.Name == "KeypadKeySound"
                 || prop.Name == "KeypadErrorSound"
                 || prop.Name == "KeypadSuccessSound"

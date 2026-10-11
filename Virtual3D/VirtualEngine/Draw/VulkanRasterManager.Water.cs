@@ -1251,11 +1251,12 @@ namespace Virtual3D.Draw
                             mat?.Roughness ?? 0.12f,
                             Math.Max(mat?.RefractionStrength ?? 0.12f, 0.04f),
                             Math.Max(mat?.DepthFade ?? 0.55f, 0.2f)),
+                        // w: 0 = no IBL, 1 = planar+env, 2 = RT water (water.frag softens).
                         AbsorptionEnv = new Vector4(
                             mat?.AbsorptionColor.X ?? 0.03f,
                             mat?.AbsorptionColor.Y ?? 0.12f,
                             mat?.AbsorptionColor.Z ?? 0.20f,
-                            hasEnv ? 1f : 0f)
+                            _waterRtMapsReady ? 2f : (hasEnv ? 1f : 0f))
                     };
                     _vk.CmdPushConstants(
                         cmd, _waterLayout,

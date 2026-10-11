@@ -491,6 +491,16 @@ namespace Virtual3D.Draw
         /// </summary>
         private int _rtQualitySettleFrames;
         private bool _hadRtGeometryLastRecord;
+        /// <summary>
+        /// After StopPlay / ClearMeshCache: keep TraceRays off until BLAS queue/quarantine
+        /// stays idle for several frames. BLAS pumping still runs so this can clear.
+        /// </summary>
+        private bool _rtPostReloadHold;
+        private int _rtPostReloadHoldAge;
+        private int _rtPostReloadHoldIdleStreak;
+        private bool _rtPostReloadSawBlasWork;
+        private const int PostReloadHoldMinAgeFrames = 20;
+        private const int PostReloadHoldIdleStreakRequired = 10;
         public const int DefaultRtQualitySettleFrames = 16;
 
         /// <summary>
@@ -3487,7 +3497,9 @@ namespace Virtual3D.Draw
         /// </summary>
         private void PumpPendingBlas()
         {
-            if (_rtTraceSuspended)
+            // Full StopPlay suspend blocks BLAS too (AS teardown race). Post-reload hold must
+            // still pump BLAS or TraceRays stays off forever.
+            if (_rtTraceSuspended && !_rtPostReloadHold)
                 return;
             lock (_meshLock)
             {
@@ -3510,7 +3522,11 @@ namespace Virtual3D.Draw
                 }
 
                 if (_blasPending.Count == 0 || !_asManager.IsBlasFenceIdle() || _asManager.HasQuarantinedBlas)
+                {
+                    // Do not release hold here — only TryReleasePostReloadRtHold from the
+                    // per-frame RT path (needs consecutive idle frames after BLAS activity).
                     return;
+                }
 
                 while (_blasPending.Count > 0)
                 {
@@ -3833,11 +3849,12 @@ namespace Virtual3D.Draw
             var fence = _renderFences[frameIdx];
             if (_rtTraceSuspended)
             {
+                // Hang / StopPlay path: poll only (do not block 2s every frame). Keep suspended —
+                // ClearMeshCache clears it after AS teardown; clearing here raced DestroyBLAS.
                 var status = _ctx.Vk.GetFenceStatus(_ctx.Device, fence);
                 if (status != Result.Success)
                     return false;
                 _rtFenceSubmitted[frameIdx] = false;
-                _rtTraceSuspended = false;
                 return true;
             }
 
@@ -5331,7 +5348,8 @@ namespace Virtual3D.Draw
                     geoIndices,
                     tlasGeoIndices,
                     materials,
-                    instList);
+                    instList,
+                    frameIdx);
             }
 
             // 4. Upload Buffers
@@ -5358,12 +5376,12 @@ namespace Virtual3D.Draw
             }
 
             // 5. Per-frame TLAS — slot frameIdx only; the other frame may still TraceRays its TLAS.
-            // instList only contains finished BLAS (CreateBLAS quarantines until TryTake). A sibling
-            // mesh may still be quarantined for its own build — that must not block TraceRays on
-            // already-ready instances (switching Rasterizer→Raytraced would otherwise stay raster
-            // for minutes while BLAS pumps one mesh at a time).
+            // instList only contains finished BLAS (CreateBLAS quarantines until TryTake).
+            // Do NOT TraceRays / rebuild TLAS while any BLAS is quarantined: the one-time BLAS
+            // submit is not on the RT timeline, and racing TraceRays DeviceLost on Play/boot.
             bool tlasBuiltThisFrame = false;
-            if (instList.Count > 0 && !_rtTraceSuspended)
+            bool blasQuarantined = _asManager.HasQuarantinedBlas || !_asManager.IsBlasFenceIdle();
+            if (instList.Count > 0 && !_rtTraceSuspended && !blasQuarantined)
             {
                 _asManager.CmdBuildTLAS(_renderCommandBuffer, instList, tlasGeoIndices, frameIdx);
                 tlasBuiltThisFrame = _asManager.GetTLAS(frameIdx).Handle != 0;
@@ -5437,7 +5455,11 @@ namespace Virtual3D.Draw
             }
             // TraceRays only after a TLAS rebuild this frame with finished BLAS handles.
             // Walking a half-built BLAS or a stale TLAS after new instances appear hangs the GPU.
+            TryReleasePostReloadRtHold();
+
             bool hasRtGeometry = !_rtTraceSuspended
+                && !_rtPostReloadHold
+                && !blasQuarantined
                 && tlasBuiltThisFrame
                 && instList.Count > 0
                 && hasPrimaryRtInstances
@@ -5468,11 +5490,18 @@ namespace Virtual3D.Draw
             }
 
             var rasterWater = VulkanRasterManager.FindForRt(this);
+            // Never hybrid-compose / RT water while suspended or in post-reload BLAS hold —
+            // that path plus bloom on HybridHdr raced Shift+Esc UI and DeviceLost.
+            // Also require a live TLAS — "draw without RT maps" after hold-release DeviceLost on boot.
             bool wantsRtWater = RtSettings.EnableRtWater
+                && !_rtTraceSuspended
+                && !_rtPostReloadHold
+                && !blasQuarantined
                 && rasterWater != null
                 && rasterWater.WantsRtWater
                 && tlasBuiltThisFrame
-                && instList.Count > 0;
+                && instList.Count > 0
+                && _asManager.GetTLAS(frameIdx).Handle != 0;
 
             // Hybrid when Full-RT TraceRays runs, or RT Water needs HybridHdr for the late draw.
             LastOutputIsHybrid = (hasRtGeometry || wantsRtWater) && _hybridHdrImage.Handle != 0;
@@ -7024,16 +7053,183 @@ namespace Virtual3D.Draw
                 Current = null;
         }
 
+        /// <summary>True while StopPlay / scene reload has blocked new TraceRays.</summary>
+        public bool IsTraceSuspendedForReload => _rtTraceSuspended || _rtPostReloadHold;
+
+        /// <summary>
+        /// Stop new TraceRays immediately (StopPlay / scene reload) so in-flight work can drain.
+        /// </summary>
+        public void SuspendTraceForReload()
+        {
+            _rtTraceSuspended = true;
+            LastOutputIsHybrid = false;
+        }
+
+        /// <summary>
+        /// After play restore / mesh-cache clear: block TraceRays/hybrid until BLAS has been
+        /// observed busy then idle for several frames (avoids the empty-queue gap right after
+        /// ClearMeshCache before meshes re-enqueue — that early release DeviceLost on boot).
+        /// </summary>
+        public void BeginPostReloadRtHold()
+        {
+            ArmPostReloadRtHold();
+        }
+
+        /// <summary>
+        /// Allow TraceRays again after StopPlay post-restore drain (ClearMeshCache also clears this).
+        /// Prefer <see cref="BeginPostReloadRtHold"/> after restore so BLAS can settle first.
+        /// </summary>
+        public void ResumeTraceAfterReload()
+        {
+            _rtPostReloadHold = false;
+            _rtPostReloadHoldAge = 0;
+            _rtPostReloadHoldIdleStreak = 0;
+            _rtPostReloadSawBlasWork = false;
+            _rtTraceSuspended = false;
+        }
+
+        private void ArmPostReloadRtHold()
+        {
+            _rtPostReloadHold = true;
+            _rtTraceSuspended = true;
+            LastOutputIsHybrid = false;
+            _rtPostReloadHoldAge = 0;
+            _rtPostReloadHoldIdleStreak = 0;
+            _rtPostReloadSawBlasWork = _blasPending.Count > 0
+                || (_asManager != null && (_asManager.HasQuarantinedBlas || !_asManager.IsBlasFenceIdle()));
+            RequestRtQualitySettle(PostReloadHoldMinAgeFrames);
+        }
+
+        private void TryReleasePostReloadRtHold()
+        {
+            if (!_rtPostReloadHold)
+                return;
+
+            _rtPostReloadHoldAge++;
+            bool blasBusy = _blasPending.Count > 0
+                || (_asManager != null && (_asManager.HasQuarantinedBlas || !_asManager.IsBlasFenceIdle()));
+
+            // Always keep TraceRays off while the hold is armed.
+            _rtTraceSuspended = true;
+            LastOutputIsHybrid = false;
+
+            if (blasBusy)
+            {
+                _rtPostReloadSawBlasWork = true;
+                _rtPostReloadHoldIdleStreak = 0;
+                return;
+            }
+
+            _rtPostReloadHoldIdleStreak++;
+
+            // Gap after ClearMeshCache: pending is empty before imports enqueue BLAS.
+            // Releasing there let TraceRays + RT Water run and DeviceLost on boot.
+            if (!_rtPostReloadSawBlasWork && _rtPostReloadHoldAge < PostReloadHoldMinAgeFrames)
+                return;
+            if (_rtPostReloadHoldIdleStreak < PostReloadHoldIdleStreakRequired)
+                return;
+            if (_rtPostReloadHoldAge < PostReloadHoldMinAgeFrames)
+                return;
+
+            _rtPostReloadHold = false;
+            _rtPostReloadHoldAge = 0;
+            _rtPostReloadHoldIdleStreak = 0;
+            _rtPostReloadSawBlasWork = false;
+            _rtTraceSuspended = false;
+            RequestRtQualitySettle(8);
+            Console.WriteLine("[VulkanRT] Post-reload RT hold released (BLAS idle streak).");
+        }
+
+        /// <summary>
+        /// Wait RT/post-process fences (and device idle when safe) before scene reload destroys AS.
+        /// Returns false when TraceRays is still live — caller must not DestroyBLAS/TLAS yet
+        /// unless <paramref name="forceDeviceIdle"/> succeeds.
+        /// </summary>
+        public bool DrainForSceneReload(bool forceDeviceIdle = false)
+        {
+            // Block new TraceRays while we wait — otherwise StopPlay races another submit.
+            _rtTraceSuspended = true;
+            LastOutputIsHybrid = false;
+
+            try
+            {
+                WaitForPostProcessGpuComplete(0);
+                WaitForPostProcessGpuComplete(1);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[VulkanRT] DrainForSceneReload PP wait: {ex.Message}");
+            }
+
+            bool ready = WaitAllSubmittedRtFences();
+            if (!ready && forceDeviceIdle)
+            {
+                try
+                {
+                    _ctx.SafeDeviceWaitIdle();
+                    for (int i = 0; i < _rtFenceSubmitted.Length; i++)
+                        _rtFenceSubmitted[i] = false;
+                    ready = true;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[VulkanRT] DrainForSceneReload SafeDeviceWaitIdle: {ex.Message}");
+                }
+            }
+            else if (ready)
+            {
+                try { _ctx.SafeWaitIdle(); }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[VulkanRT] DrainForSceneReload SafeWaitIdle: {ex.Message}");
+                    if (forceDeviceIdle)
+                    {
+                        try
+                        {
+                            _ctx.SafeDeviceWaitIdle();
+                            for (int i = 0; i < _rtFenceSubmitted.Length; i++)
+                                _rtFenceSubmitted[i] = false;
+                            ready = true;
+                        }
+                        catch (Exception ex2)
+                        {
+                            Console.WriteLine($"[VulkanRT] DrainForSceneReload force idle: {ex2.Message}");
+                            ready = false;
+                        }
+                    }
+                    else
+                    {
+                        ready = false;
+                    }
+                }
+            }
+
+            // Keep suspended until ClearMeshCache finishes AS teardown (caller clears there).
+            return ready;
+        }
+
         /// <summary>Release imported GPU meshes so a scene reload does not leak VRAM.</summary>
         public void ClearMeshCache()
         {
-            // Prefer RT fence drains over QueueWaitIdle — a hung TraceRays must not freeze reload.
-            WaitAllSubmittedRtFences();
-            if (!_rtTraceSuspended)
+            // StopPlay must force device idle — aborting AS destroy left atlases/TLAS live across
+            // LoadSceneFromJson and DeviceLost on the next TraceRays.
+            if (!DrainForSceneReload(forceDeviceIdle: true))
             {
-                try { _ctx.SafeWaitIdle(); }
-                catch (Exception ex) { Console.WriteLine($"[VulkanRT] ClearMeshCache SafeWaitIdle: {ex.Message}"); }
+                Console.WriteLine(
+                    "[VulkanRT] ClearMeshCache aborted — RT still busy after force idle; leaving AS/buffers.");
+                lock (_meshLock)
+                {
+                    _blasPending.Clear();
+                    _blasPriority.Clear();
+                }
+                LastOutputIsHybrid = false;
+                _hadRtGeometryLastRecord = false;
+                _rtHistoryValid = false;
+                return;
             }
+
+            try { DestroyParticleReflectionResources(); }
+            catch (Exception ex) { Console.WriteLine($"[VulkanRT] Particle reflection teardown: {ex.Message}"); }
 
             // TLAS still referenced destroyed BLAS addresses after reload → black hybrid + TraceRays hang.
             try { _asManager.DestroyTLAS(); }
@@ -7053,11 +7249,10 @@ namespace Virtual3D.Draw
                 DisposeSkeletalInstance(inst);
             _skeletalInstanceCache.Clear();
 
-            _rtTraceSuspended = false;
-            LastOutputIsHybrid = false;
+            // Keep TraceRays off until BLAS rebuild settles (also covers initial scene open).
+            ArmPostReloadRtHold();
             _hadRtGeometryLastRecord = false;
             _rtHistoryValid = false;
-            RequestRtQualitySettle();
             for (int i = 0; i < _lastTlasHandles.Length; i++)
                 _lastTlasHandles[i] = 0;
             for (int i = 0; i < _descriptorsDirty.Length; i++)

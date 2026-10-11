@@ -400,11 +400,15 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
     if ((mat.flags & 1) != 0) roughness = 1.0 - roughness;
     roughness = SpecularAARoughness(N, roughness);
 
-    float metallic = mat.metallic;
-    if (mat.metallicMapIdx >= 0) {
+    // Preserve sentinels: metallic < -1.5 = skipLighting, (-1.5, 0) = skeletal.
+    float metallicRaw = mat.metallic;
+    float metallic = metallicRaw;
+    if (metallicRaw >= 0.0 && mat.metallicMapIdx >= 0) {
         metallic = textureGrad(uTextures[nonuniformEXT(mat.metallicMapIdx)], uv, duv_dx, duv_dy).r;
+        metallic = clamp(metallic, 0.0, 1.0);
+    } else if (metallicRaw >= 0.0) {
+        metallic = clamp(metallic, 0.0, 1.0);
     }
-    metallic = clamp(metallic, 0.0, 1.0);
 
     float ao = mat.ao;
     if (mat.aoMapIdx >= 0) {
@@ -437,8 +441,10 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
 
     albedo += (dither - 0.5) / 255.0;
 
+    // Pure emissive → RenderColor for bloom prefilter (before deferred overwrites it).
     lit = vec4(emissive, 1.0);
-    albedoRough = vec4(albedo, roughness);
+    // Bake self-illumination into albedo so deferred / skipLighting shows a hard glow core.
+    albedoRough = vec4(albedo + emissive, roughness);
     // Keep authored metallic for skeletal — -1 sentinel skipped IBL (hemi@1 vs IBL@envIntensity).
     normalMetallic = vec4(N * 0.5 + 0.5, metallic);
     float skipEnv = ((instanceFlags & 2u) != 0u) ? 1.0 : 0.0;

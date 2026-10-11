@@ -15,18 +15,41 @@ namespace Virtual3D.Draw
         public const uint ParticleReflectionInstanceMask = 0x04;
         private const uint MaxParticleReflectionQuads = 65536;
         private const uint ParticleReflectionGeometryVersion = 4; // v4: sqrt(2) cube proxy + plane shading
+        private const int ParticleReflectionFrameSlots = 2;
 
-        private VulkanBuffer? _particleRtVertexBuffer;
-        private VulkanBuffer? _particleRtIndexBuffer;
-        private VulkanBuffer? _particleRtScratchBuffer;
-        private AccelerationStructureKHR _particleRtBlas;
-        private uint _particleRtMaxQuads;
-        private uint _particleRtGeometryVersion;
+        // Per-frame BLAS/geometry — shared rebuild while the other slot TraceRays was DeviceLost
+        // on muzzle FX / first laser (billboard reflections + BounceCount>1).
+        private readonly VulkanBuffer?[] _particleRtVertexBuffer = new VulkanBuffer?[ParticleReflectionFrameSlots];
+        private readonly VulkanBuffer?[] _particleRtIndexBuffer = new VulkanBuffer?[ParticleReflectionFrameSlots];
+        private readonly VulkanBuffer?[] _particleRtScratchBuffer = new VulkanBuffer?[ParticleReflectionFrameSlots];
+        private readonly AccelerationStructureKHR[] _particleRtBlas = new AccelerationStructureKHR[ParticleReflectionFrameSlots];
+        private readonly uint[] _particleRtMaxQuads = new uint[ParticleReflectionFrameSlots];
+        private readonly uint[] _particleRtGeometryVersion = new uint[ParticleReflectionFrameSlots];
 
         private Pipeline _particleRtBuildPipeline;
         private PipelineLayout _particleRtBuildPipelineLayout;
         private DescriptorSetLayout _particleRtBuildDescriptorLayout;
-        private DescriptorSet _particleRtBuildDescriptorSet;
+        private readonly DescriptorSet[] _particleRtBuildDescriptorSet = new DescriptorSet[ParticleReflectionFrameSlots];
+
+        private void DestroyParticleReflectionSlot(int slot)
+        {
+            if ((uint)slot >= ParticleReflectionFrameSlots)
+                return;
+
+            if (_particleRtBlas[slot].Handle != 0)
+            {
+                _asManager.DestroyBLAS(_particleRtBlas[slot]);
+                _particleRtBlas[slot] = default;
+            }
+            _particleRtVertexBuffer[slot]?.Dispose();
+            _particleRtIndexBuffer[slot]?.Dispose();
+            _particleRtScratchBuffer[slot]?.Dispose();
+            _particleRtVertexBuffer[slot] = null;
+            _particleRtIndexBuffer[slot] = null;
+            _particleRtScratchBuffer[slot] = null;
+            _particleRtMaxQuads[slot] = 0;
+            _particleRtGeometryVersion[slot] = 0;
+        }
 
         private void DestroyParticleReflectionResources()
         {
@@ -46,69 +69,60 @@ namespace Virtual3D.Draw
                 _particleRtBuildDescriptorLayout = default;
             }
 
-            if (_particleRtBlas.Handle != 0)
+            for (int i = 0; i < ParticleReflectionFrameSlots; i++)
             {
-                _asManager.DestroyBLAS(_particleRtBlas);
-                _particleRtBlas = default;
+                DestroyParticleReflectionSlot(i);
+                _particleRtBuildDescriptorSet[i] = default;
             }
-            _particleRtVertexBuffer?.Dispose();
-            _particleRtIndexBuffer?.Dispose();
-            _particleRtScratchBuffer?.Dispose();
-            _particleRtVertexBuffer = null;
-            _particleRtIndexBuffer = null;
-            _particleRtScratchBuffer = null;
-            _particleRtMaxQuads = 0;
-            _particleRtGeometryVersion = 0;
         }
 
-        private void EnsureParticleReflectionCapacity(uint quadCount)
+        private void EnsureParticleReflectionCapacity(int frameIdx, uint quadCount)
         {
+            int slot = frameIdx & 1;
             uint needed = Math.Min(Math.Max(quadCount, 1u), MaxParticleReflectionQuads);
-            if (_particleRtMaxQuads >= needed
-                && _particleRtBlas.Handle != 0
-                && _particleRtGeometryVersion == ParticleReflectionGeometryVersion)
+            if (_particleRtMaxQuads[slot] >= needed
+                && _particleRtBlas[slot].Handle != 0
+                && _particleRtGeometryVersion[slot] == ParticleReflectionGeometryVersion)
                 return;
 
-            if (_particleRtBlas.Handle != 0)
+            // Caller already waited this slot's RT fence before recording; still refuse if flagged live.
+            if (_rtFenceSubmitted[slot])
             {
-                _asManager.DestroyBLAS(_particleRtBlas);
-                _particleRtBlas = default;
+                if (!WaitForRtFenceIfSubmitted(slot))
+                    return;
             }
-            _particleRtVertexBuffer?.Dispose();
-            _particleRtIndexBuffer?.Dispose();
-            _particleRtScratchBuffer?.Dispose();
 
-            _particleRtMaxQuads = needed;
-            _particleRtGeometryVersion = ParticleReflectionGeometryVersion;
+            DestroyParticleReflectionSlot(slot);
+
+            _particleRtMaxQuads[slot] = needed;
+            _particleRtGeometryVersion[slot] = ParticleReflectionGeometryVersion;
             uint vertexCount = needed * 8;
             uint indexCount = needed * 36;
             var deviceLocal = MemoryPropertyFlags.DeviceLocalBit;
             var addrUsage = BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit | BufferUsageFlags.AccelerationStructureBuildInputReadOnlyBitKhr;
 
-            _particleRtVertexBuffer = new VulkanBuffer(
+            _particleRtVertexBuffer[slot] = new VulkanBuffer(
                 _ctx.Vk, _ctx.Device, _ctx.PhysicalDevice,
                 Math.Max(16ul, (ulong)vertexCount * (ulong)sizeof(RTVertex)),
                 addrUsage,
                 deviceLocal);
-            _particleRtIndexBuffer = new VulkanBuffer(
+            _particleRtIndexBuffer[slot] = new VulkanBuffer(
                 _ctx.Vk, _ctx.Device, _ctx.PhysicalDevice,
                 Math.Max(16ul, (ulong)indexCount * sizeof(uint)),
                 addrUsage,
                 deviceLocal);
 
-            uint scratchSize = _asManager.GetBLASBuildScratchSize(vertexCount, indexCount);
-            _particleRtScratchBuffer = new VulkanBuffer(
+            uint scratchSize = _asManager.GetBLASBuildScratchSize(vertexCount, indexCount, allowUpdate: true);
+            _particleRtScratchBuffer[slot] = new VulkanBuffer(
                 _ctx.Vk, _ctx.Device, _ctx.PhysicalDevice,
                 Math.Max(16ul, scratchSize),
                 BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit,
                 deviceLocal);
 
-            _particleRtBlas = _asManager.CreateBLAS(
-                _particleRtVertexBuffer.GetDeviceAddress(),
-                _particleRtIndexBuffer.GetDeviceAddress(),
-                vertexCount,
-                indexCount,
-                allowUpdate: true);
+            // Allocate only — CreateBLAS quarantines and returns a null handle, which made
+            // CmdBuildSkeletalBLAS DeviceLost as soon as billboard reflections saw particles
+            // (muzzle FX, inventory FX, etc.). Build happens on the RT command buffer below.
+            _particleRtBlas[slot] = _asManager.AllocateBLAS(vertexCount, indexCount, allowUpdate: true);
         }
 
         private void InitParticleReflectionBuildPipeline()
@@ -169,30 +183,35 @@ namespace Virtual3D.Draw
             _ctx.Vk.DestroyShaderModule(_ctx.Device, module, null);
             SilkMarshal.Free((nint)stageInfo.PName);
 
-            var dsLayoutAlloc = _particleRtBuildDescriptorLayout;
+            var layouts = stackalloc DescriptorSetLayout[ParticleReflectionFrameSlots];
+            for (int i = 0; i < ParticleReflectionFrameSlots; i++)
+                layouts[i] = _particleRtBuildDescriptorLayout;
             var allocInfo = new DescriptorSetAllocateInfo
             {
                 SType = StructureType.DescriptorSetAllocateInfo,
                 DescriptorPool = _descriptorPool,
-                DescriptorSetCount = 1,
-                PSetLayouts = &dsLayoutAlloc
+                DescriptorSetCount = ParticleReflectionFrameSlots,
+                PSetLayouts = layouts
             };
-            _ctx.Vk.AllocateDescriptorSets(_ctx.Device, &allocInfo, out _particleRtBuildDescriptorSet);
+            fixed (DescriptorSet* pSets = _particleRtBuildDescriptorSet)
+                _ctx.Vk.AllocateDescriptorSets(_ctx.Device, &allocInfo, pSets);
         }
 
         private void UpdateParticleReflectionBuildDescriptors(
+            int frameIdx,
             VulkanBuffer particlePool,
             VulkanBuffer counterBlock,
             VulkanBuffer simParams,
             VulkanBuffer aliveQuadIndices)
         {
+            int slot = frameIdx & 1;
             var infos = stackalloc DescriptorBufferInfo[6];
             infos[0] = new DescriptorBufferInfo { Buffer = particlePool.Buffer, Offset = 0, Range = Vk.WholeSize };
             infos[1] = new DescriptorBufferInfo { Buffer = counterBlock.Buffer, Offset = 0, Range = Vk.WholeSize };
             infos[2] = new DescriptorBufferInfo { Buffer = simParams.Buffer, Offset = 0, Range = Vk.WholeSize };
             infos[3] = new DescriptorBufferInfo { Buffer = aliveQuadIndices.Buffer, Offset = 0, Range = Vk.WholeSize };
-            infos[4] = new DescriptorBufferInfo { Buffer = _particleRtVertexBuffer!.Buffer, Offset = 0, Range = Vk.WholeSize };
-            infos[5] = new DescriptorBufferInfo { Buffer = _particleRtIndexBuffer!.Buffer, Offset = 0, Range = Vk.WholeSize };
+            infos[4] = new DescriptorBufferInfo { Buffer = _particleRtVertexBuffer[slot]!.Buffer, Offset = 0, Range = Vk.WholeSize };
+            infos[5] = new DescriptorBufferInfo { Buffer = _particleRtIndexBuffer[slot]!.Buffer, Offset = 0, Range = Vk.WholeSize };
 
             var bindings = stackalloc uint[] { 0u, 4u, 8u, 11u, 16u, 17u };
             var writes = stackalloc WriteDescriptorSet[6];
@@ -201,7 +220,7 @@ namespace Virtual3D.Draw
                 writes[i] = new WriteDescriptorSet
                 {
                     SType = StructureType.WriteDescriptorSet,
-                    DstSet = _particleRtBuildDescriptorSet,
+                    DstSet = _particleRtBuildDescriptorSet[slot],
                     DstBinding = bindings[i],
                     DescriptorCount = 1,
                     DescriptorType = bindings[i] == 8 ? DescriptorType.UniformBuffer : DescriptorType.StorageBuffer,
@@ -221,9 +240,16 @@ namespace Virtual3D.Draw
             List<int> geoIndices,
             List<int> tlasGeoIndices,
             List<RTMaterialData> materials,
-            List<(Matrix4 transform, AccelerationStructureKHR blas, uint sbtOffset, uint mask)> instList)
+            List<(Matrix4 transform, AccelerationStructureKHR blas, uint sbtOffset, uint mask)> instList,
+            int frameIdx)
         {
             if (!RtSettings.EnableBillboardReflections || RtSettings.BounceCount <= 1)
+                return false;
+            // Do not rebuild particle BLAS into a CB that will skip TraceRays — still races the
+            // other slot if hold/quarantine clears mid-frame, and wastes GPU on Play/stop.
+            if (_rtTraceSuspended || _rtPostReloadHold
+                || (_asManager?.HasQuarantinedBlas ?? false)
+                || !(_asManager?.IsBlasFenceIdle() ?? true))
                 return false;
             if (!particles.TryGetRtBillboardReflectionSources(
                     out var particlePool,
@@ -238,16 +264,25 @@ namespace Virtual3D.Draw
             if (quadCount == 0)
                 return false;
 
-            EnsureParticleReflectionCapacity(quadCount);
+            int slot = frameIdx & 1;
+            EnsureParticleReflectionCapacity(frameIdx, quadCount);
+            if (_particleRtBlas[slot].Handle == 0
+                || _particleRtVertexBuffer[slot] == null
+                || _particleRtIndexBuffer[slot] == null
+                || _particleRtScratchBuffer[slot] == null)
+                return false;
+
             InitParticleReflectionBuildPipeline();
-            UpdateParticleReflectionBuildDescriptors(particlePool, counterBlock, simParams, aliveQuadIndices);
+            if (_particleRtBuildDescriptorSet[slot].Handle == 0)
+                return false;
+            UpdateParticleReflectionBuildDescriptors(frameIdx, particlePool, counterBlock, simParams, aliveQuadIndices);
 
             _ctx.Vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _particleRtBuildPipeline);
-            var ds = _particleRtBuildDescriptorSet;
+            var ds = _particleRtBuildDescriptorSet[slot];
             _ctx.Vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _particleRtBuildPipelineLayout, 0, 1, &ds, 0, null);
 
             var push = stackalloc uint[2];
-            push[0] = _particleRtMaxQuads;
+            push[0] = _particleRtMaxQuads[slot];
             push[1] = quadCount;
             _ctx.Vk.CmdPushConstants(cmd, _particleRtBuildPipelineLayout, ShaderStageFlags.ComputeBit, 0, 8, push);
             _ctx.Vk.CmdDispatch(cmd, (quadCount + 255) / 256, 1, 1);
@@ -264,12 +299,12 @@ namespace Virtual3D.Draw
             uint indexCount = quadCount * 36;
             _asManager.CmdBuildSkeletalBLAS(
                 cmd,
-                _particleRtBlas,
-                _particleRtVertexBuffer!.GetDeviceAddress(),
+                _particleRtBlas[slot],
+                _particleRtVertexBuffer[slot]!.GetDeviceAddress(),
                 vertexCount,
                 indexCount,
-                _particleRtIndexBuffer!.GetDeviceAddress(),
-                _particleRtScratchBuffer!);
+                _particleRtIndexBuffer[slot]!.GetDeviceAddress(),
+                _particleRtScratchBuffer[slot]!);
 
             var asBarrier = new MemoryBarrier
             {
@@ -293,8 +328,8 @@ namespace Virtual3D.Draw
             int geoIdx = geometryInfos.Count;
             geometryInfos.Add(new RTGeometryInfo
             {
-                VertexAddress = _particleRtVertexBuffer.GetDeviceAddress(),
-                IndexAddress = _particleRtIndexBuffer.GetDeviceAddress(),
+                VertexAddress = _particleRtVertexBuffer[slot]!.GetDeviceAddress(),
+                IndexAddress = _particleRtIndexBuffer[slot]!.GetDeviceAddress(),
                 MaterialIdx = matIdx,
                 BoneOffset = -1,
                 IndexCount = (int)indexCount,
@@ -303,7 +338,8 @@ namespace Virtual3D.Draw
 
             geoIndices.Add(geoIdx);
             tlasGeoIndices.Add(geoIdx);
-            instList.Add((Matrix4.Identity, _particleRtBlas, ParticleReflectionSbtOffset, ParticleReflectionInstanceMask));
+            instList.Add((Matrix4.Identity, _particleRtBlas[slot], ParticleReflectionSbtOffset, ParticleReflectionInstanceMask));
+            RtHangDiag.NoteBlas($"ParticleReflect slot={slot} quads={quadCount} max={_particleRtMaxQuads[slot]}");
             return true;
         }
     }

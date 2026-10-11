@@ -9,17 +9,31 @@ namespace Virtual3D.UI
     {
         private Vector3 _hsv = new Vector3(0, 1, 1);
         private Vector4 _color = Vector4.One;
+        /// <summary>
+        /// Linear intensity scale above 1 so HDR emissive factors (e.g. 33,55,55) survive
+        /// the LDR saturation/value square. Chromaticity is edited in 0–1 HSV; this multiplies back.
+        /// </summary>
+        private float _hdrScale = 1f;
+
         public Vector4 Color
         {
             get => _color;
             set
             {
-                if (_color != value)
-                {
-                    _color = value;
-                    _hsv = RGBToHSV(new Vector3(value.X, value.Y, value.Z));
-                    OnColorChanged?.Invoke(_color);
-                }
+                if (_color == value)
+                    return;
+
+                _color = value;
+                float maxC = Math.Max(value.X, Math.Max(value.Y, value.Z));
+                // Keep at least 1 so LDR colors stay unchanged; HDR stores scale separately.
+                _hdrScale = Math.Max(maxC, 1f);
+                Vector3 ldr = maxC > 1e-6f
+                    ? new Vector3(value.X, value.Y, value.Z) / _hdrScale
+                    : Vector3.Zero;
+                _hsv = RGBToHSV(ldr);
+                _hsv.Z = MathHelper.Clamp(_hsv.Z, 0f, 1f);
+                SyncIntensityField();
+                OnColorChanged?.Invoke(_color);
             }
         }
 
@@ -48,8 +62,6 @@ namespace Virtual3D.UI
 
             private void UpdateFromMouse()
             {
-                // Use LocalMouseHit for consistently correct local-space interaction 
-                // regardless of 3D transformation or window nesting.
                 float s = MathHelper.Clamp(LocalMouseHit.X / Size.X, 0, 1);
                 float v = MathHelper.Clamp(1.0f - LocalMouseHit.Y / Size.Y, 0, 1);
                 OnSelectionChanged?.Invoke(s, v);
@@ -57,17 +69,10 @@ namespace Virtual3D.UI
 
             public override void OnRender(Draw2D renderer, Font? font)
             {
-                // Use local coordinates (Zero) now that world matrix is pushed
-                
-                // Draw 2D Saturation/Brightness map
-                // Pass 1: White to Hue horizontal
                 Vector3 hueRGB = IColorPicker.HSVToRGB(new Vector3(HSV.X, 1, 1));
                 renderer.DrawRectGradient(Vector2.Zero, Size, Vector4.One, new Vector4(hueRGB, 1.0f), null);
-                
-                // Pass 2: Transparent to Black vertical
                 renderer.DrawRectVerticalGradient(Vector2.Zero, Size, Vector4.Zero, new Vector4(0, 0, 0, 1), null);
-                
-                // Draw selection indicator
+
                 Vector2 indicator = new Vector2(HSV.Y * Size.X, (1.0f - HSV.Z) * Size.Y);
                 renderer.DrawRectOutline(indicator - new Vector2(5, 5), new Vector2(10, 10), Vector4.One, 2.0f);
                 renderer.DrawRectOutline(indicator - new Vector2(6, 6), new Vector2(12, 12), Vector4.Zero, 1.0f);
@@ -103,26 +108,23 @@ namespace Virtual3D.UI
 
             private void UpdateFromMouse()
             {
-                // Use LocalMouseHit for consistently correct local-space interaction 
                 float h = MathHelper.Clamp(LocalMouseHit.Y / Size.Y, 0, 1);
                 OnHueChanged?.Invoke(h);
             }
 
             public override void OnRender(Draw2D renderer, Font? font)
             {
-                // Draw Hue vertical bar using 6 gradient segments
                 float hStep = Size.Y / 6.0f;
-                Vector4[] colors = { 
-                    new Vector4(1,0,0,1), new Vector4(1,1,0,1), new Vector4(0,1,0,1), 
-                    new Vector4(0,1,1,1), new Vector4(0,0,1,1), new Vector4(1,0,1,1), new Vector4(1,0,0,1) 
+                Vector4[] colors = {
+                    new Vector4(1,0,0,1), new Vector4(1,1,0,1), new Vector4(0,1,0,1),
+                    new Vector4(0,1,1,1), new Vector4(0,0,1,1), new Vector4(1,0,1,1), new Vector4(1,0,0,1)
                 };
-                
+
                 for (int i = 0; i < 6; i++)
                 {
                     renderer.DrawRectVerticalGradient(new Vector2(0, i * hStep), new Vector2(Size.X, hStep), colors[i], colors[i + 1], null);
                 }
 
-                // Selector line
                 float sy = Hue * Size.Y;
                 renderer.DrawRectOutline(new Vector2(-2, sy - 3), new Vector2(Size.X + 4, 6), Vector4.One, 2.0f);
                 renderer.DrawRectOutline(new Vector2(-3, sy - 4), new Vector2(Size.X + 6, 8), Vector4.Zero, 1.0f);
@@ -135,19 +137,29 @@ namespace Virtual3D.UI
             }
         }
 
-        private ColorArea _area;
-        private HueBar _hueBar;
+        private ColorArea _area = null!;
+        private HueBar _hueBar = null!;
+        private NumberInput? _intensityInput;
 
         public IColorPicker()
         {
             Title = "Color Picker";
-            Size = new Vector2(240, 200);
+            Size = new Vector2(240, 232);
             IsDraggable = true;
             ShowTitleBar = true;
             ShowCloseButton = true;
-            
-            var content = new IHBox { Size = new Vector2(Size.X, Size.Y - TitleBarHeight), Position = Vector2.Zero, Padding = new Vector4(10), Interval = 10, AutoSizeChildren = false };
-            
+
+            var root = new IVBox
+            {
+                Size = new Vector2(Size.X, Size.Y - TitleBarHeight),
+                Position = Vector2.Zero,
+                Padding = new Vector4(10),
+                Interval = 6,
+                AutoSizeChildren = false
+            };
+
+            var content = new IHBox { Size = new Vector2(220, 160), Interval = 10, AutoSizeChildren = false };
+
             _area = new ColorArea { Size = new Vector2(180, 160), HSV = _hsv };
             _area.OnSelectionChanged = (s, v) => {
                 _hsv.Y = s;
@@ -163,15 +175,57 @@ namespace Virtual3D.UI
 
             content.AddChild(_area);
             content.AddChild(_hueBar);
-            AddChild(content);
+            root.AddChild(content);
+
+            var intensityRow = new IHBox { Size = new Vector2(220, 24), Interval = 6, AutoSizeChildren = false };
+            intensityRow.AddChild(new TextLabel
+            {
+                Text = "Intensity",
+                Size = new Vector2(70, 24),
+                TextScale = 0.7f,
+                TextColor = GameUI.CurrentTheme.TextColor
+            });
+            _intensityInput = new NumberInput
+            {
+                Value = 1.0,
+                Size = new Vector2(140, 24),
+                TextScale = 0.7f,
+                Min = 0f,
+                Max = 256f,
+                DecimalPlaces = 2,
+                CanFocus = true
+            };
+            _intensityInput.OnTextChanged = _ =>
+            {
+                if (_intensityInput == null)
+                    return;
+                float scale = Math.Max(0f, (float)_intensityInput.Value);
+                if (MathF.Abs(scale - _hdrScale) < 1e-4f)
+                    return;
+                _hdrScale = Math.Max(scale, 0f);
+                UpdateColor();
+            };
+            intensityRow.AddChild(_intensityInput);
+            root.AddChild(intensityRow);
+
+            AddChild(root);
+            SyncIntensityField();
+        }
+
+        private void SyncIntensityField()
+        {
+            if (_intensityInput == null)
+                return;
+            _intensityInput.SetValue(_hdrScale, notify: false);
         }
 
         private void UpdateColor()
         {
-            Vector3 rgb = HSVToRGB(_hsv);
+            Vector3 rgb = HSVToRGB(_hsv) * Math.Max(_hdrScale, 0f);
             _color = new Vector4(rgb, 1.0f);
             _area.HSV = _hsv;
             _hueBar.Hue = _hsv.X;
+            SyncIntensityField();
             OnColorChanged?.Invoke(_color);
         }
 

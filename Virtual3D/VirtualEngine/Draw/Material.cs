@@ -268,6 +268,14 @@ namespace Virtual3D.Draw
         /// <summary>Neutral mid-rough default when no roughness map is bound.</summary>
         public float Roughness { get; set; } = 0.5f;
         public float AO { get; set; } = 1.0f;
+
+        /// <summary>
+        /// Linear HDR emissive factor. Values above 1 are overdrive (e.g. 33,55,55 for neon).
+        /// Color picker preserves intensity via a separate Intensity field.
+        /// </summary>
+        [System.ComponentModel.DisplayName("Emissive Color")]
+        [System.ComponentModel.Description("Linear HDR emissive RGB. Use values above 1 for strong glow/bloom (Intensity in the color picker).")]
+        [Virtual3D.UI.Range(0f, 256f)]
         public Vector3 EmissiveColor { get; set; } = Vector3.Zero;
         public bool UsePOM { get; set; } = false;
         public bool UseSelfShadows { get; set; } = false;

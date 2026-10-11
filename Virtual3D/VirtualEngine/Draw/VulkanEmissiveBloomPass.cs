@@ -151,8 +151,10 @@ namespace Virtual3D.Draw
                     }
                 };
 
+                byte[] fullscreenVert = VulkanShaderCompiler.LoadShaderBytes("fullscreen.vert.spv");
+
                 _bloomPrefilterPipeline = ((PipelineStateVK)CreateGraphicsPipeline(
-                    VulkanShaderCompiler.LoadShaderBytes("fullscreen.vert.spv"),
+                    fullscreenVert,
                     VulkanShaderCompiler.LoadShaderBytes(prefilterSpv),
                     new[] { _bloomPrefilterDescriptorLayout },
                     1,
@@ -164,7 +166,7 @@ namespace Virtual3D.Draw
                     new[] { _bloomBlurDescriptorLayout },
                     bloomBlurPush)).VkPipeline;
                 _bloomCompositePipeline = ((PipelineStateVK)CreateGraphicsPipeline(
-                    VulkanShaderCompiler.LoadShaderBytes("fullscreen.vert.spv"),
+                    fullscreenVert,
                     VulkanShaderCompiler.LoadShaderBytes(compositeSpv),
                     new[] { _bloomCompositeDescriptorLayout },
                     1,
@@ -172,7 +174,7 @@ namespace Virtual3D.Draw
                     false,
                     bloomCompositePush)).VkPipeline;
                 _bloomCompositeReplacePipeline = ((PipelineStateVK)CreateGraphicsPipeline(
-                    VulkanShaderCompiler.LoadShaderBytes("fullscreen.vert.spv"),
+                    fullscreenVert,
                     VulkanShaderCompiler.LoadShaderBytes(compositeSpv),
                     new[] { _bloomCompositeDescriptorLayout },
                     1,
@@ -229,7 +231,7 @@ namespace Virtual3D.Draw
                 }
 
                 _bloomPipelinesReady = true;
-                Console.WriteLine("[VulkanRaster] Emissive bloom: prefilter (post-resolve emissive) + blur + composite.");
+                Console.WriteLine("[VulkanRaster] Emissive bloom: prefilter + separable blur + composite.");
             }
             catch (Exception ex)
             {
@@ -251,16 +253,50 @@ namespace Virtual3D.Draw
                 Console.WriteLine($"[VulkanRaster] Emissive bloom shader compile failed ({shaderName}): {errors}");
         }
 
+        /// <summary>
+        /// Final HDR present target. After hybrid compose, that is HybridHdr; otherwise RenderColor.
+        /// Bloom must composite onto this after sky/water so those passes cannot wipe the halo.
+        /// </summary>
         private (Image Image, ImageView View) GetBloomColorTarget()
         {
-            bool hasRT = GameRenderer.Current != null && GameRenderer.Current.HasAnyRTNodes;
-            if (hasRT && _rt.HybridHdrImage.Handle != 0)
+            if (_rt.LastOutputIsHybrid && _rt.HybridHdrImage.Handle != 0)
                 return (_rt.HybridHdrImage, _rt.HybridHdrView);
             return (_rt.RenderColorImage, _rt.RenderColorView);
         }
 
         /// <summary>
-        /// Capture resolve emissive into the bloom pyramid (before deferred overwrites RenderColor).
+        /// True when this frame will rebuild HybridHdr (and possibly RT water) after the raster CB.
+        /// Bloom composite is deferred to that path so ComposeHybrid / deferred water do not wipe it.
+        /// </summary>
+        private bool ShouldDeferBloomCompositeToHybrid()
+        {
+            var gr = GameRenderer.Current;
+            if (gr == null || gr.SkipRaytracePass || _rt.HybridHdrImage.Handle == 0)
+                return false;
+            return gr.HasAnyRTNodes || WantsRtWater;
+        }
+
+        /// <summary>
+        /// Additive bloom onto the present HDR target (RenderColor or HybridHdr).
+        /// Call after sky/water — or after hybrid compose + RT water when deferred.
+        /// </summary>
+        /// <param name="frameIdx">Raster/RT frame slot (0/1). When &lt; 0, uses the raster manager slot.</param>
+        internal void RenderBloomCompositeForPresent(CommandBuffer cmd, int frameIdx = -1)
+        {
+            if (!ShouldRunEmissiveBloom() || !_bloomPipelinesReady)
+                return;
+            // Never record bloom into the RT CB while TraceRays is suspended (StopPlay / reload) —
+            // HybridHdr / bloom mips may be mid-recreate and BeginRendering then DeviceLost.
+            if (_rt.IsTraceSuspendedForReload)
+                return;
+            if (_rt.GetBloomMipView(0).Handle == 0)
+                return;
+            RenderBloomCompositePass(cmd, frameIdx);
+        }
+
+        /// <summary>
+        /// Capture resolve emissive into bloom mip0 (before deferred overwrites RenderColor),
+        /// then separable-blur for a soft halo.
         /// </summary>
         private void RenderBloomPrefilterAndBlurPass(CommandBuffer cmd)
         {
@@ -272,7 +308,6 @@ namespace Virtual3D.Draw
             if (bloomW <= 0 || bloomH <= 0)
                 return;
 
-            // Source is always resolve output: pure emissive in RenderColor (not post-deferred lit scene).
             InsertBloomBarrier(cmd, _rt.RenderColorImage, AccessFlags.ColorAttachmentWriteBit, AccessFlags.ShaderReadBit);
 
             var srcSample = new DescriptorImageInfo
@@ -311,29 +346,26 @@ namespace Virtual3D.Draw
                 PColorAttachments = &bloomAttachment
             };
 
-            if (!TryRecordBloomPrefilterRust(cmd, bloomW, bloomH))
+            Hal(cmd).BeginRenderingRaw(&prefilterRendering);
+            Hal(cmd).BindPipelineRaw(PipelineBindPoint.Graphics, _bloomPrefilterPipeline);
+
+            var halfViewport = new Viewport(0, (float)bloomH, (float)bloomW, -(float)bloomH, 0, 1);
+            Hal(cmd).SetViewportRaw(0, 1, &halfViewport);
+            var halfScissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)bloomW, (uint)bloomH));
+            Hal(cmd).SetScissorRaw(0, 1, &halfScissor);
+
+            var prefilterDs = _bloomPrefilterDescriptorSets[frameIdx];
+            Hal(cmd).BindDescriptorSetsRaw(PipelineBindPoint.Graphics, _bloomPrefilterLayout, 0, 1, &prefilterDs);
+            var prefilterPush = stackalloc BloomPrefilterPush[1];
+            prefilterPush[0] = new BloomPrefilterPush
             {
-                Hal(cmd).BeginRenderingRaw(&prefilterRendering);
-                Hal(cmd).BindPipelineRaw(PipelineBindPoint.Graphics, _bloomPrefilterPipeline);
-
-                var halfViewport = new Viewport(0, (float)bloomH, (float)bloomW, -(float)bloomH, 0, 1);
-                Hal(cmd).SetViewportRaw(0, 1, &halfViewport);
-                var halfScissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)bloomW, (uint)bloomH));
-                Hal(cmd).SetScissorRaw(0, 1, &halfScissor);
-
-                var prefilterDs = _bloomPrefilterDescriptorSets[frameIdx];
-                Hal(cmd).BindDescriptorSetsRaw(PipelineBindPoint.Graphics, _bloomPrefilterLayout, 0, 1, &prefilterDs);
-                var prefilterPush = stackalloc BloomPrefilterPush[1];
-                prefilterPush[0] = new BloomPrefilterPush
-                {
-                    SrcFullResolution = new Vector2(_rt.RenderWidth, _rt.RenderHeight),
-                    Boost = Renderer.EmissiveBloomBoost,
-                    Threshold = Renderer.EmissiveBloomThreshold
-                };
-                Hal(cmd).PushConstantsRaw(_bloomPrefilterLayout, ShaderStageFlags.FragmentBit, 0, (uint)sizeof(BloomPrefilterPush), prefilterPush);
-                Hal(cmd).DrawRaw(3, 1, 0, 0);
-                Hal(cmd).EndRendering();
-            }
+                SrcFullResolution = new Vector2(_rt.RenderWidth, _rt.RenderHeight),
+                Boost = Renderer.EmissiveBloomBoost,
+                Threshold = Renderer.EmissiveBloomThreshold
+            };
+            Hal(cmd).PushConstantsRaw(_bloomPrefilterLayout, ShaderStageFlags.FragmentBit, 0, (uint)sizeof(BloomPrefilterPush), prefilterPush);
+            Hal(cmd).DrawRaw(3, 1, 0, 0);
+            Hal(cmd).EndRendering();
 
             InsertBloomBarrier(cmd, _rt.GetBloomMipImage(0), AccessFlags.ColorAttachmentWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
 
@@ -344,7 +376,7 @@ namespace Virtual3D.Draw
         private bool TryUpdateBloomBlurDescriptorSets(int frameIdx)
         {
             if (!_bloomPipelinesReady)
-                return true; // permanently skip
+                return true;
 
             var horizSet = _bloomBlurHorizDescriptorSets[frameIdx];
             var vertSet = _bloomBlurVertDescriptorSets[frameIdx];
@@ -359,12 +391,8 @@ namespace Virtual3D.Draw
             var mip0 = _rt.GetBloomMipView(0);
             var temp = _rt.BloomTempView;
             if (mip0.Handle == 0 || temp.Handle == 0)
-            {
-                // Bloom RT targets not created yet (e.g. mid-resize) — keep dirty and retry later.
                 return false;
-            }
 
-            // Fixed ping-pong views for the whole blur chain — update once per frame, never while cmd is recording.
             var horizSrc = new DescriptorImageInfo { ImageView = mip0, ImageLayout = ImageLayout.General };
             var horizDst = new DescriptorImageInfo { ImageView = temp, ImageLayout = ImageLayout.General };
             var horizWrites = stackalloc WriteDescriptorSet[2];
@@ -385,12 +413,8 @@ namespace Virtual3D.Draw
 
         private void RenderBloomBlurPass(CommandBuffer cmd, int frameIdx, int bloomW, int bloomH)
         {
-            if (TryRecordBloomBlurRust(cmd, bloomW, bloomH))
-                return;
-
-            // C# fallback.
-            float blurRadius = Renderer.EmissiveBloomBlurRadius;
-            int blurIterations = Math.Max(1, Renderer.EmissiveBloomBlurPasses);
+            float blurRadius = Math.Clamp(Renderer.EmissiveBloomBlurRadius, 1f, 8f);
+            int blurIterations = Math.Clamp(Renderer.EmissiveBloomBlurPasses, 1, 6);
 
             var horizDs = _bloomBlurHorizDescriptorSets[frameIdx];
             var vertDs = _bloomBlurVertDescriptorSets[frameIdx];
@@ -419,13 +443,26 @@ namespace Virtual3D.Draw
         /// <summary>
         /// Add blurred emissive bloom onto the deferred-lit scene.
         /// </summary>
-        private void RenderBloomCompositePass(CommandBuffer cmd)
+        private void RenderBloomCompositePass(CommandBuffer cmd, int frameIdx = -1)
         {
             if (!_bloomPipelinesReady || !ShouldRunEmissiveBloom() || _bloomCompositePipeline.Handle == 0)
                 return;
 
-            int frameIdx = _frameIndex;
+            if (frameIdx < 0)
+                frameIdx = _frameIndex;
+            frameIdx &= 1;
+
             var (colorImage, colorView) = GetBloomColorTarget();
+            if (colorImage.Handle == 0 || colorView.Handle == 0 || _rt.GetBloomMipView(0).Handle == 0)
+                return;
+
+            // Hybrid compose is compute (ShaderWrite); RT water / sky are color attachments.
+            // BeginRendering without this barrier races the prior write → DeviceLost (esp. StopPlay).
+            InsertBloomBarrier(
+                cmd,
+                colorImage,
+                AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderReadBit,
+                AccessFlags.ColorAttachmentReadBit | AccessFlags.ColorAttachmentWriteBit);
 
             if (Renderer.EmissiveBloomDebugSolidGreen)
             {
@@ -491,29 +528,26 @@ namespace Virtual3D.Draw
                 PColorAttachments = &colorAttachment
             };
 
-            if (!TryRecordBloomCompositeRust(cmd))
+            Hal(cmd).BeginRenderingRaw(&renderingInfo);
+            Hal(cmd).BindPipelineRaw(PipelineBindPoint.Graphics, bloomOnly ? _bloomCompositeReplacePipeline : _bloomCompositePipeline);
+
+            var viewport = new Viewport(0, (float)_rt.RenderHeight, (float)_rt.RenderWidth, -(float)_rt.RenderHeight, 0, 1);
+            Hal(cmd).SetViewportRaw(0, 1, &viewport);
+            var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight));
+            Hal(cmd).SetScissorRaw(0, 1, &scissor);
+
+            var compositeDs = _bloomCompositeDescriptorSets[frameIdx];
+            Hal(cmd).BindDescriptorSetsRaw(PipelineBindPoint.Graphics, _bloomCompositeLayout, 0, 1, &compositeDs);
+
+            var compositePush = stackalloc BloomCompositePush[1];
+            compositePush[0] = new BloomCompositePush
             {
-                Hal(cmd).BeginRenderingRaw(&renderingInfo);
-                Hal(cmd).BindPipelineRaw(PipelineBindPoint.Graphics, bloomOnly ? _bloomCompositeReplacePipeline : _bloomCompositePipeline);
-
-                var viewport = new Viewport(0, (float)_rt.RenderHeight, (float)_rt.RenderWidth, -(float)_rt.RenderHeight, 0, 1);
-                Hal(cmd).SetViewportRaw(0, 1, &viewport);
-                var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight));
-                Hal(cmd).SetScissorRaw(0, 1, &scissor);
-
-                var compositeDs = _bloomCompositeDescriptorSets[frameIdx];
-                Hal(cmd).BindDescriptorSetsRaw(PipelineBindPoint.Graphics, _bloomCompositeLayout, 0, 1, &compositeDs);
-
-                var compositePush = stackalloc BloomCompositePush[1];
-                compositePush[0] = new BloomCompositePush
-                {
-                    Resolution = new Vector2(_rt.RenderWidth, _rt.RenderHeight),
-                    Intensity = Renderer.EmissiveBloomIntensity
-                };
-                Hal(cmd).PushConstantsRaw(_bloomCompositeLayout, ShaderStageFlags.FragmentBit, 0, (uint)sizeof(BloomCompositePush), compositePush);
-                Hal(cmd).DrawRaw(3, 1, 0, 0);
-                Hal(cmd).EndRendering();
-            }
+                Resolution = new Vector2(_rt.RenderWidth, _rt.RenderHeight),
+                Intensity = Renderer.EmissiveBloomIntensity
+            };
+            Hal(cmd).PushConstantsRaw(_bloomCompositeLayout, ShaderStageFlags.FragmentBit, 0, (uint)sizeof(BloomCompositePush), compositePush);
+            Hal(cmd).DrawRaw(3, 1, 0, 0);
+            Hal(cmd).EndRendering();
 
             InsertBloomBarrier(cmd, colorImage, AccessFlags.ColorAttachmentWriteBit, AccessFlags.ColorAttachmentReadBit | AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderReadBit);
         }

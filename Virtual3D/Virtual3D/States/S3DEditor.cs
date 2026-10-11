@@ -64,6 +64,9 @@ namespace VirtualEditor.States
         private IMenuItem? _renderWireframeItem;
         private IMenuItem? _renderShadedItem;
         private IMenuItem? _renderTexturedItem;
+        private IVerticalMenu? _fileMenu;
+        private IMenuItem? _recoverySceneMenuItem;
+        private float _recoveryIdleSeconds;
 
         // Chrome UI
         private const float ChromeTopHeight = 60f;
@@ -171,6 +174,8 @@ namespace VirtualEditor.States
 
             // 4. Setup Main Menu & Toolbar
             SetupChrome();
+            EditorGlobals.ViewportRenderModeChanged -= SyncRenderModeMenuChecks;
+            EditorGlobals.ViewportRenderModeChanged += SyncRenderModeMenuChecks;
             LoadEditorPlugins();
 
             // 5. Setup Window Dock Manager (leave bottom strip for status bar)
@@ -832,6 +837,7 @@ namespace VirtualEditor.States
         {
             // --- Main Menu ---
             var fileMenu = new IVerticalMenu();
+            _fileMenu = fileMenu;
             fileMenu.AddItem(new IMenuItem { Text = Loc.T("New 3D Scene"), Icon = ProceduralIcons.New, OnClick = () => ConfirmIfUnsaved(NewScene) });
             fileMenu.AddItem(new IMenuItem { Text = Loc.T("Open 3D Scene"), Icon = ProceduralIcons.Load, OnClick = () => ConfirmIfUnsaved(LoadScene) });
 
@@ -843,6 +849,16 @@ namespace VirtualEditor.States
                 Icon = ProceduralIcons.Load,
                 SubMenu = recentMenu
             });
+
+            var recoveryMenu = new IVerticalMenu();
+            recoveryMenu.OnOpening = () => RebuildRecoveryScenesMenu(recoveryMenu);
+            _recoverySceneMenuItem = new IMenuItem
+            {
+                Text = Loc.T("Recovery Scene"),
+                Icon = ProceduralIcons.Load,
+                SubMenu = recoveryMenu
+            };
+            fileMenu.OnOpening = RefreshRecoverySceneMenuVisibility;
 
             fileMenu.AddItem(new IMenuItem { Text = Loc.T("Save 3D Scene"), Icon = ProceduralIcons.Save, OnClick = () => SaveScene(), ShortcutText = "Ctrl+S" });
             fileMenu.AddItem(new IMenuItem { Text = Loc.T("Save 3D Scene As..."), Icon = ProceduralIcons.Save, OnClick = () => SaveSceneAs() });
@@ -879,6 +895,23 @@ namespace VirtualEditor.States
             var windowsTab = new IMenuItem(Loc.T("Windows"), null) { SubMenu = windowsMenu };
 
             var viewMenu = new IVerticalMenu();
+            viewMenu.OnOpening = () =>
+            {
+                // Refresh checks from Scene View render dropdown / editor_config.
+                foreach (var item in viewMenu.Children.OfType<IMenuItem>())
+                {
+                    if (item.Text == Loc.T("Show Grid"))
+                        item.IsChecked = EditorGlobals.ShowViewportGrid;
+                    else if (item.Text == Loc.T("Cameras"))
+                        item.IsChecked = EditorGlobals.ShowViewportCameraIcons;
+                    else if (item.Text == Loc.T("Lights"))
+                        item.IsChecked = EditorGlobals.ShowViewportLightIcons;
+                    else if (item.Text == Loc.T("Sounds"))
+                        item.IsChecked = EditorGlobals.ShowViewportSoundIcons;
+                    else if (item.Text == Loc.T("Empty Nodes"))
+                        item.IsChecked = EditorGlobals.ShowViewportEmptyNodeIcons;
+                }
+            };
             viewMenu.AddItem(new IMenuItem
             {
                 Text = Loc.T("Show Grid"),
@@ -888,6 +921,60 @@ namespace VirtualEditor.States
                 {
                     EditorGlobals.ShowViewportGrid = val;
                     EditorGlobals.SaveEditorConfig();
+                    _sceneViewWindow?.RequestViewportRefresh();
+                }
+            });
+            viewMenu.AddSeparator();
+            viewMenu.AddItem(new IMenuItem
+            {
+                Text = Loc.T("Cameras"),
+                Icon = ProceduralIcons.Camera128,
+                IsCheckable = true,
+                IsChecked = EditorGlobals.ShowViewportCameraIcons,
+                OnToggle = v =>
+                {
+                    EditorGlobals.ShowViewportCameraIcons = v;
+                    EditorGlobals.SaveEditorConfig();
+                    _sceneViewWindow?.RequestViewportRefresh();
+                }
+            });
+            viewMenu.AddItem(new IMenuItem
+            {
+                Text = Loc.T("Lights"),
+                Icon = ProceduralIcons.Light128,
+                IsCheckable = true,
+                IsChecked = EditorGlobals.ShowViewportLightIcons,
+                OnToggle = v =>
+                {
+                    EditorGlobals.ShowViewportLightIcons = v;
+                    EditorGlobals.SaveEditorConfig();
+                    _sceneViewWindow?.RequestViewportRefresh();
+                }
+            });
+            viewMenu.AddItem(new IMenuItem
+            {
+                Text = Loc.T("Sounds"),
+                Icon = ProceduralIcons.Audio128,
+                IsCheckable = true,
+                IsChecked = EditorGlobals.ShowViewportSoundIcons,
+                OnToggle = v =>
+                {
+                    EditorGlobals.ShowViewportSoundIcons = v;
+                    EditorGlobals.SaveEditorConfig();
+                    _sceneViewWindow?.RequestViewportRefresh();
+                }
+            });
+            viewMenu.AddItem(new IMenuItem
+            {
+                Text = Loc.T("Empty Nodes"),
+                Icon = ProceduralIcons.Node128,
+                IsCheckable = true,
+                IsChecked = EditorGlobals.ShowViewportEmptyNodeIcons,
+                OnToggle = v =>
+                {
+                    EditorGlobals.ShowViewportEmptyNodeIcons = v;
+                    EditorGlobals.SaveEditorConfig();
+                    _sceneViewWindow?.RequestViewportRefresh();
                 }
             });
             var viewTab = new IMenuItem(Loc.T("View"), null) { SubMenu = viewMenu };
@@ -1792,6 +1879,150 @@ namespace VirtualEditor.States
             });
         }
 
+        private void RefreshRecoverySceneMenuVisibility()
+        {
+            if (_fileMenu == null || _recoverySceneMenuItem == null)
+                return;
+
+            bool hasAny = SceneRecovery.HasAny();
+            bool attached = false;
+            foreach (var child in _fileMenu.Children)
+            {
+                if (ReferenceEquals(child, _recoverySceneMenuItem))
+                {
+                    attached = true;
+                    break;
+                }
+            }
+
+            if (hasAny && !attached)
+            {
+                _fileMenu.AddItem(_recoverySceneMenuItem);
+                // Keep it under Load Recent: New, Open, Load Recent, Recovery Scene, ...
+                // UIChildList is a read-only view — reorder via GameObject.Children.
+                var kids = ((GameObject)_fileMenu).Children;
+                int idx = kids.IndexOf(_recoverySceneMenuItem);
+                if (idx >= 0)
+                {
+                    kids.RemoveAt(idx);
+                    kids.Insert(Math.Min(3, kids.Count), _recoverySceneMenuItem);
+                }
+            }
+            else if (!hasAny && attached)
+            {
+                _fileMenu.RemoveItem(_recoverySceneMenuItem);
+            }
+        }
+
+        private void RebuildRecoveryScenesMenu(IVerticalMenu menu)
+        {
+            menu.ClearItems();
+            var items = SceneRecovery.GetItems();
+            if (items.Count == 0)
+            {
+                menu.AddItem(new IMenuItem
+                {
+                    Text = Loc.T("(No recovery scenes)"),
+                    IsEnabled = false
+                });
+                return;
+            }
+
+            foreach (var item in items)
+            {
+                var captured = item;
+                bool exists = File.Exists(captured.Path);
+                menu.AddItem(new IMenuItem
+                {
+                    Text = exists ? captured.DisplayName : captured.DisplayName + " " + Loc.T("(missing)"),
+                    Tooltip = captured.Path,
+                    Icon = ProceduralIcons.Load,
+                    IsEnabled = exists,
+                    OnClick = () =>
+                    {
+                        if (!File.Exists(captured.Path))
+                        {
+                            SceneRecovery.Remove(captured.Path);
+                            Notifications.Send(Loc.T("Recovery Scene"), Loc.T("Scene file no longer exists."));
+                            RefreshRecoverySceneMenuVisibility();
+                            return;
+                        }
+                        ConfirmIfUnsaved(() => LoadSceneFromPath(captured.Path));
+                    }
+                });
+            }
+        }
+
+        private void TickRecoveryAutosave(float dt)
+        {
+            if (ProjectInfo.IsPlaySession
+                || ProjectInfo.Mode != EngineMode.Editor
+                || EditorGlobals.IsSceneLoading
+                || _sceneLoadBusy
+                || _editorDestroying
+                || EditorGlobals.CurrentGraph == null
+                || string.IsNullOrWhiteSpace(ProjectInfo.CurrentProjectPath)
+                || !HistoryManager.IsModified)
+            {
+                _recoveryIdleSeconds = 0f;
+                return;
+            }
+
+            if (HasRecoveryUserInput())
+            {
+                _recoveryIdleSeconds = 0f;
+                return;
+            }
+
+            _recoveryIdleSeconds += dt;
+            if (_recoveryIdleSeconds < SceneRecovery.IdleSeconds)
+                return;
+
+            _recoveryIdleSeconds = 0f;
+            try
+            {
+                string? path = SceneRecovery.WriteSnapshot(
+                    EditorGlobals.CurrentGraph,
+                    EditorGlobals.ActiveGameCamera,
+                    _sceneViewWindow?.EditorCameraNode,
+                    EditorGlobals.EditorCameraYaw,
+                    EditorGlobals.EditorCameraPitch,
+                    NavigationEditor.Settings);
+                if (path != null)
+                    RefreshRecoverySceneMenuVisibility();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[S3DEditor] Recovery save failed: {ex.Message}");
+            }
+        }
+
+        private static bool HasRecoveryUserInput()
+        {
+            if (MathF.Abs(GameInput.MouseDeltaX) > 0.01f || MathF.Abs(GameInput.MouseDeltaY) > 0.01f)
+                return true;
+            if (MathF.Abs(GameInput.ScreenMouseDeltaX) > 0.01f || MathF.Abs(GameInput.ScreenMouseDeltaY) > 0.01f)
+                return true;
+            if (GameInput.MouseScrollDelta.LengthSquared > 1e-6f)
+                return true;
+            if (GameInput.TypedChars.Count > 0)
+                return true;
+
+            for (int i = 0; i < GameInput.MouseButtons.Length; i++)
+            {
+                if (GameInput.MouseButtons[i])
+                    return true;
+            }
+
+            for (int i = 0; i < GameInput.Keys.Length; i++)
+            {
+                if (GameInput.Keys[i])
+                    return true;
+            }
+
+            return false;
+        }
+
         private CameraComponent? FindCameraByNameInGraph(GameGraph graph, string name)
         {
             foreach (var root in graph.Roots)
@@ -1847,6 +2078,12 @@ namespace VirtualEditor.States
             if (EditorGlobals.CurrentGraph == null)
                 return;
 
+            // Suspend + drain before Play resize/chrome — clicking Play during BLAS quarantine
+            // TraceRays + fullscreen RT recreate was DeviceLost.
+            try { VulkanRTManager.Current?.SuspendTraceForReload(); }
+            catch { /* ignore */ }
+            DrainGpuBeforePlayRestore();
+
             CapturePlayRestorePoint();
 
             // Don't let cine-editor Preview Camera leave the audio listener stuck on the editor cam.
@@ -1865,6 +2102,11 @@ namespace VirtualEditor.States
             // Play biased FPS downward vs edit and spammed play_profile.txt.
             _sceneViewWindow?.OnEditorPlayStarted();
             EditorGlobals.CurrentGraph.Play();
+
+            // Hold TraceRays until post-resize BLAS/RT targets settle (same as StopPlay).
+            try { VulkanRTManager.Current?.BeginPostReloadRtHold(); }
+            catch { /* ignore */ }
+
             UpdateToolbarHighlights();
         }
 
@@ -1915,6 +2157,13 @@ namespace VirtualEditor.States
 
             ProjectInfo.CurrentRunMode = RunMode.Stopped;
 
+            // Suspend TraceRays first, drop play-spawned bolts, then drain GPU before Stop/reload
+            // mutates the graph or ClearMeshCache destroys live BLAS (Shift+Esc TDR).
+            try { VulkanRTManager.Current?.SuspendTraceForReload(); }
+            catch { /* ignore */ }
+            RemovePlaySpawnedProjectiles();
+            DrainGpuBeforePlayRestore();
+
             // Tear down physics, audio, events, conversations on the live play instances first.
             EditorGlobals.CinematicPreviewCameraActive = false;
             GameManager.AudioListenerCameraOverride = null;
@@ -1924,9 +2173,68 @@ namespace VirtualEditor.States
             // components, lights, sounds, spawns, etc. match the editor state before Play.
             ApplyPlayRestorePoint();
 
+            // Scene reload / RT recreate can race a frame recorded against torn-down targets.
+            // Drain again, then hold TraceRays until BLAS rebuild settles (quick UI after
+            // Shift+Esc was DeviceLost while quarantine TraceRays + ScenePick submitted).
+            DrainGpuBeforePlayRestore();
+            try { VulkanRTManager.Current?.BeginPostReloadRtHold(); }
+            catch { /* ignore */ }
+
             _sceneViewWindow?.OnEditorPlayStopped();
             GlobalWindows.Properties?.ForceRefresh();
             UpdateToolbarHighlights();
+        }
+
+        private void DrainGpuBeforePlayRestore()
+        {
+            try
+            {
+                var renderer = _sceneViewWindow?.GameRenderer ?? GlobalWindows.SceneView?.GameRenderer;
+                renderer?.Wait();
+                try
+                {
+                    if (renderer?.RasterManager is VulkanRasterManager vrm)
+                    {
+                        vrm.WaitForFrameGpuComplete(0);
+                        vrm.WaitForFrameGpuComplete(1);
+                    }
+                }
+                catch { /* ignore */ }
+
+                var rt = VulkanRTManager.Current;
+                if (rt != null)
+                {
+                    GameRenderer.WaitForRenderTasksUsingRt(rt);
+                    if (!rt.DrainForSceneReload(forceDeviceIdle: true))
+                    {
+                        Console.WriteLine(
+                            "[S3DEditor] StopPlay: RT still busy after force idle — restore may skip AS teardown.");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[S3DEditor] StopPlay GPU drain: {ex.Message}");
+            }
+        }
+
+        /// <summary>Drop play-only projectile roots before StopPlay reload (less TLAS churn / AS race).</summary>
+        private static void RemovePlaySpawnedProjectiles()
+        {
+            var graph = EditorGlobals.CurrentGraph;
+            if (graph == null)
+                return;
+
+            for (int i = graph.Roots.Count - 1; i >= 0; i--)
+            {
+                var root = graph.Roots[i];
+                if (root?.Name == null)
+                    continue;
+                if (!root.Name.StartsWith("Projectile_Shot", StringComparison.Ordinal))
+                    continue;
+                try { graph.RemoveRoot(root); }
+                catch { /* ignore */ }
+            }
         }
 
         /// <summary>
@@ -2224,6 +2532,8 @@ namespace VirtualEditor.States
             {
                 DocsCaptureSession.Tick(() => Window?.Close());
             }
+
+            TickRecoveryAutosave(dt);
         }
 
         private void UpdateToolbarHighlights()
@@ -3850,7 +4160,13 @@ namespace VirtualEditor.States
 
         private void SetViewportRenderMode(ViewportRenderMode mode)
         {
-            EditorGlobals.ViewportRenderMode = mode;
+            EditorGlobals.SetViewportRenderMode(mode);
+            SyncRenderModeMenuChecks();
+        }
+
+        private void SyncRenderModeMenuChecks()
+        {
+            var mode = EditorGlobals.ViewportRenderMode;
             if (_renderWireframeItem != null)
                 _renderWireframeItem.IsChecked = mode == ViewportRenderMode.Wireframe;
             if (_renderShadedItem != null)
@@ -3858,6 +4174,9 @@ namespace VirtualEditor.States
             if (_renderTexturedItem != null)
                 _renderTexturedItem.IsChecked = mode == ViewportRenderMode.TexturedLit;
         }
+
+        /// <summary>Scene View render dropdown → Tools/Render Settings.</summary>
+        public void OpenRenderSettingsPublic() => OpenRenderSettings();
 
         private void OpenCinematicEditor()
         {

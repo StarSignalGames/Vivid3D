@@ -1184,8 +1184,25 @@ namespace Virtual3D.Draw.Particles
         public static List<CustomProperty> Build(ParticleEffectInstance? fx)
         {
             var list = new List<CustomProperty>();
-            if (fx == null || fx.IsGraphRoot)
+            if (fx == null)
                 return list;
+
+            // Document container (FX Scene Graph root) — name only; emitters live on child effects.
+            if (fx.IsGraphRoot)
+            {
+                list.Add(new CustomProperty
+                {
+                    Category = "Particle FX Document",
+                    Name = "Name",
+                    PropertyType = typeof(string),
+                    Getter = () => fx.Name ?? "",
+                    Setter = v =>
+                    {
+                        fx.Name = string.IsNullOrWhiteSpace(v?.ToString()) ? "Untitled FX" : v!.ToString()!;
+                    }
+                });
+                return list;
+            }
 
             const string controlCat = "Particle FX Control";
             list.Add(new CustomProperty

@@ -74,6 +74,74 @@ namespace Virtual3D.Draw
             return _ctx.ASExtension.GetAccelerationStructureDeviceAddress(_ctx.Device, &addressInfo);
         }
 
+        /// <summary>
+        /// Create BLAS storage only (no GPU build). For callers that rebuild on the
+        /// render command buffer via <see cref="CmdBuildSkeletalBLAS"/> (particle reflections).
+        /// Must not use <see cref="CreateBLAS"/> — that path quarantines and returns a null handle.
+        /// </summary>
+        public AccelerationStructureKHR AllocateBLAS(uint vertexCount, uint indexCount, bool allowUpdate = false)
+        {
+            if (vertexCount == 0 || indexCount < 3)
+                return default;
+
+            var geometry = new AccelerationStructureGeometryKHR
+            {
+                SType = StructureType.AccelerationStructureGeometryKhr,
+                GeometryType = GeometryTypeKHR.TrianglesKhr,
+                Flags = GeometryFlagsKHR.OpaqueBitKhr
+            };
+
+            geometry.Geometry.Triangles = new AccelerationStructureGeometryTrianglesDataKHR
+            {
+                SType = StructureType.AccelerationStructureGeometryTrianglesDataKhr,
+                VertexFormat = Format.R32G32B32Sfloat,
+                VertexStride = (ulong)sizeof(RTVertex),
+                MaxVertex = vertexCount - 1,
+                IndexType = IndexType.Uint32
+            };
+
+            var flags = BuildAccelerationStructureFlagsKHR.PreferFastTraceBitKhr;
+            if (allowUpdate) flags |= BuildAccelerationStructureFlagsKHR.AllowUpdateBitKhr;
+
+            var buildInfo = new AccelerationStructureBuildGeometryInfoKHR
+            {
+                SType = StructureType.AccelerationStructureBuildGeometryInfoKhr,
+                Type = AccelerationStructureTypeKHR.BottomLevelKhr,
+                Flags = flags,
+                Mode = BuildAccelerationStructureModeKHR.BuildKhr,
+                GeometryCount = 1,
+                PGeometries = &geometry
+            };
+
+            uint triCount = indexCount / 3;
+            AccelerationStructureBuildSizesInfoKHR sizeInfo = new AccelerationStructureBuildSizesInfoKHR
+            {
+                SType = StructureType.AccelerationStructureBuildSizesInfoKhr
+            };
+            _ctx.ASExtension.GetAccelerationStructureBuildSizes(
+                _ctx.Device, AccelerationStructureBuildTypeKHR.DeviceKhr, &buildInfo, &triCount, &sizeInfo);
+
+            var asBuffer = new VulkanBuffer(
+                _ctx.Vk, _ctx.Device, _ctx.PhysicalDevice,
+                sizeInfo.AccelerationStructureSize,
+                BufferUsageFlags.AccelerationStructureStorageBitKhr | BufferUsageFlags.ShaderDeviceAddressBit,
+                MemoryPropertyFlags.DeviceLocalBit,
+                "as.BLAS.Alloc");
+
+            var createInfo = new AccelerationStructureCreateInfoKHR
+            {
+                SType = StructureType.AccelerationStructureCreateInfoKhr,
+                Buffer = asBuffer.Buffer,
+                Size = sizeInfo.AccelerationStructureSize,
+                Type = AccelerationStructureTypeKHR.BottomLevelKhr
+            };
+
+            AccelerationStructureKHR handle;
+            _ctx.ASExtension.CreateAccelerationStructure(_ctx.Device, &createInfo, null, &handle);
+            _blasBufferMap[handle.Handle] = asBuffer;
+            return handle;
+        }
+
         /// <param name="owner">
         /// When the build cannot finish immediately, the AS is held until
         /// <see cref="TryTakeCompletedBlas"/> — never expose an in-flight BLAS to the TLAS.
@@ -291,6 +359,9 @@ namespace Virtual3D.Draw
 
         public void CmdBuildSkeletalBLAS(CommandBuffer cmd, AccelerationStructureKHR blas, ulong vertexAddress, uint vertexCount, uint indexCount, ulong indexAddress, VulkanBuffer scratch)
         {
+            if (blas.Handle == 0 || vertexCount == 0 || indexCount < 3 || scratch == null)
+                return;
+
             var geometry = new AccelerationStructureGeometryKHR
             {
                 SType = StructureType.AccelerationStructureGeometryKhr,
@@ -336,16 +407,19 @@ namespace Virtual3D.Draw
             _ctx.ASExtension.CmdBuildAccelerationStructures(cmd, 1, &bInfo, &pPRange);
         }
 
-        public uint GetBLASBuildScratchSize(uint vertexCount, uint indexCount)
+        public uint GetBLASBuildScratchSize(uint vertexCount, uint indexCount, bool allowUpdate = false)
         {
             var geometry = new AccelerationStructureGeometryKHR { SType = StructureType.AccelerationStructureGeometryKhr, GeometryType = GeometryTypeKHR.TrianglesKhr };
             geometry.Geometry.Triangles = new AccelerationStructureGeometryTrianglesDataKHR { SType = StructureType.AccelerationStructureGeometryTrianglesDataKhr, VertexFormat = Format.R32G32B32Sfloat, IndexType = IndexType.Uint32, MaxVertex = vertexCount - 1 };
+
+            var flags = BuildAccelerationStructureFlagsKHR.PreferFastTraceBitKhr;
+            if (allowUpdate) flags |= BuildAccelerationStructureFlagsKHR.AllowUpdateBitKhr;
 
             var buildInfo = new AccelerationStructureBuildGeometryInfoKHR
             {
                 SType = StructureType.AccelerationStructureBuildGeometryInfoKhr,
                 Type = AccelerationStructureTypeKHR.BottomLevelKhr,
-                Flags = BuildAccelerationStructureFlagsKHR.PreferFastTraceBitKhr,
+                Flags = flags,
                 Mode = BuildAccelerationStructureModeKHR.BuildKhr,
                 GeometryCount = 1,
                 PGeometries = &geometry

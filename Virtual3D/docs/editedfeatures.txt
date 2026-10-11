@@ -1,3 +1,18 @@
+11/10/2026 - Properties: ProjectileSpeed slider default range 0–50 (was 0–10)
+11/10/2026 - Emissive bloom: Post Processes defaults reset (Intensity 1.35 / Spread 3.5 / Passes 3 / Boost 1.8 / Threshold 0.05)
+11/10/2026 - Emissive Color: HDR range + color-picker Intensity; bloom overdrive scales with luminance
+11/10/2026 - ItemProjectile: MakeEmissiveBoltMaterial (preserve EmissiveMap, boost factor, no shadows)
+11/10/2026 - GameItem recoil: ADS RecoilAimScale (default 0.6) lerped by NPFps WeaponAimBlend
+11/10/2026 - GameItem recoil: ~15° Rz barrel-up/stock-down; kick remapped opposite fire (not mount +X)
+11/10/2026 - GameItem Projectile: node template slot (activate clones); visual yaw +90° for +X meshes
+11/10/2026 - Properties: ProjectilePath accepts Content Browser .fbx drops (cached unlit bolt mesh)
+11/10/2026 - GameItem: Projectile node slot + ProjectileSpeed; CloneNode bolt flight (ItemProjectile)
+11/10/2026 - Properties: FirePrimarySoundPath / FireSecondarySoundPath accept .wav/.mp3 content drops
+11/10/2026 - GameItem recoil: held mesh muzzle-up pitch + back jolt (RecoilWeaponPitchDegrees; yaw optional)
+11/10/2026 - GameItem: FirePrimary/Secondary + TickFire auto rate; ApplyRecoil view/weapon kick
+11/10/2026 - Properties: FireVfxPath accepts Content Browser .particlefx.json drops (like CollisionFxPath)
+11/10/2026 - Properties: Item * sections stay expanded by default (GameItem node slots)
+11/10/2026 - RT Water: smoother reflections at glancing/elevated angles (flatten normals, env LOD, 3×3 filter, less double-ripple)
 10/10/2026 - Render Settings > Ray Tracing: RT Anti-Aliasing + Distance RT AA toggles (default on; scene-serialized)
 10/10/2026 - Full RT far hits: looser temporal depth reject + slightly wider à-trous (supports distance primary AA)
 10/10/2026 - Full RT AA: Halton primary-ray jitter with temporal + hybrid_compose softens silhouette edges vs hard replace
