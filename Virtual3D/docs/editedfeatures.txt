@@ -1,3 +1,5 @@
+11/10/2026 - ConversationRuntime: last text line shows programmed OK on Reply1 (ends conv); bind replies by Name
+11/10/2026 - ConversationRuntime: leaf nodes show Reply1 Continue (same size as mid-tree Continues) to finish
 11/10/2026 - Properties: ProjectileSpeed slider default range 0–50 (was 0–10)
 11/10/2026 - Emissive bloom: Post Processes defaults reset (Intensity 1.35 / Spread 3.5 / Passes 3 / Boost 1.8 / Threshold 0.05)
 11/10/2026 - Emissive Color: HDR range + color-picker Intensity; bloom overdrive scales with luminance

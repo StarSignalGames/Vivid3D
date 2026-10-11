@@ -383,23 +383,57 @@ namespace Virtual3D.World
 
         private static void BindWidgets(HudBase hud, UICollection collection)
         {
-            _conversationText = hud.FindControl<UIControl>(collection, WidgetConversationText)
-                                ?? collection.FindControl<UIControl>(WidgetConversationText);
+            // Match by Name only — FindControl also matches Text, so after Reply1.Text becomes
+            // "Continue"/"OK" a later lookup for another widget can bind the wrong control.
+            _conversationText = FindControlByName(collection, WidgetConversationText)
+                                ?? hud.FindControl<UIControl>(collection, WidgetConversationText);
 
-            _replies[0] = hud.FindControl<UIControl>(collection, WidgetReply1)
-                          ?? collection.FindControl<UIControl>(WidgetReply1);
-            _replies[1] = hud.FindControl<UIControl>(collection, WidgetReply2)
-                          ?? collection.FindControl<UIControl>(WidgetReply2);
-            _replies[2] = hud.FindControl<UIControl>(collection, WidgetReply3)
-                          ?? collection.FindControl<UIControl>(WidgetReply3);
+            _replies[0] = FindControlByName(collection, WidgetReply1);
+            _replies[1] = FindControlByName(collection, WidgetReply2);
+            _replies[2] = FindControlByName(collection, WidgetReply3);
 
-            _speakerImage = hud.FindControl<IImage>(collection, WidgetSpeakerImage)
+            _speakerImage = FindControlByName(collection, WidgetSpeakerImage) as IImage
+                            ?? hud.FindControl<IImage>(collection, WidgetSpeakerImage)
                             ?? collection.FindControl<IImage>(WidgetSpeakerImage);
 
             if (_conversationText == null)
                 Console.WriteLine($"[ConversationRuntime] Missing widget '{WidgetConversationText}'.");
             if (_replies[0] == null && _replies[1] == null && _replies[2] == null)
                 Console.WriteLine("[ConversationRuntime] Missing Reply1/2/3 widgets.");
+            else
+                Console.WriteLine(
+                    $"[ConversationRuntime] Reply widgets: " +
+                    $"R1={_replies[0]?.GetType().Name ?? "null"} " +
+                    $"R2={_replies[1]?.GetType().Name ?? "null"} " +
+                    $"R3={_replies[2]?.GetType().Name ?? "null"}");
+        }
+
+        private static UIControl? FindControlByName(UICollection collection, string name)
+        {
+            if (collection == null || string.IsNullOrEmpty(name))
+                return null;
+
+            foreach (var root in collection)
+            {
+                var found = FindControlByNameRecursive(root, name);
+                if (found != null)
+                    return found;
+            }
+            return null;
+        }
+
+        private static UIControl? FindControlByNameRecursive(UIControl control, string name)
+        {
+            if (string.Equals(control.Name, name, StringComparison.OrdinalIgnoreCase))
+                return control;
+
+            foreach (var child in control.Children)
+            {
+                var found = FindControlByNameRecursive(child, name);
+                if (found != null)
+                    return found;
+            }
+            return null;
         }
 
         /// <summary>
@@ -428,24 +462,9 @@ namespace Virtual3D.World
             PlayNodeVoice(node);
             BeginTextReveal(node);
 
+            // Text panel is not the dismiss control — OK / Continue reply buttons own advancement.
             if (_conversationText != null)
-            {
-                // Leaf with text: click to continue/end — fire PostEvent then dismiss.
-                if (node.Choices == null || node.Choices.Count == 0)
-                {
-                    // Capture path now — _current can be cleared if Stop races the click.
-                    string? leafPost = node.PostEvent;
-                    BindClick(_conversationText, () =>
-                    {
-                        StartNodeEvent(leafPost ?? _current?.PostEvent);
-                        Stop(invokeFinished: true);
-                    });
-                }
-                else
-                {
-                    BindClick(_conversationText, null);
-                }
-            }
+                BindClick(_conversationText, null);
 
             if (_speakerImage != null)
             {
@@ -461,6 +480,7 @@ namespace Virtual3D.World
             }
 
             int choiceCount = node.Choices?.Count ?? 0;
+            int shownReplies = 0;
             for (int i = 0; i < _replies.Length; i++)
             {
                 var reply = _replies[i];
@@ -470,9 +490,7 @@ namespace Virtual3D.World
                 if (i < choiceCount)
                 {
                     var choice = node.Choices![i];
-                    reply.IsVisible = true;
-                    reply.IsEnabled = true;
-                    reply.Text = choice.ShortText ?? "";
+                    ShowReplyButton(reply, choice.ShortText ?? "Continue");
                     // Warm next-line VO so advancing a reply starts without a hitch.
                     if (!string.IsNullOrWhiteSpace(choice.AudioPath))
                         GameMusic.Precache(choice.AudioPath);
@@ -486,24 +504,57 @@ namespace Virtual3D.World
                         StartNodeEvent(_current.PostEvent);
                         ShowNode(_current.Choices[captured]);
                     });
+                    shownReplies++;
                 }
                 else
                 {
-                    reply.IsVisible = false;
-                    reply.IsEnabled = false;
-                    reply.Text = "";
-                    BindClick(reply, null);
+                    HideReplyButton(reply);
+                }
+            }
+
+            // No choice buttons for this line → programmed OK (same Reply1 widget/size as Continue).
+            // Empty end nodes already returned above; any text line with nowhere to go gets OK.
+            if (shownReplies == 0)
+            {
+                var ok = _replies[0];
+                if (ok != null)
+                {
+                    string? endPost = node.PostEvent;
+                    ShowReplyButton(ok, "OK");
+                    BindClick(ok, () =>
+                    {
+                        StartNodeEvent(endPost ?? _current?.PostEvent);
+                        Stop(invokeFinished: true);
+                    });
+                    shownReplies = 1;
                 }
             }
 
             EnsureDialoguePanelVisible();
 
-            // No replies and no conversation text widget to click — post + end immediately.
-            if (choiceCount == 0 && _conversationText == null)
+            // Nowhere to click — end immediately.
+            if (shownReplies == 0 && _conversationText == null)
             {
                 StartNodeEvent(node.PostEvent);
                 Stop(invokeFinished: true);
             }
+        }
+
+        private static void ShowReplyButton(UIControl reply, string label)
+        {
+            reply.IsActive = true;
+            reply.IsVisible = true;
+            reply.IsEnabled = true;
+            reply.Text = label ?? "";
+            EnsureAncestorsVisible(reply);
+        }
+
+        private static void HideReplyButton(UIControl reply)
+        {
+            reply.IsVisible = false;
+            reply.IsEnabled = false;
+            reply.Text = "";
+            BindClick(reply, null);
         }
 
         private static void BeginTextReveal(ConversationNode node)
