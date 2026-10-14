@@ -1274,7 +1274,9 @@ namespace Virtual3D.World
                 if (!_graph.TryGetNodeFromBody(bodyID, out GraphNode node))
                     return true;
 
-                if (!_includeStaticMeshes && node.IsStatic)
+                // InteractionAim sets IncludeStaticMeshes=false to skip world statics (pier, ground).
+                // Still collide with static *interactables* (e.g. a docked boat with IsStatic + Interaction).
+                if (!_includeStaticMeshes && node.IsStatic && !node.IsAimHoverTarget)
                     return false;
 
                 if (!_includeSkeletalMeshes && HasSkeletalMesh(node) && !HasStaticMesh(node))

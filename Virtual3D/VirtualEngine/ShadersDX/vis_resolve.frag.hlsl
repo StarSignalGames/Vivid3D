@@ -246,7 +246,8 @@ PSOutput main(PSInput input)
         i2 = indices[meshFirstIndex + 2u];
     }
 
-    if ((mat.flags & 2) != 0) discard;
+    // CustomGraph (flags bit 2): shade from material-buffer props as fallback.
+    // Per-material resolve overwrites when ready (avoid sky holes on thin UserMaterials).
 
     float2 uv;
     float3 N;

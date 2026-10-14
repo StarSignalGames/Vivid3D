@@ -1844,6 +1844,15 @@ namespace Virtual3D.Draw
                     CaptureGizmoDrawsRecursive(roots[i], list);
             }
 
+            // Tool previews (SkipRaytracePass) skip PrewarmEditorDrawMeshes — without this,
+            // RenderGizmo's TryGetCachedMesh misses and Translate/Rotate never appear.
+            for (int i = 0; i < list.Count; i++)
+            {
+                Mesh? mesh = list[i].Mesh;
+                if (mesh != null)
+                    _rt.UpsertImportedMesh(mesh);
+            }
+
             _gizmoDrawSnapshots[frameIdx] = list;
 
             var outlineIds = _outlineEntitySnapshots[frameIdx] ?? new List<int>(16);
@@ -4123,8 +4132,10 @@ namespace Virtual3D.Draw
 
             if (!_minimalToolPreview || _enableParticles)
             {
-                MemDiag.Note("RasterManager creating ParticleSystemManager maxParticles=262144 (GPU pools lazy)");
-                _particleSystem = new ParticleSystemManager(rt.Context, maxParticles: 262_144, maxSpawnRequests: 2048, maxAliveIndices: 262_144);
+                // Tool previews (FX editor etc.) show one effect; scene views need rain headroom.
+                uint particleCap = _minimalToolPreview ? 32_768u : 262_144u;
+                MemDiag.Note($"RasterManager creating ParticleSystemManager maxParticles={particleCap} (GPU pools lazy)");
+                _particleSystem = new ParticleSystemManager(rt.Context, maxParticles: particleCap, maxSpawnRequests: 2048, maxAliveIndices: particleCap);
                 MemDiag.Checkpoint("RasterManager after ParticleSystemManager");
                 _rainGpu = new RainWeatherGpu(rt);
                 // Create Build / GamePlayer never hit ShareRainGpu or SceneView Activate — without
@@ -8353,13 +8364,18 @@ namespace Virtual3D.Draw
                     BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, matPipeline.HalPipeline, 0, 3, dsArr);
                 }
 
+                // Clear tile-skip bit 0: 8×8 corner tests miss thin CustomGraph geo (ladders
+                // → whole tile discarded → sky hole). Keep ODO/wireframe tint bits.
+                uint customTileSkip = (tileSkip & ~1u)
+                    | (odoWireframeTint ? 2u : 0u)
+                    | (viewportWireframe ? GameRenderer.ViewportWireframeResolveBit : 0u);
                 var customPush = new ResolvePushConstants
                 {
                     uScreenSize = passScreenSize,
                     uJitter = resolveJitter,
                     uTargetMaterialIndex = batchAllMaterials ? uint.MaxValue : matIdx,
                     uVisSampleScale = visScale,
-                    uEnableTileSkip = tileSkip | (odoWireframeTint ? 2u : 0u) | (viewportWireframe ? GameRenderer.ViewportWireframeResolveBit : 0u),
+                    uEnableTileSkip = customTileSkip,
                     uMsaaSamples = (uint)Math.Max(1, _rt.SceneMsaaSamples)
                 };
                 Hal(cmd).PushConstants(matPipeline.HalPipeline, Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(ResolvePushConstants), &customPush);
@@ -9381,9 +9397,11 @@ namespace Virtual3D.Draw
             if (!deferSdrToPostProcess)
                 RenderToneMapPass(cmd, applyAces: false);
 
-            if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
+            // Gizmos: SceneView skips when bloom-debug. Minimal tool previews (Particle FX)
+            // still need Translate/Rotate overlays — CaptureGizmoDraws already fills snapshots.
+            if (!Renderer.EmissiveBloomDebugViewActive)
             {
-                if (deferSdrToPostProcess)
+                if (!minimalPreview && deferSdrToPostProcess)
                 {
                     // PP path re-tonemaps then draws gizmos via RenderToneMapAfterPostProcessing.
                     _gizmoView = view;
@@ -9393,7 +9411,8 @@ namespace Virtual3D.Draw
                 else
                 {
                     RenderGizmo(cmd, vulkanProj, view);
-                    RenderSceneNotes(cmd, vulkanProj, view);
+                    if (!minimalPreview)
+                        RenderSceneNotes(cmd, vulkanProj, view);
                 }
             }
 
@@ -13545,11 +13564,31 @@ namespace Virtual3D.Draw
         private static string MakeForwardAlphaPipelineKey(string spvPath, bool cullBackface, int sampleCount = 1, bool opaque = false) =>
             spvPath + (cullBackface ? "|cull|straight" : "|nocull|straight") + "|msaa" + Math.Max(1, sampleCount) + (opaque ? "|opaq" : "");
 
+        /// <summary>Avoid re-running Prepare every frame when glslang is missing / compile fails.</summary>
+        private static readonly HashSet<UserMaterial> _userMatSpvPrepAttempted = new();
+
         public void QueueUserMaterialPipelineBuild(UserMaterial userMat)
         {
+            // Missing .frag.spv → CustomGraph pixels skip standard resolve (sky hole). Prep once.
             string spvPath = ResolveUserMaterialSpvPath(userMat.VulkanResolveSpvPath);
             if (string.IsNullOrEmpty(spvPath) || !spvPath.EndsWith(".spv", StringComparison.OrdinalIgnoreCase) || !File.Exists(spvPath))
+            {
+                if (_userMatSpvPrepAttempted.Add(userMat))
+                {
+                    try { ResourceManager.PrepareUserMaterialForVulkan(userMat); }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[VulkanRaster] PrepareUserMaterialForVulkan failed: {ex.Message}");
+                    }
+                }
+                spvPath = ResolveUserMaterialSpvPath(userMat.VulkanResolveSpvPath);
+            }
+
+            if (string.IsNullOrEmpty(spvPath) || !spvPath.EndsWith(".spv", StringComparison.OrdinalIgnoreCase) || !File.Exists(spvPath))
                 return;
+
+            if (!string.Equals(userMat.VulkanResolveSpvPath, spvPath, StringComparison.OrdinalIgnoreCase))
+                userMat.VulkanResolveSpvPath = spvPath;
 
             if (_customResolvePipelines.ContainsKey(spvPath))
                 return;
@@ -13837,6 +13876,7 @@ namespace Virtual3D.Draw
                             : new[] { _resolveDescriptorSetLayout, _rt.TextureDescriptorSetLayout, _visBufferDescriptorSetLayout },
                         5, false, false,
                         new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, Offset = 0, Size = (uint)sizeof(ResolvePushConstants) } },
+                        additiveBlend: false,
                         cull: Virtual3D.Graphics.CullMode.None,
                         colorFormats: new[]
                         {

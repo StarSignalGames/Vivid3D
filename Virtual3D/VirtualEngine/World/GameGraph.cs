@@ -123,8 +123,11 @@ namespace Virtual3D.World
             };
 
             /// <summary>
-            /// Center-screen interaction aim — dynamic meshes only
-            /// (<see cref="IncludeStaticMeshes"/> = false; skips <see cref="GraphNode.IsStatic"/>).
+            /// Center-screen interaction aim — skips non-interactable static world meshes
+            /// (<see cref="IncludeStaticMeshes"/> = false) but Jolt still hits static nodes
+            /// with <see cref="GraphNode.IsAimHoverTarget"/> (Interaction / Carryable / Pickupable).
+            /// Needs a physics body (Physics Type). Cube Interaction Collision also has a
+            /// cheap AABB assist in <see cref="NodeInteractionSystem"/>.
             /// </summary>
             public static RayCastQuery InteractionAim => new()
             {
@@ -873,6 +876,31 @@ namespace Virtual3D.World
                 _startEvent = value;
                 EventPrecache.Precache(_startEvent);
             }
+        }
+
+        /// <summary>
+        /// Clears Tools → Scene Settings and related scene-level metadata so a New Scene
+        /// does not inherit StartEvent / HUD / load UI / folders from the previous graph.
+        /// </summary>
+        public void ResetSceneSettings()
+        {
+            SceneName = null;
+            SceneImage = null;
+            SceneScenario = null;
+            SceneHud = null;
+            ConversationUI = null;
+            StartEvent = null;
+            GuiTheme = Virtual3D.UI.ThemeKind.Dark;
+            GuiFontPath = null;
+            SourceScenePath = null;
+            NavigationPath = null;
+            CollapsedFolders?.Clear();
+            SceneFolders?.Clear();
+            SceneFolderParents?.Clear();
+            SceneFolderVisible?.Clear();
+            SceneFolderPhysicsEnabled?.Clear();
+            SceneFolderUpdateEnabled?.Clear();
+            InvalidateLayerEffectiveCache();
         }
 
         /// <summary>Transient runners spawned during play (e.g. EventRunner). Cleared on Stop.</summary>

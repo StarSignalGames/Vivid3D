@@ -971,10 +971,12 @@ namespace Virtual3D.UI
                 }
 
                 // Space: solo the IWindow under the mouse to fill the dock (again to restore).
-                // Skips typing, overlays, and graph editors (they keep Space for node pickers).
+                // PanelSoloController skips focused text inputs, hover-over typing, overlays,
+                // and graph editors (they keep Space for node pickers).
                 // During play / Test Project, Space is Jump — never steal it for dock solo
                 // (AllowInputDuringPlay would otherwise let PanelSolo expand the preview).
                 if (ProjectInfo.CurrentRunMode != RunMode.Playing
+                    && !FocusedControlIsTextInput()
                     && Virtual3D.Input.GameInput.IsKeyPressed(Keys.Space)
                     && !Virtual3D.Input.GameInput.IsKeyDown(Keys.LeftControl)
                     && !Virtual3D.Input.GameInput.IsKeyDown(Keys.RightControl)

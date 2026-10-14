@@ -910,6 +910,8 @@ namespace VirtualEditor.States
                         item.IsChecked = EditorGlobals.ShowViewportSoundIcons;
                     else if (item.Text == Loc.T("Empty Nodes"))
                         item.IsChecked = EditorGlobals.ShowViewportEmptyNodeIcons;
+                    else if (item.Text == Loc.T("Particle FX"))
+                        item.IsChecked = EditorGlobals.ShowViewportParticleFxIcons;
                 }
             };
             viewMenu.AddItem(new IMenuItem
@@ -973,6 +975,19 @@ namespace VirtualEditor.States
                 OnToggle = v =>
                 {
                     EditorGlobals.ShowViewportEmptyNodeIcons = v;
+                    EditorGlobals.SaveEditorConfig();
+                    _sceneViewWindow?.RequestViewportRefresh();
+                }
+            });
+            viewMenu.AddItem(new IMenuItem
+            {
+                Text = Loc.T("Particle FX"),
+                Icon = ProceduralIcons.PFX32,
+                IsCheckable = true,
+                IsChecked = EditorGlobals.ShowViewportParticleFxIcons,
+                OnToggle = v =>
+                {
+                    EditorGlobals.ShowViewportParticleFxIcons = v;
                     EditorGlobals.SaveEditorConfig();
                     _sceneViewWindow?.RequestViewportRefresh();
                 }
@@ -1523,6 +1538,10 @@ namespace VirtualEditor.States
             ParticleFXNode.UnbindAllInGraph(graph);
             graph.Roots.Clear();
 
+            // Tools → Scene Settings (StartEvent, HUD, load UI, folders, etc.) must not
+            // carry over from the previous scene — New Scene is a blank graph.
+            graph.ResetSceneSettings();
+
             // Drop previous scene's PBR sky / clouds / fog / HDR so New Scene is neutral.
             GameRenderer.ResetSceneRenderSettingsToDefaults();
             GameRenderer.ReleaseSceneGpuResources();
@@ -1545,6 +1564,10 @@ namespace VirtualEditor.States
 
             graph.IsDirty = true;
             graph.StructureDirty = true;
+
+            // Properties panel may still be pinned to this graph (Scene Settings).
+            if (ReferenceEquals(EditorGlobals.PropertyTarget, graph))
+                GlobalWindows.Properties?.ForceRefresh();
 
             GameRenderer.InvalidateAllCaches();
             _sceneViewWindow?.GameRenderer?.Bake(graph);

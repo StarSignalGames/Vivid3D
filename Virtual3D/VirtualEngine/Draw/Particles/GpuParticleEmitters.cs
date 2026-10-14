@@ -515,8 +515,8 @@ namespace Virtual3D.Draw.Particles
         public float SpeedMultiplier { get; set; } = 1f;
 
         /// <summary>
-        /// Inclusive per-axis minimum spawn velocity (world space before emitter rotation).
-        /// Each particle picks a uniform random value per axis in [<see cref="InitialVelocityMin"/>, <see cref="InitialVelocityMax"/>].
+        /// Inclusive per-axis minimum spawn velocity in emitter local space.
+        /// Transformed by <see cref="GpuParticleEmitter.WorldTransform"/> at spawn.
         /// </summary>
         public Vector3 InitialVelocityMin { get; set; } = new Vector3(0f, 2f, 0f);
 
@@ -527,7 +527,8 @@ namespace Virtual3D.Draw.Particles
         public ParticleBillboardOrientation OrientationMode { get; set; } = ParticleBillboardOrientation.FaceCamera;
 
         /// <summary>
-        /// Pitch / Yaw / Roll in degrees when <see cref="OrientationMode"/> is <see cref="ParticleBillboardOrientation.Static"/>.
+        /// Pitch / Yaw / Roll in degrees. Full basis when <see cref="OrientationMode"/> is Static;
+        /// applied as an offset after Forward / FaceCameraDirection basis construction.
         /// </summary>
         public Vector3 StaticEulerDegrees { get; set; } = Vector3.Zero;
 
@@ -595,8 +596,10 @@ namespace Virtual3D.Draw.Particles
             // - SizeInertia baked in spawn via TextureIndex high-half (see spawn.comp)
             float speedMul = Math.Max(0f, SpeedMultiplier);
             var req = base.BuildSpawnRequest(deltaTime);
-            Vector3 velMin = InitialVelocityMin * speedMul;
-            Vector3 velMax = InitialVelocityMax * speedMul;
+            // Velocity is authored in emitter local space; rotate into world for Forward / sim.
+            Matrix4 world = SpawnWorldTransform;
+            Vector3 velMin = Vector3.TransformVector(InitialVelocityMin * speedMul, world);
+            Vector3 velMax = Vector3.TransformVector(InitialVelocityMax * speedMul, world);
             req.Rotation = new Vector4(velMin.X, velMin.Y, velMin.Z, PackRgb888ToFloat(EndColor.Xyz));
             req.Params0 = StartColor;
             req.Params1 = new Vector4(velMax.X, velMax.Y, velMax.Z, EndColor.W);
@@ -619,7 +622,7 @@ namespace Virtual3D.Draw.Particles
 
             int mode = (int)OrientationMode;
             if (mode < 0 || mode > 3) mode = 0;
-            // SeedPad.z packs yaw*100 (int) in low 16 and roll*100 in high 16 for Static mode.
+            // SeedPad.z packs yaw*100 (int) in low 16 and roll*100 in high 16 (Static + Forward offset).
             int yawCenti = (int)Math.Clamp(StaticEulerDegrees.Y * 100f, -32767f, 32767f);
             int rollCenti = (int)Math.Clamp(StaticEulerDegrees.Z * 100f, -32767f, 32767f);
             int packedYawRoll = (yawCenti & 0xFFFF) | ((rollCenti & 0xFFFF) << 16);
@@ -712,11 +715,13 @@ namespace Virtual3D.Draw.Particles
             short rollCenti = (short)((yawRollPacked >> 16) & 0xFFFF);
             float yawDeg = yawCenti * 0.01f;
 
-            float posW = orientMode == 1u ? pitchDeg : 1f;
-            float velW = orientMode == 1u ? yawDeg : 0f;
+            // Pack euler for Static (full basis) and Forward / FaceCameraDirection (offset).
+            bool packEuler = orientMode >= 1u && orientMode <= 3u;
+            float posW = packEuler ? pitchDeg : 1f;
+            float velW = packEuler ? yawDeg : 0f;
             uint endA = (uint)(Math.Clamp(req.Params1.W, 0f, 1f) * 255f);
             uint seg = endA;
-            if (orientMode == 1u)
+            if (packEuler)
                 seg |= ((uint)(ushort)rollCenti) << 16;
 
             uint texIdx = (uint)Math.Max(0, req.SeedPad.W) & 0xFFFFu;
@@ -1922,6 +1927,17 @@ namespace Virtual3D.Draw.Particles
 
         public IReadOnlyList<GpuParticleEmitter> Emitters => _emitters;
         public int Count => _emitters.Count;
+
+        /// <summary>True when any emitter is armed to spawn (no allocation).</summary>
+        public bool HasActiveEmitter()
+        {
+            for (int i = 0; i < _emitters.Count; i++)
+            {
+                if (_emitters[i].IsActive)
+                    return true;
+            }
+            return false;
+        }
 
         public void Add(GpuParticleEmitter emitter)
         {

@@ -1,3 +1,25 @@
+14/10/2026 - Space panel-solo: ignored while a TextInput/ITextEditor has focus (was toggling fullscreen mid-typing)
+14/10/2026 - ChangeMap event action: loads .scene via GameState.SetScene / CurrentScene.Open (was stub; fade-only then stuck)
+14/10/2026 - New Scene: clears Tools → Scene Settings (StartEvent/HUD/load UI/folders) so they no longer carry over
+14/10/2026 - Particle FX VRAM: ribbon history 8192 rows (was 262k×100 nodes ≈ 420 MB/manager); tool previews 32k pool; retire scan stops at AllocCursor (fixes OOM on resize)
+14/10/2026 - Interaction aim: hit static interactables (IsStatic boat was skipped) + Cube/Convex AABB assist
+14/10/2026 - Particle FX: retire also purges alive lists + indirect InstanceCount (frozen rings stayed after parent hide)
+14/10/2026 - Particle FX: parent eye/active off force-suspends child FX GPU (subtree cache bust + ForceSuspendGpu)
+14/10/2026 - Particle FX: inactive/hidden nodes retire GPU particles + unregister (was stop-only; suspended early-out skipped retry)
+14/10/2026 - Particle FX: deactivating a parent now unregisters GPU emitters (visibility cache was stale during FX sync)
+14/10/2026 - Ctrl+RMB orbit: GPU pick + cached occlusion (was rebuilding pick accel up to 32× per mouse sample)
+14/10/2026 - Duplicate/Paste ParticleFXNode: persist FxAssetPath/overrides and bind GPU emitters (was name-only clone)
+14/10/2026 - Particle FX editor: gizmo translate/rotate updates WorldMatrix before GPU spawn (stream follows the handle)
+14/10/2026 - Particle FX editor: Translate/Rotate gizmos upload into the preview RT mesh cache (SkipRaytracePass skipped PrewarmEditorDrawMeshes — handles never drew)
+14/10/2026 - Particle FX editor: gizmos no longer cleared while Properties has mouse focus; GetGizmoRoots pinned to preview graph; Forward billboards respect emitter rotation + Billboard Euler; Transform Position/Euler in FX properties
+14/10/2026 - Particle FX editor: Translate/Rotate gizmos draw in the preview (minimal tool preview had skipped the gizmo pass)
+14/10/2026 - Scene View: editor Particle FX keep animating at rest (idle 3D skip no longer freezes GPU sim until RMB look)
+14/10/2026 - Scene View: Particle FX billboard icons scaled to 25% of prior size
+14/10/2026 - Particle FX editor: preview locked to display rate (was 12 Hz idle vs 60 Hz with LMB — sim looked slow/fast); transform toolbar rebuilds gizmos immediately
+14/10/2026 - Particle FX: save updates the document cache (reload kept old rotation and billboard fields); root FX nodes and scene Particle FX nodes can be selected and moved
+14/10/2026 - TextButton: Show Body fill and label follow the theme (hover and press included); custom Normal Color still paints its own plate
+11/10/2026 - UserMaterial resolve: no 8×8 tile-skip on custom pass; opaque blend; vis_resolve fallback for CustomGraph (SilverLadder sky hole)
+11/10/2026 - UserMaterial: compile missing .frag.spv on demand (CustomGraph skip resolve was sky-hole ladders)
 11/10/2026 - RT particle reflections: dual-buffer BLAS per frame slot (shared rebuild DeviceLost on muzzle FX / first laser)
 11/10/2026 - Play/RT: no TraceRays while BLAS quarantined; StartPlay suspends+drains then post-reload hold (Play click DeviceLost)
 11/10/2026 - Post-reload RT hold: require BLAS idle streak (not one empty-queue frame); skip hybrid bloom when RT water has no maps

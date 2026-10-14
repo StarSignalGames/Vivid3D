@@ -122,6 +122,8 @@ layout(std140, set = 0, binding = 8) uniform SimParams
 } uSim;
 
 const uint RIBBON_MAX_NODES = 100u;
+// Must match ParticleTopologyConstants.RibbonHistorySlots.
+const uint RIBBON_HISTORY_SLOTS = 8192u;
 
 uint wang_hash(uint seed)
 {
@@ -538,7 +540,7 @@ void main()
 
             if (!reusedR)
             {
-                uint histBase = idxR * RIBBON_MAX_NODES;
+                uint histBase = (idxR % RIBBON_HISTORY_SLOTS) * RIBBON_MAX_NODES;
                 gRibbonHistory.Nodes[histBase + 0u] = vec4(pR.Position.xyz, uSim.uTime);
 
                 uint outSlot = atomicAdd(gCnt.AliveRibbonCount, 1u);
@@ -617,12 +619,14 @@ void main()
         float yawDeg = float(yawCenti) * 0.01;
         float rollDeg = float(rollCenti) * 0.01;
 
-        // Position.w / Velocity.w hold Static euler (degrees). Non-Static keeps Position.w=1, Velocity.w=0.
-        float posW = (orientMode == 1u) ? pitchDeg : 1.0;
-        float velW = (orientMode == 1u) ? yawDeg : 0.0;
+        // Position.w / Velocity.w / SegmentIndex high hold Billboard Euler (degrees).
+        // Static = full basis; Forward / FaceCameraDirection = offset after velocity basis.
+        bool packEuler = (orientMode >= 1u && orientMode <= 3u);
+        float posW = packEuler ? pitchDeg : 1.0;
+        float velW = packEuler ? yawDeg : 0.0;
         uint endA = uint(clamp(r.Params1.w, 0.0, 1.0) * 255.0);
         uint seg = endA;
-        if (orientMode == 1u)
+        if (packEuler)
             seg |= (uint(rollCenti) & 0xFFFFu) << 16;
 
         // TextureIndex: low 16 = bindless slot; high 16 = half(sizeInertia)

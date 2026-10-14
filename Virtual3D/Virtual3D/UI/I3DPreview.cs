@@ -65,6 +65,12 @@ namespace VirtualEditor.UI
         /// </summary>
         public Action? OnBackgroundClicked { get; set; }
 
+        /// <summary>
+        /// Viewport-local click. Return true to select an overlay (FX icon) and skip
+        /// background-clear / orbit.
+        /// </summary>
+        public Func<Vector2, bool>? TryConsumeViewportClick { get; set; }
+
         public GraphNode? FloorNode => _floorNode;
 
         public GameGraph Graph { get; } = new GameGraph();
@@ -90,6 +96,12 @@ namespace VirtualEditor.UI
         /// (required for the Particle FX editor; off for mesh-only tool previews).
         /// </summary>
         public bool EnableParticles { get; set; }
+
+        /// <summary>
+        /// When true, preview frames stay at display rate even without orbit / LMB.
+        /// Particle FX needs this so GPU sim and gizmos do not drop to the idle 12 Hz throttle.
+        /// </summary>
+        public bool LockDisplayRate { get; set; }
 
         private GameRenderer? LegacyGameRenderer => GameRendererRust.ResolveLegacy(GameRenderer);
 
@@ -281,7 +293,9 @@ namespace VirtualEditor.UI
 
             // Rate-limit by elapsed time only. Gating on "camera dirty / orbiting" re-armed every
             // frame, so an unchanged scene still cost 1000+ full preview renders per second.
-            bool interacting = _isOrbiting || _previewCameraDirty;
+            // LockDisplayRate (Particle FX) and continuous sim windows stay at display rate so
+            // GPU particle steps and gizmo redraws do not fall to the idle 12 Hz throttle.
+            bool interacting = LockDisplayRate || _isOrbiting || _previewCameraDirty;
             float interval = interacting ? PreviewRenderIntervalInteract : PreviewRenderIntervalIdle;
             double nowSec = Environment.TickCount64 / 1000.0;
             if (nowSec < _continuousPreviewUntil)
@@ -417,9 +431,9 @@ namespace VirtualEditor.UI
             {
                 EnsureGizmoHooks();
                 UpdateActiveGizmo();
-                var legacy = LegacyGameRenderer;
-                if (legacy != null && Camera != null)
-                    EditorGlobals.CurrentGizmo?.Render(legacy, Camera);
+                // Gizmo.Render does not use the GameRenderer instance — only Camera + SelectedNode.
+                if (Camera != null && EditorGlobals.CurrentGizmo != null)
+                    EditorGlobals.CurrentGizmo.Render(LegacyGameRenderer!, Camera);
             }
 
             try
@@ -496,6 +510,30 @@ namespace VirtualEditor.UI
         }
 
         /// <summary>
+        /// Ensure the active EditMode gizmo exists, is parented under this preview graph,
+        /// and a redraw is scheduled (toolbar mode changes / FX selection).
+        /// </summary>
+        public void SyncEditorGizmos()
+        {
+            if (!EnableEditorGizmos || !IsVisibleInHierarchy)
+                return;
+
+            EnsureGizmoHooks();
+            UpdateActiveGizmo();
+            if (EditorGlobals.CurrentGizmo != null
+                && EditorGlobals.SelectedNode != null
+                && Camera != null)
+            {
+                // Gizmo.Render builds meshes + registers GizmoRoots; the GameRenderer arg is unused.
+                var legacy = LegacyGameRenderer;
+                EditorGlobals.CurrentGizmo.Render(legacy!, Camera);
+            }
+
+            _pendingPreviewRender = true;
+            _previewCameraDirty = true;
+        }
+
+        /// <summary>
         /// Ensures the isolated preview renderer exists before GPU particle registration.
         /// </summary>
         public void EnsureRenderingInitialized()
@@ -552,6 +590,12 @@ namespace VirtualEditor.UI
                 return;
 
             if (EnableEditorGizmos && TryGizmoMouseDown(button))
+            {
+                _isOrbiting = false;
+                return;
+            }
+
+            if (TryConsumeViewportClick?.Invoke(LocalMouseHit) == true)
             {
                 _isOrbiting = false;
                 return;
@@ -670,12 +714,12 @@ namespace VirtualEditor.UI
 
         private void EnsureGizmoHooks()
         {
-            // Only temporarily redirect for gizmo hit-tests while THIS preview is active.
-            // Do not leave EditorGlobals.CurrentGraph on the preview graph after the tool closes.
+            // Pin gizmo capture to THIS preview graph (not CurrentGraph, which SceneView may steal).
             if (!IsVisibleInHierarchy)
                 return;
             EditorGlobals.CurrentGraph = Graph;
-            VulkanRasterManager.GetGizmoRoots = () => EditorGlobals.CurrentGraph?.GizmoRoots;
+            var gizmoGraph = Graph;
+            VulkanRasterManager.GetGizmoRoots = () => gizmoGraph.GizmoRoots;
         }
 
         private void ClearGizmoFromGraph()

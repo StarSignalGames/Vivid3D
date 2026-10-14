@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Linq;
 using OpenTK.Mathematics;
 using Virtual3D.Core;
+using Virtual3D.Draw;
 using Virtual3D.UI;
 using Virtual3D.World;
 
@@ -18,6 +19,8 @@ namespace Virtual3D.Draw.Particles
         private Vector3 _lastSyncedWorldPos;
         private Quaternion _lastSyncedWorldRot = Quaternion.Identity;
         private float _lastSyncedScale = 1f;
+        /// <summary>True after a successful scene-graph hide retired + unregistered GPU emitters.</summary>
+        private bool _sceneGraphGpuCleared;
 
         /// <summary>
         /// Seconds since this FX was last (re)triggered — reset in <see cref="PlayOnce"/>.
@@ -145,25 +148,65 @@ namespace Virtual3D.Draw.Particles
         /// Apply scene-graph eye / active state: stop + unregister when hidden (self or ancestor),
         /// re-register and optionally resume when shown again.
         /// </summary>
-        public void ApplySceneGraphVisibility(ParticleSystemManager? particles, bool effectivelyVisible)
+        public void ApplySceneGraphVisibility(
+            ParticleSystemManager? particles,
+            bool effectivelyVisible,
+            bool forceGpuClear = false)
         {
-            var mgr = particles ?? _playbackParticles;
+            var mgr = particles
+                ?? _playbackParticles
+                ?? CurrentScene.ParticleSystem
+                ?? GameRenderer.Current?.RasterManager?.ParticleSystem;
+
             if (!effectivelyVisible)
             {
                 Stop();
-                if (mgr != null)
-                    Unregister(mgr);
+                if (forceGpuClear)
+                    _sceneGraphGpuCleared = false;
+
+                // Already retired/unregistered — avoid scanning the full particle pool every frame
+                // unless callers force a clear (parent deactivate) or emitters reappeared.
+                if (_sceneGraphGpuCleared && !AnyEmitterRegistered(mgr))
+                    return;
+
+                // Retire live GPU particles AND drop registry entries — Stop alone leaves
+                // billboards/ribbons drawing until MaxAge.
+                if (mgr == null)
+                    return;
+
+                StopAndClear(mgr);
+                foreach (var e in _emitters)
+                    mgr.UnregisterEmitter(e);
+                _sceneGraphGpuCleared = true;
                 return;
             }
+
+            _sceneGraphGpuCleared = false;
 
             if (mgr != null)
                 Register(mgr);
 
-            // Editor preview and Play: auto-start Begin-mode layers when shown again.
+            // Play starts the authored begin mode. The scene editor only keeps
+            // constant streams alive so they can be placed without firing bursts.
             if (SceneBeginMode == ParticleFxSceneBeginMode.Wait)
                 return;
-            if (ProjectInfo.CurrentRunMode == RunMode.Playing || mgr != null)
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing)
                 PlayOnce(mgr);
+            else
+                BeginEditorConstantPreview(mgr);
+        }
+
+        private bool AnyEmitterRegistered(ParticleSystemManager? mgr)
+        {
+            if (mgr == null || _emitters.Count == 0)
+                return false;
+            var list = mgr.Emitters.Emitters;
+            for (int i = 0; i < _emitters.Count; i++)
+            {
+                if (list.Contains(_emitters[i]))
+                    return true;
+            }
+            return false;
         }
 
         public void UnregisterRecursive(ParticleSystemManager particles)
@@ -205,9 +248,55 @@ namespace Virtual3D.Draw.Particles
             }
 
             if (ProjectInfo.CurrentRunMode != RunMode.Playing)
+            {
+                BeginEditorConstantPreview(_playbackParticles);
                 return;
+            }
 
             PlayOnce(_playbackParticles);
+        }
+
+        /// <summary>
+        /// Scene-editor preview: keep Constant (and idle-shell) emitters spawning
+        /// without re-firing Burst/Timed layers. Safe to call every frame.
+        /// </summary>
+        public void BeginEditorConstantPreview(ParticleSystemManager? particles = null)
+        {
+            if (IsGraphRoot || SceneBeginMode == ParticleFxSceneBeginMode.Wait)
+                return;
+
+            if (particles != null)
+            {
+                _playbackParticles = particles;
+                Register(particles);
+            }
+
+            bool any = false;
+            bool armed = false;
+            foreach (var e in _emitters)
+            {
+                bool continuous = e.SpawnMode == ParticleSpawnMode3D.Constant
+                    || (e is ForceFieldParticleEmitter field && field.IdleShell);
+                if (!continuous)
+                    continue;
+                any = true;
+                if (e.IsActive)
+                    continue;
+                e.UnfreezeRenderPose();
+                e.IsActive = true;
+                e.ResetSpawnState(advanceSeed: false);
+                armed = true;
+            }
+
+            if (!any)
+                return;
+
+            _isPlaying = true;
+            if (!armed)
+                return;
+
+            SyncEmittersFromWorldTransform(force: true);
+            _playbackParticles?.ForceNextSimStep();
         }
 
         public void PlayOnce(ParticleSystemManager? particles = null)
@@ -768,6 +857,8 @@ namespace Virtual3D.Draw.Particles
 
             UpdateWorldTransform(Parent is GraphNode p ? p.WorldMatrix : Matrix4.Identity);
 
+            // Quad velocities stay in emitter local space and are rotated at spawn via WorldTransform.
+            // Only bake non-quad authored vectors that are not transformed that way.
             Quaternion delta = (worldRot * prev.Inverted()).Normalized();
             if (Math.Abs(QuaternionDot(delta, Quaternion.Identity) - 1f) > 1e-5f)
             {
@@ -777,11 +868,6 @@ namespace Virtual3D.Draw.Particles
                         streak.InitialVelocity = Vector3.Transform(streak.InitialVelocity, delta);
                     else if (e is LightningParticleEmitter bolt)
                         bolt.TargetOffset = Vector3.Transform(bolt.TargetOffset, delta);
-                    else if (e is QuadParticleEmitter quad)
-                    {
-                        quad.InitialVelocityMin = Vector3.Transform(quad.InitialVelocityMin, delta);
-                        quad.InitialVelocityMax = Vector3.Transform(quad.InitialVelocityMax, delta);
-                    }
                 }
             }
 
@@ -1205,6 +1291,7 @@ namespace Virtual3D.Draw.Particles
             }
 
             const string controlCat = "Particle FX Control";
+            const string transformCat = "Transform";
             list.Add(new CustomProperty
             {
                 Category = controlCat,
@@ -1219,6 +1306,36 @@ namespace Virtual3D.Draw.Particles
                         host.CaptureLayerDisplayNames();
                         host.CaptureSceneFxOverrides();
                     }
+                }
+            });
+            list.Add(new CustomProperty
+            {
+                Category = transformCat,
+                Name = "Local Position",
+                PropertyType = typeof(Vector3),
+                Getter = () => fx.LocalPosition,
+                Setter = v =>
+                {
+                    if (v is Vector3 p)
+                        fx.LocalPosition = p;
+                    fx.UpdateWorldTransform(fx.Parent is GraphNode parent ? parent.WorldMatrix : Matrix4.Identity);
+                    fx.SyncGpuEmitters();
+                    AfterPropertyChanged?.Invoke();
+                }
+            });
+            list.Add(new CustomProperty
+            {
+                Category = transformCat,
+                Name = "Euler Rotation",
+                PropertyType = typeof(Vector3),
+                Getter = () => fx.EulerRotation,
+                Setter = v =>
+                {
+                    if (v is Vector3 e)
+                        fx.EulerRotation = e;
+                    fx.UpdateWorldTransform(fx.Parent is GraphNode parent ? parent.WorldMatrix : Matrix4.Identity);
+                    fx.SyncGpuEmitters();
+                    AfterPropertyChanged?.Invoke();
                 }
             });
             // Playback / scene-begin only — do not re-arm emitters (that is the toolbar Play job).
@@ -1347,7 +1464,7 @@ namespace Virtual3D.Draw.Particles
                             if (v is ParticleBillboardOrientation mode) quad.OrientationMode = mode;
                             else if (v != null) quad.OrientationMode = (ParticleBillboardOrientation)Convert.ToInt32(v);
                         });
-                    Add(list, fx, cat, "Static Euler", typeof(Vector3),
+                    Add(list, fx, cat, "Billboard Euler", typeof(Vector3),
                         () => quad.StaticEulerDegrees, v => quad.StaticEulerDegrees = (Vector3)v!);
                     Add(list, fx, cat, "Gravity", typeof(bool),
                         () => quad.GravityEnabled, v => quad.GravityEnabled = v is bool gb && gb);

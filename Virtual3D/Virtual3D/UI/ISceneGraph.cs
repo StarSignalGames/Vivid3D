@@ -886,6 +886,7 @@ namespace VirtualEditor.UI
             if (item is ModifiersFolderNode) return ProceduralIcons.Folder;
             if (item is ModifierProxyNode) return ProceduralIcons.Settings;
             if (item is SoundNode) return ProceduralIcons.Audio;
+            if (item is ParticleFXNode) return ProceduralIcons.PFX32;
             if (item is Virtual3D.World.TransformNode) return ProceduralIcons.Node;
             if (item.GetComponent<GameLight3D>() != null) return ProceduralIcons.Light;
             if (item.GetComponent<CameraComponent>() != null) return ProceduralIcons.SceneView;

@@ -131,7 +131,7 @@ namespace Virtual3D.World
             GraphNode? nextTarget = null;
             Vector3 nextHit = Vector3.Zero;
             float nextDist = float.MaxValue;
-            bool solidNonInteractable = false;
+            float blockerDist = float.MaxValue;
 
             if (sceneHit.Hit)
             {
@@ -147,20 +147,26 @@ namespace Virtual3D.World
                     }
                     else
                     {
-                        solidNonInteractable = true;
+                        blockerDist = sceneHit.Distance;
                     }
                 }
                 else
                 {
-                    solidNonInteractable = true;
+                    blockerDist = sceneHit.Distance;
                 }
             }
+
+            // Interaction Collision Cube/Convex: cheap CPU AABB vs mesh bounds (no Vulkan pick).
+            // Covers static interactables and nodes whose physics shape is hard to aim.
+            TryCubeInteractionAssist(
+                rayOrigin, rayDir, maxRange, blockerDist,
+                ref nextTarget, ref nextHit, ref nextDist);
 
             if (nextTarget != null)
             {
                 CommitFocus(nextTarget, nextHit, nextDist, allowClickInput);
             }
-            else if (solidNonInteractable)
+            else if (blockerDist < float.MaxValue)
             {
                 ClearFocusImmediate();
             }
@@ -172,7 +178,43 @@ namespace Virtual3D.World
             SyncEnteredLeft(graph);
         }
 
-        // Soft AABB interactable assist removed — ScenePickSystem is the sole pick path.
+        /// <summary>
+        /// Aims <see cref="InteractionCollisionType.Cube"/> / Convex interactables via world AABB.
+        /// CPU-only — does not use Vulkan mesh pick.
+        /// </summary>
+        private static void TryCubeInteractionAssist(
+            Vector3 rayOrigin,
+            Vector3 rayDir,
+            float maxRange,
+            float blockerDist,
+            ref GraphNode? nextTarget,
+            ref Vector3 nextHit,
+            ref float nextDist)
+        {
+            for (int i = 0; i < InteractableScratch.Count; i++)
+            {
+                GraphNode node = InteractableScratch[i];
+                if (node.InteractionCollision != InteractionCollisionType.Cube
+                    && node.InteractionCollision != InteractionCollisionType.Convex)
+                    continue;
+                if (!CurrentScene.TryGetWorldBounds(node, out BoundingBox aabb))
+                    continue;
+                if (!GameMaths.RayAABBIntersect(rayOrigin, rayDir, aabb, out float t)
+                    || t < 0f
+                    || t > maxRange
+                    || t >= blockerDist
+                    || t >= nextDist)
+                    continue;
+
+                float range = node.InteractionRange > 0f ? node.InteractionRange : 3f;
+                if (t > range)
+                    continue;
+
+                nextTarget = node;
+                nextHit = rayOrigin + rayDir * t;
+                nextDist = t;
+            }
+        }
 
         private static void CommitFocus(GraphNode? next, Vector3 hitPoint, float distance, bool allowClickInput)
         {
@@ -209,8 +251,27 @@ namespace Virtual3D.World
         {
             if (target.Carryable)
                 return;
-            if (target.Interaction)
+            if (target.Interaction && HasUsableInteraction(target))
                 InvokeClicked(target);
+        }
+
+        /// <summary>
+        /// True when the interaction owner has no scripts, or at least one
+        /// <see cref="NodeInteraction.IsActive"/> script (usable for Use prompt / E).
+        /// </summary>
+        public static bool HasUsableInteraction(GraphNode target)
+        {
+            GraphNode? owner = FindInteractionOwner(target);
+            if (owner == null)
+                return true;
+            if (owner.Interactions.Count == 0)
+                return true;
+            for (int i = 0; i < owner.Interactions.Count; i++)
+            {
+                if (owner.Interactions[i].IsActive)
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>Clears center-aim focus (used after NP carry/drop).</summary>
@@ -519,7 +580,9 @@ namespace Virtual3D.World
         {
             if (!HasTarget || CurrentTarget == null || font == null || renderer == null || camera == null)
                 return;
-            bool showUse = CurrentTarget.Interaction && CurrentTarget.DisplayInteraction;
+            bool showUse = CurrentTarget.Interaction
+                && CurrentTarget.DisplayInteraction
+                && HasUsableInteraction(CurrentTarget);
             GraphNode? hover = PlayHoverOutlineTarget ?? CurrentTarget;
             bool showCarry = hover != null && hover.Carryable && ReferenceEquals(hover, CurrentTarget);
             if (!showUse && !showCarry)

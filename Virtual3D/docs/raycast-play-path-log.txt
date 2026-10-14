@@ -39,7 +39,7 @@ EditorFrameProbe    true      true          false          Frame-on-node probes
 EditorOverlayGpu    false     true          false          Axis-guide batch
 EditorOverlayProbe  false     true          false          Overlay probes
 GameplayStatic      false     true          false          Gameplay LOS / grounding
-InteractionAim      false     false         false          Center Use aim (dynamic only)
+InteractionAim      false     false*        false          Center Use aim (*static skipped unless IsAimHoverTarget; Cube AABB assist)
 
 Removed: PreferOpenCL, CollectAllStaticMeshes, InjectInteractableMeshes, StaticOpenCL (renamed GameplayStatic).
 

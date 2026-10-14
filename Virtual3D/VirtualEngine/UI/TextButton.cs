@@ -97,6 +97,32 @@ namespace Virtual3D.UI
         /// <summary>True while LMB is held and the cursor is still over the button.</summary>
         private bool IsPressLit => _isPressed && _isHovered;
 
+        private void DrawThemeBody(Draw2D renderer, UITheme theme)
+        {
+            float radius = theme.ButtonCornerRadius;
+            Vector4 top = theme.ButtonNormalTopColor;
+            Vector4 bottom = theme.ButtonNormalBottomColor;
+            Vector4 border = theme.ButtonNormalBorderColor;
+
+            if (IsActive)
+                border = theme.ButtonSelectedBorderColor;
+            if (_isHovered)
+            {
+                top = theme.ButtonHoverTopColor;
+                bottom = theme.ButtonHoverBottomColor;
+                border = theme.ButtonHoverBorderColor;
+            }
+            if (IsPressLit)
+            {
+                top = theme.ButtonPressedTopColor;
+                bottom = theme.ButtonPressedBottomColor;
+                border = theme.ButtonPressedBorderColor;
+            }
+
+            renderer.DrawRoundedRectGradientVertical(Vector2.Zero, Size, top, bottom, radius, BlendMode.Alpha);
+            renderer.DrawRoundedRectOutline(Vector2.Zero, Size, border, radius, 0.75f, BlendMode.Alpha);
+        }
+
         public override void OnRender(Draw2D renderer, Font? font)
         {
             // Vector2 absPos = GetAbsolutePosition(); // Transitioned to local coordinates
@@ -143,17 +169,11 @@ namespace Virtual3D.UI
             }
             else if (ShowBody)
             {
-                // Editor chrome may use the theme ButtonMid strip. Game/designer chrome
-                // (and Ignore Theme Textures) use Normal/Hover Color so Show Body is visible
-                // and matches the authored tint — ButtonMid alone is a thin 9-slice mid
-                // that often disappears when stretched as a full button fill.
-                bool useThemeTex = !IgnoreThemeTextures
-                    && !gameChrome
-                    && theme?.ButtonMid != null;
-                if (useThemeTex)
-                {
-                    renderer.DrawRect(Vector2.Zero, Size, Vector4.One, theme.ButtonMid);
-                }
+                // Default body follows the active theme (fill, border, hover, press).
+                // A custom Normal Color, or Ignore Theme Colors, keeps the authored plate.
+                bool authoredBody = IgnoreThemeColors || theme == null || NormalColor != Vector4.One;
+                if (!authoredBody)
+                    DrawThemeBody(renderer, theme!);
                 else
                 {
                     Vector4 bodyColor = IsPressLit
@@ -174,15 +194,13 @@ namespace Virtual3D.UI
                         ? PressedColor
                         : (IsActive ? ActiveColor : (_isHovered ? HoverColor : NormalColor));
                 }
+                else if (ShowBody || BackgroundImage != null)
+                {
+                    color = theme.ButtonTextColor;
+                }
                 else
                 {
-                    color = IsPressLit
-                        ? PressedColor
-                        : (IsActive
-                            ? ActiveColor
-                            : (_isHovered
-                                ? HoverColor
-                                : (ShowBody || BackgroundImage != null ? theme.ButtonTextColor : theme.TextColor)));
+                    color = theme.TextColor;
                 }
                 
                 Vector2 textSize = drawFont.MeasureString(Text, TextScale);

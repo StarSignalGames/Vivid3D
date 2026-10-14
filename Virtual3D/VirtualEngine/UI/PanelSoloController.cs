@@ -81,8 +81,12 @@ namespace Virtual3D.UI
 
         private static bool PointerBlocksSolo()
         {
-            // Only the control under the pointer blocks Space (typing, graph node picker).
-            // A focused field elsewhere must not stop soloing the panel the mouse is over.
+            // Typing: Space must insert a space / stay in the field, even if the mouse
+            // has moved onto empty chrome or another panel while the field stays focused.
+            if (GameUI.FocusedControlIsTextInput())
+                return true;
+
+            // Pointer over a text field, code view, or graph node picker also blocks solo.
             for (UIControl? c = GameUI.HoveredControl; c != null; c = c.Parent)
             {
                 if (c is TextInput or ITextEditor or ICodeView)

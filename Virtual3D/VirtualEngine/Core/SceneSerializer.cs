@@ -2177,6 +2177,18 @@ namespace Virtual3D.Core
                     data.MeshRenderKinds = meshKinds;
             }
 
+            // Particle FX layers are IsEditorTransient children (skipped below) — persist the
+            // asset path + scene overrides so Clone/Duplicate/Paste reload the FX document.
+            if (node is ParticleFXNode pfxNode)
+            {
+                if (!string.IsNullOrEmpty(pfxNode.FxAssetPath))
+                    data.Properties["FxAssetPath"] = pfxNode.FxAssetPath;
+                if (!string.IsNullOrEmpty(pfxNode.SceneFxOverrides))
+                    data.Properties["SceneFxOverrides"] = pfxNode.SceneFxOverrides;
+                if (!string.IsNullOrEmpty(pfxNode.LayerDisplayNames))
+                    data.Properties["LayerDisplayNames"] = pfxNode.LayerDisplayNames;
+            }
+
             if (!string.IsNullOrEmpty(node.LogicGraphPath))
                 data.Properties["LogicGraphPath"] = node.LogicGraphPath;
 

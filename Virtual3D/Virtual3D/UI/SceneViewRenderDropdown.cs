@@ -289,6 +289,12 @@ namespace VirtualEditor.UI
                 EditorGlobals.SaveEditorConfig();
                 RequestViewportRefresh();
             });
+            AddToggle(Loc.T("Particle FX"), EditorGlobals.ShowViewportParticleFxIcons, v =>
+            {
+                EditorGlobals.ShowViewportParticleFxIcons = v;
+                EditorGlobals.SaveEditorConfig();
+                RequestViewportRefresh();
+            });
 
             _menu.AddSeparator();
 

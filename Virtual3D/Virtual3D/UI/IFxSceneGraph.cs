@@ -97,8 +97,7 @@ namespace VirtualEditor.UI
             }
         }
 
-        public ParticleEffectInstance? SelectedEffect =>
-            _treeView.SelectedItem is { IsGraphRoot: false } fx ? fx : null;
+        public ParticleEffectInstance? SelectedEffect => _treeView.SelectedItem;
 
         public Action<ParticleEffectInstance?>? OnSelectionChanged { get; set; }
 

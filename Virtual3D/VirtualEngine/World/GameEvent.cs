@@ -89,6 +89,7 @@ namespace Virtual3D.World
         [Description("Spawn Prefab")] SpawnPrefab,
         [Description("Destroy Object")] DestroyObject,
         [Description("Use Interaction")] UseInteraction,
+        /// <summary>Sets <see cref="GraphNode.Interaction"/> (aim / Use-prompt pickability).</summary>
         [Description("Enable Interaction")] EnableInteraction,
         [Description("Toggle Interaction")] ToggleInteraction,
         [Description("Goto Label")] GotoLabel,
@@ -103,7 +104,11 @@ namespace Virtual3D.World
         [Description("Display Text")] DisplayText,
         [Description("Clear Display Text")] ClearDisplayText,
         /// <summary>Unconditional jump to a <see cref="BranchLabel"/> (above or below).</summary>
-        [Description("Branch")] Branch
+        [Description("Branch")] Branch,
+        /// <summary>Sets <see cref="GraphNode.Interaction"/> = true on the target node (inspector Interaction toggle).</summary>
+        [Description("Activate Interaction")] ActivateInteraction,
+        /// <summary>Sets <see cref="GraphNode.Interaction"/> = false on the target node (inspector Interaction toggle).</summary>
+        [Description("Deactivate Interaction")] DeactivateInteraction
     }
 
     public class GameAction : IDynamicProperties
@@ -119,7 +124,7 @@ namespace Virtual3D.World
         [Category("Parameters")] public float Duration { get; set; }
         [Category("Parameters")] public string? Value { get; set; }
         [Category("Parameters")] public string? MusicPath { get; set; }
-        /// <summary>Path to a <c>.scene</c> asset for <see cref="GameActionType.OpenScene"/>.</summary>
+        /// <summary>Path to a <c>.scene</c> for <see cref="GameActionType.OpenScene"/> / <see cref="GameActionType.ChangeMap"/>.</summary>
         [Category("Parameters")] public string? ScenePath { get; set; }
         /// <summary>One-shot SFX / sound file path for Play SFX actions.</summary>
         [Category("Parameters")] public string? AudioPath { get; set; }
@@ -210,7 +215,7 @@ namespace Virtual3D.World
                     return Type == GameActionType.PlayMusic;
 
                 case nameof(ScenePath):
-                    return Type == GameActionType.OpenScene;
+                    return Type == GameActionType.OpenScene || Type == GameActionType.ChangeMap;
 
                 case nameof(AudioPath):
                     return Type == GameActionType.PlaySfx || Type == GameActionType.PlaySfxAt;
@@ -254,6 +259,8 @@ namespace Virtual3D.World
                            || Type == GameActionType.UseInteraction
                            || Type == GameActionType.EnableInteraction
                            || Type == GameActionType.ToggleInteraction
+                           || Type == GameActionType.ActivateInteraction
+                           || Type == GameActionType.DeactivateInteraction
                            || Type == GameActionType.BeginParticleFX
                            || Type == GameActionType.StopParticleFX
                            || Type == GameActionType.PlaySoundNode

@@ -1645,9 +1645,11 @@ namespace Virtual3D.Draw
             }
             else
             {
-                // Tool preview: skip heavy prewarm, but particle sprites still need bindless
-                // slots resolved on the main thread (worker only queues _pendingImports).
+                // Tool preview: skip SceneView-heavy prewarm, but gizmo meshes + particle
+                // sprites still need this RT's cache / bindless slots on the main thread.
                 rt?.ProcessPendingMeshInvalidations();
+                if (rt != null)
+                    PrewarmEditorDrawMeshes(rt);
                 PrepareToolPreviewParticleTextures(rt);
                 if (!EnableParticles && rt != null && rt.DescriptorDirty)
                     rt.UpdateDescriptors();

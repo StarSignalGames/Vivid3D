@@ -2377,13 +2377,24 @@ namespace Virtual3D.Core
                     if (!File.Exists(spvPath) || patched || upgraded
                         || File.GetLastWriteTimeUtc(spvPath) < File.GetLastWriteTimeUtc(fragPath))
                     {
-                        if (VulkanShaderCompiler.CompileShader(fragPath, spvPath, out string errors))
+                        // CompileShader throws on glslang failure — catch so LoadMaterial still
+                        // returns the UserMaterial (otherwise CustomGraph skips resolve → sky hole).
+                        try
                         {
-                            Console.WriteLine($"[ResourceManager] Compiled user material shader: {spvPath}");
+                            if (VulkanShaderCompiler.CompileShader(fragPath, spvPath, out string errors))
+                            {
+                                Console.WriteLine($"[ResourceManager] Compiled user material shader: {spvPath}");
+                            }
+                            else
+                            {
+                                Console.WriteLine(
+                                    $"[ResourceManager] Failed to compile user material shader '{fragPath}': {errors}");
+                            }
                         }
-                        else
+                        catch (Exception ex)
                         {
-                            Console.WriteLine($"[ResourceManager] Failed to compile user material shader '{fragPath}': {errors}");
+                            Console.WriteLine(
+                                $"[ResourceManager] Failed to compile user material shader '{fragPath}': {ex.Message}");
                         }
                     }
                 }

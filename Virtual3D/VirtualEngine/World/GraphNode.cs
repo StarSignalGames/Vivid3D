@@ -632,16 +632,29 @@ namespace Virtual3D.World
         {
             if (node == null) return;
 
-            ParticleFXNode.NotifyVisibilityChanged(node);
-
+            // Invalidate effective visibility BEFORE Particle FX sync. Otherwise children
+            // still return a stale cached "visible" and GPU emitters stay registered /
+            // keep simulating after a parent IsActive / IsVisible turn-off.
             var graph = node.Graph;
             if (graph != null)
             {
+                graph.InvalidateEffectiveVisibilityCache();
                 graph.StructureDirty = true;
                 graph.IsDirty = true;
                 graph.InvalidateBVH();
-                graph.InvalidateEffectiveVisibilityCache();
             }
+
+            // Bust per-node caches on this subtree too (covers Graph==null / serial 0 stalls).
+            BustEffectiveVisibilityCacheRecursive(node);
+
+            ParticleFXNode.NotifyVisibilityChanged(node);
+        }
+
+        private static void BustEffectiveVisibilityCacheRecursive(GraphNode node)
+        {
+            node._effVisSerial = int.MinValue;
+            foreach (var child in node.GraphChildren)
+                BustEffectiveVisibilityCacheRecursive(child);
         }
 
         [ShowInEditor]

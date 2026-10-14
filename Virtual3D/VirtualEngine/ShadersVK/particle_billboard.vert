@@ -200,10 +200,46 @@ void main()
     else if (mode == 2u)
     {
         basisForward(p.Velocity.xyz, right, up);
+        // Billboard Euler = offset on the velocity-aligned basis (yaw around up, pitch around right, roll around forward).
+        float pitchDeg = p.Position.w;
+        float yawDeg = p.Velocity.w;
+        int rollCenti = int(p.SegmentIndex) >> 16;
+        float rollDeg = float(rollCenti) * 0.01;
+        if (abs(pitchDeg) + abs(yawDeg) + abs(rollDeg) > 1e-4)
+        {
+            vec3 fwd = normalize(cross(right, up));
+            float cy = cos(radians(yawDeg)), sy = sin(radians(yawDeg));
+            float cp = cos(radians(pitchDeg)), sp = sin(radians(pitchDeg));
+            float cr = cos(radians(rollDeg)), sr = sin(radians(rollDeg));
+            // yaw around up, then pitch around right, then roll around forward
+            vec3 r1 = right * cy + fwd * sy;
+            vec3 f1 = -right * sy + fwd * cy;
+            vec3 u2 = up * cp - f1 * sp;
+            vec3 f2 = up * sp + f1 * cp;
+            right = r1 * cr + u2 * sr;
+            up = -r1 * sr + u2 * cr;
+            // keep orthonormal with f2
+            right = normalize(right);
+            up = normalize(cross(f2, right));
+        }
     }
     else if (mode == 3u)
     {
         basisFaceCameraDirection(p.Velocity.xyz, uSim.uCameraRight.xyz, uSim.uCameraUp.xyz, right, up);
+        float pitchDeg = p.Position.w;
+        float yawDeg = p.Velocity.w;
+        int rollCenti = int(p.SegmentIndex) >> 16;
+        float rollDeg = float(rollCenti) * 0.01;
+        if (abs(rollDeg) > 1e-4 || abs(pitchDeg) + abs(yawDeg) > 1e-4)
+        {
+            // Prefer roll around view forward for Face+Direction; fold small pitch/yaw as roll bias.
+            float twist = radians(rollDeg + yawDeg * 0.25 + pitchDeg * 0.25);
+            float c = cos(twist), s = sin(twist);
+            vec3 nr = right * c + up * s;
+            vec3 nu = -right * s + up * c;
+            right = normalize(nr);
+            up = normalize(nu);
+        }
     }
     // mode 0 = FaceCamera (default axes)
 

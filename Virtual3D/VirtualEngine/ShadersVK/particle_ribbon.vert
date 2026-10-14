@@ -64,6 +64,8 @@ layout(location = 1) out vec2 vUV;
 layout(location = 2) flat out uint vTexIndex;
 
 const uint RIBBON_MAX_NODES = 100u;
+// Must match ParticleTopologyConstants.RibbonHistorySlots.
+const uint RIBBON_HISTORY_SLOTS = 8192u;
 
 vec3 safeNormalize(vec3 v, vec3 fallback)
 {
@@ -113,7 +115,7 @@ void main()
     float stiffness = clamp(float(p.SegmentIndex & 0xFFFFu) * 0.001, 0.05, 1.5);
     uint cursor = (p.SegmentIndex >> 16) & 0xFFu;
     uint filled = clamp((p.SegmentIndex >> 24) & 0xFFu, 0u, RIBBON_MAX_NODES);
-    uint histBase = aliveIndex * RIBBON_MAX_NODES;
+    uint histBase = (aliveIndex % RIBBON_HISTORY_SLOTS) * RIBBON_MAX_NODES;
 
     // Spine length = live tip + committed samples. Cap at strip budget.
     uint spineCount = min(RIBBON_MAX_NODES, filled + 1u);

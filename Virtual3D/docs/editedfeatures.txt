@@ -1,3 +1,11 @@
+14/10/2026 - Interaction aim: reverted to Jolt (no per-frame Vulkan mesh pick; set Physics Type on interactables)
+14/10/2026 - Event Activate/Deactivate Interaction: toggles GraphNode.Interaction (inspector Interaction), not script IsActive
+14/10/2026 - Particle FX editor: Translate/Rotate step snap buttons on the toolbar (same as S3DEditor)
+14/10/2026 - Scene View View menu / render dropdown: toggle Particle FX billboard icons (persisted in editor_config)
+14/10/2026 - S3DEditor: constant particle streams stay spawning in edit mode so they can be placed before Play
+12/10/2026 - Docs: currentUpdates.html follows Updates Info layout after 04/10 (date, summary, Engine/Editor, area, title, detail; no links)
+12/10/2026 - Docs: currentUpdates.html lists every post-04/10 changelog line (headers and details, no links)
+12/10/2026 - Docs: Updates Info and Virtual3D.mx include engine/editor changes from 05/10 through 11/10
 11/10/2026 - ConversationRuntime: last text line shows programmed OK on Reply1 (ends conv); bind replies by Name
 11/10/2026 - ConversationRuntime: leaf nodes show Reply1 Continue (same size as mid-tree Continues) to finish
 11/10/2026 - Properties: ProjectileSpeed slider default range 0–50 (was 0–10)

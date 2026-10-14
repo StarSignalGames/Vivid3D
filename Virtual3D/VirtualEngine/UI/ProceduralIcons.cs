@@ -1721,6 +1721,7 @@ namespace Virtual3D.UI
         private static OpaqueContentBounds? _camera128Content;
         private static OpaqueContentBounds? _audio128Content;
         private static OpaqueContentBounds? _node128Content;
+        private static OpaqueContentBounds? _pfx32Content;
 
         public static Tex2D Light128 => _light128 ??= CreateLightIcon128();
         public static Tex2D Camera128 => _camera128 ??= CreateCameraIcon128();
@@ -1752,14 +1753,17 @@ namespace Virtual3D.UI
             _audio128Content ??= MeasureOpaqueContent(Audio128);
         public static OpaqueContentBounds Node128Content =>
             _node128Content ??= MeasureOpaqueContent(Node128);
+        public static OpaqueContentBounds PFX32Content =>
+            _pfx32Content ??= MeasureOpaqueContent(PFX32);
 
         /// <summary>
-        /// Screen size for a 128×128 viewport icon when drawn at <paramref name="fullDisplaySize"/>,
+        /// Screen size for a viewport icon when drawn at <paramref name="fullDisplaySize"/>,
         /// shrunk to the opaque content region only.
+        /// <paramref name="sourcePixels"/> is the texture's authored size (128 for light/camera, 32 for FX).
         /// </summary>
-        public static Vector2 ViewportIconDisplaySize(in OpaqueContentBounds content, float fullDisplaySize = 80f)
+        public static Vector2 ViewportIconDisplaySize(in OpaqueContentBounds content, float fullDisplaySize = 80f, float sourcePixels = 128f)
         {
-            float scale = fullDisplaySize / 128f;
+            float scale = fullDisplaySize / Math.Max(1f, sourcePixels);
             return new Vector2(content.PixelWidth * scale, content.PixelHeight * scale);
         }
 

@@ -199,11 +199,20 @@ namespace VirtualEditor.UI
         private Vector3 _orbitPivot;
         /// <summary>Orbit distance locked when Ctrl+RMB orbit begins; occlusion may pull closer temporarily.</summary>
         private float _orbitDesiredRadius;
+        /// <summary>Cached orbit occlusion radius (avoid multi-pass RayCast every mouse sample).</summary>
+        private float _orbitOcclusionRadius = -1f;
+        private float _orbitOcclusionYaw = float.NaN;
+        private float _orbitOcclusionPitch = float.NaN;
+        private long _orbitOcclusionLastMs;
+        private const float OrbitOcclusionAngleEps = 0.015f; // ~0.86°
+        private const int OrbitOcclusionMinIntervalMs = 32;
         private const float OrbitAlignDotMin = 0.9397f; // cos(20°)
         private const float OrbitFarDistanceFactor = 1.3f;
         private const float OrbitMouseSensitivity = 0.002f;
 
         private const float IconDisplaySize = 80f;
+        /// <summary>Particle FX billboard size (25% of the previous 48px display size).</summary>
+        private const float ParticleFxIconDisplaySize = 12f;
         private const float FrameOcclusionClearance = 0.1f;
         private const float AxisProbeMaxDistance = 100f;
         private const float AxisProbeLineThickness = 2.5f;
@@ -1697,6 +1706,20 @@ namespace VirtualEditor.UI
                         }
                     }
 
+                    if (EditorGlobals.ShowViewportParticleFxIcons)
+                    {
+                        _iconParticlesScratch.Clear();
+                        FindParticleFxNodesInGraph(EditorGlobals.CurrentGraph, _iconParticlesScratch);
+                        foreach (var pfx in _iconParticlesScratch)
+                        {
+                            Vector2 screenPos = ProjectToScreen(pfx.WorldPosition, activeCam, viewportSize);
+                            if (screenPos == Vector2.Zero) continue;
+
+                            Vector4 tint = (EditorGlobals.SelectedNode == pfx) ? new Vector4(1, 1, 0, 1) : Vector4.One;
+                            DrawViewportIcon(renderer, screenPos, titleHeight, ProceduralIcons.PFX32, ProceduralIcons.PFX32Content, tint, ParticleFxIconDisplaySize, 32f);
+                        }
+                    }
+
                     if (EditorGlobals.CurrentGizmo != null
                         && EditorGlobals.CurrentGizmo.IsDragging
                         && EditorGlobals.CurrentGizmo.DragVisual.IsActive)
@@ -1966,6 +1989,7 @@ namespace VirtualEditor.UI
         private readonly List<GameLight3D> _iconLightsScratch = new(64);
         private readonly List<TransformNode> _iconTransformsScratch = new(64);
         private readonly List<SoundNode> _iconSoundsScratch = new(32);
+        private readonly List<ParticleFXNode> _iconParticlesScratch = new(32);
         private CameraComponent? _frustumSourceCam;
         private float _frustumCachedFov, _frustumCachedAspect, _frustumCachedNear, _frustumCachedFar;
         private static readonly List<Vertex> s_frustumVertsScratch = new(256);
@@ -3424,6 +3448,7 @@ namespace VirtualEditor.UI
         {
             if (node.Name == "Editor Camera") return true;
             if (node is SoundNode) return true;
+            if (node is ParticleFXNode) return true;
             if (node is TransformNode) return true;
             if (node.GetComponent<GameLight3D>() != null) return true;
             if (node.GetComponent<CameraComponent>() != null) return true;
@@ -3519,7 +3544,9 @@ namespace VirtualEditor.UI
             if (screenPos == Vector2.Zero)
                 return false;
 
-            Vector2 size = ProceduralIcons.ViewportIconDisplaySize(content, IconDisplaySize);
+            Vector2 size = node is ParticleFXNode
+                ? ProceduralIcons.ViewportIconDisplaySize(content, ParticleFxIconDisplaySize, 32f)
+                : ProceduralIcons.ViewportIconDisplaySize(content, IconDisplaySize);
             float dx = localMouseX - screenPos.X;
             float dy = localMouseY - screenPos.Y;
             return MathF.Abs(dx) <= size.X * 0.5f && MathF.Abs(dy) <= size.Y * 0.5f;
@@ -3531,6 +3558,12 @@ namespace VirtualEditor.UI
             {
                 content = ProceduralIcons.Audio128Content;
                 return EditorGlobals.ShowViewportSoundIcons;
+            }
+
+            if (node is ParticleFXNode)
+            {
+                content = ProceduralIcons.PFX32Content;
+                return EditorGlobals.ShowViewportParticleFxIcons;
             }
 
             if (node.GetComponent<GameLight3D>() != null)
@@ -3672,12 +3705,12 @@ namespace VirtualEditor.UI
             GraphNode? bestNode = null;
             float bestDistSq = float.MaxValue;
 
-            void Consider(GraphNode node, Vector3 worldPos, in ProceduralIcons.OpaqueContentBounds content)
+            void Consider(GraphNode node, Vector3 worldPos, in ProceduralIcons.OpaqueContentBounds content, float fullDisplaySize = IconDisplaySize, float sourcePixels = 128f)
             {
                 Vector2 screenPos = ProjectToScreen(worldPos, activeCam, viewportSize);
                 if (screenPos == Vector2.Zero) return;
 
-                Vector2 size = ProceduralIcons.ViewportIconDisplaySize(content, IconDisplaySize);
+                Vector2 size = ProceduralIcons.ViewportIconDisplaySize(content, fullDisplaySize, sourcePixels);
                 float halfW = size.X * 0.5f;
                 float halfH = size.Y * 0.5f;
                 float dx = localMouseX - screenPos.X;
@@ -3723,6 +3756,14 @@ namespace VirtualEditor.UI
                     Consider(sound, sound.WorldPosition, ProceduralIcons.Audio128Content);
             }
 
+            if (EditorGlobals.ShowViewportParticleFxIcons)
+            {
+                var particles = new List<ParticleFXNode>();
+                FindParticleFxNodesInGraph(EditorGlobals.CurrentGraph!, particles);
+                foreach (var pfx in particles)
+                    Consider(pfx, pfx.WorldPosition, ProceduralIcons.PFX32Content, ParticleFxIconDisplaySize, 32f);
+            }
+
             if (EditorGlobals.ShowViewportEmptyNodeIcons)
             {
                 var transforms = new List<TransformNode>();
@@ -3740,9 +3781,11 @@ namespace VirtualEditor.UI
             float titleHeight,
             Tex2D texture,
             in ProceduralIcons.OpaqueContentBounds content,
-            Vector4 tint)
+            Vector4 tint,
+            float fullDisplaySize = IconDisplaySize,
+            float sourcePixels = 128f)
         {
-            Vector2 size = ProceduralIcons.ViewportIconDisplaySize(content, IconDisplaySize);
+            Vector2 size = ProceduralIcons.ViewportIconDisplaySize(content, fullDisplaySize, sourcePixels);
             Vector2 iconPos = screenPos + new Vector2(0, titleHeight) - size * 0.5f;
             renderer.DrawRect(iconPos, size, tint, texture, content.UvMin, content.UvMax);
         }
@@ -4145,6 +4188,23 @@ namespace VirtualEditor.UI
                 FindSoundNodesInNode(child, list);
         }
 
+        private void FindParticleFxNodesInGraph(GameGraph graph, List<ParticleFXNode> list)
+        {
+            foreach (var root in graph.Roots)
+            {
+                if (root.IsEditorTransient) continue;
+                FindParticleFxNodesInNode(root, list);
+            }
+        }
+
+        private void FindParticleFxNodesInNode(GraphNode node, List<ParticleFXNode> list)
+        {
+            if (node is ParticleFXNode pfx)
+                list.Add(pfx);
+            foreach (var child in node.GraphChildren)
+                FindParticleFxNodesInNode(child, list);
+        }
+
         /// <summary>
         /// Smoothly move the editor camera so <paramref name="node"/> (and mesh-bearing descendants)
         /// fill the view, looking along the current view direction toward the bounds center.
@@ -4243,6 +4303,15 @@ namespace VirtualEditor.UI
             }
 
             _orbitCamState = OrbitCamState.Orbiting;
+            _orbitOcclusionRadius = -1f;
+            _orbitOcclusionYaw = float.NaN;
+            _orbitOcclusionPitch = float.NaN;
+            // Warm GPU pick so Ctrl+RMB occlusion does not rebuild CPU BVH every mouse sample.
+            if (EditorGlobals.CurrentGraph != null)
+            {
+                CurrentScene.PreferGpuPicking();
+                EditorGlobals.CurrentGraph.PreloadGpuPickMeshes();
+            }
             CancelFrameCameraAnimation();
             ApplyOrbitCameraPose();
         }
@@ -4267,7 +4336,7 @@ namespace VirtualEditor.UI
             if (_orbitTarget != null && EditorGlobals.CurrentGraph != null)
             {
                 Vector3 outwardDir = -forward;
-                radius = ComputeOrbitOcclusionLimitedDistance(
+                radius = GetOrbitOcclusionLimitedDistanceCached(
                     _orbitTarget,
                     _orbitPivot,
                     outwardDir,
@@ -4287,6 +4356,37 @@ namespace VirtualEditor.UI
             _orbitCamState = OrbitCamState.Idle;
             _orbitTarget = null;
             _orbitDesiredRadius = 0f;
+            _orbitOcclusionRadius = -1f;
+            _orbitOcclusionYaw = float.NaN;
+            _orbitOcclusionPitch = float.NaN;
+        }
+
+        /// <summary>
+        /// Orbit occlusion with angle/time cache. Full multi-pass RayCast+EditorPick (rebuild)
+        /// every mouse sample was tanking FPS during Ctrl+RMB.
+        /// </summary>
+        private float GetOrbitOcclusionLimitedDistanceCached(
+            GraphNode orbitTarget,
+            Vector3 pivot,
+            Vector3 outwardDir,
+            float maxDistance)
+        {
+            long now = Environment.TickCount64;
+            bool angleChanged = float.IsNaN(_orbitOcclusionYaw)
+                || MathF.Abs(_cameraYaw - _orbitOcclusionYaw) > OrbitOcclusionAngleEps
+                || MathF.Abs(_cameraPitch - _orbitOcclusionPitch) > OrbitOcclusionAngleEps;
+            bool intervalElapsed = (now - _orbitOcclusionLastMs) >= OrbitOcclusionMinIntervalMs;
+
+            if (_orbitOcclusionRadius > 0f && !angleChanged && !intervalElapsed)
+                return Math.Min(maxDistance, _orbitOcclusionRadius);
+
+            float radius = ComputeOrbitOcclusionLimitedDistance(
+                orbitTarget, pivot, outwardDir, maxDistance);
+            _orbitOcclusionRadius = radius;
+            _orbitOcclusionYaw = _cameraYaw;
+            _orbitOcclusionPitch = _cameraPitch;
+            _orbitOcclusionLastMs = now;
+            return radius;
         }
 
         private float CaptureOrbitDesiredRadius(Vector3 pivot)
@@ -4482,7 +4582,7 @@ namespace VirtualEditor.UI
                     onlyGizmos: false,
                     ignoreNodes: ignore,
                     ignoreSubtrees: true,
-                    query: RayCastQuery.EditorPick);
+                    query: pass == 0 ? RayCastQuery.EditorPick : RayCastQuery.EditorFrameProbe);
 
                 if (!hit.Hit)
                     break;
@@ -4548,13 +4648,14 @@ namespace VirtualEditor.UI
                     break;
 
                 Vector3 rayStart = pivot + outwardDir * traveled;
+                // EditorFrameProbe: GPU mesh tris, no per-cast accel rebuild (EditorPick was).
                 RayCastHit hit = graph.RayCast(
                     rayStart,
                     rayStart + outwardDir * remaining,
                     onlyGizmos: false,
                     ignoreNodes: ignore,
                     ignoreSubtrees: true,
-                    query: RayCastQuery.EditorPick);
+                    query: RayCastQuery.EditorFrameProbe);
 
                 if (!hit.Hit)
                     break;
@@ -4811,6 +4912,10 @@ namespace VirtualEditor.UI
             if (MathF.Abs(PbrSkySettings.PlayRate) > 1e-6f)
                 return true;
             if (CloudSettings.Enabled && MathF.Abs(PbrSkySettings.PlayRate) > 1e-6f)
+                return true;
+            // Editor Constant streams keep emitters active; GPU sim only runs in the 3D pass.
+            // Without this kick, FX freeze until RMB look / WASD / orbit invalidates idle.
+            if (TryGetParticleSystem() is { } particles && particles.NeedsContinuousSimulation())
                 return true;
             if (graph != null && graph.IsDirty)
                 return true;

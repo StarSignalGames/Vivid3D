@@ -9,6 +9,7 @@ using Virtual3D.Draw;
 using Virtual3D.States;
 using Virtual3D.UI;
 using Virtual3D.World;
+using VirtualEditor.Gizmos;
 using VirtualEditor.UI;
 using VirtualEditor.Localization;
 using Virtual3D.Draw.Particles;
@@ -34,6 +35,9 @@ namespace VirtualEditor.States
         private IButton? _btnRotate;
         private IButton? _btnScale;
         private IButton? _btnAlign;
+        private IButton? _btnTranslateStep;
+        private IButton? _btnRotateStep;
+        private IGizmoStepPopup? _activeStepPopup;
         private IButton? _btnPlay;
         private IButton? _btnPreviewOnce;
         private IButton? _btnPreviewLoop;
@@ -112,8 +116,15 @@ namespace VirtualEditor.States
 
             RefreshFxEmitterRegistration(particles);
 
+            // Gizmo drags write Local* only; ComposeWorldTranslation moves the handle, but
+            // GPU spawn reads WorldMatrix / emitter Pose — refresh before freeze/capture.
+            RefreshFxWorld();
             foreach (var fx in _fxGraph.EnumerateEffects())
+            {
+                foreach (var e in fx.Emitters)
+                    e.UnfreezeRenderPose();
                 fx.SyncGpuEmitters();
+            }
         }
 
         private void SetupMainMenu()
@@ -175,7 +186,7 @@ namespace VirtualEditor.States
                 Size = new Vector2(23, 20),
                 TintIcon = false,
                 Tooltip = Loc.T("Omni Gizmo (Move, Rotate, Scale)"),
-                OnClick = () => { EditorGlobals.EditMode = ObjectEditMode.Omni; UpdateToolbarHighlights(); }
+                OnClick = () => SetFxEditMode(ObjectEditMode.Omni)
             };
             transformGroup.AddControl(_btnOmni);
 
@@ -186,7 +197,7 @@ namespace VirtualEditor.States
                 Size = new Vector2(23, 20),
                 TintIcon = false,
                 Tooltip = Loc.T("Translate Gizmo"),
-                OnClick = () => { EditorGlobals.EditMode = ObjectEditMode.Translate; UpdateToolbarHighlights(); }
+                OnClick = () => SetFxEditMode(ObjectEditMode.Translate)
             };
             transformGroup.AddControl(_btnTranslate);
 
@@ -197,7 +208,7 @@ namespace VirtualEditor.States
                 Size = new Vector2(23, 20),
                 TintIcon = false,
                 Tooltip = Loc.T("Rotate Gizmo"),
-                OnClick = () => { EditorGlobals.EditMode = ObjectEditMode.Rotate; UpdateToolbarHighlights(); }
+                OnClick = () => SetFxEditMode(ObjectEditMode.Rotate)
             };
             transformGroup.AddControl(_btnRotate);
 
@@ -208,7 +219,7 @@ namespace VirtualEditor.States
                 Size = new Vector2(23, 20),
                 TintIcon = false,
                 Tooltip = Loc.T("Scale Gizmo"),
-                OnClick = () => { EditorGlobals.EditMode = ObjectEditMode.Scale; UpdateToolbarHighlights(); }
+                OnClick = () => SetFxEditMode(ObjectEditMode.Scale)
             };
             transformGroup.AddControl(_btnScale);
 
@@ -219,11 +230,47 @@ namespace VirtualEditor.States
                 Size = new Vector2(23, 20),
                 TintIcon = false,
                 Tooltip = Loc.T("Align Gizmo (snap bounds to surface). Right-click for options."),
-                OnClick = () => { EditorGlobals.EditMode = ObjectEditMode.Align; UpdateToolbarHighlights(); },
+                OnClick = () => SetFxEditMode(ObjectEditMode.Align),
                 OnRightClick = () => IAlignGizmoPopup.ShowBelow(UI, _btnAlign!)
             };
             transformGroup.AddControl(_btnAlign);
             _toolBar.AddTool(transformGroup);
+
+            _toolBar.AddSeparator(10);
+
+            var snapGroup = new ControlGroup(Loc.T("Snap"));
+            _btnTranslateStep = new IButton
+            {
+                Icon = ProceduralIcons.TranslateStep32,
+                IconOnly = true,
+                Size = new Vector2(23, 20),
+                TintIcon = false,
+                Tooltip = Loc.T("Translate step snap"),
+                OnClick = () =>
+                {
+                    GizmoGlobals.TranslateStepMode = !GizmoGlobals.TranslateStepMode;
+                    UpdateToolbarHighlights();
+                },
+                OnRightClick = () => ShowGizmoStepPopup(_btnTranslateStep!, isRotation: false)
+            };
+            snapGroup.AddControl(_btnTranslateStep);
+
+            _btnRotateStep = new IButton
+            {
+                Icon = ProceduralIcons.RotateStep32,
+                IconOnly = true,
+                Size = new Vector2(23, 20),
+                TintIcon = false,
+                Tooltip = Loc.T("Rotate step snap"),
+                OnClick = () =>
+                {
+                    GizmoGlobals.RotateStepMode = !GizmoGlobals.RotateStepMode;
+                    UpdateToolbarHighlights();
+                },
+                OnRightClick = () => ShowGizmoStepPopup(_btnRotateStep!, isRotation: true)
+            };
+            snapGroup.AddControl(_btnRotateStep);
+            _toolBar.AddTool(snapGroup);
 
             _toolBar.AddSeparator(10);
 
@@ -336,6 +383,7 @@ namespace VirtualEditor.States
             _preview.Preview.EnableEditorGizmos = true;
             _preview.Preview.OnGizmoTransformed = SyncSelectedFxFromGizmo;
             _preview.Preview.OnBackgroundClicked = ClearFxSelection;
+            _preview.Preview.TryConsumeViewportClick = TrySelectFxFromPreviewClick;
             _preview.Preview.BeforePreviewRender = PreparePreviewFxForRender;
             ParticleFxPropertyBuilder.AfterPropertyChanged = ReplaySelectedFxAfterPropertyEdit;
             _preview.OnDropTemplateAt = (template, worldPos) =>
@@ -357,8 +405,6 @@ namespace VirtualEditor.States
                 GlassTitleBar = false,
                 GlassContent = false
             };
-            _properties.MouseEntered += OnPropertiesMouseEntered;
-            _properties.MouseLeft += OnPropertiesMouseLeft;
 
             _contentBrowser = new IContent
             {
@@ -491,6 +537,60 @@ namespace VirtualEditor.States
             if (_btnRotate != null) _btnRotate.IsSelected = EditorGlobals.EditMode == ObjectEditMode.Rotate;
             if (_btnScale != null) _btnScale.IsSelected = EditorGlobals.EditMode == ObjectEditMode.Scale;
             if (_btnAlign != null) _btnAlign.IsSelected = EditorGlobals.EditMode == ObjectEditMode.Align;
+            if (_btnTranslateStep != null) _btnTranslateStep.IsSelected = GizmoGlobals.TranslateStepMode;
+            if (_btnRotateStep != null) _btnRotateStep.IsSelected = GizmoGlobals.RotateStepMode;
+            if (_btnTranslateStep != null)
+                _btnTranslateStep.Tooltip = Loc.Tf("Translate step snap ({0})", GizmoGlobals.TranslateStepDegrees);
+            if (_btnRotateStep != null)
+                _btnRotateStep.Tooltip = Loc.Tf("Rotate step snap ({0}°)", GizmoGlobals.RotateStepDegrees);
+        }
+
+        private void ShowGizmoStepPopup(UIControl anchor, bool isRotation)
+        {
+            _activeStepPopup?.Close();
+            _activeStepPopup = null;
+
+            float current = isRotation ? GizmoGlobals.RotateStepDegrees : GizmoGlobals.TranslateStepDegrees;
+            var popup = new IGizmoStepPopup(
+                isRotation ? "Rotation snap (°)" : "Translation snap",
+                current,
+                isRotation);
+
+            popup.OnClosed = () =>
+            {
+                if (_activeStepPopup == popup)
+                    _activeStepPopup = null;
+            };
+            popup.OnApply = step =>
+            {
+                if (isRotation)
+                    GizmoGlobals.RotateStepDegrees = step;
+                else
+                    GizmoGlobals.TranslateStepDegrees = step;
+                UpdateToolbarHighlights();
+            };
+
+            Vector2 anchorPos = anchor.GetAbsolutePosition();
+            popup.Position = anchorPos + new Vector2(-80f, anchor.Size.Y + 4f);
+
+            float maxX = UI.Size.X - popup.Size.X - 8f;
+            float maxY = UI.Size.Y - popup.Size.Y - 8f;
+            popup.Position = new Vector2(
+                Math.Clamp(popup.Position.X, 8f, Math.Max(8f, maxX)),
+                Math.Clamp(popup.Position.Y, 8f, Math.Max(8f, maxY)));
+
+            _activeStepPopup = popup;
+            UI.AddOverlay(popup);
+        }
+
+        private void SetFxEditMode(ObjectEditMode mode)
+        {
+            EditorGlobals.EditMode = mode;
+            UpdateToolbarHighlights();
+            // Toolbar clicks do not orbit the preview — force gizmo rebuild + redraw now.
+            if (_gizmosHiddenForProperties)
+                SetGizmosHiddenForProperties(false);
+            _preview?.Preview.SyncEditorGizmos();
         }
 
         private void OnFxSelectionChanged(ParticleEffectInstance? node)
@@ -505,99 +605,138 @@ namespace VirtualEditor.States
             BindGizmoToFx(null);
         }
 
-        private void OnPropertiesMouseEntered() => SetGizmosHiddenForProperties(true);
-        private void OnPropertiesMouseLeft() => SetGizmosHiddenForProperties(false);
-
-        private bool IsMouseOverPropertiesPanel()
+        /// <summary>
+        /// Click the FX icon in the preview, including the document root when it is the
+        /// only node under the cursor. Floor clicks still clear the selection.
+        /// </summary>
+        private bool TrySelectFxFromPreviewClick(Vector2 viewportMouse)
         {
-            if (_properties == null || !_properties.IsVisible)
+            var preview = _preview?.Preview;
+            var camera = preview?.Camera;
+            if (preview == null || camera == null)
                 return false;
 
-            // Prefer the docked tab-group bounds (includes tab strip) — more reliable when docked.
-            UIControl hitTarget = _properties.Parent is EditorTabGroup tabGroup ? tabGroup : _properties;
-            Vector2 mouse = Virtual3D.Input.GameInput.MousePosition;
-            Vector2 pos = hitTarget.GetAbsolutePosition();
-            Vector2 size = hitTarget.Size;
-            return mouse.X >= pos.X && mouse.X <= pos.X + size.X
-                && mouse.Y >= pos.Y && mouse.Y <= pos.Y + size.Y;
+            Vector2 viewportSize = preview.Size;
+            const float half = 24f;
+            ParticleEffectInstance? best = null;
+            float bestDist = float.MaxValue;
+
+            void Consider(ParticleEffectInstance fx)
+            {
+                Vector2 screen = GizmoPicker.ProjectToScreen(fx.Position, camera, viewportSize);
+                if (screen == Vector2.Zero)
+                    return;
+                float dx = viewportMouse.X - screen.X;
+                float dy = viewportMouse.Y - screen.Y;
+                if (MathF.Abs(dx) > half || MathF.Abs(dy) > half)
+                    return;
+                float dist = dx * dx + dy * dy;
+                bool closer = dist < bestDist - 1f;
+                bool preferChild = best != null && best.IsGraphRoot && !fx.IsGraphRoot
+                    && MathF.Abs(dist - bestDist) <= 16f;
+                if (best == null || closer || preferChild)
+                {
+                    bestDist = dist;
+                    best = fx;
+                }
+            }
+
+            Consider(_fxGraph.Root);
+            foreach (var fx in _fxGraph.EnumerateEffects())
+                Consider(fx);
+
+            if (best == null)
+                return false;
+
+            _fxGraph.Selected = best;
+            _fxSceneGraph?.Select(best);
+            BindGizmoToFx(best);
+            return true;
         }
 
         private void SetGizmosHiddenForProperties(bool hide)
         {
-            if (_gizmosHiddenForProperties == hide)
-                return;
-            _gizmosHiddenForProperties = hide;
-
-            if (_preview?.Preview == null)
-                return;
-
-            if (hide)
+            // Legacy no-op: hiding gizmos while Properties had focus cleared GizmoRoots every
+            // frame and prevented Translate/Rotate overlays from ever sticking.
+            if (!hide && _gizmosHiddenForProperties)
             {
-                // EnableEditorGizmos=false only skips gizmo.Render(); the mesh stays in Graph.GizmoRoots
-                // and Vulkan keeps drawing it. Remove the root so it actually disappears.
-                EditorGlobals.CurrentGizmo?.CancelDrag();
-                var root = EditorGlobals.CurrentGizmo?.RootNode;
-                if (root != null)
-                    _preview.Preview.Graph.GizmoRoots.Remove(root);
-                _preview.Preview.Graph.GizmoRoots.Clear();
-                _preview.Preview.EnableEditorGizmos = false;
+                _gizmosHiddenForProperties = false;
+                if (_preview?.Preview != null)
+                {
+                    _preview.Preview.EnableEditorGizmos = true;
+                    if (_gizmoBoundFx != null)
+                        _preview.Preview.SyncEditorGizmos();
+                }
             }
-            else
+            else if (!hide)
             {
-                _preview.Preview.EnableEditorGizmos = true;
+                _gizmosHiddenForProperties = false;
             }
         }
 
         private void BindGizmoToFx(ParticleEffectInstance? fx)
         {
-            // Graph root ("Untitled FX") has no emitters — Properties would stay empty.
-            // Prefer the first placed effect under the root so the inspector can bind.
-            if (fx != null && fx.IsGraphRoot)
-            {
-                var first = fx.FxChildren.FirstOrDefault();
-                if (first != null)
-                {
-                    _fxSceneGraph?.EnsureExpanded(fx);
-                    _fxGraph.Selected = first;
-                    _fxSceneGraph?.Select(first);
-                    fx = first;
-                }
-            }
-
             _gizmoBoundFx = fx;
             if (fx == null)
             {
-                if (EditorGlobals.SelectedNode is ParticleEffectInstance)
-                    EditorGlobals.SelectedNode = null;
-                EditorGlobals.SelectedObject = null;
+                EditorGlobals.ClearSelection();
                 EditorGlobals.PropertyTargetPinned = false;
                 EditorGlobals.PropertyTarget = null;
                 IProperties.GlobalProperties = null;
+                if (_preview?.Preview != null)
+                {
+                    _preview.Preview.Graph.GizmoRoots.Clear();
+                    _preview.Preview.RequestContinuousRender();
+                }
                 return;
             }
 
             // FX is a GameNode — gizmos operate on it directly (no proxy).
             // Pin properties so selecting the FX does not bind IProperties to GraphNode reflection
             // (we drive the panel with per-emitter Manual/GlobalProperties instead).
+            RefreshFxWorld();
             fx.UpdateWorldTransform(fx.Parent is GraphNode p ? p.WorldMatrix : Matrix4.Identity);
             fx.SyncGpuEmitters();
-            EditorGlobals.PropertyTargetPinned = true;
-            EditorGlobals.PropertyTarget = null;
-            EditorGlobals.SelectedNode = fx;
+            EditorGlobals.SetSelection(fx, propertyTarget: null, pinPropertyTarget: true);
             EditorGlobals.SelectedObject = fx;
             IProperties.GlobalProperties = ParticleFxPropertyBuilder.Build(fx);
 
-            if (_preview?.Preview != null)
-                EditorGlobals.CurrentGraph = _preview.Preview.Graph;
+            if (_gizmosHiddenForProperties)
+                SetGizmosHiddenForProperties(false);
+            _preview?.Preview.SyncEditorGizmos();
         }
 
         private void SyncSelectedFxFromGizmo()
         {
             if (_gizmoBoundFx == null)
                 return;
-            _gizmoBoundFx.SyncGpuEmitters();
+
+            // Rebuild WorldMatrix from Local* (gizmo writes LocalPosition / LocalRotation only).
+            GizmoDragMath.SyncWorldTransform(_gizmoBoundFx);
+            RefreshFxWorld();
+
+            void SyncOne(ParticleEffectInstance fx)
+            {
+                foreach (var e in fx.Emitters)
+                    e.UnfreezeRenderPose();
+                fx.SyncGpuEmitters();
+            }
+
+            SyncOne(_gizmoBoundFx);
             foreach (var child in _gizmoBoundFx.EnumerateEffects())
-                child.SyncGpuEmitters();
+                SyncOne(child);
+
+            TryGetParticleSystem()?.ForceNextSimStep();
+            _preview?.Preview.RequestContinuousRender();
+        }
+
+        /// <summary>
+        /// FX instances live outside the preview scene graph, so a gizmo write to
+        /// local position/rotation never reaches WorldMatrix unless we refresh here.
+        /// </summary>
+        private void RefreshFxWorld()
+        {
+            _fxGraph.Root.UpdateWorldTransform(Matrix4.Identity);
         }
 
         private void ReplaySelectedFxAfterPropertyEdit()
@@ -963,18 +1102,32 @@ namespace VirtualEditor.States
             UpdateToolbarHighlights();
             EnsurePlaybackHook();
 
-            // Hide gizmo while mouse is over the properties panel (and clear GPU gizmo roots).
-            if (_preview?.Preview != null && _properties != null)
-                SetGizmosHiddenForProperties(IsMouseOverPropertiesPanel());
-
             // Keep preview graph as the active gizmo host while this state is open.
+            // Do not hide gizmos when the mouse is over Properties — that cleared GizmoRoots
+            // every frame and made Translate/Rotate look broken while authoring.
             if (_preview?.Preview != null)
+            {
+                if (_gizmosHiddenForProperties)
+                    SetGizmosHiddenForProperties(false);
                 EditorGlobals.CurrentGraph = _preview.Preview.Graph;
+                var previewGraph = _preview.Preview.Graph;
+                Virtual3D.Draw.VulkanRasterManager.GetGizmoRoots = () => previewGraph.GizmoRoots;
+            }
 
+            RefreshFxWorld();
             if (!ReferenceEquals(_gizmoBoundFx, _fxGraph.Selected))
                 BindGizmoToFx(_fxGraph.Selected);
             else if (_gizmoBoundFx != null && EditorGlobals.CurrentGizmo?.IsDragging == true)
                 SyncSelectedFxFromGizmo();
+            else if (_gizmoBoundFx != null
+                     && !_gizmosHiddenForProperties
+                     && _preview?.Preview.EnableEditorGizmos == true
+                     && (EditorGlobals.CurrentGizmo == null
+                         || !ReferenceEquals(EditorGlobals.SelectedNode, _gizmoBoundFx)))
+            {
+                // Selection present but gizmo missing (mode change while hidden, etc.).
+                _preview.Preview.SyncEditorGizmos();
+            }
 
             FlushPendingPropertyReplay();
 
@@ -985,12 +1138,13 @@ namespace VirtualEditor.States
                     _fxGraph.Root.TickPlaybackRecursive(dt, _playbackHookedParticles);
             }
 
+            // Keep a short continuous window while anything is playing so sim never
+            // falls back to the idle throttle if LockDisplayRate is cleared.
             double nowSec = Environment.TickCount64 / 1000.0;
-            if (nowSec < _previewRedrawUntil ||
-                _fxGraph.EnumerateEffects().Any(fx => fx.IsPlaying))
-            {
+            if (_fxGraph.EnumerateEffects().Any(fx => fx.IsPlaying))
+                _preview?.Preview.BeginContinuousPreview(nowSec + 0.5);
+            else if (nowSec < _previewRedrawUntil)
                 _preview?.Preview.BeginContinuousPreview(_previewRedrawUntil);
-            }
         }
 
         public override void RenderState(FrameEventArgs args)
@@ -1036,11 +1190,6 @@ namespace VirtualEditor.States
         {
             try
             {
-                if (_properties != null)
-                {
-                    _properties.MouseEntered -= OnPropertiesMouseEntered;
-                    _properties.MouseLeft -= OnPropertiesMouseLeft;
-                }
                 _gizmosHiddenForProperties = false;
                 if (_preview?.Preview != null)
                     _preview.Preview.EnableEditorGizmos = true;

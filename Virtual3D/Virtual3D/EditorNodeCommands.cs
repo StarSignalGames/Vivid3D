@@ -418,8 +418,45 @@ namespace VirtualEditor
 
             clone.Name = UniqueCopyName(node.Name);
             clone.LocalPosition = node.LocalPosition + new Vector3(0.5f, 0f, 0.5f);
+
+            // ParticleFX layers are transient children — ensure asset path + GPU bind after clone.
+            if (clone is ParticleFXNode clonedFx)
+                FinalizeClonedParticleFx(clonedFx, node as ParticleFXNode);
+
             AddCreatedNode(clone, node.Parent as GraphNode);
             return true;
+        }
+
+        private static void FinalizeClonedParticleFx(ParticleFXNode clone, ParticleFXNode? source)
+        {
+            if (source != null && string.IsNullOrWhiteSpace(clone.FxAssetPath)
+                && !string.IsNullOrWhiteSpace(source.FxAssetPath))
+            {
+                clone.SceneFxOverrides = source.SceneFxOverrides;
+                clone.LayerDisplayNames = source.LayerDisplayNames;
+                clone.FxAssetPath = source.FxAssetPath;
+            }
+            else if (clone.Effects.Count == 0 && !string.IsNullOrWhiteSpace(clone.FxAssetPath))
+            {
+                clone.ReloadAsset();
+            }
+
+            var particles = ResolveEditorParticleSystem();
+            if (particles != null)
+                clone.BindParticleSystem(particles);
+        }
+
+        private static Virtual3D.Draw.Particles.ParticleSystemManager? ResolveEditorParticleSystem()
+        {
+            try
+            {
+                var legacy = Virtual3D.Draw.GameRendererRust.ResolveLegacy(GlobalWindows.SceneView?.GameRenderer);
+                return legacy?.RasterManager?.ParticleSystem;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         public static bool CopySelectedNode()
@@ -440,6 +477,8 @@ namespace VirtualEditor
             if (node == null) return false;
 
             node.LocalPosition += new Vector3(0.5f, 0f, 0.5f);
+            if (node is ParticleFXNode pastedFx)
+                FinalizeClonedParticleFx(pastedFx, source: null);
             AddCreatedNode(node, EditorGlobals.SelectedNode?.Parent as GraphNode);
             return true;
         }

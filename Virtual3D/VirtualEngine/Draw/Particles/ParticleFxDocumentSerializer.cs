@@ -42,6 +42,9 @@ namespace Virtual3D.Draw.Particles
         {
             public int Version { get; set; } = CurrentVersion;
             public string Name { get; set; } = "Untitled FX";
+            /// <summary>Graph-root pose. Children stay parent-relative.</summary>
+            public Vector3 RootLocalPosition { get; set; } = Vector3.Zero;
+            public Vector3 RootEulerRotation { get; set; } = Vector3.Zero;
             /// <summary>Direct children of the FX graph root.</summary>
             public List<ParticleFxNodeData> Effects { get; set; } = new();
         }
@@ -101,6 +104,8 @@ namespace Virtual3D.Draw.Particles
             {
                 Version = CurrentVersion,
                 Name = string.IsNullOrWhiteSpace(graph.Name) ? graph.Root.Name : graph.Name,
+                RootLocalPosition = graph.Root.LocalPosition,
+                RootEulerRotation = graph.Root.EulerRotation,
             };
 
             foreach (var child in graph.Root.FxChildren)
@@ -119,6 +124,9 @@ namespace Virtual3D.Draw.Particles
             string name = string.IsNullOrWhiteSpace(data.Name) ? "Untitled FX" : data.Name;
             var graph = new ParticleFxGraph(name);
             graph.Root.Name = name;
+            graph.Root.LocalPosition = data.RootLocalPosition;
+            graph.Root.EulerRotation = data.RootEulerRotation;
+            graph.Root.UpdateWorldTransform(Matrix4.Identity);
 
             foreach (var node in data.Effects ?? Enumerable.Empty<ParticleFxNodeData>())
                 AttachLoaded(graph.Root, node);
@@ -128,11 +136,18 @@ namespace Virtual3D.Draw.Particles
 
         public static void SaveToFile(string path, ParticleFxGraph graph)
         {
-            string json = Serialize(graph);
+            var data = Capture(graph);
+            string json = JsonSerializer.Serialize(data, JsonOptions);
             string dir = Path.GetDirectoryName(path) ?? "";
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                 Directory.CreateDirectory(dir);
             File.WriteAllText(path, json);
+
+            // LoadFromFile prefers the in-memory document. A save must replace that
+            // copy or the next reload keeps the pre-edit rotation and emitter fields.
+            string normalized = ResourceManager.NormalizePath(path);
+            JsonCache[normalized] = json;
+            DocumentCache[normalized] = data;
         }
 
         public static ParticleFxGraph? LoadFromFile(string path)

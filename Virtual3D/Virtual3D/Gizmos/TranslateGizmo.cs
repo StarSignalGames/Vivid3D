@@ -97,7 +97,8 @@ namespace VirtualEditor.Gizmos
             RootNode.LocalScale = new Vector3(distance * 0.264f);
             RootNode.LocalPosition = Position;
             RootNode.LocalRotation = GizmoMultiTransform.GetGizmoWorldRotation();
-            // Live WorldMatrix is baked on the present-thread 3D kick, not here.
+            if (!_isDragging)
+                RootNode.UpdateWorldTransform(Matrix4.Identity);
         }
 
         public override void ReanchorDrag(Vector2 mousePos, CameraComponent camera, Vector2 viewportSize)
@@ -450,8 +451,8 @@ namespace VirtualEditor.Gizmos
                 SyncVisual(camera);
                 UpdateHandleVisibility();
 
-                if (EditorGlobals.CurrentGraph != null && !EditorGlobals.CurrentGraph.GizmoRoots.Contains(RootNode))
-                    EditorGlobals.CurrentGraph.GizmoRoots.Add(RootNode);
+                if (EditorGlobals.CurrentGraph != null && !EditorGlobals.CurrentGraph.GizmoRoots.Contains(RootNode!))
+                    EditorGlobals.CurrentGraph.GizmoRoots.Add(RootNode!);
             }
             else if (RootNode != null)
             {

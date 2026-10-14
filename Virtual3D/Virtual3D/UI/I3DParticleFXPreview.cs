@@ -46,6 +46,7 @@ namespace VirtualEditor.UI
 
             _preview = new I3DPreview();
             _preview.EnableParticles = true;
+            _preview.LockDisplayRate = true;
             _preview.ClearTargetForFloorStage();
 
             // FX spawn at world origin; put the floor under that so particles sit just above the plane.

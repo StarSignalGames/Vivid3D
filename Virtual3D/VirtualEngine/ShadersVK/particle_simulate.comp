@@ -126,6 +126,8 @@ layout(std140, set = 0, binding = 8) uniform SimParams
 layout(set = 0, binding = 16) uniform sampler2D uRainHeight;
 
 const uint RIBBON_MAX_NODES = 100u;
+// Must match ParticleTopologyConstants.RibbonHistorySlots.
+const uint RIBBON_HISTORY_SLOTS = 8192u;
 
 vec3 quatRotate(vec4 q, vec3 v)
 {
@@ -547,7 +549,7 @@ void main()
         uint stiff = p.SegmentIndex & 0xFFFFu;
         uint cursor = (p.SegmentIndex >> 16) & 0xFFu;
         uint filled = (p.SegmentIndex >> 24) & 0xFFu;
-        uint histBase = idx * RIBBON_MAX_NODES;
+        uint histBase = (idx % RIBBON_HISTORY_SLOTS) * RIBBON_MAX_NODES;
         uint curSlot = cursor % RIBBON_MAX_NODES;
         vec4 lastCommit = gRibbonHistory.Nodes[histBase + curSlot];
         float dist = length(p.Position.xyz - lastCommit.xyz);

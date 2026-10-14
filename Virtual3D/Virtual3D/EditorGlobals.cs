@@ -86,11 +86,12 @@ namespace VirtualEditor
         public string ProjectPath { get; set; } = "";
         public bool ShowViewportGrid { get; set; } = true;
 
-        /// <summary>Scene View billboard icons (lights / cameras / sounds / empty nodes).</summary>
+        /// <summary>Scene View billboard icons (lights / cameras / sounds / empty nodes / particle FX).</summary>
         public bool ShowViewportLightIcons { get; set; } = true;
         public bool ShowViewportCameraIcons { get; set; } = true;
         public bool ShowViewportSoundIcons { get; set; } = true;
         public bool ShowViewportEmptyNodeIcons { get; set; } = true;
+        public bool ShowViewportParticleFxIcons { get; set; } = true;
 
         // Display HDR (editor-global, Vulkan)
         public bool EnableDisplayHdr { get; set; }
@@ -557,11 +558,12 @@ namespace VirtualEditor
         /// <summary>Show the floor reference grid in the 3D scene view (overlay only).</summary>
         public static bool ShowViewportGrid { get; set; } = true;
 
-        /// <summary>Scene View billboard icons for lights / cameras / sounds / empty transform nodes.</summary>
+        /// <summary>Scene View billboard icons for lights / cameras / sounds / empty transform nodes / particle FX.</summary>
         public static bool ShowViewportLightIcons { get; set; } = true;
         public static bool ShowViewportCameraIcons { get; set; } = true;
         public static bool ShowViewportSoundIcons { get; set; } = true;
         public static bool ShowViewportEmptyNodeIcons { get; set; } = true;
+        public static bool ShowViewportParticleFxIcons { get; set; } = true;
 
         /// <summary>Fired when <see cref="ViewportRenderMode"/> changes (menu bar + Scene View dropdown).</summary>
         public static event Action? ViewportRenderModeChanged;
@@ -605,6 +607,7 @@ namespace VirtualEditor
                     ShowViewportCameraIcons = ShowViewportCameraIcons,
                     ShowViewportSoundIcons = ShowViewportSoundIcons,
                     ShowViewportEmptyNodeIcons = ShowViewportEmptyNodeIcons,
+                    ShowViewportParticleFxIcons = ShowViewportParticleFxIcons,
                     EnableDisplayHdr = Virtual3D.Draw.HdrDisplay.Enable,
                     HdrOutputMode = Virtual3D.Draw.HdrDisplay.PreferredMode.ToString(),
                     HdrPaperWhiteNits = Virtual3D.Draw.HdrDisplay.PaperWhiteNits,
@@ -646,6 +649,7 @@ namespace VirtualEditor
                         ShowViewportCameraIcons = config.ShowViewportCameraIcons;
                         ShowViewportSoundIcons = config.ShowViewportSoundIcons;
                         ShowViewportEmptyNodeIcons = config.ShowViewportEmptyNodeIcons;
+                        ShowViewportParticleFxIcons = config.ShowViewportParticleFxIcons;
                         // Restore last hub project only when nothing was passed on the command line.
                         // Manager Open / CLI paths set ProjectPathFromCommandLine first; overwriting
                         // them here made VirtualEditor always reopen the previous project.

@@ -248,8 +248,9 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
         i2 = indices[meshFirstIndex + 2u];
     }
 
-    if ((mat.flags & 2) != 0)
-        return false;
+    // CustomGraph (flags bit 2): still shade from material-buffer props as a fallback.
+    // The per-material resolve pass overwrites when ready; skipping here left sky holes on
+    // thin geo (ladders) when tile-skip or a missing SPV prevented the custom pass.
 
     vec2 uv;
     f16vec3 N;

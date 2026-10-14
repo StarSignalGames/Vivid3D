@@ -1,3 +1,7 @@
+10/2026 - NodeInteractionEvent: engine interaction with EventPath; Activate/Deactivate Interaction event actions toggle IsActive (usable + Use prompt)
+10/2026 - Docs: currentUpdates.html — plain heading/detail list of engine and editor changes after 04/10/2026
+10/2026 - Docs: ItchFeatures.html — plain heading/detail feature list for itch.io updates (EngineFeatures.html unchanged)
+10/2026 - Docs: EngineFeatures.html — editor-first catalog of big editor and engine systems
 10/2026 - S3DEditor: idle recovery saves every 25s (max 5, oldest dropped) — File → Recovery Scene (scene JSON + nav, not resources)
 10/2026 - Scene View: top-right Render dropdown — shading mode, icon toggles (lights/cameras/sounds/empties), grid/nav helpers
 10/2026 - Enable RT Water: water plane RT reflections/refractions (Raytraced|RasterizerRT) + normal-map ripples; Render Settings toggle

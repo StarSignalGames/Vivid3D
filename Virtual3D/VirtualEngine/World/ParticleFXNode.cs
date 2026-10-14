@@ -264,10 +264,16 @@ namespace Virtual3D.World
 
             void Walk(GraphNode node)
             {
+                if (!GraphNode.IsEffectivelyVisible(node))
+                    return;
+
                 if (node is ParticleFXNode pfx)
                 {
                     foreach (var fx in pfx._effects)
-                        fx.Register(particles);
+                    {
+                        if (GraphNode.IsEffectivelyVisible(fx))
+                            fx.Register(particles);
+                    }
                 }
                 else if (node is ParticleEffectInstance fx)
                 {
@@ -290,11 +296,15 @@ namespace Virtual3D.World
 
             void Walk(GraphNode node)
             {
+                // Skip inactive / hidden subtrees — no CPU or GPU FX work.
+                if (!GraphNode.IsEffectivelyVisible(node))
+                    return;
+
                 if (node is ParticleFXNode pfx)
                 {
                     foreach (var fx in pfx.Effects)
                     {
-                        if (fx.IsPlaying)
+                        if (fx.IsPlaying && GraphNode.IsEffectivelyVisible(fx))
                             fx.TickPlayback(dt, particles ?? pfx._particles);
                     }
                 }
@@ -345,6 +355,7 @@ namespace Virtual3D.World
         /// Push every visible FX node's current <see cref="GraphNode.WorldMatrix"/> into GPU
         /// spawn origins. Call immediately before particle compute so attachments parented
         /// under a moving craft/missile match the pose that was just baked to the mesh.
+        /// Also force-hides FX under inactive/hidden ancestors so GPU particles cannot linger.
         /// </summary>
         public static void SyncAllGpuEmittersInGraph(GameGraph? graph)
         {
@@ -353,9 +364,19 @@ namespace Virtual3D.World
             void Walk(GraphNode node)
             {
                 if (node is ParticleFXNode pfx)
-                    pfx.SyncAttachedGpuEmitters();
-                else if (node is ParticleEffectInstance fx && GraphNode.IsEffectivelyVisible(fx))
-                    fx.SyncGpuEmitters();
+                {
+                    if (!pfx.IsEffectivelyRenderable())
+                        pfx.SyncVisibilityFromSceneGraph(immediate: true);
+                    else
+                        pfx.SyncAttachedGpuEmitters();
+                }
+                else if (node is ParticleEffectInstance fx)
+                {
+                    if (!GraphNode.IsEffectivelyVisible(fx))
+                        fx.ApplySceneGraphVisibility(null, effectivelyVisible: false);
+                    else
+                        fx.SyncGpuEmitters();
+                }
 
                 foreach (var child in node.GraphChildren)
                     Walk(child);
@@ -378,23 +399,59 @@ namespace Virtual3D.World
         }
 
         /// <summary>
-        /// Scene-graph eye toggle entry point — apply visibility immediately (do not wait for Update).
-        /// Walks this subtree so hiding a parent craft also silences nested Particle FX nodes.
+        /// Scene-graph eye / active toggle entry point — apply visibility immediately.
+        /// When <paramref name="root"/> (or its ancestors) are off, every Particle FX under
+        /// that subtree is force-suspended so parent toggles hide child FX the same as
+        /// toggling the FX node itself.
         /// </summary>
         public static void NotifyVisibilityChanged(GraphNode root)
         {
+            // If the toggled node is effectively off, the whole subtree must drop GPU FX.
+            // Do not rely on each child's cached IsEffectivelyVisible alone.
+            bool rootBranchLive = GraphNode.IsEffectivelyVisible(root);
+
             void Walk(GraphNode n)
             {
                 if (n is ParticleFXNode pfx)
-                    pfx.SyncVisibilityFromSceneGraph(immediate: true);
+                {
+                    if (!rootBranchLive)
+                        pfx.ForceSuspendGpu();
+                    else
+                        pfx.SyncVisibilityFromSceneGraph(immediate: true);
+                }
                 else if (n is ParticleEffectInstance fx)
-                    fx.ApplySceneGraphVisibility(null, GraphNode.IsEffectivelyVisible(fx));
+                {
+                    if (!rootBranchLive)
+                        fx.ApplySceneGraphVisibility(null, effectivelyVisible: false, forceGpuClear: true);
+                    else
+                        fx.ApplySceneGraphVisibility(null, GraphNode.IsEffectivelyVisible(fx));
+                }
 
                 foreach (var child in n.GraphChildren)
                     Walk(child);
             }
 
             Walk(root);
+        }
+
+        /// <summary>Stop + retire + unregister hosted FX layers (parent / self deactivated).</summary>
+        public void ForceSuspendGpu()
+        {
+            _visibilitySuspended = true;
+            var mgr = ResolveParticleManager();
+            var seen = new HashSet<ParticleEffectInstance>();
+            foreach (var fx in _effects)
+            {
+                seen.Add(fx);
+                fx.ApplySceneGraphVisibility(mgr, effectivelyVisible: false, forceGpuClear: true);
+            }
+
+            // Sweep graph children too — covers _effects desync after reload / overrides.
+            foreach (var child in GraphChildren)
+            {
+                if (child is ParticleEffectInstance fx && seen.Add(fx))
+                    fx.ApplySceneGraphVisibility(mgr, effectivelyVisible: false, forceGpuClear: true);
+            }
         }
 
         public override void OnInit()
@@ -421,7 +478,7 @@ namespace Virtual3D.World
                 if (ProjectInfo.CurrentRunMode == RunMode.Playing)
                     fx.PlayOnce(_particles);
                 else
-                    fx.Stop();
+                    fx.BeginEditorConstantPreview(_particles);
             }
         }
 
@@ -431,18 +488,24 @@ namespace Virtual3D.World
             // reaches us via NotifyVisibilityChanged — but if we are ticked, keep in sync.
             SyncVisibilityFromSceneGraph(immediate: false);
 
-            if (!IsEffectivelyUpdateEnabled(this))
+            // Inactive / hidden (self or ancestor): no child ticks, no GPU sync / playback.
+            if (!IsEffectivelyRenderable() || !IsEffectivelyUpdateEnabled(this))
                 return;
 
             base.Update(dt);
 
-            if (_visibilitySuspended || !IsEffectivelyRenderable())
+            if (_visibilitySuspended)
                 return;
+
+            bool editorPreview = ProjectInfo.CurrentRunMode != RunMode.Playing
+                && ProjectInfo.CurrentRunMode != RunMode.Paused;
 
             foreach (var fx in _effects)
             {
                 if (!GraphNode.IsEffectivelyVisible(fx))
                     continue;
+                if (editorPreview)
+                    fx.BeginEditorConstantPreview(_particles);
                 fx.SyncGpuEmitters();
                 if (fx.IsPlaying)
                     fx.TickPlayback(dt, _particles);
@@ -479,26 +542,40 @@ namespace Virtual3D.World
         public void SyncVisibilityFromSceneGraph(bool immediate)
         {
             bool wantVisible = IsEffectivelyRenderable();
-            if (wantVisible == !_visibilitySuspended && !immediate)
-                return;
+            var mgr = ResolveParticleManager();
 
             if (!wantVisible)
             {
+                // Always re-apply hide: a prior suspend that failed to resolve the particle
+                // manager (or missed Retire) must not early-out and leave GPU particles up.
                 _visibilitySuspended = true;
                 foreach (var fx in _effects)
-                {
-                    // Per-layer: also honor the FX instance's own eye toggle.
-                    fx.ApplySceneGraphVisibility(_particles, effectivelyVisible: false);
-                }
+                    fx.ApplySceneGraphVisibility(mgr, effectivelyVisible: false);
                 return;
             }
+
+            if (!_visibilitySuspended && !immediate)
+                return;
 
             _visibilitySuspended = false;
             foreach (var fx in _effects)
             {
                 bool layerVisible = GraphNode.IsEffectivelyVisible(fx);
-                fx.ApplySceneGraphVisibility(_particles, layerVisible);
+                fx.ApplySceneGraphVisibility(mgr, layerVisible);
             }
+        }
+
+        private ParticleSystemManager? ResolveParticleManager()
+        {
+            if (_particles != null)
+                return _particles;
+            if (CurrentScene.ParticleSystem != null)
+                return CurrentScene.ParticleSystem;
+
+            // Match SceneView.TryGetParticleSystem — editor may wrap GameRendererRust.
+            IGameRenderer? host = GameRenderer.Current;
+            GameRenderer? legacy = GameRendererRust.ResolveLegacy(host) ?? host as GameRenderer;
+            return legacy?.RasterManager?.ParticleSystem;
         }
 
         /// <summary>Build inspector properties for this placed FX (transform + all layers).</summary>
@@ -569,6 +646,13 @@ namespace Virtual3D.World
         {
             if (!_loaded)
                 ReloadFromAsset();
+        }
+
+        /// <summary>Force reload of <see cref="FxAssetPath"/> (used after Clone/Duplicate).</summary>
+        public void ReloadAsset()
+        {
+            _loaded = false;
+            ReloadFromAsset();
         }
 
         private void ReloadFromAsset()

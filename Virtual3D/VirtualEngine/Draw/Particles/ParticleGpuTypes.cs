@@ -38,6 +38,12 @@ namespace Virtual3D.Draw.Particles
         /// <summary>Maximum spine nodes per ribbon strip (shader may clamp). Packed in SegmentIndex high 8 bits.</summary>
         public const uint RibbonMaxNodes = 100;
 
+        /// <summary>
+        /// Ribbon history rows (particle index modulo this). Must match RIBBON_HISTORY_SLOTS in
+        /// particle_spawn.comp / particle_simulate.comp / particle_ribbon.vert.
+        /// </summary>
+        public const uint RibbonHistorySlots = 8192;
+
         /// <summary>Maximum segments per lightning arc branch.</summary>
         public const uint LightningMaxSegments = 32;
 

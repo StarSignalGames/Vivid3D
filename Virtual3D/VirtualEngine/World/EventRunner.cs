@@ -714,16 +714,17 @@ namespace Virtual3D.World
                     break;
 
                 case GameActionType.ChangeMap:
-                    Console.WriteLine("[EventRunner] ChangeMap is not implemented yet (no map-load API).");
-                    ProcessNext();
-                    break;
-
                 case GameActionType.OpenScene:
                     {
-                        string? path = action.ScenePath;
+                        // ChangeMap stores the .scene on Value; OpenScene uses ScenePath.
+                        // Accept either so older/hand-edited events still resolve.
+                        string? path = action.Type == GameActionType.ChangeMap
+                            ? (action.Value ?? action.ScenePath)
+                            : (action.ScenePath ?? action.Value);
                         if (string.IsNullOrWhiteSpace(path))
                         {
-                            Console.WriteLine("[EventRunner] OpenScene: ScenePath is empty.");
+                            Console.WriteLine(
+                                $"[EventRunner] {action.Type}: scene path is empty (Value/ScenePath).");
                             ProcessNext();
                             break;
                         }
@@ -741,12 +742,12 @@ namespace Virtual3D.World
                             }
                             else if (!CurrentScene.Open(path, _graph))
                             {
-                                Console.WriteLine($"[EventRunner] OpenScene failed for '{path}'.");
+                                Console.WriteLine($"[EventRunner] {action.Type} failed for '{path}'.");
                             }
                         }
                         catch (Exception ex)
                         {
-                            Console.WriteLine($"[EventRunner] OpenScene error: {ex.Message}");
+                            Console.WriteLine($"[EventRunner] {action.Type} error: {ex.Message}");
                         }
                     }
                     break;
@@ -1138,6 +1139,26 @@ namespace Virtual3D.World
                     ProcessNext();
                     break;
 
+                case GameActionType.ActivateInteraction:
+                case GameActionType.DeactivateInteraction:
+                    {
+                        bool active = action.Type == GameActionType.ActivateInteraction;
+                        if (string.IsNullOrWhiteSpace(action.ObjectPath))
+                        {
+                            Console.WriteLine($"[EventRunner] {action.Type}: ObjectPath is empty.");
+                        }
+                        else
+                        {
+                            var node = FindSceneNode(action.ObjectPath);
+                            if (node == null)
+                                Console.WriteLine($"[EventRunner] {action.Type}: GraphNode '{action.ObjectPath}' not found.");
+                            else
+                                SetNodeInteractionEnabled(node, active);
+                        }
+                    }
+                    ProcessNext();
+                    break;
+
                 case GameActionType.Branch:
                 case GameActionType.GotoLabel:
                     if (string.IsNullOrWhiteSpace(action.BranchLabel))
@@ -1352,6 +1373,28 @@ namespace Virtual3D.World
                 return null;
             var graph = _graph ?? CurrentScene.Graph;
             return graph != null ? FindGraphNodeByName(graph, name) : null;
+        }
+
+        /// <summary>
+        /// Sets the inspector <see cref="GraphNode.Interaction"/> toggle on
+        /// <paramref name="node"/> (or the nearest ancestor that owns interaction
+        /// scripts). Also syncs attached script <see cref="GameObject.IsActive"/>
+        /// so Use dispatch stays aligned.
+        /// </summary>
+        private static void SetNodeInteractionEnabled(GraphNode node, bool active)
+        {
+            GraphNode? owner = node;
+            while (owner != null && owner.Interactions.Count == 0)
+                owner = owner.Parent as GraphNode;
+            owner ??= node;
+
+            owner.Interaction = active;
+            for (int i = 0; i < owner.Interactions.Count; i++)
+                owner.Interactions[i].IsActive = active;
+
+            Console.WriteLine(
+                $"[EventRunner] {(active ? "Activate" : "Deactivate")}Interaction: " +
+                $"'{owner.Name}' Interaction={active} ({owner.Interactions.Count} script(s)).");
         }
 
         /// <summary>

@@ -229,6 +229,35 @@ namespace Virtual3D.Draw.Particles
         public int RegisteredEmitterCount => _emitterRegistry.Count;
 
         /// <summary>
+        /// True when GPU emitters are spawning or particles may still be aging.
+        /// Scene View idle-skip must keep recording 3D so editor FX animate at rest.
+        /// </summary>
+        public bool NeedsContinuousSimulation()
+        {
+            if (!_pipelinesReady || !Enabled)
+                return false;
+            if (_emitterRegistry.HasActiveEmitter())
+                return true;
+            return ReadRawAliveCountHint() > 0;
+        }
+
+        /// <summary>
+        /// Host-mapped alive counters without the collision-path floor of 1.
+        /// </summary>
+        private unsafe uint ReadRawAliveCountHint()
+        {
+            if (_counterBuffer?.MappedData == null)
+                return 0;
+            var c = (ParticleCounterBlock*)_counterBuffer.MappedData;
+            uint n = Math.Max(c->AliveQuadCount, c->PrevAliveQuadCount);
+            n = Math.Max(n, c->AliveRibbonCount);
+            n = Math.Max(n, c->AliveLightningCount);
+            n = Math.Max(n, c->AliveForceFieldCount);
+            n = Math.Max(n, c->AliveAfterburnerCount);
+            return n;
+        }
+
+        /// <summary>
         /// True when any registered quad emitter requests scene mesh collision
         /// (particles may outlive an inactive emitter, so IsActive is ignored).
         /// </summary>
@@ -359,31 +388,125 @@ namespace Virtual3D.Draw.Particles
 
         /// <summary>
         /// Immediately retires live GPU particles belonging to <paramref name="emitterId"/>
-        /// (low 16 bits). Used when a scene-graph eye toggle hides a Particle FX node so
-        /// long-lived shells (afterburners) and lingering quads disappear this frame.
+        /// (low 16 bits). Clears TypeFlags and strips them from host-mapped alive lists +
+        /// indirect draw counts so they vanish even when Scene View skips further compute.
         /// </summary>
         public unsafe void RetireParticlesForEmitter(uint emitterId)
         {
             uint id = emitterId & 0xFFFFu;
+            if (ClearEmitterAliveFlags(id))
+                PurgeDeadFromAliveListsAndIndirectCpu();
+        }
+
+        public void RetireParticlesForEmitters(IEnumerable<GpuParticleEmitter> emitters)
+        {
+            bool any = false;
+            foreach (var e in emitters)
+            {
+                if (ClearEmitterAliveFlags(e.EmitterId & 0xFFFFu))
+                    any = true;
+            }
+            if (any)
+                PurgeDeadFromAliveListsAndIndirectCpu();
+        }
+
+        /// <summary>Clear Alive bit on every pool particle owned by <paramref name="emitterIdLo"/>.</summary>
+        private unsafe bool ClearEmitterAliveFlags(uint emitterIdLo)
+        {
+            const uint aliveBit = 1u << 3;
+            bool any = false;
+            // Slots past the allocator high-water mark were never written.
+            uint scanCount = _maxParticles;
+            if (_counterBuffer?.MappedData != null)
+                scanCount = Math.Min(_maxParticles, ((ParticleCounterBlock*)_counterBuffer.MappedData)->AllocCursor);
+            if (scanCount == 0)
+                return false;
             for (int poolIdx = 0; poolIdx < _particlePools.Length; poolIdx++)
             {
                 var pool = _particlePools[poolIdx];
                 if (pool?.MappedData == null) continue;
                 var particles = (GpuParticle*)pool.MappedData;
-
-                RetireMatchingInAliveList(particles, id, _aliveIndicesQuad[poolIdx], ReadAliveCountHint());
-                RetireMatchingInAliveList(particles, id, _aliveIndicesQuadRender, ReadAliveCountHint());
-                RetireMatchingInAliveList(particles, id, _aliveIndicesRibbon, ReadAliveCountHint());
-                RetireMatchingInAliveList(particles, id, _aliveIndicesLightning, ReadAliveCountHint());
-                RetireMatchingInAliveList(particles, id, _aliveIndicesForceField, ReadAliveCountHint());
-                RetireMatchingInAliveList(particles, id, _aliveIndicesAfterburner, ReadAliveCountHint());
+                for (uint i = 0; i < scanCount; i++)
+                {
+                    if ((particles[i].EmitterId & 0xFFFFu) != emitterIdLo)
+                        continue;
+                    uint tf = (uint)particles[i].TypeFlags;
+                    if ((tf & aliveBit) == 0)
+                        continue;
+                    particles[i].Age = Math.Max(particles[i].MaxAge, particles[i].Age);
+                    particles[i].TypeFlags = (ParticleTypeFlags)(tf & ~aliveBit);
+                    any = true;
+                }
             }
+            return any;
         }
 
-        public void RetireParticlesForEmitters(IEnumerable<GpuParticleEmitter> emitters)
+        /// <summary>
+        /// Drop !Alive entries from every host-mapped alive index buffer and patch
+        /// counters + indirect InstanceCount so graphics stops drawing them this frame
+        /// (compute may not run again while Scene View is idle).
+        /// </summary>
+        private unsafe void PurgeDeadFromAliveListsAndIndirectCpu()
         {
-            foreach (var e in emitters)
-                RetireParticlesForEmitter(e.EmitterId);
+            var pool = _particlePools[0];
+            if (pool?.MappedData == null || _counterBuffer?.MappedData == null)
+                return;
+
+            var particles = (GpuParticle*)pool.MappedData;
+            const uint aliveBit = 1u << 3;
+            uint hint = ReadAliveCountHint();
+
+            uint Filter(VulkanBuffer? buf, uint countHint)
+            {
+                if (buf?.MappedData == null || countHint == 0)
+                    return 0;
+                uint* indices = (uint*)buf.MappedData;
+                uint cap = (uint)Math.Min(countHint, buf.Size / sizeof(uint));
+                uint w = 0;
+                for (uint i = 0; i < cap; i++)
+                {
+                    uint pi = indices[i];
+                    if (pi >= _maxParticles)
+                        continue;
+                    if (((uint)particles[pi].TypeFlags & aliveBit) == 0)
+                        continue;
+                    indices[w++] = pi;
+                }
+                return w;
+            }
+
+            uint quadRender = Filter(_aliveIndicesQuadRender, hint);
+            uint quad0 = Filter(_aliveIndicesQuad[0], hint);
+            uint quad1 = Filter(_aliveIndicesQuad[1], hint);
+            uint ribbon = Filter(_aliveIndicesRibbon, hint);
+            uint lightning = Filter(_aliveIndicesLightning, hint);
+            uint forceField = Filter(_aliveIndicesForceField, hint);
+            uint afterburner = Filter(_aliveIndicesAfterburner, hint);
+
+            uint prevAlive = Math.Max(quadRender, Math.Max(quad0, quad1));
+            prevAlive = Math.Max(prevAlive, ribbon + lightning + forceField + afterburner);
+
+            var c = (ParticleCounterBlock*)_counterBuffer.MappedData;
+            c->AliveQuadCount = quadRender;
+            c->AliveRibbonCount = ribbon;
+            c->AliveLightningCount = lightning;
+            c->AliveForceFieldCount = forceField;
+            c->AliveAfterburnerCount = afterburner;
+            c->AliveTotalCount = prevAlive;
+            c->PrevAliveQuadCount = prevAlive;
+
+            if (_indirectDrawBuffer?.MappedData != null)
+            {
+                var cmds = (GpuDrawIndirectCommand*)_indirectDrawBuffer.MappedData;
+                cmds[0].InstanceCount = quadRender;
+                cmds[1].InstanceCount = ribbon;
+                const uint lightningMaxBranches = 16u;
+                cmds[2].InstanceCount = lightning * lightningMaxBranches;
+                cmds[3].InstanceCount = forceField;
+                cmds[4].InstanceCount = afterburner;
+            }
+
+            ForceNextSimStep();
         }
 
         /// <summary>
@@ -680,10 +803,11 @@ namespace Virtual3D.Draw.Particles
             ulong spawnBytes = Math.Max(MinBufferSize, (ulong)_maxSpawnRequests * ParticleSpawnRequest.SizeInBytes);
             ulong aliveBytes = Math.Max(MinBufferSize, (ulong)_maxAliveIndices * sizeof(uint));
             ulong deadBytes = Math.Max(MinBufferSize, (ulong)_maxParticles * sizeof(uint));
-            // Per-particle ring of RibbonMaxNodes positions (vec4 each) for true path-following trails.
+            // RibbonHistorySlots rows of RibbonMaxNodes vec4 (particle index modulo slots).
+            ulong ribbonRows = Math.Min(_maxParticles, ParticleTopologyConstants.RibbonHistorySlots);
             ulong ribbonHistoryBytes = Math.Max(
                 MinBufferSize,
-                (ulong)_maxParticles * ParticleTopologyConstants.RibbonMaxNodes * 16ul);
+                ribbonRows * ParticleTopologyConstants.RibbonMaxNodes * 16ul);
 
             Virtual3D.Core.MemDiag.Note(
                 $"ParticleSystem.AllocateGlobalResources maxP={_maxParticles} particlePoolx2={Virtual3D.Core.MemDiag.FormatMb((long)particleBytes * 2)} " +
