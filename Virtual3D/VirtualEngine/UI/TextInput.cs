@@ -209,7 +209,7 @@ namespace Virtual3D.UI
             float currentX = 0;
             for (int i = 0; i < Text.Length; i++)
             {
-                float charWidth = font.MeasureString(Text[i].ToString(), TextScale).X;
+                float charWidth = font.MeasureWidth(Text, i, 1, TextScale);
                 if (relativeX < currentX + charWidth * 0.5f) return i;
                 currentX += charWidth;
             }
@@ -464,7 +464,7 @@ namespace Virtual3D.UI
             float visibleWidth = GetTextVisibleWidth();
             
             int clampPos = Math.Clamp(_cursorPos, 0, Text.Length);
-            float cursorRelX = font.MeasureString(Text.Substring(0, clampPos), TextScale).X;
+            float cursorRelX = font.MeasureWidth(Text, 0, clampPos, TextScale);
             
             if (cursorRelX - _scrollOffset < 0) _scrollOffset = cursorRelX;
             if (cursorRelX - _scrollOffset > visibleWidth) _scrollOffset = cursorRelX - visibleWidth;
@@ -528,8 +528,8 @@ namespace Virtual3D.UI
                     int startIdx = Math.Min(_selectionStart, _cursorPos);
                     int endIdx = Math.Max(_selectionStart, _cursorPos);
                     
-                    float selStartX = font.MeasureString(text.Substring(0, startIdx), TextScale).X - _scrollOffset;
-                    float selEndX = font.MeasureString(text.Substring(0, endIdx), TextScale).X - _scrollOffset;
+                    float selStartX = font.MeasureWidth(text, 0, startIdx, TextScale) - _scrollOffset;
+                    float selEndX = font.MeasureWidth(text, 0, endIdx, TextScale) - _scrollOffset;
                     
                     float drawSelX = Math.Max(0, selStartX);
                     float drawSelEndX = Math.Min(visibleW, selEndX);
@@ -556,7 +556,7 @@ namespace Virtual3D.UI
                 // Cursor
                 if (HasKeyboardFocus && (int)(_blinkTimer * 3) % 2 == 0)
                 {
-                    float cursorX = font.MeasureString(text.Substring(0, _cursorPos), TextScale).X - _scrollOffset;
+                    float cursorX = font.MeasureWidth(text, 0, _cursorPos, TextScale) - _scrollOffset;
                     if (cursorX >= 0 && cursorX <= visibleW)
                     {
                         float cursorW = theme.FlatChrome ? 1.5f : 2f;

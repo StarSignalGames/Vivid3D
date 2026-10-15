@@ -56,6 +56,17 @@ namespace Virtual3D.World
         Pyramid
     }
 
+    /// <summary>
+    /// Which point-light shadow cube this node is drawn into.
+    /// Static is cached until that face's static casters change or the light moves.
+    /// Dynamic is redrawn when this node moves or the light moves.
+    /// </summary>
+    public enum MovementType
+    {
+        Static,
+        Dynamic
+    }
+
     public enum PhysicsType
     {
         Cube,
@@ -120,6 +131,7 @@ namespace Virtual3D.World
         private bool _useODO;
         private bool _environmentMapping = true;
         private bool _castShadows = true;
+        private MovementType _movementType = MovementType.Static;
         private bool _interaction;
         private bool _carryable;
         private bool _pickupable;
@@ -228,6 +240,32 @@ namespace Virtual3D.World
         }
 
         /// <summary>
+        /// Sole classifier for the static and dynamic point-light shadow cubes.
+        /// </summary>
+        [ShowInEditor]
+        [Category("Rendering")]
+        [DisplayName("Movement Type")]
+        [Description("Static is drawn once into the cached point-light cube, and that face is redrawn only when its static casters change or the light moves. Dynamic is drawn into the mover cube when this node moves or the light moves.")]
+        public MovementType MovementType
+        {
+            get => _movementType;
+            set
+            {
+                if (_movementType != value)
+                {
+                    _movementType = value;
+                    foreach (var child in GraphChildren)
+                        child.MovementType = value;
+                    if (Graph != null)
+                    {
+                        Graph.IsDirty = true;
+                        GameRenderer.InvalidateAllCaches();
+                    }
+                }
+            }
+        }
+
+        /// <summary>
         /// When true, this node can be targeted by center-screen interaction prompts
         /// (Use key / RMB) and shows a "Use:" label when under the crosshair.
         /// </summary>
@@ -303,6 +341,27 @@ namespace Virtual3D.World
 
         /// <summary>True when play mode should draw the Deus Ex-style hover outline on this node.</summary>
         public bool WantsPlayHoverOutline => Carryable || Pickupable;
+
+        /// <summary>
+        /// Held viewmodel. This node and its children are left out of mesh and physics picks
+        /// so the crosshair ray cannot hit them or stop on them. Not saved.
+        /// </summary>
+        [Browsable(false)]
+        public bool OmitFromScenePick { get; set; }
+
+        /// <summary>True when this node or an ancestor is <see cref="OmitFromScenePick"/>.</summary>
+        public bool IsOmittedFromScenePick
+        {
+            get
+            {
+                for (GraphNode? n = this; n != null; n = n.Parent as GraphNode)
+                {
+                    if (n.OmitFromScenePick)
+                        return true;
+                }
+                return false;
+            }
+        }
 
         /// <summary>Cached local-space convex hull faces for <see cref="InteractionCollisionType.Convex"/> picking.</summary>
         internal Vector3[]? InteractionHullLocalFaces;
@@ -988,6 +1047,12 @@ namespace Virtual3D.World
             Moving = _movingHoldSeconds > 0f;
         }
 
+        private GraphNode[]? _childWorldSnap;
+        private Matrix4 _childWorldParent;
+        private Action<int>? _updateChildWorld;
+
+        private void UpdateChildWorld(int i) => _childWorldSnap![i].UpdateWorldTransform(_childWorldParent);
+
         public void UpdateWorldTransform(Matrix4 parentMatrix)
         {
             Matrix4 oldMatrix = _worldMatrix;
@@ -1004,6 +1069,7 @@ namespace Virtual3D.World
 
             // Sibling world-matrix updates are independent once parentMatrix is known.
             Matrix4 parentWorld = _worldMatrix;
+            _childWorldParent = parentWorld;
             if (EngineSettings.GraphJobsEnabled
                 && Children.Count >= SceneGraphParallel.MinCount
                 && !SceneGraphParallel.IsNested)
@@ -1026,7 +1092,9 @@ namespace Virtual3D.World
                     }
                     try
                     {
-                        SceneGraphParallel.For(gnCount, i => snap[i].UpdateWorldTransform(parentWorld));
+                        _childWorldSnap = snap;
+                        _updateChildWorld ??= UpdateChildWorld;
+                        SceneGraphParallel.For(gnCount, _updateChildWorld);
                         for (int i = 0; i < gnCount; i++)
                         {
                             if (snap[i].HasMoved) HasMoved = true;

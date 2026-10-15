@@ -1191,17 +1191,21 @@ namespace Virtual3D.Core
         }
 
         /// <summary>
-        /// Resolves shadow-map edge size for a light. Each light type uses its own tier target,
-        /// then clamps independently to GPU 2D / cube limits (Ultra directional can be 8K while
-        /// point faces stay at 2K–4K on the same Settings tier).
+        /// Resolves shadow-map edge size for a light. The light's own pixels are used, then
+        /// clamped to the Settings tier and the GPU limit for that light type (a directional
+        /// atlas can be 8K while point faces stay at 2K–4K on the same Settings tier).
         /// </summary>
         public static int ResolveShadowMapPixels(Light3DType type, int lightPixels)
         {
             ShadowQuality tier = Current._shadowQuality;
-            if (type == Light3DType.Directional)
-                return GpuGraphicsCaps.ResolvedDirectionalPixels(tier);
-
             int requested = lightPixels > 0 ? lightPixels : LightShadowQualityUtil.MidPixels;
+            if (type == Light3DType.Directional)
+            {
+                // The light's Shadow Quality picks the atlas (Ultra=8K … Retro=512).
+                // Settings Shadow Quality is only the ceiling.
+                int tierMax = GpuGraphicsCaps.ResolvedDirectionalPixels(tier);
+                return Math.Clamp(Math.Min(requested, tierMax), LightShadowQualityUtil.RetroPixels, tierMax);
+            }
             if (type == Light3DType.Point)
             {
                 int tierMax = GpuGraphicsCaps.ResolvedPointCubePixels(tier);
@@ -1264,7 +1268,7 @@ namespace Virtual3D.Core
                     cascadeCount: 4,
                     splitLambda: 0.92f,
                     cascade0MaxDistance: 16f,
-                    updateAllCascadesEveryFrame: true,
+                    updateAllCascadesEveryFrame: false,
                     fitRadiusPadFraction: 0.05f,
                     fitRadiusPadTexels: 1.5f),
                 ShadowQuality.High => new DirectionalShadowProfile(
@@ -1272,7 +1276,7 @@ namespace Virtual3D.Core
                     cascadeCount: 4,
                     splitLambda: 0.88f,
                     cascade0MaxDistance: 22f,
-                    updateAllCascadesEveryFrame: true,
+                    updateAllCascadesEveryFrame: false,
                     fitRadiusPadFraction: 0.06f,
                     fitRadiusPadTexels: 2f),
                 ShadowQuality.Mid => new DirectionalShadowProfile(

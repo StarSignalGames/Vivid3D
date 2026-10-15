@@ -172,12 +172,10 @@ void main() {
     // Indirect from sample 0 is kept; only the primary shade is supersampled.
     if (enableDistanceAa && primaryHitT < tMax - 1.0 && primaryHitT < 9999.0)
     {
+        // One extra primary at range. Farther hits used to trace three extras,
+        // and each extra primary pays a full closest-hit.
         int aaCount = 1;
-        if (primaryHitT > 120.0)
-            aaCount = 4;
-        else if (primaryHitT > 60.0)
-            aaCount = 3;
-        else if (primaryHitT > 25.0)
+        if (primaryHitT > 25.0)
             aaCount = 2;
 
         if (aaCount > 1)

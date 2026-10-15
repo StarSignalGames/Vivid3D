@@ -38,6 +38,11 @@ namespace VirtualEditor
 
             base.OnLoad();
 
+            // After the GLFW HWND exists: OpenTK Icon + Win32 LoadImage (Win11 taskbar needs ICON_BIG).
+            if (ProjectIcons.OsWindowIcon != null)
+                Icon = ProjectIcons.OsWindowIcon;
+            ProjectIcons.ApplyTaskbarIcon(NativeHandle);
+
             if (DocsCaptureSession.IsActive)
             {
                 DisableSplash = true;

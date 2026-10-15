@@ -206,7 +206,7 @@ namespace Virtual3D.UI
                 int visualCol = lineText.Length;
                 for (int i = 0; i < lineText.Length; i++)
                 {
-                    float charW = font.MeasureString(lineText[i].ToString(), TextScale).X;
+                    float charW = font.MeasureWidth(lineText, i, 1, TextScale);
                     if (relX < curX + charW * 0.5f)
                     {
                         visualCol = i;
@@ -225,7 +225,7 @@ namespace Virtual3D.UI
                 _cursorCol = lineText.Length;
                 for (int i = 0; i < lineText.Length; i++)
                 {
-                    float charW = font.MeasureString(lineText[i].ToString(), TextScale).X;
+                    float charW = font.MeasureWidth(lineText, i, 1, TextScale);
                     if (relX < curX + charW * 0.5f)
                     {
                         _cursorCol = i;
@@ -314,8 +314,7 @@ namespace Virtual3D.UI
 
                     for (int i = start; i < line.Length; i++)
                     {
-                        string slice = line.Substring(start, i - start + 1);
-                        if (font.MeasureString(slice, TextScale).X > maxWidth)
+                        if (font.MeasureWidth(line, start, i - start + 1, TextScale) > maxWidth)
                             break;
                         fitEnd = i + 1;
                         if (char.IsWhiteSpace(line[i]))
@@ -687,7 +686,7 @@ namespace Virtual3D.UI
                 else if (_cursorLine >= 0 && _cursorLine < Lines.Count)
                 {
                     int col = Math.Clamp(_cursorCol, 0, Lines[_cursorLine].Length);
-                    float targetX = font.MeasureString(Lines[_cursorLine].Substring(0, col), TextScale).X;
+                    float targetX = font.MeasureWidth(Lines[_cursorLine], 0, col, TextScale);
                     if (targetX - _scroll.X < 0) _scroll.X = targetX;
                     if (targetX - _scroll.X > viewW) _scroll.X = targetX - viewW + 10;
                 }
@@ -760,8 +759,8 @@ namespace Virtual3D.UI
                     int startCol = Math.Clamp((i == visualStartLine) ? visualStartCol : 0, 0, lineText.Length);
                     int endCol = Math.Clamp((i == visualEndLine) ? visualEndCol : lineText.Length, 0, lineText.Length);
                     if (endCol < startCol) endCol = startCol;
-                    float selX = drawFont.MeasureString(lineText.Substring(0, startCol), textScale).X;
-                    float selW = drawFont.MeasureString(lineText.Substring(startCol, endCol - startCol), textScale).X;
+                    float selX = drawFont.MeasureWidth(lineText, 0, startCol, textScale);
+                    float selW = drawFont.MeasureWidth(lineText, startCol, endCol - startCol, textScale);
                     if (i < visualEndLine) selW += 5; // Visual hint for newline
                     renderer.DrawRect(new Vector2(Padding + selX - _scroll.X, y), new Vector2(selW, LineHeight), selection, null, BlendMode.Alpha);
                 }
@@ -775,7 +774,7 @@ namespace Virtual3D.UI
                 if (!IsReadOnly && IsFocused && i == visualCursorLine && (int)(_blinkTimer * 3) % 2 == 0)
                 {
                     int safeCursorCol = Math.Clamp(visualCursorCol, 0, lineText.Length);
-                    float cursorX = drawFont.MeasureString(lineText.Substring(0, safeCursorCol), textScale).X;
+                    float cursorX = drawFont.MeasureWidth(lineText, 0, safeCursorCol, textScale);
                     renderer.DrawRect(new Vector2(Padding + cursorX - _scroll.X, y + 2), new Vector2(2, LineHeight - 4), cursor, null, BlendMode.Solid);
                 }
             }

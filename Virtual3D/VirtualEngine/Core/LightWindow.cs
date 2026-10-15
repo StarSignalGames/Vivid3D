@@ -27,6 +27,9 @@ namespace Virtual3D.Core
 
         /// <summary>When false, suppresses the editor FPS counter overlay (e.g. for the installer).</summary>
         public bool ShowFpsOverlay { get; set; } = true;
+
+        /// <summary>Last paced editor-navigation present. Zero when the camera is idle.</summary>
+        private long _navPaceStamp;
         
         private double _fpsTimer = 0;
         private int _fpsCount = 0;
@@ -35,6 +38,7 @@ namespace Virtual3D.Core
         private bool _titleDirtyCached;
         private string? _cachedWindowTitle;
         private int _cachedOverlayFps = int.MinValue;
+        private int _cachedOverlayViewFps = int.MinValue;
         private string? _cachedFpsOverlayText;
         public double SplashElapsed => _splashElapsed;
         public bool IsSplashActive => _isSplashActive;
@@ -189,6 +193,7 @@ namespace Virtual3D.Core
         public LightWindow(GameWindowSettings gameWindowSettings, NativeWindowSettings nativeWindowSettings)
             : base(gameWindowSettings, nativeWindowSettings)
         {
+            RuntimeGc.EnableSustainedLowLatency();
             Virtual3D.Core.GameManager.StateHost = this;
             GameInput.GetClipboardFunc = () => ClipboardString;
             GameInput.SetClipboardAction = (val) => ClipboardString = val;
@@ -567,7 +572,9 @@ namespace Virtual3D.Core
 
                 GameInput.MouseX = MouseState.X;
                 GameInput.MouseY = MouseState.Y;
-                if (GameInput.IsGameMouseLocked)
+                // Grabbed cursor (play FPS look, or editor RMB look) reports raw relative
+                // motion. Screen position is pinned, so GetCursorPos would be a warp.
+                if (GameInput.IsGameMouseLocked || GameInput.EditorLookCursorGrabbed)
                 {
                     GameInput.MouseDeltaX = MouseState.Delta.X;
                     GameInput.MouseDeltaY = MouseState.Delta.Y;
@@ -596,6 +603,25 @@ namespace Virtual3D.Core
                         GameInput.Keys[i] = KeyboardState.IsKeyDown((OpenTK.Windowing.GraphicsLibraryFramework.Keys)i);
                     }
                 }
+            }
+
+            // Same poll the FPS controller consumes. Apply editor look here, before the UI walk.
+            GameInput.EditorLookTick?.Invoke();
+            // Look pins the cursor. Keep the next sample and the UI walk on that spot,
+            // so the warp back is not a backward mouse delta.
+            if (GameInput.EditorLookCursorHidden && NativeHandle != IntPtr.Zero)
+            {
+                Vector2 pinned = UiCoordinates.GetCursorScreenPosition();
+                _lastScreenMouse = pinned;
+                GameInput.ScreenMouseX = pinned.X;
+                GameInput.ScreenMouseY = pinned.Y;
+                Vector2 client = UiCoordinates.ScreenToClient(NativeHandle, pinned);
+                GameInput.MouseX = client.X;
+                GameInput.MouseY = client.Y;
+                GameInput.MouseDeltaX = 0f;
+                GameInput.MouseDeltaY = 0f;
+                GameInput.ScreenMouseDeltaX = 0f;
+                GameInput.ScreenMouseDeltaY = 0f;
             }
 
             // Clicks that start on satellite OS windows are not tracked by main-window MouseState.
@@ -638,10 +664,12 @@ namespace Virtual3D.Core
             if (font == null)
                 return;
 
-            if (_cachedOverlayFps != _currentFps || _cachedFpsOverlayText == null)
+            int viewFps = Draw.GameRenderer.SampleViewportFramesPerSecond();
+            if (_cachedOverlayFps != _currentFps || _cachedOverlayViewFps != viewFps || _cachedFpsOverlayText == null)
             {
                 _cachedOverlayFps = _currentFps;
-                _cachedFpsOverlayText = string.Concat("FPS: ", _currentFps.ToString());
+                _cachedOverlayViewFps = viewFps;
+                _cachedFpsOverlayText = string.Concat("FPS: ", _currentFps.ToString(), "  View: ", viewFps.ToString());
             }
             string fpsText = _cachedFpsOverlayText;
             string? vramText = Virtual3D.Graphics.GpuVramMonitor.TryFormatOverlayLine();
@@ -919,9 +947,43 @@ namespace Virtual3D.Core
             try { AfterSwapchainPresent?.Invoke(); }
             catch (Exception ex) { Console.WriteLine($"[LightWindow] AfterSwapchainPresent: {ex.Message}"); }
 
+            PaceEditorNavigation();
+
             if (!_isSplashActive)
                 NotificationManager.Render();
 
+        }
+
+        /// <summary>
+        /// While the editor camera is navigating, hold the loop to 120 Hz so a fast GPU
+        /// does not present uneven slices of mouse motion. A slower GPU is left alone.
+        /// </summary>
+        private void PaceEditorNavigation()
+        {
+            const int targetHz = 120;
+            if (!Draw.GameRenderer.EditorViewportNavigating)
+            {
+                _navPaceStamp = 0;
+                return;
+            }
+
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            long interval = System.Diagnostics.Stopwatch.Frequency / targetHz;
+            if (_navPaceStamp != 0)
+            {
+                long target = _navPaceStamp + interval;
+                if (now < target)
+                {
+                    int ms = (int)((target - now) * 1000 / System.Diagnostics.Stopwatch.Frequency);
+                    if (ms > 1)
+                        System.Threading.Thread.Sleep(ms - 1);
+                    while (System.Diagnostics.Stopwatch.GetTimestamp() < target)
+                    {
+                    }
+                }
+            }
+
+            _navPaceStamp = System.Diagnostics.Stopwatch.GetTimestamp();
         }
 
         private bool TryRenderStandaloneIntroVideo(
@@ -1028,6 +1090,7 @@ namespace Virtual3D.Core
             api.EndFrame();
             try { AfterSwapchainPresent?.Invoke(); }
             catch (Exception ex) { Console.WriteLine($"[LightWindow] AfterSwapchainPresent: {ex.Message}"); }
+            PaceEditorNavigation();
             if (!_isSplashActive)
                 NotificationManager.Render();
         }

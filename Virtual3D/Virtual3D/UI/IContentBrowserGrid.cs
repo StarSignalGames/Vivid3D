@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using OpenTK.Windowing.GraphicsLibraryFramework;
+using Virtual3D.Audio;
 using Virtual3D.World;
 using Font = Virtual3D.Draw.Font;
 
@@ -164,6 +165,10 @@ namespace VirtualEditor.UI
         private int _quickLookIndex = -1;
         private int _dwellIndex = -1;
         private float _hoverDwell;
+        private const float AudioPreviewDelay = 1.5f;
+        private const float AudioPreviewButtonSize = 28f;
+        private Channel? _previewChannel;
+        private int _previewItem = -1;
         private bool _isDragging = false;
         private Vector2 _dragStart;
         private Vector2 _dragStartGlobal;
@@ -247,8 +252,8 @@ namespace VirtualEditor.UI
                 var (item, pos, _) = _visibleItems[v];
                 if (!item.IsFolder || item.Thumbnail != null)
                     continue;
-                Vector2 iconSize = new Vector2(58, 58);
-                Vector2 iconPos = pos + new Vector2((ItemSize.X - iconSize.X) / 2, 5);
+                MeasureTileIcon(ItemSize, font, out Vector2 iconSize, out Vector2 iconOffset);
+                Vector2 iconPos = pos + iconOffset;
                 renderer.DrawRect(iconPos, iconSize, Vector4.One, ProceduralIcons.FolderContentBack32);
             }
 
@@ -256,8 +261,8 @@ namespace VirtualEditor.UI
             for (int v = 0; v < _visibleItems.Count; v++)
             {
                 var (item, pos, _) = _visibleItems[v];
-                Vector2 iconSize = new Vector2(58, 58);
-                Vector2 iconPos = pos + new Vector2((ItemSize.X - iconSize.X) / 2, 5);
+                MeasureTileIcon(ItemSize, font, out Vector2 iconSize, out Vector2 iconOffset);
+                Vector2 iconPos = pos + iconOffset;
                 if (item.Thumbnail != null)
                 {
                     QueueIcon(item.Thumbnail, iconPos, iconSize, atlasThumbnails: true);
@@ -278,12 +283,12 @@ namespace VirtualEditor.UI
             for (int v = 0; v < _visibleItems.Count; v++)
             {
                 var (item, pos, _) = _visibleItems[v];
-                Vector2 iconSize = new Vector2(58, 58);
-                Vector2 iconPos = pos + new Vector2((ItemSize.X - iconSize.X) / 2, 5);
+                MeasureTileIcon(ItemSize, font, out Vector2 iconSize, out Vector2 iconOffset);
+                Vector2 iconPos = pos + iconOffset;
                 if (item.Thumbnail != null)
                 {
-                    Vector2 overlaySize = new Vector2(32, 32);
-                    Vector2 overlayPos = iconPos + iconSize - new Vector2(32, 32);
+                    Vector2 overlaySize = iconSize * 0.5f;
+                    Vector2 overlayPos = iconPos + iconSize - overlaySize;
                     renderer.DrawRect(overlayPos, overlaySize, Vector4.One, ProceduralIcons.ImageIconOverlay32);
                 }
                 else if (item.IsFolder)
@@ -294,6 +299,8 @@ namespace VirtualEditor.UI
 
             for (int v = 0; v < _visibleItems.Count; v++)
                 RenderItemLabel(renderer, font, _visibleItems[v].item, _visibleItems[v].pos);
+
+            DrawAudioPreviewButton(renderer);
 
             // Hovered item tooltips
             if (_hoveredIndex >= 0 && _hoveredIndex < Items.Count && font != null)
@@ -452,7 +459,8 @@ namespace VirtualEditor.UI
             if (peekIcons == null || peekIcons.Count == 0)
                 return;
 
-            const float peekSize = 30f;
+            float iconScale = iconSize.X / 58f;
+            float peekSize = 30f * iconScale;
             Vector2 origin = new Vector2(0.5f, 0.5f);
             Vector2 peekSizeVec = new Vector2(peekSize, peekSize);
             float s = iconSize.X / 128f;
@@ -461,9 +469,9 @@ namespace VirtualEditor.UI
             float clusterCenterY = frontFlapY - peekSize * 0.46f;
             ReadOnlySpan<Vector2> fanOffsets = stackalloc Vector2[]
             {
-                new Vector2(10f, 3f),
-                new Vector2(-14f, -2f),
-                new Vector2(0f, 11f),
+                new Vector2(10f, 3f) * iconScale,
+                new Vector2(-14f, -2f) * iconScale,
+                new Vector2(0f, 11f) * iconScale,
             };
             ReadOnlySpan<float> fanRotations = stackalloc float[] { 0.30f, 0.18f, 0.24f };
 
@@ -516,16 +524,8 @@ namespace VirtualEditor.UI
         {
             if (font == null)
                 return;
-            string displayName = item.Name;
-            Vector2 textSize = font.MeasureString(displayName, 0.7f);
-            Vector2 itemSize = ItemSize;
-            if (textSize.X > itemSize.X - 4)
-            {
-                displayName = displayName.Substring(0, Math.Min(displayName.Length, 8)) + "...";
-                textSize = font.MeasureString(displayName, 0.7f);
-            }
-            Vector2 textPos = pos + new Vector2((itemSize.X - textSize.X) / 2, itemSize.Y - textSize.Y - 25 + font.Ascent * 0.7f);
-            font.DrawString(renderer, displayName, textPos, 0.7f, GameUI.CurrentTheme.TextColor);
+            MeasureTileIcon(ItemSize, font, out Vector2 iconSize, out Vector2 iconOffset);
+            DrawTileLabel(renderer, font, item.Name, pos, ItemSize, iconSize, iconOffset, GameUI.CurrentTheme.TextColor);
         }
 
         private void RenderItem(Draw2D renderer, Font? font, ContentItem item, Vector2 pos, int index)
@@ -557,8 +557,8 @@ namespace VirtualEditor.UI
                 renderer.DrawRoundedRectOutline(pos, itemSize, outlineColor, 5.0f, 1.0f, BlendMode.Alpha);
             }
 
-            Vector2 iconSize = new Vector2(58, 58);
-            Vector2 iconPos = pos + new Vector2((itemSize.X - iconSize.X) / 2, 5);
+            MeasureTileIcon(itemSize, font, out Vector2 iconSize, out Vector2 iconOffset);
+            Vector2 iconPos = pos + iconOffset;
 
             // Optional contrasting plate behind the icon so it stays distinct from the
             // drag-preview background (icons often share the panel's hue otherwise).
@@ -571,8 +571,8 @@ namespace VirtualEditor.UI
             if (item.Thumbnail != null)
             {
                 renderer.DrawRect(iconPos, iconSize, Vector4.One, item.Thumbnail);
-                Vector2 overlaySize = new Vector2(32, 32);
-                Vector2 overlayPos = iconPos + iconSize - new Vector2(32, 32);
+                Vector2 overlaySize = iconSize * 0.5f;
+                Vector2 overlayPos = iconPos + iconSize - overlaySize;
                 renderer.DrawRect(overlayPos, overlaySize, Vector4.One, ProceduralIcons.ImageIconOverlay32);
             }
             else if (item.IsFolder)
@@ -588,18 +588,58 @@ namespace VirtualEditor.UI
 
             if (font != null)
             {
-                string displayName = item.Name;
-                Vector2 textSize = font.MeasureString(displayName, 0.7f);
-                if (textSize.X > itemSize.X - 4)
-                {
-                    displayName = displayName.Substring(0, Math.Min(displayName.Length, 8)) + "...";
-                    textSize = font.MeasureString(displayName, 0.7f);
-                }
-
-                Vector2 textPos = pos + new Vector2((itemSize.X - textSize.X) / 2, itemSize.Y - textSize.Y - 25 + font.Ascent * 0.7f);
                 Vector4 textColor = textColorOverride ?? GameUI.CurrentTheme.TextColor;
-                font.DrawString(renderer, displayName, textPos, 0.7f, textColor);
+                DrawTileLabel(renderer, font, item.Name, pos, itemSize, iconSize, iconOffset, textColor);
             }
+        }
+
+        private const float TileLabelScale = 0.7f;
+
+        /// <summary>Icon grows with the tile; a label band stays under it.</summary>
+        private static void MeasureTileIcon(Vector2 itemSize, Font? font, out Vector2 iconSize, out Vector2 iconOffset)
+        {
+            float labelH = font != null ? font.Height * TileLabelScale : 16f;
+            const float top = 6f;
+            const float bottom = 4f;
+            const float gap = 4f;
+            float side = MathF.Min(itemSize.X - 12f, itemSize.Y - top - gap - labelH - bottom);
+            side = Math.Clamp(side, 18f, 128f);
+            iconSize = new Vector2(side, side);
+            iconOffset = new Vector2((itemSize.X - side) * 0.5f, top);
+        }
+
+        private static void DrawTileLabel(Draw2D renderer, Font font, string name, Vector2 pos, Vector2 itemSize, Vector2 iconSize, Vector2 iconOffset, Vector4 color)
+        {
+            float maxW = Math.Max(8f, itemSize.X - 8f);
+            string display = FitTileLabel(font, name, maxW, TileLabelScale);
+            Vector2 textSize = font.MeasureString(display, TileLabelScale);
+            float bandTop = iconOffset.Y + iconSize.Y + 2f;
+            float bandBottom = itemSize.Y - 2f;
+            float bandH = Math.Max(font.Height * TileLabelScale, bandBottom - bandTop);
+            float baseline = pos.Y + bandTop + (bandH - font.Height * TileLabelScale) * 0.5f + font.Ascent * TileLabelScale;
+            float x = pos.X + (itemSize.X - textSize.X) * 0.5f;
+            font.DrawString(renderer, display, new Vector2(x, baseline), TileLabelScale, color);
+        }
+
+        private static string FitTileLabel(Font font, string name, float maxWidth, float scale)
+        {
+            if (string.IsNullOrEmpty(name))
+                return "";
+            if (font.MeasureString(name, scale).X <= maxWidth)
+                return name;
+            const string ellipsis = "...";
+            int lo = 0;
+            int hi = name.Length;
+            while (lo < hi)
+            {
+                int mid = (lo + hi + 1) / 2;
+                string candidate = name.Substring(0, mid) + ellipsis;
+                if (font.MeasureString(candidate, scale).X <= maxWidth)
+                    lo = mid;
+                else
+                    hi = mid - 1;
+            }
+            return lo == 0 ? ellipsis : name.Substring(0, lo) + ellipsis;
         }
 
         /// <summary>
@@ -617,7 +657,8 @@ namespace VirtualEditor.UI
             var peekIcons = item.FolderTypeIcons;
             if (peekIcons != null && peekIcons.Count > 0)
             {
-                const float peekSize = 30f;
+                float iconScale = iconSize.X / 58f;
+                float peekSize = 30f * iconScale;
                 Vector2 origin = new Vector2(0.5f, 0.5f);
                 Vector2 peekSizeVec = new Vector2(peekSize, peekSize);
 
@@ -645,8 +686,8 @@ namespace VirtualEditor.UI
 
                     int rank = peekIcons.Count - 1 - i; // 0 = most common
                     int slot = Math.Min(rank, fanOffsets.Length - 1);
-                    Vector2 center = new Vector2(clusterCenterX + fanOffsets[slot].X,
-                                                 clusterCenterY + fanOffsets[slot].Y);
+                    Vector2 center = new Vector2(clusterCenterX + fanOffsets[slot].X * iconScale,
+                                                 clusterCenterY + fanOffsets[slot].Y * iconScale);
                     float rot = fanRotations[slot];
                     bool isTop = rank == 0;
                     Vector4 tint = isTop ? Vector4.One : new Vector4(0.92f, 0.94f, 0.98f, 0.92f);
@@ -697,12 +738,91 @@ namespace VirtualEditor.UI
             return -1;
         }
 
+        private static bool IsPreviewableSound(ContentItem item)
+        {
+            return !item.IsFolder && SoundNode.IsAudioPath(item.Path);
+        }
+
+        private bool TryGetAudioPreviewButton(out int index, out Vector2 pos, out Vector2 size)
+        {
+            index = _hoveredIndex;
+            size = new Vector2(AudioPreviewButtonSize, AudioPreviewButtonSize);
+            pos = Vector2.Zero;
+            if (_isDragging || index < 0 || index >= Items.Count || _hoverDwell < AudioPreviewDelay)
+                return false;
+            if (!IsPreviewableSound(Items[index]))
+                return false;
+            Vector2 itemPos = GetItemPositionAt(index);
+            MeasureTileIcon(ItemSize, GameUI.CurrentFont, out Vector2 iconSize, out Vector2 iconOffset);
+            Vector2 iconPos = itemPos + iconOffset;
+            pos = iconPos + (iconSize - size) * 0.5f;
+            return true;
+        }
+
+        private bool TryPreviewButtonHit(Vector2 local, out int index)
+        {
+            index = -1;
+            if (!TryGetAudioPreviewButton(out index, out Vector2 pos, out Vector2 size))
+                return false;
+            return local.X >= pos.X && local.X <= pos.X + size.X
+                && local.Y >= pos.Y && local.Y <= pos.Y + size.Y;
+        }
+
+        private void DrawAudioPreviewButton(Draw2D renderer)
+        {
+            if (!TryGetAudioPreviewButton(out _, out Vector2 pos, out Vector2 size))
+                return;
+            bool hot = TryPreviewButtonHit(LocalMouseHit, out _);
+            var theme = GameUI.CurrentTheme;
+            Vector4 fill = hot ? theme.ButtonHoverTopColor : new Vector4(0.10f, 0.12f, 0.16f, 0.94f);
+            Vector4 border = hot ? theme.ButtonSelectedBorderColor : new Vector4(1f, 1f, 1f, 0.35f);
+            float radius = size.X * 0.5f;
+            renderer.DrawRoundedRect(pos, size, fill, radius);
+            renderer.DrawRoundedRectOutline(pos, size, border, radius, 1.25f);
+            float glyph = 14f;
+            Vector2 glyphPos = pos + (size - new Vector2(glyph, glyph)) * 0.5f + new Vector2(1f, 0f);
+            renderer.DrawRect(glyphPos, new Vector2(glyph, glyph), theme.TextColor, ProceduralIcons.Play32);
+        }
+
+        private void PlayAudioPreview(int index)
+        {
+            if (index < 0 || index >= Items.Count)
+                return;
+            ContentItem item = Items[index];
+            if (!IsPreviewableSound(item) || !GameAudio.IsInitialized)
+                return;
+            StopAudioPreview();
+            _previewItem = index;
+            _previewChannel = CurrentScene.PlaySound(item.Path, 0.9f, affectedByTimeTracks: false);
+            if (_previewChannel == null)
+                _previewItem = -1;
+        }
+
+        private void StopAudioPreview()
+        {
+            if (_previewChannel == null && _previewItem < 0)
+                return;
+            try
+            {
+                _previewChannel?.Stop();
+                _previewChannel?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ContentBrowser] Audio preview stop: {ex.Message}");
+            }
+            _previewChannel = null;
+            _previewItem = -1;
+        }
+
         public override void OnMouseMove(Vector2 position)
         {
             base.OnMouseMove(position);
             
             // Use projection-aware LocalMouseHit for hovered item detection
             _hoveredIndex = GetItemIndexAt(LocalMouseHit);
+            if (_previewChannel != null && _hoveredIndex != _previewItem)
+                StopAudioPreview();
 
             TryBeginItemDrag();
         }
@@ -718,6 +838,8 @@ namespace VirtualEditor.UI
             }
             else
                 _hoverDwell += dt;
+            if (_previewChannel != null && _hoveredIndex != _previewItem)
+                StopAudioPreview();
             bool space = GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Space);
             _quickLookIndex = !_isDragging && _hoveredIndex >= 0 && (space || _hoverDwell >= 0.45f)
                 ? _hoveredIndex
@@ -814,6 +936,7 @@ namespace VirtualEditor.UI
         {
             base.OnMouseLeave();
             _hoveredIndex = -1;
+            StopAudioPreview();
         }
 
         public override void OnMouseDown(MouseButton button)
@@ -821,6 +944,11 @@ namespace VirtualEditor.UI
             base.OnMouseDown(button);
             if (button == MouseButton.Left)
             {
+                if (TryPreviewButtonHit(LocalMouseHit, out int previewIndex))
+                {
+                    PlayAudioPreview(previewIndex);
+                    return;
+                }
                 if (_hoveredIndex != -1)
                 {
                     _selectedIndex = _hoveredIndex;

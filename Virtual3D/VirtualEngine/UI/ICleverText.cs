@@ -53,6 +53,13 @@ namespace Virtual3D.UI
         [Category("Appearance")]
         public float PaddingBottom { get; set; } = 0f;
 
+        private readonly List<string> _wrapLines = new();
+        private readonly List<int> _wrapStarts = new();
+        private string? _wrapText;
+        private Font? _wrapFont;
+        private int _wrapWidthPx = int.MinValue;
+        private float _wrapScale;
+
         public override float GetContentHeight()
         {
             Font? font = ResolveFont(null);
@@ -60,9 +67,9 @@ namespace Virtual3D.UI
                 return Math.Max(Size.Y, font?.Height * TextScale ?? 0f);
 
             float innerW = Math.Max(1f, Size.X - PaddingLeft - PaddingRight);
-            var lines = WrapByWord(font, Text, innerW, TextScale);
+            EnsureWrap(font, innerW);
             float lineH = font.Height * TextScale + LineSpacing;
-            return PaddingTop + PaddingBottom + Math.Max(0, lines.Count) * lineH;
+            return PaddingTop + PaddingBottom + Math.Max(0, _wrapLines.Count) * lineH;
         }
 
         public override void OnRender(Draw2D renderer, Font? font)
@@ -75,13 +82,12 @@ namespace Virtual3D.UI
 
             float innerW = Math.Max(1f, Size.X - PaddingLeft - PaddingRight);
             float innerH = Math.Max(1f, Size.Y - PaddingTop - PaddingBottom);
-            var lineStarts = new List<int>();
-            var lines = WrapByWord(drawFont, Text, innerW, TextScale, lineStarts);
-            if (lines.Count == 0)
+            EnsureWrap(drawFont, innerW);
+            if (_wrapLines.Count == 0)
                 return;
 
             float lineH = drawFont.Height * TextScale + LineSpacing;
-            float blockH = lines.Count * lineH - LineSpacing;
+            float blockH = _wrapLines.Count * lineH - LineSpacing;
             float startY = PaddingTop + VerticalAlignment switch
             {
                 VAlignment.Center => Math.Max(0f, (innerH - blockH) * 0.5f),
@@ -92,9 +98,9 @@ namespace Virtual3D.UI
             Vector4 color = ResolveColor();
             float y = startY + drawFont.Ascent * TextScale;
 
-            for (int i = 0; i < lines.Count; i++)
+            for (int i = 0; i < _wrapLines.Count; i++)
             {
-                string line = lines[i];
+                string line = _wrapLines[i];
                 float lineW = drawFont.MeasureString(line, TextScale).X;
                 float x = PaddingLeft + HorizontalAlignment switch
                 {
@@ -109,7 +115,7 @@ namespace Virtual3D.UI
 
                 if (CharacterAlphas != null && CharacterAlphas.Length >= Text.Length)
                 {
-                    int start = i < lineStarts.Count ? lineStarts[i] : 0;
+                    int start = i < _wrapStarts.Count ? _wrapStarts[i] : 0;
                     DrawLineWithAlphas(drawFont, renderer, line, start, new Vector2(x, y), color);
                 }
                 else
@@ -139,17 +145,33 @@ namespace Virtual3D.UI
         /// Wrap text so any word that would exceed <paramref name="maxWidth"/> starts a new line.
         /// Words longer than the width stay intact on their own line (no character splitting).
         /// </summary>
-        public static List<string> WrapByWord(Font font, string text, float maxWidth, float scale)
+        private void EnsureWrap(Font font, float innerW)
         {
-            return WrapByWord(font, text, maxWidth, scale, null);
+            int widthPx = (int)MathF.Round(innerW);
+            if (ReferenceEquals(_wrapText, Text) && ReferenceEquals(_wrapFont, font)
+                && _wrapWidthPx == widthPx && _wrapScale == TextScale)
+                return;
+
+            _wrapText = Text;
+            _wrapFont = font;
+            _wrapWidthPx = widthPx;
+            _wrapScale = TextScale;
+            FillWrap(_wrapLines, _wrapStarts, font, Text ?? "", innerW, TextScale);
         }
 
-        private static List<string> WrapByWord(Font font, string text, float maxWidth, float scale, List<int>? lineStarts)
+        public static List<string> WrapByWord(Font font, string text, float maxWidth, float scale)
         {
             var lines = new List<string>();
+            FillWrap(lines, null, font, text, maxWidth, scale);
+            return lines;
+        }
+
+        private static void FillWrap(List<string> lines, List<int>? lineStarts, Font font, string text, float maxWidth, float scale)
+        {
+            lines.Clear();
             lineStarts?.Clear();
             if (string.IsNullOrEmpty(text) || maxWidth <= 0f)
-                return lines;
+                return;
 
             int abs = 0;
             foreach (string paragraph in text.Split('\n'))
@@ -173,20 +195,18 @@ namespace Virtual3D.UI
                     continue;
                 }
 
-                int FirstIndexOfWord(string word, int from)
-                {
-                    int idx = paragraph.IndexOf(word, from, StringComparison.Ordinal);
-                    return idx < 0 ? from : idx;
-                }
-
-                int word0Pos = FirstIndexOfWord(words[0], 0);
+                int word0Pos = paragraph.IndexOf(words[0], 0, StringComparison.Ordinal);
+                if (word0Pos < 0)
+                    word0Pos = 0;
                 string current = words[0];
                 int currentStart = abs + word0Pos;
                 searchFrom = word0Pos + words[0].Length;
 
                 for (int i = 1; i < words.Length; i++)
                 {
-                    int wordPos = FirstIndexOfWord(words[i], searchFrom);
+                    int wordPos = paragraph.IndexOf(words[i], searchFrom, StringComparison.Ordinal);
+                    if (wordPos < 0)
+                        wordPos = searchFrom;
                     string candidate = current + " " + words[i];
                     if (font.MeasureString(candidate, scale).X > maxWidth)
                     {
@@ -206,8 +226,6 @@ namespace Virtual3D.UI
                 lineStarts?.Add(currentStart);
                 abs += paragraph.Length + 1; // + newline separator
             }
-
-            return lines;
         }
 
         private Font? ResolveFont(Font? font)

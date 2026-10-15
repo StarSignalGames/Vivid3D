@@ -65,8 +65,10 @@ namespace Virtual3D.Core
 
         public static CursorState DesiredHostCursorState()
         {
-            if (GameInput.IsGameMouseLocked)
+            if (GameInput.IsGameMouseLocked || GameInput.EditorLookCursorGrabbed)
                 return CursorState.Grabbed;
+            if (GameInput.EditorLookCursorHidden)
+                return CursorState.Hidden;
             if (IsActive && ProjectInfo.IsStandaloneGamePlayer)
                 return CursorState.Hidden;
             return CursorState.Normal;

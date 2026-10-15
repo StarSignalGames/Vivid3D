@@ -305,6 +305,12 @@ namespace VirtualEditor.UI
                 EditorGlobals.SaveEditorConfig();
                 RequestViewportRefresh();
             });
+            AddToggle(Loc.T("FPS / VRAM"), EditorGlobals.ShowViewportFpsOverlay, v =>
+            {
+                EditorGlobals.ShowViewportFpsOverlay = v;
+                EditorGlobals.SaveEditorConfig();
+                RequestViewportRefresh();
+            });
             AddToggle(
                 Loc.T("Nav Mesh"),
                 NavigationEditor.PreviewNav && NavigationEditor.ShowNavMeshOverlay,

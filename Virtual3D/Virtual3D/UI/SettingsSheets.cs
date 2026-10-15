@@ -150,6 +150,9 @@ namespace VirtualEditor.UI
         [ShowInEditor, Category("Ray Tracing"), DisplayName("Enable Shadows")]
         public bool RtShadows { get => RtSettings.EnableShadows; set { RtSettings.EnableShadows = value; RtSettings.NotifyManualEdit(); TouchRt(); } }
 
+        [ShowInEditor, Category("Ray Tracing"), DisplayName("Other Lights Add Light")]
+        public bool RtFillLights { get => RtSettings.EnableFillLights; set { RtSettings.EnableFillLights = value; RtSettings.NotifyManualEdit(); TouchRt(); } }
+
         [ShowInEditor, Category("Ray Tracing"), DisplayName("Dielectric Reflections")]
         public bool RtDielectric { get => RtSettings.EnableDielectricReflections; set { RtSettings.EnableDielectricReflections = value; RtSettings.NotifyReflectionEdit(); TouchRt(); } }
 

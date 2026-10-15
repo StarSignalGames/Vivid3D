@@ -82,6 +82,8 @@ namespace VirtualEditor.Rendering
                     ?? NodeInteractionSystem.CurrentTarget;
                 if (target == null || !target.IsActive || !target.WantsPlayHoverOutline)
                     return;
+                if (NodeInteractionSystem.IsPlayerNode(target))
+                    return;
 
                 int count = CollectRenderableEntityIds(target, _collectScratch);
                 for (int i = 0; i < count; i++)

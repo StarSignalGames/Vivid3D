@@ -55,11 +55,16 @@ namespace Virtual3D.UI
         private const float TabTitleScale = 0.68f;
         private const float CloseSize = 12f;
         private const float CloseInset = 6f;
+        private const float AutoHideDoubleClickSec = 0.35f;
+        private float _clock;
+        private int _lastAutoHidePressIndex = -1;
+        private float _lastAutoHidePressTime = -1f;
 
         public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
         {
             base.OnUpdate(args);
             float dt = (float)args.Time;
+            _clock += dt;
             while (_tabHoverT.Count < Windows.Count) _tabHoverT.Add(0f);
             while (_tabCloseT.Count < Windows.Count) _tabCloseT.Add(0f);
             while (_tabCloseHoverT.Count < Windows.Count) _tabCloseHoverT.Add(0f);
@@ -114,16 +119,15 @@ namespace Virtual3D.UI
                 RemoveWindow(win);
 
                 WindowDockManager? dock = FindDockManager();
-                if (Windows.Count == 0)
+                if (Windows.Count == 0 && !AutoHideBottom)
                 {
-                    if (dock != null)
-                    {
-                        dock.RemoveNode(this);
-                    }
+                    dock?.RemoveNode(this);
                 }
                 else
                 {
                     dock?.FlagLayoutDirty();
+                    if (AutoHideBottom)
+                        PinChanged?.Invoke();
                 }
             }
         }
@@ -143,6 +147,13 @@ namespace Virtual3D.UI
                 var dock = FindDockManager();
                 if (dock?.OwnerUI != null)
                     OwnerUI = dock.OwnerUI;
+            }
+
+            if (Windows.Contains(window))
+            {
+                if (activate)
+                    ActiveTabIndex = Windows.IndexOf(window);
+                return;
             }
 
             GameUI.EnsureFullyUndocked(window);
@@ -225,8 +236,18 @@ namespace Virtual3D.UI
                 win.IsVisible = show;
                 if (show)
                 {
-                    win.Position = new Vector2(0, tabBarHeight);
-                    win.Size = new Vector2(Size.X, Math.Max(0, Size.Y - tabBarHeight));
+                    // Auto-hide strip stays on the bottom edge. The pinned window fills
+                    // the space above it and stops at the strip.
+                    if (AutoHideBottom)
+                    {
+                        win.Position = Vector2.Zero;
+                        win.Size = new Vector2(Size.X, Math.Max(0f, Size.Y - tabBarHeight));
+                    }
+                    else
+                    {
+                        win.Position = new Vector2(0, tabBarHeight);
+                        win.Size = new Vector2(Size.X, Math.Max(0, Size.Y - tabBarHeight));
+                    }
                     win.SizeExcludesTitleBar = true;
                 }
             }
@@ -256,9 +277,21 @@ namespace Virtual3D.UI
             if (!changed)
                 return;
             if (pinned)
+            {
+                foreach (var other in _pinned.ToList())
+                {
+                    if (!ReferenceEquals(other, window))
+                        _pinned.Remove(other);
+                }
                 ActiveTabIndex = Windows.IndexOf(window);
-            RecalculateLayout();
+            }
+            else
+            {
+                // Hide the pane before the splitter collapses so content does not paint over the strip.
+                RecalculateLayout();
+            }
             PinChanged?.Invoke();
+            RecalculateLayout();
         }
 
         public void TogglePinned(IWindow window)
@@ -345,7 +378,8 @@ namespace Virtual3D.UI
             }
 
             float tabBarHeight = TabBarHeight;
-            if (!inputConsumed && mouse.X >= 0 && mouse.X <= Size.X && mouse.Y >= 0 && mouse.Y <= tabBarHeight)
+            UpdateStripTop();
+            if (!inputConsumed && mouse.X >= 0 && mouse.X <= Size.X && mouse.Y >= _stripTop && mouse.Y <= _stripTop + tabBarHeight)
             {
                 Font? font = GameUI.CurrentFont;
                 float currentX = TabStripStartX;
@@ -371,10 +405,23 @@ namespace Virtual3D.UI
                         {
                             if (Input.GameInput.IsButtonPressed((int)MouseButton.Left))
                             {
-                                if (AutoHideBottom && Input.GameInput.IsDoubleClicked((int)MouseButton.Left))
+                                // GameInput flags the double-click after this frame's UI pass,
+                                // so a second press was treated as another peek toggle.
+                                if (AutoHideBottom
+                                    && i == _lastAutoHidePressIndex
+                                    && _lastAutoHidePressTime >= 0f
+                                    && _clock - _lastAutoHidePressTime <= AutoHideDoubleClickSec)
                                 {
+                                    _lastAutoHidePressIndex = -1;
+                                    _lastAutoHidePressTime = -1f;
                                     TogglePinned(Windows[i]);
                                     return true;
+                                }
+
+                                if (AutoHideBottom)
+                                {
+                                    _lastAutoHidePressIndex = i;
+                                    _lastAutoHidePressTime = _clock;
                                 }
 
                                 if (!AutoHideBottom)
@@ -425,10 +472,10 @@ namespace Virtual3D.UI
             return currentX;
         }
 
-        private static void GetCloseRect(float tabX, float tabWidth, out float x, out float y)
+        private void GetCloseRect(float tabX, float tabWidth, out float x, out float y)
         {
             x = tabX + tabWidth - CloseInset - CloseSize;
-            y = (TabBarHeight - CloseSize) * 0.5f;
+            y = _stripTop + (TabBarHeight - CloseSize) * 0.5f;
         }
 
         public void UndockTab(int index)
@@ -446,13 +493,13 @@ namespace Virtual3D.UI
 
                 if (dock != null)
                 {
-                    if (Windows.Count == 0)
-                    {
+                    if (Windows.Count == 0 && !AutoHideBottom)
                         dock.RemoveNode(this);
-                    }
                     else
                     {
                         dock.FlagLayoutDirty();
+                        if (AutoHideBottom)
+                            PinChanged?.Invoke();
                     }
                 }
 
@@ -465,6 +512,8 @@ namespace Virtual3D.UI
                 win.IsResizable = true;
                 win.IsInternal = false;
                 win.ApplyExternalFloatingSize();
+                if (AutoHideBottom)
+                    ClampFloatingSizeFromBottomStrip(win);
 
                 Vector2 mouseClient = UiCoordinates.GetMainWindowClientMouse();
                 Vector2 grabLocal = UiCoordinates.TabStripToTitleGrab(
@@ -479,6 +528,33 @@ namespace Virtual3D.UI
                 GameUI.MouseLockedControl = win;
                 GameUI.StartDrag(win, win, null);
             }
+        }
+
+        /// <summary>
+        /// Soft starting size when a bottom-strip tab becomes floating — not a resize limit.
+        /// Caps at 70% of the host width and 45% of its height.
+        /// </summary>
+        private void ClampFloatingSizeFromBottomStrip(IWindow win)
+        {
+            Vector2 host = OwnerUI != null && OwnerUI.Size.X > 1f && OwnerUI.Size.Y > 1f
+                ? OwnerUI.Size
+                : Virtual3D.Core.GameManager.ScreenSize;
+            if (host.X < 1f || host.Y < 1f)
+                return;
+
+            float maxW = host.X * 0.70f;
+            float maxH = host.Y * 0.45f;
+            Vector2 def = win.DefaultSize;
+            float w = win.Size.X;
+            float h = win.Size.Y;
+            if (w > maxW) w = maxW;
+            if (h > maxH) h = maxH;
+            // Strip-only / collapsed panes leave a tiny size — grow to a usable default.
+            if (w < def.X * 0.5f) w = Math.Min(def.X, maxW);
+            if (h < def.Y * 0.5f) h = Math.Min(def.Y, maxH);
+            w = Math.Max(w, Math.Min(win.MinSize.X > 1f ? win.MinSize.X : 200f, maxW));
+            h = Math.Max(h, Math.Min(win.MinSize.Y > 1f ? win.MinSize.Y : 160f, maxH));
+            win.Size = new Vector2(w, h);
         }
 
         public override void OnRender(Draw2D renderer, Font? font)
@@ -496,18 +572,27 @@ namespace Virtual3D.UI
         }
 
         /// <summary>Draws the tab bar chrome + tab buttons in local space.</summary>
+        private float _stripTop;
+
+        /// <summary>Auto-hide tabs sit on the bottom edge so a pinned window ends above the strip.</summary>
+        private void UpdateStripTop()
+        {
+            _stripTop = AutoHideBottom ? Math.Max(0f, Size.Y - TabBarHeight) : 0f;
+        }
+
         public void DrawTabStrip(Draw2D renderer, Font? font)
         {
             var theme = GameUI.CurrentTheme;
             float tabBarHeight = TabBarHeight;
+            UpdateStripTop();
             if (theme.FlatChrome)
             {
                 DrawFlatTabStrip(renderer, font, theme, tabBarHeight);
                 return;
             }
             // Opaque bar first so inactive tabs (often alpha < 1) never reveal underlying viewport content.
-            renderer.DrawRectGradientVertical(Vector2.Zero, new Vector2(Size.X, tabBarHeight), theme.TabBarBgColorTop, theme.TabBarBgColorBottom, null);
-            renderer.DrawLine(new Vector2(0, tabBarHeight), new Vector2(Size.X, tabBarHeight), theme.TabBarSeparatorColor);
+            renderer.DrawRectGradientVertical(new Vector2(0, _stripTop), new Vector2(Size.X, tabBarHeight), theme.TabBarBgColorTop, theme.TabBarBgColorBottom, null);
+            renderer.DrawLine(new Vector2(0, _stripTop + tabBarHeight), new Vector2(Size.X, _stripTop + tabBarHeight), theme.TabBarSeparatorColor);
 
             float currentX = 0f;
             for (int i = 0; i < Windows.Count; i++)
@@ -525,14 +610,14 @@ namespace Virtual3D.UI
                     tabColorTop.W = 1f;
                     tabColorBottom.W = 1f;
                 }
-                renderer.DrawRoundedRectGradientVertical(new Vector2(currentX, 0), new Vector2(tabWidth, tabBarHeight), tabColorTop, tabColorBottom, 4f);
+                renderer.DrawRoundedRectGradientVertical(new Vector2(currentX, _stripTop), new Vector2(tabWidth, tabBarHeight), tabColorTop, tabColorBottom, 4f);
 
                 if (isActive)
-                    renderer.DrawRect(new Vector2(currentX, 0), new Vector2(tabWidth, 2f), theme.TabActiveHeaderLineColor, null);
+                    renderer.DrawRect(new Vector2(currentX, _stripTop), new Vector2(tabWidth, 2f), theme.TabActiveHeaderLineColor, null);
 
                 if (font != null)
                 {
-                    font.DrawString(renderer, win.Title, new Vector2(currentX + 12f, tabBarHeight / 2f + font.Ascent * 0.7f / 2f), 0.7f, isActive ? theme.TabActiveTextColor : theme.TabInactiveTextColor);
+                    font.DrawString(renderer, win.Title, new Vector2(currentX + 12f, _stripTop + tabBarHeight / 2f + font.Ascent * 0.7f / 2f), 0.7f, isActive ? theme.TabActiveTextColor : theme.TabInactiveTextColor);
                 }
 
                 GetCloseRect(currentX, tabWidth, out float closeBtnX, out float closeBtnY);
@@ -551,8 +636,8 @@ namespace Virtual3D.UI
         /// </summary>
         private void DrawFlatTabStrip(Draw2D renderer, Font? font, UITheme theme, float tabBarHeight)
         {
-            renderer.DrawRect(Vector2.Zero, new Vector2(Size.X, tabBarHeight), theme.TabBarBgColorTop, null);
-            renderer.DrawRect(new Vector2(0f, tabBarHeight - 1f), new Vector2(Size.X, 1f), theme.TabBarSeparatorColor, null);
+            renderer.DrawRect(new Vector2(0f, _stripTop), new Vector2(Size.X, tabBarHeight), theme.TabBarBgColorTop, null);
+            renderer.DrawRect(new Vector2(0f, _stripTop + tabBarHeight - 1f), new Vector2(Size.X, 1f), theme.TabBarSeparatorColor, null);
 
             float currentX = TabStripStartX;
             const float radius = 8f;
@@ -563,7 +648,7 @@ namespace Virtual3D.UI
                 float tabWidth = MeasureTabWidth(i, font);
                 bool isActive = i == ActiveTabIndex;
                 float hoverT = i < _tabHoverT.Count ? _tabHoverT[i] : 0f;
-                Vector2 pillPos = new Vector2(currentX, insetY);
+                Vector2 pillPos = new Vector2(currentX, _stripTop + insetY);
                 Vector2 pillSize = new Vector2(tabWidth, tabBarHeight - insetY * 2f);
 
                 bool pinned = AutoHideBottom && _pinned.Contains(win);
@@ -610,7 +695,7 @@ namespace Virtual3D.UI
             {
                 float ix = _indicatorX >= 0f ? _indicatorX : GetTabLeftX(ActiveTabIndex);
                 float iw = _indicatorX >= 0f ? _indicatorW : MeasureTabWidth(ActiveTabIndex, font);
-                float underlineY = tabBarHeight - insetY - 3f;
+                float underlineY = _stripTop + tabBarHeight - insetY - 3f;
                 renderer.DrawRoundedRect(new Vector2(ix + 10f, underlineY), new Vector2(Math.Max(0f, iw - 20f), 2f),
                     theme.TabActiveHeaderLineColor, 1f);
             }

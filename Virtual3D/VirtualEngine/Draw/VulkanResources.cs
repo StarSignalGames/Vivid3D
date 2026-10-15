@@ -227,6 +227,14 @@ namespace Virtual3D.Draw
         public int VertexCount;       // 28-31
     }
 
+    /// <summary>One BLAS plus the index range it was built from. Extra chunks share the mesh vertex buffer.</summary>
+    public sealed class MeshBlasChunk
+    {
+        public AccelerationStructureKHR Blas;
+        public VulkanBuffer? IndexBuffer;
+        public uint IndexCount;
+    }
+
     public class VulkanMeshResource : IDisposable
     {
         public VulkanBuffer VertexBuffer;
@@ -234,6 +242,12 @@ namespace Virtual3D.Draw
         public VulkanBuffer? AabbBuffer;
         public uint IndexCount;
         public AccelerationStructureKHR BLAS;
+        /// <summary>Set once. Null means one BLAS over the full index buffer.</summary>
+        public bool ChunksPlanned;
+        /// <summary>Sparse-mesh parts. Length is at least 2 when splitting won.</summary>
+        public MeshBlasChunk[]? Chunks;
+        /// <summary>Chunk whose BLAS build is quarantined. -1 when none.</summary>
+        public int InFlightChunk = -1;
 
         public void Dispose()
         {

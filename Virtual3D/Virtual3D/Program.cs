@@ -9,6 +9,7 @@ namespace VirtualEditor
         [STAThread]
         static void Main(string[] args)
         {
+            RuntimeGc.EnableSustainedLowLatency();
             Console.WriteLine($"Booting {ProductInfo.Title}...");
             VirtualInstall.Initialize();
             ProjectInfo.Mode = EngineMode.Editor;

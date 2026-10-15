@@ -615,7 +615,9 @@ namespace Virtual3D.UI
 
             if (node is EditorTabGroup group)
             {
-                if (group.Windows.Count == 0)
+                // The bottom reveal strip stays after its last tab is closed so
+                // another window can still be dropped onto it.
+                if (group.Windows.Count == 0 && !group.AutoHideBottom)
                     return null;
                 group.RecalculateLayout();
                 return group;
@@ -771,13 +773,15 @@ namespace Virtual3D.UI
             if (group != null)
             {
                 group.RemoveWindow(window);
-                if (group.Windows.Count == 0)
+                if (group.Windows.Count == 0 && !group.AutoHideBottom)
                 {
                     RemoveNode(group);
                 }
                 else
                 {
                     FlagLayoutDirty();
+                    if (group.AutoHideBottom)
+                        group.PinChanged?.Invoke();
                 }
             }
 
@@ -1443,6 +1447,18 @@ namespace Virtual3D.UI
         /// </summary>
         public const int S3DEditorLayoutRevision = 3;
 
+        private static int RequiredLayoutRevision(string? stateName) => stateName switch
+        {
+            "S3DEditor" => S3DEditorLayoutRevision,
+            "SGUIDesigner" => SGUIDesignerLayoutRevision,
+            "SMaterialEditor" => SMaterialEditorLayoutRevision,
+            _ => 0
+        };
+        /// <summary>GUI designer dock: content peeks from the bottom strip; UI tree sits under properties.</summary>
+        public const int SGUIDesignerLayoutRevision = 2;
+        /// <summary>Material editor: preview left of the graph, properties on the right, content strip.</summary>
+        public const int SMaterialEditorLayoutRevision = 2;
+
         public static string LayoutsDirectory =>
             Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Layouts");
 
@@ -1553,9 +1569,10 @@ namespace Virtual3D.UI
                 var savedLayout = JsonSerializer.Deserialize<SavedLayoutDto>(json, LayoutJsonOptions);
                 if (savedLayout == null) return;
 
-                if (stateName == "S3DEditor" && savedLayout.LayoutRevision < S3DEditorLayoutRevision)
+                int requiredRevision = RequiredLayoutRevision(stateName);
+                if (requiredRevision > 0 && savedLayout.LayoutRevision < requiredRevision)
                 {
-                    Console.WriteLine($"[WindowDockManager] Skipping stale S3DEditor layout (rev {savedLayout.LayoutRevision} < {S3DEditorLayoutRevision})");
+                    Console.WriteLine($"[WindowDockManager] Skipping stale {stateName} layout (rev {savedLayout.LayoutRevision} < {requiredRevision})");
                     try
                     {
                         var fresh = SerializeCurrentLayout();
@@ -1594,6 +1611,13 @@ namespace Virtual3D.UI
                 string json = File.ReadAllText(initialPath);
                 var savedLayout = JsonSerializer.Deserialize<SavedLayoutDto>(json, LayoutJsonOptions);
                 if (savedLayout == null) return;
+
+                int requiredRevision = RequiredLayoutRevision(stateName);
+                if (requiredRevision > 0 && savedLayout.LayoutRevision < requiredRevision)
+                {
+                    Console.WriteLine($"[WindowDockManager] Skipping stale initial {stateName} layout (rev {savedLayout.LayoutRevision} < {requiredRevision})");
+                    return;
+                }
 
                 ApplySavedLayout(savedLayout, markDirty: true, sourceJson: null);
                 Console.WriteLine($"[WindowDockManager] Successfully restored initial layout from {initialPath}");
@@ -1838,7 +1862,7 @@ namespace Virtual3D.UI
                     group.ActiveTabIndex = 0;
 
                 group.RecalculateLayout();
-                if (group.Windows.Count == 0)
+                if (group.Windows.Count == 0 && !group.AutoHideBottom)
                     return null;
 
                 return group;
@@ -1904,6 +1928,16 @@ namespace Virtual3D.UI
                 string.Equals(w.GetType().FullName, contentType, StringComparison.Ordinal));
             if (byType != null)
                 return byType;
+
+            // A second tab entry for the same panel (Content Browser, Console, …)
+            // must reuse the live window. Spawning another draws a duplicate tab.
+            if (string.IsNullOrEmpty(filePath))
+            {
+                var existing = availableWindows.FirstOrDefault(w =>
+                    string.Equals(w.GetType().FullName, contentType, StringComparison.Ordinal));
+                if (existing != null)
+                    return existing;
+            }
 
             // Solo restore already has every live panel. Constructing another Scene Graph
             // (or any other window) draws a second copy into the same command buffer.
@@ -2013,7 +2047,7 @@ namespace Virtual3D.UI
             var dto = new SavedLayoutDto
             {
                 Parent = parent,
-                LayoutRevision = parent == "S3DEditor" ? S3DEditorLayoutRevision : 1,
+                LayoutRevision = RequiredLayoutRevision(parent) is int rev && rev > 0 ? rev : 1,
                 Root = SerializeNode(RootNode),
                 Editor = CaptureEditorLayoutState?.Invoke()
             };
@@ -2075,7 +2109,16 @@ namespace Virtual3D.UI
             {
                 var persistWindows = group.Windows.Where(w => w.PersistInLayout).ToList();
                 if (persistWindows.Count == 0)
-                    return null;
+                {
+                    if (!group.AutoHideBottom)
+                        return null;
+                    return new LayoutNodeDto
+                    {
+                        Type = "TabGroup",
+                        AutoHideBottom = true,
+                        TabEntries = new List<TabEntryDto>()
+                    };
+                }
 
                 int activeTab = group.ActiveTabIndex;
                 if (activeTab < 0 || activeTab >= group.Windows.Count)

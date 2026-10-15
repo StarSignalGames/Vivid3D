@@ -1,5 +1,6 @@
 using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
+using OpenTK.Windowing.GraphicsLibraryFramework;
 using Virtual3D.Core;
 using Virtual3D.Draw;
 using Virtual3D.States;
@@ -25,44 +26,44 @@ namespace VirtualEditor.UI
         Development
     }
 
-    /// <summary>Professional workspace launcher for the editor home screen.</summary>
+    /// <summary>
+    /// Workspace launcher: nav rail, searchable list, and a detail pane.
+    /// Open lives on the selected workspace (double-click the row or the Open button).
+    /// </summary>
     public sealed class EditorHubView : UIControl
     {
-        private const float HeaderHeight = 72f;
-        private const float FooterHeight = 44f;
-        private const float ContentPadding = 28f;
-        private const float CardGap = 14f;
-        private const float CardWidth = 220f;
-        private const float CardHeight = 176f;
+        private const float FooterHeight = 52f;
+        private const float RowHeight = 58f;
         private const float SearchBarHeight = 34f;
-        private float _chipBandBottom = 120f;
 
         private readonly IStateHost _host;
         private readonly Action _browseProject;
         private readonly Action? _newProject;
         private readonly List<WorkspaceDef> _workspaces;
         private readonly HashSet<string> _pinnedWorkspaceIds;
-        private readonly List<EditorHubSidebarItem> _sidebarItems = new();
+        private readonly List<EditorHubNavItem> _navItems = new();
+        private readonly List<EditorHubListRow> _rows = new();
 
         private IImage? _logoImage;
-        private TextLabel? _titleLabel;
-        private TextLabel? _subtitleLabel;
+        private TextLabel? _productLabel;
+        private TextLabel? _versionLabel;
+        private TextInput? _searchInput;
+        private IScrollContainer? _scrollContainer;
+        private IVBox? _listContent;
+        private TextButton? _browseBtn;
+        private TextButton? _newBtn;
+        private TextLabel? _projectPathLabel;
+        private EditorHubDetailPane? _detail;
         private EnumSelector? _themeSelector;
         private EnumSelector? _backendSelector;
         private EnumSelector? _languageSelector;
-        private TextInput? _searchInput;
-        private IScrollContainer? _scrollContainer;
-        private IVBox? _gridContent;
-        private IHBox? _footerBar;
-        private TextLabel? _projectPathLabel;
-        private TextButton? _browseBtn;
-        private TextButton? _newBtn;
-        private string _projectPath = "";
 
         private EditorHubCategory _activeCategory = EditorHubCategory.All;
         private string _searchQuery = "";
-        private bool _gridBuilt;
-        private float _lastGridWidth;
+        private string _projectPath = "";
+        private string? _selectedId;
+        private bool _listBuilt;
+        private float _lastListWidth;
 
         public EnumSelector? ThemeSelector => _themeSelector;
         public EnumSelector? BackendSelector => _backendSelector;
@@ -108,46 +109,46 @@ namespace VirtualEditor.UI
         {
             _projectPath = path ?? "";
             if (_projectPathLabel != null)
-                _projectPathLabel.Text = string.IsNullOrEmpty(_projectPath) ? Loc.T("No project selected") : _projectPath;
+            {
+                _projectPathLabel.Text = string.IsNullOrEmpty(_projectPath)
+                    ? Loc.T("No project selected")
+                    : _projectPath;
+            }
         }
 
         public void RefreshLanguage()
         {
-            if (_subtitleLabel != null)
-                _subtitleLabel.Text = Loc.T("Choose a workspace to begin");
             if (_searchInput != null)
                 _searchInput.Placeholder = Loc.T("Search workspaces...");
             if (_browseBtn != null)
             {
-                _browseBtn.Text = Loc.T("Browse Project…");
+                _browseBtn.Text = Loc.T("Open folder");
                 _browseBtn.Tooltip = Loc.T("Select the root folder of your game project");
             }
             if (_newBtn != null)
             {
-                _newBtn.Text = Loc.T("New Project…");
+                _newBtn.Text = Loc.T("New project");
                 _newBtn.Tooltip = Loc.T("Create a new project folder with a starter scene and GameMain state");
             }
 
             SetProjectPath(_projectPath);
 
-            foreach (var item in _sidebarItems)
+            foreach (var item in _navItems)
                 item.Label = CategoryLabel(item.Category);
 
-            if (_gridBuilt)
-                RebuildGrid();
+            _detail?.RefreshLanguage();
+            if (_listBuilt)
+                RebuildList();
             LayoutChrome();
         }
 
-        private static string CategoryLabel(EditorHubCategory category) => category switch
+        public void SelectCategory(EditorHubCategory category)
         {
-            EditorHubCategory.Scene => Loc.T("Scene & World"),
-            EditorHubCategory.Shading => Loc.T("Shading & Effects"),
-            EditorHubCategory.UI => Loc.T("UI & Scripting"),
-            EditorHubCategory.Project => Loc.T("Project"),
-            EditorHubCategory.Procedural => Loc.T("Procedural Editors"),
-            EditorHubCategory.Development => Loc.T("Development"),
-            _ => Loc.T("All Workspaces")
-        };
+            _activeCategory = category;
+            foreach (var item in _navItems)
+                item.IsSelected = item.Category == category;
+            RebuildList();
+        }
 
         public void HandleResize(Vector2 size)
         {
@@ -160,34 +161,41 @@ namespace VirtualEditor.UI
         public override void OnRender(Draw2D renderer, Font? font)
         {
             var theme = GameUI.CurrentTheme;
-            float radius = theme?.CornerRadius ?? 0f;
             RefreshThemedColors(theme);
 
-            Vector4 bgTop = theme?.HubBgTopColor ?? new Vector4(0.07f, 0.08f, 0.11f, 1f);
-            Vector4 bgBottom = theme?.HubBgBottomColor ?? new Vector4(0.05f, 0.06f, 0.08f, 1f);
-            renderer.DrawRoundedRectGradientVertical(Vector2.Zero, Size, bgTop, bgBottom, radius, BlendMode.Solid);
+            Vector4 bg = theme?.HubBgTopColor ?? new Vector4(0.07f, 0.08f, 0.11f, 1f);
+            renderer.DrawRect(Vector2.Zero, Size, bg, null, BlendMode.Solid);
 
-            Vector4 vignette = theme?.HubOverlayColor ?? new Vector4(0.02f, 0.03f, 0.06f, 0.35f);
-            renderer.DrawRect(Vector2.Zero, Size, vignette, null, BlendMode.Alpha);
+            float rail = RailWidth(Size.X);
+            float detail = DetailWidth(Size.X, rail);
+            Vector4 panel = theme?.HubFooterBgColor ?? new Vector4(0.06f, 0.07f, 0.09f, 1f);
+            Vector4 line = theme?.HubSeparatorColor ?? new Vector4(1f, 1f, 1f, 0.08f);
 
-            Vector4 separator = theme?.HubSeparatorColor ?? new Vector4(1f, 1f, 1f, 0.06f);
-            separator.W *= 0.45f;
+            renderer.DrawRect(Vector2.Zero, new Vector2(rail, Size.Y), panel, null, BlendMode.Solid);
+            renderer.DrawRect(new Vector2(rail, 0), new Vector2(1f, Size.Y - FooterHeight), line, null, BlendMode.Alpha);
+
+            float detailX = Size.X - detail;
+            renderer.DrawRect(new Vector2(detailX, 0), new Vector2(detail, Size.Y - FooterHeight), panel, null, BlendMode.Solid);
+            renderer.DrawRect(new Vector2(detailX, 0), new Vector2(1f, Size.Y - FooterHeight), line, null, BlendMode.Alpha);
 
             float footerTop = Size.Y - FooterHeight;
-            renderer.DrawRect(new Vector2(ContentPadding, _chipBandBottom + 6f), new Vector2(Size.X - ContentPadding * 2f, 1f), separator, null, BlendMode.Alpha);
-            renderer.DrawRect(new Vector2(0, footerTop), new Vector2(Size.X, 1), separator, null, BlendMode.Alpha);
-            renderer.DrawRect(new Vector2(0, footerTop), new Vector2(Size.X, FooterHeight), theme?.HubFooterBgColor ?? new Vector4(0.06f, 0.07f, 0.09f, 0.92f), null, BlendMode.Solid);
+            renderer.DrawRect(new Vector2(0, footerTop), new Vector2(Size.X, 1f), line, null, BlendMode.Alpha);
+            renderer.DrawRect(new Vector2(0, footerTop), new Vector2(Size.X, FooterHeight), panel, null, BlendMode.Solid);
 
             base.OnRender(renderer, font);
         }
 
         private void RefreshThemedColors(UITheme? theme)
         {
-            if (theme == null) return;
+            if (theme == null)
+                return;
 
-            if (_titleLabel != null) _titleLabel.TextColor = theme.HubTitleTextColor;
-            if (_subtitleLabel != null) _subtitleLabel.TextColor = theme.HubSubtitleTextColor;
-            if (_projectPathLabel != null) _projectPathLabel.TextColor = theme.HubProjectPathTextColor;
+            if (_productLabel != null)
+                _productLabel.TextColor = theme.HubTitleTextColor;
+            if (_versionLabel != null)
+                _versionLabel.TextColor = theme.HubMutedTextColor;
+            if (_projectPathLabel != null)
+                _projectPathLabel.TextColor = theme.HubProjectPathTextColor;
 
             if (_searchInput != null)
             {
@@ -210,37 +218,21 @@ namespace VirtualEditor.UI
                 AddChild(_logoImage);
             }
 
-            _titleLabel = new TextLabel
+            _productLabel = new TextLabel
             {
-                Text = ProductInfo.Title,
-                TextScale = 1.15f,
+                Text = ProductInfo.ProductName,
+                TextScale = 0.95f,
                 TextColor = new Vector4(0.95f, 0.96f, 0.98f, 1f)
             };
-            AddChild(_titleLabel);
+            AddChild(_productLabel);
 
-            _subtitleLabel = new TextLabel
+            _versionLabel = new TextLabel
             {
-                Text = Loc.T("Choose a workspace to begin"),
-                TextScale = 0.72f,
-                TextColor = new Vector4(0.62f, 0.66f, 0.72f, 1f)
+                Text = ProductInfo.VersionString,
+                TextScale = 0.68f,
+                TextColor = new Vector4(0.55f, 0.58f, 0.64f, 1f)
             };
-            AddChild(_subtitleLabel);
-
-            _searchInput = new TextInput
-            {
-                Placeholder = Loc.T("Search workspaces..."),
-                TextScale = 0.75f,
-                CanFocus = true,
-                BackgroundColor = new Vector4(0.10f, 0.11f, 0.14f, 1f),
-                FocusedBackgroundColor = new Vector4(0.13f, 0.15f, 0.19f, 1f),
-                BorderColor = new Vector4(0.28f, 0.30f, 0.34f, 1f)
-            };
-            _searchInput.OnTextChanged += query =>
-            {
-                _searchQuery = query ?? "";
-                RebuildGrid();
-            };
-            // Added to tree after scroll container so it paints above the grid if bounds overlap.
+            AddChild(_versionLabel);
 
             EditorHubCategory[] categories =
             {
@@ -258,22 +250,60 @@ namespace VirtualEditor.UI
                 var cat = categories[i];
                 if (cat != EditorHubCategory.All && !_workspaces.Any(w => w.Category == cat && !w.Hidden))
                     continue;
-                var item = new EditorHubSidebarItem
+                var item = new EditorHubNavItem
                 {
                     Label = CategoryLabel(cat),
                     Category = cat,
                     IsSelected = cat == _activeCategory
                 };
                 item.OnClick = () => SelectCategory(cat);
-                _sidebarItems.Add(item);
+                _navItems.Add(item);
                 AddChild(item);
             }
 
-            _gridContent = new IVBox
+            _searchInput = new TextInput
+            {
+                Placeholder = Loc.T("Search workspaces..."),
+                TextScale = 0.75f,
+                CanFocus = true,
+                BackgroundColor = new Vector4(0.10f, 0.11f, 0.14f, 1f),
+                FocusedBackgroundColor = new Vector4(0.13f, 0.15f, 0.19f, 1f),
+                BorderColor = new Vector4(0.28f, 0.30f, 0.34f, 1f)
+            };
+            _searchInput.OnTextChanged += query =>
+            {
+                _searchQuery = query ?? "";
+                RebuildList();
+            };
+
+            _newBtn = _newProject == null ? null : new TextButton
+            {
+                Text = Loc.T("New project"),
+                Size = new Vector2(118, SearchBarHeight),
+                TextScale = 0.74f,
+                ShowBody = true,
+                HorizontalAlignment = UIAlignment.Center,
+                Tooltip = Loc.T("Create a new project folder with a starter scene and GameMain state")
+            };
+            if (_newBtn != null)
+                _newBtn.OnClick = _newProject;
+
+            _browseBtn = new TextButton
+            {
+                Text = Loc.T("Open folder"),
+                Size = new Vector2(118, SearchBarHeight),
+                TextScale = 0.74f,
+                ShowBody = true,
+                HorizontalAlignment = UIAlignment.Center,
+                Tooltip = Loc.T("Select the root folder of your game project")
+            };
+            _browseBtn.OnClick = _browseProject;
+
+            _listContent = new IVBox
             {
                 AutoSizeChildren = false,
-                Interval = 12f,
-                Padding = new Vector4(0, 10, 8, 12)
+                Interval = 2f,
+                Padding = new Vector4(8, 4, 8, 12)
             };
 
             _scrollContainer = new IScrollContainer
@@ -281,322 +311,275 @@ namespace VirtualEditor.UI
                 ClipsContent = true,
                 AllowScrolling = true
             };
-            _scrollContainer.SetContent(_gridContent);
+            _scrollContainer.SetContent(_listContent);
             AddChild(_scrollContainer);
-
             AddChild(_searchInput);
+            if (_newBtn != null)
+                AddChild(_newBtn);
+            AddChild(_browseBtn);
 
-            _footerBar = new IHBox
-            {
-                AutoSizeChildren = false,
-                Interval = 12f,
-                Padding = new Vector4(16, 8, 16, 8),
-                VerticalAlignment = VAlignment.Center
-            };
-
-            _browseBtn = new TextButton
-            {
-                Text = Loc.T("Browse Project…"),
-                Size = new Vector2(148, 28),
-                TextScale = 0.78f,
-                ShowBody = true,
-                HorizontalAlignment = UIAlignment.Center,
-                Tooltip = Loc.T("Select the root folder of your game project")
-            };
-            _browseBtn.OnClick = _browseProject;
-            _footerBar.AddChild(_browseBtn);
-
-            if (_newProject != null)
-            {
-                _newBtn = new TextButton
-                {
-                    Text = Loc.T("New Project…"),
-                    Size = new Vector2(132, 28),
-                    TextScale = 0.78f,
-                    ShowBody = true,
-                    HorizontalAlignment = UIAlignment.Center,
-                    Tooltip = Loc.T("Create a new project folder with a starter scene and GameMain state")
-                };
-                _newBtn.OnClick = _newProject;
-                _footerBar.AddChild(_newBtn);
-            }
+            _detail = new EditorHubDetailPane();
+            _detail.OnOpen = OpenSelected;
+            _detail.OnTogglePin = ToggleSelectedPin;
+            AddChild(_detail);
 
             _projectPathLabel = new TextLabel
             {
                 Text = string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath) ? Loc.T("No project selected") : ProjectInfo.CurrentProjectPath,
-                TextScale = 0.72f,
+                TextScale = 0.70f,
                 TextColor = new Vector4(0.65f, 0.68f, 0.74f, 1f)
             };
             _projectPath = ProjectInfo.CurrentProjectPath ?? "";
-            _footerBar.AddChild(_projectPathLabel);
-
-            AddChild(_footerBar);
+            AddChild(_projectPathLabel);
         }
 
-        public void SelectCategory(EditorHubCategory category)
+        private void OpenSelected()
         {
-            _activeCategory = category;
-            foreach (var item in _sidebarItems)
-                item.IsSelected = item.Category == category;
-            RebuildGrid();
+            var def = SelectedWorkspace();
+            if (def != null)
+                _host.PushState(def.Create());
+        }
+
+        private void ToggleSelectedPin()
+        {
+            var def = SelectedWorkspace();
+            if (def == null)
+                return;
+            if (!_pinnedWorkspaceIds.Add(def.Id))
+                _pinnedWorkspaceIds.Remove(def.Id);
+            RebuildList();
+        }
+
+        private WorkspaceDef? SelectedWorkspace() =>
+            _workspaces.FirstOrDefault(w => string.Equals(w.Id, _selectedId, StringComparison.OrdinalIgnoreCase));
+
+        private static float RailWidth(float w) => Math.Clamp(w * 0.16f, 168f, 220f);
+
+        private static float DetailWidth(float w, float rail)
+        {
+            float detail = Math.Clamp(w * 0.28f, 260f, 380f);
+            float listMin = 280f;
+            if (rail + detail + listMin > w)
+                detail = Math.Max(220f, w - rail - listMin);
+            return detail;
         }
 
         private void LayoutChrome()
         {
             float w = Size.X;
             float h = Size.Y;
-            float mainLeft = ContentPadding;
-            float mainWidth = Math.Max(200f, w - ContentPadding * 2f);
-            float mainBottom = h - FooterHeight - 16f;
+            float rail = RailWidth(w);
+            float detail = DetailWidth(w, rail);
+            float listX = rail;
+            float listW = Math.Max(160f, w - rail - detail);
+            float footerTop = h - FooterHeight;
 
+            float y = 18f;
             if (_logoImage != null)
-                _logoImage.Position = new Vector2(w - _logoImage.Size.X - 20f, 16f);
+            {
+                _logoImage.Position = new Vector2(16f, y);
+                y += _logoImage.Size.Y + 10f;
+            }
 
-            float logoReserve = _logoImage != null ? _logoImage.Size.X + 36f : 20f;
+            if (_productLabel != null)
+            {
+                _productLabel.Position = new Vector2(16f, y);
+                _productLabel.Size = new Vector2(rail - 28f, 22f);
+                y += 24f;
+            }
+
+            float navY = y + 12f;
+            for (int i = 0; i < _navItems.Count; i++)
+            {
+                var item = _navItems[i];
+                item.Position = new Vector2(8f, navY);
+                item.Size = new Vector2(rail - 16f, 32f);
+                navY += 34f;
+            }
+
+            if (_versionLabel != null)
+            {
+                _versionLabel.Position = new Vector2(16f, footerTop - 22f);
+                _versionLabel.Size = new Vector2(rail - 28f, 16f);
+            }
+
+            float actionsW = (_newBtn != null ? _newBtn.Size.X + 8f : 0f) + _browseBtn!.Size.X;
+            float searchW = Math.Max(120f, listW - 28f - actionsW - 8f);
             if (_searchInput != null)
             {
-                float searchW = Math.Clamp(w * 0.32f, 220f, 420f);
-                float searchX = w - logoReserve - searchW;
-                _searchInput.Position = new Vector2(searchX, 18f);
+                _searchInput.Position = new Vector2(listX + 14f, 14f);
                 _searchInput.Size = new Vector2(searchW, SearchBarHeight);
             }
 
-            if (_titleLabel != null)
+            float actionX = listX + 14f + searchW + 8f;
+            if (_newBtn != null)
             {
-                float titleRight = _searchInput != null ? _searchInput.Position.X - 16f : w - 200f;
-                _titleLabel.Position = new Vector2(ContentPadding, 14f);
-                _titleLabel.Size = new Vector2(Math.Max(120f, titleRight - ContentPadding), 28f);
+                _newBtn.Position = new Vector2(actionX, 14f);
+                actionX += _newBtn.Size.X + 8f;
+            }
+            if (_browseBtn != null)
+                _browseBtn.Position = new Vector2(actionX, 14f);
+
+            float listTop = 14f + SearchBarHeight + 12f;
+            if (_scrollContainer != null)
+            {
+                _scrollContainer.Position = new Vector2(listX, listTop);
+                _scrollContainer.Size = new Vector2(listW, Math.Max(40f, footerTop - listTop));
+                _scrollContainer.UpdateLayout();
             }
 
-            if (_subtitleLabel != null)
+            if (_listContent != null && _listBuilt)
+                _listContent.Size = new Vector2(Math.Max(80f, listW - 8f), _listContent.GetContentHeight());
+
+            if (_detail != null)
             {
-                _subtitleLabel.Position = new Vector2(ContentPadding, 42f);
-                _subtitleLabel.Size = new Vector2(420f, 18f);
+                _detail.Position = new Vector2(w - detail, 0f);
+                _detail.Size = new Vector2(detail, footerTop);
             }
 
-            float chipX = ContentPadding;
-            float chipY = HeaderHeight + 8f;
-            float chipRight = w - ContentPadding;
-            float bandBottom = chipY + 30f;
-            for (int i = 0; i < _sidebarItems.Count; i++)
+            if (!_listBuilt && listW > 160f && h > FooterHeight + 160f)
             {
-                var item = _sidebarItems[i];
-                float itemW = item.MeasureWidth();
-                if (chipX + itemW > chipRight && chipX > ContentPadding)
-                {
-                    chipX = ContentPadding;
-                    chipY += 38f;
-                }
-                item.Position = new Vector2(chipX, chipY);
-                item.Size = new Vector2(itemW, 30f);
-                chipX += itemW + 8f;
-                bandBottom = chipY + 30f;
+                _listBuilt = true;
+                _lastListWidth = listW;
+                RebuildList();
             }
-            _chipBandBottom = bandBottom;
+            else if (_listBuilt && Math.Abs(listW - _lastListWidth) > 80f)
+            {
+                _lastListWidth = listW;
+                RebuildList();
+            }
+
+            float selectorReserve = (_themeSelector != null ? 188f : 0f)
+                + (_backendSelector != null ? 188f : 0f)
+                + (_languageSelector != null ? 200f : 0f);
 
             if (_languageSelector != null)
             {
                 float langW = Math.Max(176f, _languageSelector.GetPreferredSize().X);
-                _languageSelector.Position = new Vector2(w - 588f - (langW - 176f), h - FooterHeight + 10f);
+                _languageSelector.Position = new Vector2(w - selectorReserve + 8f, footerTop + 14f);
                 _languageSelector.Size = new Vector2(langW, 24f);
             }
-
             if (_backendSelector != null)
             {
-                _backendSelector.Position = new Vector2(w - 392f, h - FooterHeight + 10f);
-                _backendSelector.Size = new Vector2(176f, 24f);
+                _backendSelector.Position = new Vector2(w - (_themeSelector != null ? 188f : 0f) - 180f, footerTop + 14f);
+                _backendSelector.Size = new Vector2(172f, 24f);
             }
-
             if (_themeSelector != null)
             {
-                _themeSelector.Position = new Vector2(w - 196f, h - FooterHeight + 10f);
-                _themeSelector.Size = new Vector2(176f, 24f);
+                _themeSelector.Position = new Vector2(w - 180f, footerTop + 14f);
+                _themeSelector.Size = new Vector2(168f, 24f);
             }
 
-
-            float gridTop = _chipBandBottom + 18f;
-            float gridHeight = mainBottom - gridTop;
-            if (_scrollContainer != null)
+            if (_projectPathLabel != null)
             {
-                _scrollContainer.Position = new Vector2(mainLeft, gridTop);
-                _scrollContainer.Size = new Vector2(mainWidth, gridHeight);
-                _scrollContainer.UpdateLayout();
-            }
-
-            if (_gridContent != null && _gridBuilt)
-                _gridContent.Size = new Vector2(GetGridRowWidth(), _gridContent.GetContentHeight());
-
-            if (!_gridBuilt && mainWidth > 200f && h > HeaderHeight + FooterHeight + 120f)
-            {
-                _gridBuilt = true;
-                _lastGridWidth = mainWidth;
-                RebuildGrid();
-            }
-            else if (_gridBuilt && Math.Abs(mainWidth - _lastGridWidth) > 48f)
-            {
-                _lastGridWidth = mainWidth;
-                RebuildGrid();
-            }
-
-            if (_footerBar != null)
-            {
-                _footerBar.Position = new Vector2(0, h - FooterHeight);
-                float footerReserve = (_themeSelector != null ? 200f : 0f)
-                    + (_backendSelector != null ? 200f : 0f)
-                    + (_languageSelector != null ? 200f : 0f);
-                _footerBar.Size = new Vector2(w - footerReserve, FooterHeight);
-                if (_projectPathLabel != null)
-                    _projectPathLabel.Size = new Vector2(Math.Max(120f, w - 380f - footerReserve), 28f);
+                _projectPathLabel.Position = new Vector2(rail + 16f, footerTop + 16f);
+                _projectPathLabel.Size = new Vector2(Math.Max(80f, w - rail - selectorReserve - 32f), 20f);
             }
         }
 
-        private float GetGridRowWidth() =>
-            Math.Max(200f, Size.X - ContentPadding * 2f) - 8f;
-
-        private void RebuildGrid()
+        private float ListRowWidth()
         {
-            if (_gridContent == null)
+            float rail = RailWidth(Size.X);
+            float detail = DetailWidth(Size.X, rail);
+            return Math.Max(120f, Size.X - rail - detail - 24f);
+        }
+
+        private void RebuildList()
+        {
+            if (_listContent == null)
                 return;
 
-            _gridContent.ClearChildren();
+            _listContent.ClearChildren();
+            _rows.Clear();
 
             var visible = FilterWorkspaces().ToList();
+            var pinned = visible.Where(IsPinned).ToList();
+            var rest = visible.Where(w => !IsPinned(w)).ToList();
+
             if (visible.Count == 0)
             {
-                var empty = new TextLabel
+                _listContent.AddChild(new TextLabel
                 {
                     Text = Loc.T("No workspaces match your search."),
-                    TextScale = 0.8f,
+                    TextScale = 0.78f,
                     TextColor = GameUI.CurrentTheme?.HubMutedTextColor ?? new Vector4(0.55f, 0.58f, 0.64f, 1f),
-                    Size = new Vector2(400, 24)
-                };
-                _gridContent.AddChild(empty);
+                    Size = new Vector2(ListRowWidth(), 24)
+                });
+                _selectedId = null;
+                _detail?.Bind(null, false);
                 LayoutChrome();
                 return;
             }
 
-            if (_activeCategory == EditorHubCategory.All)
+            if (pinned.Count > 0)
             {
-                var pinned = visible.Where(IsPinned).ToList();
-                AddSection(Loc.T("Pinned"), pinned, showClear: pinned.Count > 0);
-                AddSection(Loc.T("Scene & World"), visible.Where(w => w.Category == EditorHubCategory.Scene && !IsPinned(w)));
-                AddSection(Loc.T("Shading & Effects"), visible.Where(w => w.Category == EditorHubCategory.Shading && !IsPinned(w)));
-                AddSection(Loc.T("UI & Scripting"), visible.Where(w => w.Category == EditorHubCategory.UI && !IsPinned(w)));
-                AddSection(Loc.T("Project"), visible.Where(w => w.Category == EditorHubCategory.Project && !IsPinned(w)));
-                AddSection(Loc.T("Procedural Editors"), visible.Where(w => w.Category == EditorHubCategory.Procedural && !IsPinned(w)));
-                AddSection(Loc.T("Development"), visible.Where(w => w.Category == EditorHubCategory.Development && !IsPinned(w)));
-            }
-            else
-            {
-                AddCardRows(visible);
+                AddListHeader(Loc.T("Pinned"));
+                foreach (var def in pinned)
+                    AddRow(def);
             }
 
+            if (rest.Count > 0)
+            {
+                if (pinned.Count > 0)
+                    AddListHeader(Loc.T("Workspaces"));
+                foreach (var def in rest)
+                    AddRow(def);
+            }
+
+            if (visible.All(w => !string.Equals(w.Id, _selectedId, StringComparison.OrdinalIgnoreCase)))
+                _selectedId = visible[0].Id;
+
+            ApplySelection();
             LayoutChrome();
+        }
+
+        private void AddListHeader(string title)
+        {
+            _listContent!.AddChild(new EditorHubListHeader
+            {
+                Title = title,
+                Size = new Vector2(ListRowWidth(), 22f)
+            });
+        }
+
+        private void AddRow(WorkspaceDef def)
+        {
+            var row = new EditorHubListRow
+            {
+                WorkspaceId = def.Id,
+                Title = def.Title,
+                Description = def.Description,
+                Icon = def.Icon,
+                Accent = def.Accent,
+                IsPinned = IsPinned(def),
+                Size = new Vector2(ListRowWidth(), RowHeight)
+            };
+            row.OnClick = () => SelectWorkspace(def.Id);
+            row.OnOpen = () =>
+            {
+                SelectWorkspace(def.Id);
+                OpenSelected();
+            };
+            _rows.Add(row);
+            _listContent!.AddChild(row);
+        }
+
+        private void SelectWorkspace(string id)
+        {
+            _selectedId = id;
+            ApplySelection();
+        }
+
+        private void ApplySelection()
+        {
+            foreach (var row in _rows)
+                row.IsSelected = string.Equals(row.WorkspaceId, _selectedId, StringComparison.OrdinalIgnoreCase);
+            var def = SelectedWorkspace();
+            _detail?.Bind(def, def != null && IsPinned(def));
         }
 
         private bool IsPinned(WorkspaceDef workspace) =>
             _pinnedWorkspaceIds.Contains(workspace.Id);
-
-        private void ClearPinnedWorkspaces()
-        {
-            _pinnedWorkspaceIds.Clear();
-            RebuildGrid();
-        }
-
-        private void AddSection(string title, IEnumerable<WorkspaceDef> items, bool showClear = false)
-        {
-            var list = items.ToList();
-            if (list.Count == 0)
-                return;
-
-            if (title == Loc.T("Pinned") && showClear)
-            {
-                float rowWidth = GetGridRowWidth();
-                var headerRow = new IHBox
-                {
-                    AutoSizeChildren = false,
-                    Interval = 10f,
-                    Size = new Vector2(rowWidth, 30f),
-                    VerticalAlignment = VAlignment.Center
-                };
-
-                var header = new EditorHubSectionHeader
-                {
-                    Title = title,
-                    Size = new Vector2(rowWidth - 80f, 26f)
-                };
-                headerRow.AddChild(header);
-
-                var clearBtn = new TextButton
-                {
-                    Text = Loc.T("Clear"),
-                    Size = new Vector2(72f, 26f),
-                    TextScale = 0.68f,
-                    ShowBody = true,
-                    HorizontalAlignment = UIAlignment.Center,
-                    Tooltip = Loc.T("Unpin all workspaces")
-                };
-                clearBtn.OnClick = ClearPinnedWorkspaces;
-                headerRow.AddChild(clearBtn);
-                _gridContent!.AddChild(headerRow);
-            }
-            else
-            {
-                var header = new EditorHubSectionHeader
-                {
-                    Title = title,
-                    Size = new Vector2(GetGridRowWidth(), 26)
-                };
-                _gridContent!.AddChild(header);
-            }
-
-            AddCardRows(list);
-        }
-
-        private void AddCardRows(IEnumerable<WorkspaceDef> items)
-        {
-            var list = items.ToList();
-            if (list.Count == 0)
-                return;
-
-            float rowWidth = GetGridRowWidth();
-            float cardW = CardWidth;
-            float rowH = CardHeight + 8f;
-            int cardsPerRow = Math.Max(1, (int)((rowWidth + CardGap) / (cardW + CardGap)));
-
-            for (int i = 0; i < list.Count; i += cardsPerRow)
-            {
-                var row = new EditorHubCardRow
-                {
-                    CardGap = CardGap,
-                    BaseCardHeight = CardHeight,
-                    Size = new Vector2(rowWidth, rowH)
-                };
-
-                for (int c = 0; c < cardsPerRow; c++)
-                {
-                    int idx = i + c;
-                    if (idx >= list.Count)
-                        break;
-
-                    var def = list[idx];
-                    var card = new EditorHubWorkspaceCard
-                    {
-                        BaseSize = new Vector2(cardW, CardHeight),
-                        Title = Loc.T(def.Title),
-                        Description = Loc.T(def.Description),
-                        Icon = def.Icon,
-                        AccentColor = def.Accent,
-                        Size = new Vector2(cardW, CardHeight),
-                        Tooltip = Loc.T(def.Title)
-                    };
-                    card.OnClick = () => _host.PushState(def.Create());
-                    row.AddChild(card);
-                }
-
-                _gridContent!.AddChild(row);
-            }
-        }
 
         private IEnumerable<WorkspaceDef> FilterWorkspaces()
         {
@@ -624,6 +607,17 @@ namespace VirtualEditor.UI
                 yield return ws;
             }
         }
+
+        private static string CategoryLabel(EditorHubCategory category) => category switch
+        {
+            EditorHubCategory.Scene => Loc.T("Scene & World"),
+            EditorHubCategory.Shading => Loc.T("Shading & Effects"),
+            EditorHubCategory.UI => Loc.T("UI & Scripting"),
+            EditorHubCategory.Project => Loc.T("Project"),
+            EditorHubCategory.Procedural => Loc.T("Procedural Editors"),
+            EditorHubCategory.Development => Loc.T("Development"),
+            _ => Loc.T("All Workspaces")
+        };
 
         private static List<WorkspaceDef> BuildWorkspaceCatalog()
         {
@@ -676,7 +670,7 @@ namespace VirtualEditor.UI
             };
         }
 
-        private sealed class WorkspaceDef
+        internal sealed class WorkspaceDef
         {
             public string Id { get; }
             public string Title { get; }
@@ -705,40 +699,23 @@ namespace VirtualEditor.UI
         }
     }
 
-    internal sealed class EditorHubSidebarItem : UIControl
+    internal sealed class EditorHubNavItem : UIControl
     {
         public string Label { get; set; } = "";
         public EditorHubCategory Category { get; set; }
         public bool IsSelected { get; set; }
-
-        public EditorHubSidebarItem()
-        {
-            CanBeEdited = true;
-        }
-
-        public float MeasureWidth()
-        {
-            Font? font = GameUI.CurrentTheme?.Font ?? GameUI.CurrentFont;
-            const float scale = 0.70f;
-            float text = font != null ? font.MeasureString(Label ?? "", scale).X : (Label?.Length ?? 8) * 7f;
-            return MathF.Max(64f, text + 28f);
-        }
 
         public override void OnRender(Draw2D renderer, Font? font)
         {
             var theme = GameUI.CurrentTheme;
             Vector4 accent = theme?.HubAccentColor ?? new Vector4(0.45f, 0.62f, 0.98f, 1f);
             if (IsSelected)
-            {
-                renderer.DrawRoundedRect(Vector2.Zero, Size, new Vector4(accent.X, accent.Y, accent.Z, theme != null && theme.IsLight ? 0.16f : 0.22f), 15f, BlendMode.Alpha);
-                renderer.DrawRoundedRectOutline(Vector2.Zero, Size, new Vector4(accent.X, accent.Y, accent.Z, 0.55f), 15f, 1f, BlendMode.Alpha);
-            }
+                renderer.DrawRoundedRect(Vector2.Zero, Size, theme?.HubSidebarSelectedBgColor ?? new Vector4(accent.X, accent.Y, accent.Z, 0.18f), 6f, BlendMode.Alpha);
             else if (_isHovered)
-            {
-                Vector4 hover = theme?.HubSidebarHoverBgColor ?? new Vector4(1f, 1f, 1f, 0.06f);
-                hover.W = MathF.Min(hover.W, 0.10f);
-                renderer.DrawRoundedRect(Vector2.Zero, Size, hover, 15f, BlendMode.Alpha);
-            }
+                renderer.DrawRoundedRect(Vector2.Zero, Size, theme?.HubSidebarHoverBgColor ?? new Vector4(1f, 1f, 1f, 0.06f), 6f, BlendMode.Alpha);
+
+            if (IsSelected)
+                renderer.DrawRect(new Vector2(0f, 6f), new Vector2(3f, Size.Y - 12f), accent, null, BlendMode.Alpha);
 
             Font? drawFont = theme?.Font ?? font ?? GameUI.CurrentFont;
             if (drawFont == null)
@@ -747,15 +724,13 @@ namespace VirtualEditor.UI
             Vector4 textColor = IsSelected
                 ? (theme?.HubSidebarSelectedTextColor ?? Vector4.One)
                 : (theme?.HubSidebarTextColor ?? new Vector4(0.62f, 0.66f, 0.72f, 1f));
-            const float scale = 0.70f;
+            const float scale = 0.72f;
             float y = (Size.Y - drawFont.Height * scale) * 0.5f + drawFont.Ascent * scale;
-            float textW = drawFont.MeasureString(Label, scale).X;
-            float x = MathF.Max(12f, (Size.X - textW) * 0.5f);
-            drawFont.DrawString(renderer, Label, new Vector2(x, y), scale, textColor);
+            drawFont.DrawString(renderer, Label, new Vector2(14f, y), scale, textColor);
         }
     }
 
-    internal sealed class EditorHubSectionHeader : UIControl
+    internal sealed class EditorHubListHeader : UIControl
     {
         public string Title { get; set; } = "";
 
@@ -765,9 +740,238 @@ namespace VirtualEditor.UI
             Font? drawFont = theme?.Font ?? font ?? GameUI.CurrentFont;
             if (drawFont == null)
                 return;
-
-            drawFont.DrawString(renderer, Title, new Vector2(2f, 2f), 0.70f,
+            float y = (Size.Y - drawFont.Height * 0.66f) * 0.5f + drawFont.Ascent * 0.66f;
+            drawFont.DrawString(renderer, Title.ToUpperInvariant(), new Vector2(8f, y), 0.66f,
                 theme?.HubSectionHeaderTextColor ?? new Vector4(0.55f, 0.58f, 0.64f, 0.9f));
+        }
+    }
+
+    internal sealed class EditorHubListRow : UIControl
+    {
+        public string WorkspaceId { get; set; } = "";
+        public string Title { get; set; } = "";
+        public string Description { get; set; } = "";
+        public Tex2D? Icon { get; set; }
+        public Vector4 Accent { get; set; }
+        public bool IsPinned { get; set; }
+        public bool IsSelected { get; set; }
+        public Action? OnOpen { get; set; }
+
+        public EditorHubListRow()
+        {
+            CanBeEdited = true;
+        }
+
+        public override void OnDoubleClick(MouseButton button)
+        {
+            if (button == MouseButton.Left)
+                OnOpen?.Invoke();
+        }
+
+        public override void OnRender(Draw2D renderer, Font? font)
+        {
+            var theme = GameUI.CurrentTheme;
+            float radius = 6f;
+            if (IsSelected)
+            {
+                Vector4 fill = theme?.HubSidebarSelectedBgColor ?? new Vector4(1f, 1f, 1f, 0.08f);
+                renderer.DrawRoundedRect(Vector2.Zero, Size, fill, radius, BlendMode.Alpha);
+                renderer.DrawRect(new Vector2(0f, 8f), new Vector2(3f, Size.Y - 16f), Accent.W > 0.01f ? Accent : (theme?.HubAccentColor ?? Vector4.One), null, BlendMode.Alpha);
+            }
+            else if (_isHovered)
+            {
+                renderer.DrawRoundedRect(Vector2.Zero, Size, theme?.HubSidebarHoverBgColor ?? new Vector4(1f, 1f, 1f, 0.05f), radius, BlendMode.Alpha);
+            }
+
+            Font? drawFont = theme?.Font ?? font ?? GameUI.CurrentFont;
+            float icon = 22f;
+            Vector2 iconPos = new Vector2(16f, (Size.Y - icon) * 0.5f);
+            Vector4 iconTint = theme?.HubCardTitleTextColor ?? Vector4.One;
+            if (Icon != null)
+                renderer.DrawRect(iconPos, new Vector2(icon, icon), iconTint, Icon, BlendMode.Alpha);
+
+            if (drawFont == null)
+                return;
+
+            string title = Loc.T(Title);
+            string desc = Loc.T(Description);
+            const float titleScale = 0.78f;
+            const float descScale = 0.66f;
+            float textX = 48f;
+            float titleY = 12f + drawFont.Ascent * titleScale;
+            drawFont.DrawString(renderer, title, new Vector2(textX, titleY), titleScale, theme?.HubCardTitleTextColor ?? Vector4.One);
+
+            float maxW = Math.Max(20f, Size.X - textX - (IsPinned ? 28f : 12f));
+            string clipped = Clip(drawFont, desc, descScale, maxW);
+            float descY = titleY + drawFont.Height * titleScale * 0.15f + drawFont.Ascent * descScale;
+            drawFont.DrawString(renderer, clipped, new Vector2(textX, descY), descScale, theme?.HubCardDescTextColor ?? new Vector4(0.7f, 0.72f, 0.76f, 1f));
+
+            if (IsPinned)
+            {
+                Vector4 pin = theme?.HubAccentColor ?? Accent;
+                renderer.DrawRect(new Vector2(Size.X - 16f, (Size.Y - 6f) * 0.5f), new Vector2(6f, 6f), pin, null, BlendMode.Alpha);
+            }
+        }
+
+        private static string Clip(Font font, string text, float scale, float maxW)
+        {
+            if (font.MeasureString(text, scale).X <= maxW)
+                return text;
+            const string ellipsis = "…";
+            int lo = 0, hi = text.Length;
+            while (lo < hi)
+            {
+                int mid = (lo + hi + 1) / 2;
+                string candidate = text.Substring(0, mid) + ellipsis;
+                if (font.MeasureString(candidate, scale).X <= maxW)
+                    lo = mid;
+                else
+                    hi = mid - 1;
+            }
+            return lo <= 0 ? ellipsis : text.Substring(0, lo) + ellipsis;
+        }
+    }
+
+    internal sealed class EditorHubDetailPane : UIControl
+    {
+        public Action? OnOpen { get; set; }
+        public Action? OnTogglePin { get; set; }
+
+        private readonly TextButton _openBtn;
+        private readonly TextButton _pinBtn;
+        private EditorHubView.WorkspaceDef? _workspace;
+        private bool _pinned;
+
+        public EditorHubDetailPane()
+        {
+            AcceptsChildren = true;
+            CanBeEdited = true;
+            _openBtn = new TextButton
+            {
+                Text = Loc.T("Open"),
+                Size = new Vector2(160, 34),
+                TextScale = 0.82f,
+                ShowBody = true,
+                HorizontalAlignment = UIAlignment.Center
+            };
+            _openBtn.OnClick = () => OnOpen?.Invoke();
+            AddChild(_openBtn);
+
+            _pinBtn = new TextButton
+            {
+                Text = Loc.T("Pin"),
+                Size = new Vector2(160, 30),
+                TextScale = 0.74f,
+                ShowBody = true,
+                HorizontalAlignment = UIAlignment.Center
+            };
+            _pinBtn.OnClick = () => OnTogglePin?.Invoke();
+            AddChild(_pinBtn);
+        }
+
+        public void Bind(EditorHubView.WorkspaceDef? workspace, bool pinned)
+        {
+            _workspace = workspace;
+            _pinned = pinned;
+            bool has = workspace != null;
+            _openBtn.IsVisible = has;
+            _openBtn.IsEnabled = has;
+            _pinBtn.IsVisible = has;
+            _pinBtn.IsEnabled = has;
+            RefreshLanguage();
+        }
+
+        public void RefreshLanguage()
+        {
+            _openBtn.Text = Loc.T("Open");
+            _pinBtn.Text = _pinned ? Loc.T("Unpin") : Loc.T("Pin");
+            _pinBtn.Tooltip = _pinned ? Loc.T("Remove from pinned") : Loc.T("Keep at the top of the list");
+        }
+
+        public override void OnUpdate(FrameEventArgs args)
+        {
+            base.OnUpdate(args);
+            float btnW = Math.Max(120f, Size.X - 48f);
+            _openBtn.Size = new Vector2(btnW, 34f);
+            _pinBtn.Size = new Vector2(btnW, 30f);
+            _openBtn.Position = new Vector2(24f, Size.Y - 96f);
+            _pinBtn.Position = new Vector2(24f, Size.Y - 54f);
+        }
+
+        public override void OnRender(Draw2D renderer, Font? font)
+        {
+            var theme = GameUI.CurrentTheme;
+            Font? drawFont = theme?.Font ?? font ?? GameUI.CurrentFont;
+            if (_workspace == null)
+            {
+                if (drawFont != null)
+                {
+                    drawFont.DrawString(renderer, Loc.T("Select a workspace"), new Vector2(24f, 40f), 0.78f,
+                        theme?.HubMutedTextColor ?? new Vector4(0.55f, 0.58f, 0.64f, 1f));
+                }
+                base.OnRender(renderer, font);
+                return;
+            }
+
+            Vector4 accent = _workspace.Accent;
+            renderer.DrawRect(new Vector2(24f, 28f), new Vector2(36f, 3f), accent, null, BlendMode.Alpha);
+
+            if (_workspace.Icon != null)
+            {
+                renderer.DrawRect(new Vector2(24f, 44f), new Vector2(36f, 36f),
+                    theme?.HubCardTitleTextColor ?? Vector4.One, _workspace.Icon, BlendMode.Alpha);
+            }
+
+            if (drawFont != null)
+            {
+                float titleY = 96f + drawFont.Ascent * 1.05f;
+                drawFont.DrawString(renderer, Loc.T(_workspace.Title), new Vector2(24f, titleY), 1.05f,
+                    theme?.HubTitleTextColor ?? Vector4.One);
+
+                string cat = CategoryName(_workspace.Category);
+                float catY = titleY + drawFont.Height * 1.05f + 6f;
+                drawFont.DrawString(renderer, cat, new Vector2(24f, catY), 0.68f,
+                    theme?.HubAccentColor ?? accent);
+
+                DrawWrapped(renderer, drawFont, Loc.T(_workspace.Description),
+                    new Vector2(24f, catY + 28f), Size.X - 48f, 0.74f,
+                    theme?.HubSubtitleTextColor ?? new Vector4(0.7f, 0.72f, 0.76f, 1f));
+            }
+
+            base.OnRender(renderer, font);
+        }
+
+        private static string CategoryName(EditorHubCategory category) => category switch
+        {
+            EditorHubCategory.Scene => Loc.T("Scene & World"),
+            EditorHubCategory.Shading => Loc.T("Shading & Effects"),
+            EditorHubCategory.UI => Loc.T("UI & Scripting"),
+            EditorHubCategory.Project => Loc.T("Project"),
+            EditorHubCategory.Procedural => Loc.T("Procedural Editors"),
+            EditorHubCategory.Development => Loc.T("Development"),
+            _ => Loc.T("All Workspaces")
+        };
+
+        private static void DrawWrapped(Draw2D renderer, Font font, string text, Vector2 origin, float maxW, float scale, Vector4 color)
+        {
+            var words = text.Split(' ');
+            string line = "";
+            float y = origin.Y;
+            float lineH = font.Height * scale + 3f;
+            foreach (var word in words)
+            {
+                string next = line.Length == 0 ? word : line + " " + word;
+                if (font.MeasureString(next, scale).X > maxW && line.Length > 0)
+                {
+                    font.DrawString(renderer, line, new Vector2(origin.X, y), scale, color);
+                    y += lineH;
+                    line = word;
+                }
+                else
+                    line = next;
+            }
+            if (line.Length > 0)
+                font.DrawString(renderer, line, new Vector2(origin.X, y), scale, color);
         }
     }
 }

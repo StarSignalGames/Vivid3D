@@ -1831,6 +1831,7 @@ namespace Virtual3D.Core
                 Pickupable = source.Pickupable,
                 PhysicsType = source.PhysicsType,
                 IsStatic = source.IsStatic,
+                MovementType = source.MovementType,
                 Friction = source.Friction,
                 Restitution = source.Restitution
             };

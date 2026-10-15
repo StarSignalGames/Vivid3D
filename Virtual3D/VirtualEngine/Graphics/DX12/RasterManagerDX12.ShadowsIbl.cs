@@ -429,7 +429,7 @@ namespace Virtual3D.Graphics.DX12
         {
             DirectionalShadowProfile profile = EngineSettings.GetDirectionalShadowProfile();
             int cascadeCount = Math.Clamp(profile.CascadeCount, 1, 4);
-            shadowRes = (uint)profile.AtlasPixels;
+            // Atlas size is this light's Shadow Quality. The profile owns cascades and splits.
             var map = EnsureShadowMap(slot, shadowRes);
             uint tile = shadowRes / 2;
 

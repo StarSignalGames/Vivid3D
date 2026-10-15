@@ -17,6 +17,16 @@ namespace Virtual3D.UI
             CanBeEdited = true;
         }
 
+        private readonly List<string> _wrapLines = new();
+        private string? _wrapText;
+        private Font? _wrapFont;
+        private int _wrapWidthPx = int.MinValue;
+        private float _wrapScale;
+        private string? _ellipsisSource;
+        private string? _ellipsisResult;
+        private int _ellipsisWidthPx = int.MinValue;
+        private float _ellipsisScale;
+
         public override float GetContentHeight()
         {
             Font? font = ResolveFont(null);
@@ -37,15 +47,36 @@ namespace Virtual3D.UI
             if (width <= 0f)
                 return font.Height * TextScale;
 
-            var lines = WrapText(font, Text, width, TextScale);
-            return lines.Count * font.Height * TextScale;
+            EnsureWrap(font, width);
+            return _wrapLines.Count * font.Height * TextScale;
+        }
+
+        private void EnsureWrap(Font font, float width)
+        {
+            int widthPx = (int)MathF.Round(width);
+            if (ReferenceEquals(_wrapText, Text) && ReferenceEquals(_wrapFont, font)
+                && _wrapWidthPx == widthPx && _wrapScale == TextScale)
+                return;
+
+            _wrapText = Text;
+            _wrapFont = font;
+            _wrapWidthPx = widthPx;
+            _wrapScale = TextScale;
+            FillWrap(font, Text ?? "", width, TextScale, _wrapLines);
         }
 
         public static List<string> WrapText(Font font, string text, float maxWidth, float scale)
         {
             var lines = new List<string>();
+            FillWrap(font, text, maxWidth, scale, lines);
+            return lines;
+        }
+
+        private static void FillWrap(Font font, string text, float maxWidth, float scale, List<string> lines)
+        {
+            lines.Clear();
             if (string.IsNullOrEmpty(text) || maxWidth <= 0f)
-                return lines;
+                return;
 
             foreach (string paragraph in text.Split('\n'))
             {
@@ -92,8 +123,6 @@ namespace Virtual3D.UI
                 if (!string.IsNullOrEmpty(currentLine))
                     lines.Add(currentLine);
             }
-
-            return lines;
         }
 
         private static bool NeedsCjkWrap(string text)
@@ -147,27 +176,27 @@ namespace Virtual3D.UI
             if (drawFont == null || string.IsNullOrEmpty(Text) || Size.X <= 0f)
                 return;
 
-            var lines = WrapText(drawFont, Text, Size.X, TextScale);
-            if (lines.Count == 0)
+            EnsureWrap(drawFont, Size.X);
+            if (_wrapLines.Count == 0)
                 return;
 
             float lineHeight = drawFont.Height * TextScale;
-            int maxLines = Size.Y > 0f ? Math.Max(1, (int)Math.Floor(Size.Y / lineHeight)) : lines.Count;
+            int maxLines = Size.Y > 0f ? Math.Max(1, (int)Math.Floor(Size.Y / lineHeight)) : _wrapLines.Count;
             Vector4 color = ResolveColor();
 
             float y = drawFont.Ascent * TextScale;
             bool perChar = CharacterAlphas != null && CharacterAlphas.Length >= Text.Length;
 
-            for (int i = 0; i < lines.Count && i < maxLines; i++)
+            for (int i = 0; i < _wrapLines.Count && i < maxLines; i++)
             {
-                string line = lines[i];
-                int lineStart = IndexOfLineInText(Text, lines, i);
+                string line = _wrapLines[i];
+                int lineStart = IndexOfLineInText(Text, _wrapLines, i);
                 bool isLastVisible = i == maxLines - 1;
-                bool hasMore = i < lines.Count - 1;
+                bool hasMore = i < _wrapLines.Count - 1;
                 bool truncated = isLastVisible && hasMore && EllipsisOverflow;
 
                 if (truncated)
-                    line = TruncateWithEllipsis(drawFont, line, Size.X, TextScale);
+                    line = EllipsisLine(drawFont, line, Size.X, TextScale);
 
                 float x = HorizontalAlignment switch
                 {
@@ -230,6 +259,20 @@ namespace Virtual3D.UI
             if (TextColor != Vector4.One)
                 return TextColor;
             return GameUI.GetActiveTheme(OwnerUI)?.TextColor ?? Vector4.One;
+        }
+
+        private string EllipsisLine(Font font, string line, float maxWidth, float scale)
+        {
+            int widthPx = (int)MathF.Round(maxWidth);
+            if (ReferenceEquals(_ellipsisSource, line) && _ellipsisWidthPx == widthPx
+                && _ellipsisScale == scale && _ellipsisResult != null)
+                return _ellipsisResult;
+
+            _ellipsisSource = line;
+            _ellipsisWidthPx = widthPx;
+            _ellipsisScale = scale;
+            _ellipsisResult = TruncateWithEllipsis(font, line, maxWidth, scale);
+            return _ellipsisResult;
         }
 
         private static string TruncateWithEllipsis(Font font, string line, float maxWidth, float scale = -1f)

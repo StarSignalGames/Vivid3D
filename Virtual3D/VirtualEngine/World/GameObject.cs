@@ -156,6 +156,9 @@ namespace Virtual3D.World
         }
 
         public virtual void OnUpdate(FrameEventArgs args) { }
+        private float _childUpdateDt;
+        private Action<GameObject>? _updateChild;
+
         public virtual void Update(float dt)
         {
             // Sibling subtrees are independent; fan out when there are enough children.
@@ -177,8 +180,12 @@ namespace Virtual3D.World
                 return;
             }
 
-            SceneGraphParallel.ForChildren(Children, child => child.Update(dt));
+            _childUpdateDt = dt;
+            _updateChild ??= UpdateChild;
+            SceneGraphParallel.ForChildren(Children, _updateChild);
         }
+
+        private void UpdateChild(GameObject child) => child.Update(_childUpdateDt);
 
         public virtual void OnStop() { }
         public virtual void OnDestroy() { }

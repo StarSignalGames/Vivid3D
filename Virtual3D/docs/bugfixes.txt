@@ -1,3 +1,24 @@
+15/10/2026 - Lights: reverted bake-from-IsActive-only; scene-graph visibility again controls which lights contribute
+15/10/2026 - Point shadows: refill both cubes when play starts, fullscreen resizes, or the cinematic ends, and ignore a zero-depth cube so the light stays visible
+15/10/2026 - Deferred light shader: split point shadows read _padRadius0, matching the RTLight struct
+15/10/2026 - Directional shadow quality: the light's Ultra–Retro setting sizes the CSM atlas (settings quality is only the ceiling)
+15/10/2026 - Scene Graph layers: each scene starts with none; a layer is kept only when that scene's nodes use it
+15/10/2026 - Scene pick: OmitFromScenePick drops a node and its children from mesh and physics rays (held viewmodels)
+15/10/2026 - Play hover outline: skip the player, so a held weapon is not drawn in the selection-depth pass
+15/10/2026 - Editor look: pin the cursor and use the travel away from that spot (the warp back is not a second delta, and a turn is not stopped by the screen edge)
+15/10/2026 - Editor RMB look: sample screen position (editor MouseState.Delta drops motion) and present the current pose like WASD, without the navigation quality cut
+15/10/2026 - Editor RMB look: apply the mouse sample in the window poll, same tick as the FPS controller, and skip the graph walk until release
+15/10/2026 - Editor RMB look: do not enter navigation quality (that cut reflections and left raytraced nodes dark); the hold only rotates the camera
+15/10/2026 - Editor RMB look: present the current pose like WASD (the deferred blit was stepping the turn) and apply the grabbed mouse delta once per frame
+15/10/2026 - Editor RMB look: grab the cursor and apply raw mouse deltas like the FPS controller; skip frustum, gizmo, and icon work while turning
+15/10/2026 - Editor RMB camera look: use the deferred present (same as play-mode FPS look) instead of a synchronous viewport wait that stepped the turn
+15/10/2026 - Scene Graph Vis Scan: keep real layers, list only frustum-visible nodes in each, and omit a layer that has none
+15/10/2026 - Toolbar Dropdown (EnumSelector / ISelector): first outside click closes again (SuppressOutsideClickOnce was eating that click)
+15/10/2026 - Editor taskbar/exe icon: embed GLFW_ICON + MAINICON from editor/v3dicon.ico; set HWND icon via LoadImage (Win11 needs ICON_BIG)
+15/10/2026 - Bottom strip: a pinned window sits above the tab strip (the strip stays on the bottom edge); taskbar icon is v3dicon on the window
+15/10/2026 - Bottom strip: double-click pins the tab again (the second click was toggling the drawer closed)
+15/10/2026 - Bottom dock: restore initial layout keeps one Content Browser and one Console; closing every bottom tab leaves the strip so another window can dock there
+15/10/2026 - GUI Designer: ignore saved dock layouts from before the bottom content peek (layout_SGUIDesigner.json was restoring the old left tree)
 15/10/2026 - Tools → Settings: first open no longer hides the window or turns Bloom (and the other engine post tiers) on
 15/10/2026 - Game Cam list: FPSController keeps one FPS Camera head (look-angle load was adding a copy each save)
 15/10/2026 - Scene View RMB look / MMB pan: OS GetCursorPos true delta every update (OpenTK MouseState.Delta skipped motion at uncapped rates)

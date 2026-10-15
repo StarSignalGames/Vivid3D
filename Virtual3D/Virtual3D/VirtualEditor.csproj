@@ -11,6 +11,7 @@
     <!-- Cleaned up duplicate entry -->
     <NoWarn>CS0414;CS0169;CS0649</NoWarn>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Win32Resource (below) embeds MAINICON + GLFW_ICON; ApplicationIcon alone is not enough for GLFW/OpenTK. -->
 
     <!-- Keep AOT off for the Editor (WinForms + Roslyn + LLamaSharp require full JIT/Reflection) -->
     <PublishAot>false</PublishAot>
@@ -76,6 +77,25 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
+
+  <!-- GLFW/OpenTK loads HWND icon from Win32 resource named GLFW_ICON; Explorer uses icon id 1. -->
+  <PropertyGroup>
+    <_V3DRcExe Condition="Exists('$(MSBuildProgramFiles32)\Windows Kits\10\bin\10.0.26100.0\x64\rc.exe')">$(MSBuildProgramFiles32)\Windows Kits\10\bin\10.0.26100.0\x64\rc.exe</_V3DRcExe>
+    <_V3DRcExe Condition="'$(_V3DRcExe)' == '' and Exists('C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\rc.exe')">C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\rc.exe</_V3DRcExe>
+    <_V3DIconRes>$(MSBuildProjectDirectory)\obj\v3dicon.res</_V3DIconRes>
+  </PropertyGroup>
+  <Target Name="CompileV3DWin32Icon" BeforeTargets="BeforeCompile;CoreCompile"
+          Inputs="$(MSBuildProjectDirectory)\VirtualEditor.rc;$(MSBuildProjectDirectory)\editor\v3dicon.ico"
+          Outputs="$(_V3DIconRes)">
+    <Error Text="Windows SDK rc.exe not found — needed to embed editor\v3dicon.ico as GLFW_ICON."
+           Condition="'$(_V3DRcExe)' == '' or !Exists('$(_V3DRcExe)')" />
+    <MakeDir Directories="$(MSBuildProjectDirectory)\obj" />
+    <Exec Command="&quot;$(_V3DRcExe)&quot; /nologo /fo &quot;$(_V3DIconRes)&quot; &quot;$(MSBuildProjectDirectory)\VirtualEditor.rc&quot;"
+          WorkingDirectory="$(MSBuildProjectDirectory)" />
+  </Target>
+  <PropertyGroup>
+    <Win32Resource>$(_V3DIconRes)</Win32Resource>
+  </PropertyGroup>
 
   <Import Project="..\VirtualEngine\NativeToolBuild.targets" />
   <Import Project="..\VirtualEngine\EngineContentBuild.targets" />

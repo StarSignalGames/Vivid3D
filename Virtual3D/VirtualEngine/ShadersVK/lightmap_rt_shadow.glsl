@@ -102,23 +102,11 @@ float LmDirectionalCsmShadow(vec3 worldPos, vec3 normal, vec3 lightDirection, RT
         || projected.z < 0.0 || projected.z > 1.0)
         return 1.0;
 
-    vec2 cascadeTexel = vec2(light.ShadowTexelSizeX, light.ShadowTexelSizeY);
     float bias = max(
         worldTexel * (0.65 + 0.35 * tanTheta) * max(params.y, 1e-7),
         1e-6);
-    // Soft Vogel PCF over the cascade tile (contact-hardening via light radius).
-    float lightRadius = SoftShadowEffectiveLightRadiusLm(light.SourceRadius, max(light.Range, 10.0));
-    float searchScale = clamp(lightRadius / max(viewDepth, 0.5), 1.5, 8.0);
-    vec2 halfTexel = cascadeTexel * 0.5;
-    float visible = 0.0;
-    const int kTaps = 16;
-    for (int i = 0; i < kTaps; ++i) {
-        vec2 o = SoftShadowVogel(i, kTaps) * cascadeTexel * searchScale;
-        vec2 sampleUv = clamp(atlasUv + o, tileMin + halfTexel, tileMax - halfTexel);
-        float depth = texture(lmShadowMaps2D[light.ShadowMapIdx], sampleUv).r;
-        visible += projected.z - bias > depth ? 0.0 : 1.0;
-    }
-    return visible / float(kTaps);
+    float depth = texture(lmShadowMaps2D[light.ShadowMapIdx], atlasUv).r;
+    return projected.z - bias > depth ? 0.0 : 1.0;
 }
 
 float LmShadowVisibilityOne(vec3 worldPos, vec3 normal, vec3 lightDirection, RTLight light, mat4 view)

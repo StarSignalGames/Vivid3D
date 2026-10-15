@@ -124,6 +124,30 @@ int rtLightLimit()
     return clamp(push.lightCount, 0, 16);
 }
 
+// enableShadows bit0 = shadow rays, bit1 = lights past the CPU pair still add light.
+int rtShadeLightCount()
+{
+    int n = rtLightLimit();
+    if ((push.enableShadows & 2) == 0)
+        n = min(n, 2);
+    return n;
+}
+
+bool rtShadowRaysOn()
+{
+    return (push.enableShadows & 1) != 0;
+}
+
+// 1 = occluded. Same flags as before: first hit, opaque, skip closest-hit.
+// Lights 0 and 1 are the shadow pair chosen on the CPU (sun, then closest locals).
+float rtOcclusion(vec3 worldPos, vec3 N, vec3 L, float dist)
+{
+    shadowPayload = 1.0;
+    float bias = max(push.shadowRayBias, 0.0001);
+    traceRayEXT(topLevelAS, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT | gl_RayFlagsSkipClosestHitShaderEXT, 0x03, 0, 0, 1, worldPos + N * bias, 0.001, L, max(dist - bias, 0.001), 1);
+    return (shadowPayload > 0.5) ? 1.0 : 0.0;
+}
+
 vec3 rtEnvironmentLighting(vec3 N, vec3 V, vec3 albedo, float metallic, float roughness, float ao, vec3 F0)
 {
     // Intensity 0 still executed textureLod. A cube that IBL replaces mid-frame TDRs the GPU.

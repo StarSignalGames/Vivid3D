@@ -1,3 +1,5 @@
+10/2026 - Scene View: View menu and eye overlay can show/hide the FPS / VRAM plate (saved in editor_config)
+10/2026 - Content Browser: hover a sound (.wav/.mp3) for 1.5s to show a play button; playback stops when the pointer leaves that tile
 10/2026 - S3DEditor bottom tabs: click to peek a drawer, double-click to dock that tab (double-click again returns it to the strip)
 10/2026 - S3DEditor layout: Scene Graph + Properties stacked on the right so the 3D viewport can use the full left
 10/2026 - Content Drawer: Content Browser slides up over the viewport (Ctrl+Space or status-bar Content chip); Dock in Layout pins it to the bottom dock; click-away and Esc dismiss

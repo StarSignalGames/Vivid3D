@@ -133,6 +133,7 @@ namespace VirtualEditor.UI
         private ICheckbox _chkRtReflections = null!;
         private ICheckbox _chkRtBillboardReflections = null!;
         private ICheckbox _chkRtShadows = null!;
+        private ICheckbox _chkRtFillLights = null!;
         private ICheckbox _chkRtDenoise = null!;
         private ICheckbox _chkRtTemporal = null!;
         private NumberInput _txtRtBounces = null!;
@@ -356,6 +357,8 @@ namespace VirtualEditor.UI
             _chkRtBillboardReflections.OnValueChanged = v => { RtSettings.EnableBillboardReflections = v; DirtyRt(); };
             _chkRtShadows = AddCheckbox(rayTracing, "Shadows", RtSettings.EnableShadows);
             _chkRtShadows.OnValueChanged = v => { RtSettings.EnableShadows = v; MarkRtCustom(); DirtyRt(); };
+            _chkRtFillLights = AddCheckbox(rayTracing, "Other lights add light", RtSettings.EnableFillLights);
+            _chkRtFillLights.OnValueChanged = v => { RtSettings.EnableFillLights = v; MarkRtCustom(); DirtyRt(); };
             _chkRtDielectric = AddCheckbox(rayTracing, "Glossy dielectric reflections", RtSettings.EnableDielectricReflections);
             _chkRtDielectric.OnValueChanged = v => { RtSettings.EnableDielectricReflections = v; MarkRtReflectionCustom(); DirtyRt(); };
             _chkRtSkyboxReflections = AddCheckbox(rayTracing, "Cubemap sky in reflections", RtSettings.EnableSkyboxReflections);
@@ -1294,6 +1297,7 @@ namespace VirtualEditor.UI
             if (_chkRtReflections != null) _chkRtReflections.IsChecked = RtSettings.EnableReflections;
             if (_chkRtBillboardReflections != null) _chkRtBillboardReflections.IsChecked = RtSettings.EnableBillboardReflections;
             if (_chkRtShadows != null) _chkRtShadows.IsChecked = RtSettings.EnableShadows;
+            if (_chkRtFillLights != null) _chkRtFillLights.IsChecked = RtSettings.EnableFillLights;
             if (_chkRtDielectric != null) _chkRtDielectric.IsChecked = RtSettings.EnableDielectricReflections;
             if (_chkRtSkyboxReflections != null) _chkRtSkyboxReflections.IsChecked = RtSettings.EnableSkyboxReflections;
             if (_chkRtDenoise != null) _chkRtDenoise.IsChecked = RtSettings.EnableDenoise;

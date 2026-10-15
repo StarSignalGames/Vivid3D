@@ -74,6 +74,9 @@ namespace VirtualEditor.UI
         private readonly SceneViewSelectionStrip _selectionStrip = new();
         private SceneViewRenderDropdown? _renderDropdown;
         private SceneViewToolOverlay? _toolOverlay;
+        private int _cachedOverlayFps = int.MinValue;
+        private int _cachedOverlayViewFps = int.MinValue;
+        private string? _cachedFpsOverlayText;
 
         /// <summary>Show the top-left transform / snap tool strip (scene editor only).</summary>
         public bool ShowToolOverlay { get; set; }
@@ -85,24 +88,19 @@ namespace VirtualEditor.UI
         private CameraComponent? _deferred3dCamera;
         private GameGraph? _deferred3dGraph;
 
-        // Idle dirty rendering (Unity/UE-style): skip re-recording 3D when the editor camera
-        // and scene content are unchanged. Always blit the last UiStable SDR.
-        private long _idleContentEpoch = -1;
-        private Matrix4 _idleCamWorld = Matrix4.Identity;
-        private float _idleCamAspect;
-        private Vector2 _idleViewportSize;
-        private bool _idleHasValidFrame;
-        private GraphNode? _idleSelectedNode;
-        private int _idleGizmoRootsCount;
-        private bool _idleGizmoDragging;
-        private ObjectEditMode _idleEditMode = (ObjectEditMode)(-1);
-        /// <summary>RMB look / WASD / middle-pan — force 3D kick even if idle matrix eps would miss a frame.</summary>
+        /// <summary>WASD / middle-pan / orbit — sync present this pose before the blit.</summary>
         private bool _editorCamNavigating;
-        /// <summary>
-        /// Extra 3D kicks after the editor camera stops so cinematic motion blur can decay to
-        /// zero velocity (idle-skip otherwise freezes the last blurred SDR).
-        /// </summary>
-        private int _ppSettleFramesRemaining;
+        /// <summary>RMB / AlwaysRotate look. Skips editor chrome; present matches WASD.</summary>
+        private bool _editorRmbLooking;
+        /// <summary>Cursor is pinned while looking. Delta is the travel away from that spot, then we put it back.</summary>
+        private bool _lookCursorLocked;
+        private Vector2 _lookLockScreen;
+        /// <summary>Always Rotate: Esc released the cursor until it leaves the view and comes back.</summary>
+        private bool _alwaysRotateSuspended;
+        /// <summary>Pinned-look travel this poll. The window zeros the raw delta after the warp.</summary>
+        private Vector2 _lookDeltaThisFrame;
+        /// <summary>Last edit mode used to rebuild the active gizmo when the toolbar changes.</summary>
+        private ObjectEditMode _lastGizmoEditMode = (ObjectEditMode)(-1);
 
         // Defer Vulkan RT recreate while docking / window-resizing (stretch last SDR).
         private bool _viewportResizeDeferred;
@@ -275,6 +273,7 @@ namespace VirtualEditor.UI
             _toolOverlay = new SceneViewToolOverlay(this);
 
             LightWindow.AfterSwapchainPresent += PumpDeferred3dAfterPresent;
+            GameInput.EditorLookTick = TickEditorLook;
         }
 
         private class OverlayContainer : IScrollContainer
@@ -1127,16 +1126,16 @@ namespace VirtualEditor.UI
             _totalTime += dt;
             EditorGlobals.CurrentGizmo?.Update(dt);
 
-            // Gizmo type changes (toolbar / hotkeys) must rebuild handles immediately even when idle.
+            // Gizmo type changes (toolbar / hotkeys) must rebuild handles immediately.
             if (ProjectInfo.CurrentRunMode != RunMode.Playing
                 && EditorGlobals.CurrentEditorMode != EditorMode.MeshEdit
                 && EditorGlobals.CurrentEditorMode != EditorMode.SceneDraw
                 && EditorGlobals.CurrentEditorMode != EditorMode.DecalPainter
                 && EditorGlobals.CurrentEditorMode != EditorMode.Terrain
-                && EditorGlobals.EditMode != _idleEditMode)
+                && EditorGlobals.EditMode != _lastGizmoEditMode)
             {
+                _lastGizmoEditMode = EditorGlobals.EditMode;
                 UpdateActiveGizmo();
-                InvalidateIdle3dCache();
             }
 
             // Freeze traditional shadow rebuilds while any gizmo is dragging (edit only).
@@ -1287,8 +1286,10 @@ namespace VirtualEditor.UI
                 bool rmbDown = GameInput.IsButtonDown((int)MouseButton.Right);
                 if (_rmbContextPending && rmbDown)
                 {
-                    // OS cursor delta every update — MouseState.Delta often stays 0 at editor rates.
-                    Vector2 accum = GameInput.TrueMouseDelta;
+                    // Pinned look already consumed the travel, then the window cleared the raw delta.
+                    Vector2 accum = _lookCursorLocked
+                        ? _lookDeltaThisFrame
+                        : GameInput.TrueMouseDelta;
                     _rmbDragAccum += MathF.Abs(accum.X) + MathF.Abs(accum.Y);
                     _rmbHoldTime += dt;
                     if (_rmbDragAccum > RmbClickSlopPx || _rmbHoldTime > RmbClickMaxHoldSec)
@@ -1349,27 +1350,18 @@ namespace VirtualEditor.UI
                         camNode.Move(panDelta, TransformSpace.Local);
                 }
 
-                // Ctrl+RMB orbit is handled in UpdateCapturedPointerInteractions (screen wrap / off-view).
-                // RMB look must still work while WASD flying (userFly); only pan/orbit block it.
+                // Look itself is TickEditorLook, called from the mouse poll — same sample as
+                // FPSController. This block only flies/pans and keeps the frame-camera anim.
+                bool viewportGesture = _rmbContextPending || _rmbLookArmed;
+                bool freeLook = userLook && viewportGesture && !wantOrbit && !userPan;
+
                 if (!wantOrbit && !userPan)
                 {
                     if (!userFly && _orbitCamState != OrbitCamState.Idle)
                         CancelOrbitCamera();
 
-                    if (userLook)
-                    {
-                        CancelFrameCameraAnimation();
-                        Vector2 look = GameInput.TrueMouseDelta;
-                        _cameraYaw -= look.X * OrbitMouseSensitivity;
-                        _cameraPitch -= look.Y * OrbitMouseSensitivity;
-                        _cameraPitch = MathHelper.Clamp(_cameraPitch, -MathHelper.PiOver2 + 0.1f, MathHelper.PiOver2 - 0.1f);
-
-                        camNode.LocalRotation = Matrix4.CreateRotationX(_cameraPitch) * Matrix4.CreateRotationY(_cameraYaw);
-                    }
-                    else if (!userFly)
-                    {
+                    if (!freeLook && !userFly)
                         UpdateFrameCameraAnimation(dt);
-                    }
                 }
                 else if (wantOrbit && userFly)
                 {
@@ -1380,17 +1372,38 @@ namespace VirtualEditor.UI
                     CancelOrbitCamera();
                 }
 
-                _editorCamNavigating = userLook || userFly || userPan
+                // RMB look is only a camera rotation. TickEditorLook owns the flag.
+                // It must not enter the navigation path: that cuts reflections / temporal /
+                // RT AA and the raytraced buildings go dark.
+                _editorCamNavigating = userFly || userPan || wantOrbit
                     || _orbitCamState != OrbitCamState.Idle;
+                if (userFly || userPan || freeLook)
+                    CommitEditorCameraPose();
             }
             else
             {
                 CancelOrbitCamera();
                 CancelFrameCameraAnimation();
                 _editorCamNavigating = false;
+                _editorRmbLooking = false;
+                GameInput.EditorLookCursorGrabbed = false;
             }
 
-            UpdateCapturedPointerInteractions(dt);
+            bool navigating = _editorCamNavigating && ProjectInfo.CurrentRunMode != RunMode.Playing;
+            bool rmbHeld = GameInput.IsButtonDown((int)MouseButton.Right);
+            bool ctrlOrbit = rmbHeld
+                && (GameInput.IsKeyDown(Keys.LeftControl) || GameInput.IsKeyDown(Keys.RightControl))
+                && EditorGlobals.SelectedNode != null;
+            Virtual3D.Draw.GameRenderer.EditorViewportNavigating = navigating;
+            Virtual3D.Draw.GameRenderer.EditorViewportFreeLook = false;
+            Virtual3D.Draw.RtSettings.NavigationQualityCut = navigating;
+            // RMB look hides the cursor but does not grab it (grab forces MouseState.Delta).
+            GameInput.EditorLookCursorHidden = _editorRmbLooking
+                || (!GameInput.EditorLookCursorGrabbed && navigating && rmbHeld && (_rmbLookArmed || ctrlOrbit));
+            GameInput.SyncHostCursor(OwnerUI?.Host);
+
+            if (!_editorRmbLooking)
+                UpdateCapturedPointerInteractions(dt);
 
             if (!EditorGlobals.IsSceneLoading && GameRenderer != null)
             {
@@ -1424,6 +1437,8 @@ namespace VirtualEditor.UI
                     try { _toolOverlay?.Draw(renderer, font, titleHeight); }
                     catch (Exception ex) { Console.WriteLine($"[SceneView] Tool overlay: {ex.Message}"); }
                 }
+                try { DrawFpsVramOverlay(renderer, font, titleHeight, viewportSize); }
+                catch (Exception ex) { Console.WriteLine($"[SceneView] FPS overlay: {ex.Message}"); }
             }
 
             if (GameRenderer == null)
@@ -1535,14 +1550,18 @@ namespace VirtualEditor.UI
                 // Sync camera aspect ratio
                 activeCam!.AspectRatio = viewportSize.X / viewportSize.Y;
 
+                // RMB look only turns the camera. Frustums, gizmos, and icon walks stay
+                // out of this frame — play-mode FPS look does not run them either.
+                bool editorChrome = ProjectInfo.CurrentRunMode != RunMode.Playing && !_editorRmbLooking;
+
                 // Update frustum meshes
-                if (ProjectInfo.CurrentRunMode != RunMode.Playing)
+                if (editorChrome)
                     UpdateCameraFrustums();
-                else
+                else if (ProjectInfo.CurrentRunMode == RunMode.Playing)
                     EditorGlobals.CurrentGraph!.GizmoRoots.Clear();
 
                 // Sync active gizmo (Scene Draw / Decal Painter hide transform gizmos so LMB is free to paint).
-                if (ProjectInfo.CurrentRunMode != RunMode.Playing)
+                if (editorChrome)
                 {
                     if (EditorGlobals.CurrentEditorMode == EditorMode.SceneDraw
                         || EditorGlobals.CurrentEditorMode == EditorMode.DecalPainter)
@@ -1566,7 +1585,7 @@ namespace VirtualEditor.UI
 
                 // Update gizmo transforms + register RootNode in GizmoRoots.
                 // Mesh draw is in VulkanRasterManager / RasterManagerDX12 after tonemap.
-                if (ProjectInfo.CurrentRunMode != RunMode.Playing)
+                if (editorChrome)
                 {
                     var gizmoRenderer = LegacyGameRenderer ?? (GameRenderer as GameRenderer);
                     if (gizmoRenderer != null && activeCam != null)
@@ -1610,17 +1629,53 @@ namespace VirtualEditor.UI
                 // queue before Acquire's in-flight fence (that was the ~60 FPS lock).
                 // While viewport RT recreate is deferred, only stretch-blit — a 3D kick
                 // would call EnsureResources→Resize and undo the deferral (13 FPS drag).
-                if (!_viewportResizeDeferred && ProjectInfo.Mode == EngineMode.Editor
-                    && !GameManager.CineExportInProgress)
+                // Navigation waits for this pose's copy before the blit. Render scale stays
+                // at the user setting: dropping it would rebuild every render target on press.
+                // Same present as WASD: this pose is on screen before the next mouse sample.
+                // A deferred blit repeats the old image, then jumps — that read as lag.
+                // WASD presents this pose before the next sample. RMB look does too, so the
+                // view does not repeat an old frame and then jump. Quality cut stays off
+                // (that flag is EditorViewportNavigating, which look does not set).
+                bool navigationPresent = (_editorCamNavigating || _editorRmbLooking)
+                    && ProjectInfo.CurrentRunMode != RunMode.Playing
+                    && !_viewportResizeDeferred
+                    && !GameManager.CineExportInProgress;
+                if (navigationPresent)
                 {
-                    if (ShouldKickDeferred3d(activeCam, drawGraph, viewportSize)
-                        || (!useDx12 && rt != null && rt.HasPendingMainThreadWork))
+                    LatchEditorLookBeforePresent();
+                    try
                     {
+                        if (useDx12 && _dxCtx != null)
+                        {
+                            GameRenderer!.Render(_dxCtx, activeCam, drawGraph);
+                            Virtual3D.Draw.GameRenderer.NoteViewportImage();
+                        }
+                        else if (rt != null && GameRenderer is GameRenderer navRenderer)
+                            navRenderer.PresentNavigationFrame(rt, activeCam, drawGraph);
+                        else if (rt != null)
+                        {
+                            GameRenderer!.Render(rt, activeCam, drawGraph);
+                            GameRenderer.Wait();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[SceneView] Navigation present: {ex.Message}");
                         _defer3dAfterPresent = true;
                         _useDx12Deferred = useDx12;
                         _deferred3dCamera = activeCam;
                         _deferred3dGraph = drawGraph;
                     }
+                }
+                else if (!_viewportResizeDeferred && ProjectInfo.Mode == EngineMode.Editor
+                    && !GameManager.CineExportInProgress)
+                {
+                    // Always re-record. Idle-skip was dropping look frames when the camera
+                    // matrix barely moved, which clashed with full-rate WASD presents.
+                    _defer3dAfterPresent = true;
+                    _useDx12Deferred = useDx12;
+                    _deferred3dCamera = activeCam;
+                    _deferred3dGraph = drawGraph;
                 }
                 else if (!_viewportResizeDeferred && !GameManager.CineExportInProgress)
                 {
@@ -1648,18 +1703,19 @@ namespace VirtualEditor.UI
                     );
                 }
 
-                if (ProjectInfo.CurrentRunMode != RunMode.Playing
+                if (editorChrome
                     && EditorGlobals.SelectedNode is CollisionBoxNode selectedBox)
                 {
                     CollisionBoxResizeHandles.DrawSelectionHandles(selectedBox);
                 }
-                DebugDraw.RenderOverlay(renderer, activeCam, viewportSize);
+                if (editorChrome)
+                    DebugDraw.RenderOverlay(renderer, activeCam, viewportSize);
 
-                if (!CurrentScene.SuppressPlayUi)
+                if (!CurrentScene.SuppressPlayUi && !_editorRmbLooking)
                     NodeInteractionSystem.DrawPrompt(renderer, font, activeCam, viewportSize, titleHeight);
 
                 // Render 2D overlays for Cameras & Lights
-                if (ProjectInfo.CurrentRunMode != RunMode.Playing)
+                if (editorChrome)
                 {
                     if (EditorGlobals.ShowViewportCameraIcons)
                     {
@@ -1760,7 +1816,7 @@ namespace VirtualEditor.UI
                 }
 
                 // Nav overlays stay visible in edit and play (agent paths fill DebugNavPath while Playing).
-                if (activeCam != null)
+                if (activeCam != null && !_editorRmbLooking)
                 {
                     NavigationEditor.RenderNavMeshWireOverlay(
                         renderer,
@@ -1867,6 +1923,52 @@ namespace VirtualEditor.UI
 
             // Above the 3D blit (normal child render runs before the viewport fill).
             DrawRenderDropdownOverlay();
+        }
+
+        /// <summary>FPS + VRAM plate in the bottom-left of the 3D content area.</summary>
+        private void DrawFpsVramOverlay(Draw2D renderer, Font? font, float titleHeight, Vector2 viewportSize)
+        {
+            if (font == null || ProjectInfo.IsStandaloneGamePlayer || !EditorGlobals.ShowViewportFpsOverlay)
+                return;
+
+            int fps = GameManager.FPS;
+            int viewFps = Virtual3D.Draw.GameRenderer.SampleViewportFramesPerSecond();
+            if (_cachedOverlayFps != fps || _cachedOverlayViewFps != viewFps || _cachedFpsOverlayText == null)
+            {
+                _cachedOverlayFps = fps;
+                _cachedOverlayViewFps = viewFps;
+                _cachedFpsOverlayText = string.Concat("FPS: ", fps.ToString(), "  View: ", viewFps.ToString());
+            }
+            string fpsText = _cachedFpsOverlayText;
+            string? vramText = Virtual3D.Graphics.GpuVramMonitor.TryFormatOverlayLine();
+            const float textScale = 2.8f * 0.4f;
+            const float lineGap = 2f;
+            const float padX = 8f;
+            const float padY = 5f;
+            const float margin = 10f;
+            Vector2 fpsSize = font.MeasureString(fpsText, textScale);
+            Vector2 vramSize = vramText != null ? font.MeasureString(vramText, textScale) : Vector2.Zero;
+            float contentW = MathF.Max(fpsSize.X, vramSize.X);
+            float lineH = MathF.Max(font.Height * textScale, fpsSize.Y);
+            float contentH = lineH + (vramText != null ? lineGap + lineH : 0f);
+            float boxW = contentW + padX * 2f;
+            float boxH = contentH + padY * 2f;
+            float boxX = margin;
+            float boxY = titleHeight + viewportSize.Y - margin - boxH;
+            float fpsBaseline = boxY + padY + font.Ascent * textScale;
+
+            renderer.DrawRect(
+                new Vector2(boxX, boxY),
+                new Vector2(boxW, boxH),
+                new Vector4(0.32f, 0.32f, 0.32f, 1f),
+                null,
+                BlendMode.Solid);
+            font.DrawString(renderer, fpsText, new Vector2(boxX + padX, fpsBaseline), textScale, new Vector4(0, 1, 0, 1));
+            if (vramText != null)
+            {
+                float vramBaseline = fpsBaseline + lineH + lineGap;
+                font.DrawString(renderer, vramText, new Vector2(boxX + padX, vramBaseline), textScale, new Vector4(0.55f, 0.95f, 0.55f, 1f));
+            }
         }
 
         internal void UpdatePlayInputContext()
@@ -2250,10 +2352,13 @@ namespace VirtualEditor.UI
                 _rmbHitWorld = null;
 
                 // Ctrl+RMB = orbit; do not arm the context menu.
-                if (!ctrlHeld && TryGetViewportMouse(out Vector2 vpMouse, out Vector2 vpSize))
+                // Pick on release when the gesture stays a click. A bridge raycast on
+                // press stalled the first pixels of a look.
+                if (!ctrlHeld && TryGetViewportMouse(out _, out _))
                 {
                     _rmbContextPending = true;
-                    TryPickContextTarget(vpMouse, vpSize, out _rmbPickNode, out _rmbHitWorld);
+                    _rmbPickNode = null;
+                    _rmbHitWorld = null;
                 }
                 else
                 {
@@ -2729,6 +2834,138 @@ namespace VirtualEditor.UI
             return true;
         }
 
+        /// <summary>
+        /// Once per window poll, before the UI walk. The cursor is pinned to the spot
+        /// where the look started, so rotation never hits a screen edge. The camera
+        /// gets the travel away from that spot; the warp back is not a second delta.
+        /// </summary>
+        private void TickEditorLook()
+        {
+            bool playing = ProjectInfo.CurrentRunMode == RunMode.Playing;
+            if (playing || EditorCameraNode == null)
+            {
+                EndEditorLook();
+                return;
+            }
+
+            bool rmb = GameInput.IsButtonDown((int)MouseButton.Right);
+            bool ctrl = GameInput.IsKeyDown(Keys.LeftControl) || GameInput.IsKeyDown(Keys.RightControl);
+            bool pan = _middlePanActive && GameInput.IsButtonDown((int)MouseButton.Middle);
+            bool orbit = ctrl && rmb && EditorGlobals.SelectedNode != null && !pan;
+            bool always = EditorGlobals.CameraMode == CameraMode.AlwaysRotate;
+            if (always && GameInput.IsKeyPressed(Keys.Escape))
+                _alwaysRotateSuspended = true;
+            if (always && _alwaysRotateSuspended && !IsPointerOverSceneView())
+                _alwaysRotateSuspended = false;
+            if (!always)
+                _alwaysRotateSuspended = false;
+
+            bool freeLook = rmb && (_rmbContextPending || _rmbLookArmed) && !orbit && !pan;
+            bool alwaysLook = always && !_alwaysRotateSuspended && !orbit && !pan
+                && (_lookCursorLocked || IsPointerOverSceneView());
+            bool looking = freeLook || alwaysLook;
+            _editorRmbLooking = looking;
+            Virtual3D.Draw.GameRenderer.EditorCameraLooking = looking;
+            if (!looking)
+            {
+                EndEditorLook();
+                return;
+            }
+
+            // Do not grab. Grabbed mode reports MouseState.Delta, which is often 0 here.
+            GameInput.EditorLookCursorGrabbed = false;
+            GameInput.EditorLookCursorHidden = true;
+            GameInput.SyncHostCursor(OwnerUI?.Host ?? GameManager.StateHost);
+            CancelFrameCameraAnimation();
+            _lookDeltaThisFrame = ConsumePinnedLookDelta();
+            ApplyEditorLookDelta(EditorCameraNode, _lookDeltaThisFrame);
+            CommitEditorCameraPose();
+        }
+
+        private void EndEditorLook()
+        {
+            _lookCursorLocked = false;
+            _lookDeltaThisFrame = Vector2.Zero;
+            _editorRmbLooking = false;
+            Virtual3D.Draw.GameRenderer.EditorCameraLooking = false;
+            GameInput.EditorLookCursorGrabbed = false;
+            GameInput.EditorLookCursorHidden = false;
+        }
+
+        private bool IsPointerOverSceneView()
+        {
+            Vector2 origin = GetAbsolutePosition();
+            float x = GameInput.MouseX;
+            float y = GameInput.MouseY;
+            return x >= origin.X && y >= origin.Y
+                && x <= origin.X + Size.X && y <= origin.Y + Size.Y
+                && Size.X > 1f && Size.Y > 1f;
+        }
+
+        /// <summary>
+        /// Pixel travel since the cursor was pinned. The cursor is put back on that spot
+        /// so a turn can continue past the monitor edge. The put-back is not motion.
+        /// </summary>
+        private Vector2 ConsumePinnedLookDelta()
+        {
+            Vector2 now = UiCoordinates.GetCursorScreenPosition();
+            if (!_lookCursorLocked)
+            {
+                _lookLockScreen = now;
+                _lookCursorLocked = true;
+                return Vector2.Zero;
+            }
+
+            Vector2 delta = now - _lookLockScreen;
+            if (MathF.Abs(delta.X) >= 1f || MathF.Abs(delta.Y) >= 1f)
+                UiCoordinates.SetCursorScreenPosition(_lookLockScreen);
+            return delta;
+        }
+
+        /// <summary>Same gain as FPSController.LookSensitivity. One delta, applied once.</summary>
+        private void ApplyEditorLookDelta(GraphNode camNode, Vector2 delta)
+        {
+            if (delta.X == 0f && delta.Y == 0f)
+                return;
+
+            const float lookSensitivity = 0.0025f;
+            _cameraYaw -= delta.X * lookSensitivity;
+            _cameraPitch -= delta.Y * lookSensitivity;
+            _cameraPitch = MathHelper.Clamp(_cameraPitch, -MathHelper.PiOver2 + 0.1f, MathHelper.PiOver2 - 0.1f);
+            camNode.LocalRotation = Matrix4.CreateRotationX(_cameraPitch) * Matrix4.CreateRotationY(_cameraYaw);
+        }
+
+        private void CommitEditorCameraPose()
+        {
+            if (EditorCameraNode == null)
+                return;
+            EditorCameraNode.UpdateWorldTransform(
+                EditorCameraNode.Parent is GraphNode p ? p.WorldMatrix : Matrix4.Identity);
+        }
+
+        /// <summary>Fold cursor motion since <see cref="OnUpdate"/> into the pose this present will draw.</summary>
+        private void LatchEditorLookBeforePresent()
+        {
+            if (EditorCameraNode == null || ProjectInfo.CurrentRunMode == RunMode.Playing)
+                return;
+
+            bool rmb = GameInput.IsButtonDown((int)MouseButton.Right);
+            bool ctrl = GameInput.IsKeyDown(Keys.LeftControl) || GameInput.IsKeyDown(Keys.RightControl);
+            bool pan = _middlePanActive && GameInput.IsButtonDown((int)MouseButton.Middle);
+            if (rmb && ctrl && EditorGlobals.SelectedNode != null && !pan)
+            {
+                UpdateCapturedPointerInteractions(0f);
+                CommitEditorCameraPose();
+                return;
+            }
+
+            if (_editorRmbLooking)
+            {
+                ApplyEditorLookDelta(EditorCameraNode, ConsumePinnedLookDelta());
+                CommitEditorCameraPose();
+            }
+        }
+
         private static float GetEditorCameraSpeedScale()
         {
             float user = EditorSettings.Current.CameraSpeed;
@@ -2766,6 +3003,8 @@ namespace VirtualEditor.UI
 
                 if (openMenu)
                 {
+                    if (TryGetViewportMouse(out Vector2 upMouse, out Vector2 upSize))
+                        TryPickContextTarget(upMouse, upSize, out pick, out hitPos);
                     var priorSelection = EditorGlobals.SelectedNodes.ToList();
                     if (pick != null && EditorNodeCommands.CanDeleteNode(pick))
                     {
@@ -4891,7 +5130,6 @@ namespace VirtualEditor.UI
 
                 if (kicked)
                 {
-                    MarkIdleFrameCaptured(cam);
                     // Selection may have advanced while this frame was queued — kick again.
                     if (!ReferenceEquals(EditorGlobals.SelectedNode, selectionAtKick))
                         _defer3dAfterPresent = true;
@@ -4907,106 +5145,6 @@ namespace VirtualEditor.UI
                 Console.WriteLine($"[SceneView] Deferred 3D: {ex.Message}");
                 _defer3dAfterPresent = true;
             }
-        }
-
-        /// <summary>
-        /// Edit-mode dirty check: skip a full 3D re-record when camera, viewport, and content
-        /// are unchanged (Unity Interaction Mode / UE realtime-off pattern). Play, sky time,
-        /// orbit, and content invalidation always refresh.
-        /// </summary>
-        private bool ShouldKickDeferred3d(CameraComponent cam, GameGraph? graph, Vector2 viewportSize)
-        {
-            if (ProjectInfo.CurrentRunMode != RunMode.Stopped)
-                return true;
-            if (EditorGlobals.IsSceneLoading)
-                return true;
-            if (_orbitCamState != OrbitCamState.Idle || _frameAnimActive || _captureMouseActive || _middlePanActive)
-            {
-                if (HasEnabledCinematicMotionBlur())
-                    _ppSettleFramesRemaining = 3;
-                return true;
-            }
-            if (_editorCamNavigating)
-            {
-                if (HasEnabledCinematicMotionBlur())
-                    _ppSettleFramesRemaining = 3;
-                return true;
-            }
-            if (_isBrushPainting || _isSceneDrawing || _gizmoDragPausedOutside)
-                return true;
-            if (MathF.Abs(PbrSkySettings.PlayRate) > 1e-6f)
-                return true;
-            if (CloudSettings.Enabled && MathF.Abs(PbrSkySettings.PlayRate) > 1e-6f)
-                return true;
-            // Editor Constant streams keep emitters active; GPU sim only runs in the 3D pass.
-            // Without this kick, FX freeze until RMB look / WASD / orbit invalidates idle.
-            if (TryGetParticleSystem() is { } particles && particles.NeedsContinuousSimulation())
-                return true;
-            if (graph != null && graph.IsDirty)
-                return true;
-            if (!_idleHasValidFrame)
-                return true;
-
-            // Selection / gizmo overlays live in the 3D pass — must re-record when they change
-            // even if the editor camera is idle (otherwise handles appear only after orbit).
-            if (!ReferenceEquals(EditorGlobals.SelectedNode, _idleSelectedNode))
-                return true;
-            if (EditorGlobals.EditMode != _idleEditMode)
-                return true;
-            int gizmoRoots = graph?.GizmoRoots.Count ?? 0;
-            if (gizmoRoots != _idleGizmoRootsCount)
-                return true;
-            bool gizmoDragging = EditorGlobals.CurrentGizmo != null && EditorGlobals.CurrentGizmo.IsDragging;
-            if (gizmoDragging || gizmoDragging != _idleGizmoDragging)
-                return true;
-
-            long epoch = Virtual3D.Draw.GameRenderer.ContentEpoch;
-            if (epoch != _idleContentEpoch)
-                return true;
-            // Pending lightmap assigns / mesh invalidations / BLAS / RT quality settle must
-            // force a kick even if epoch has not advanced (drain + TAA warm-up at rest).
-            if (VulkanRTManager.Current != null && VulkanRTManager.Current.HasPendingMainThreadWork)
-                return true;
-
-            var camNode = cam.Owner;
-            Matrix4 world = camNode != null ? camNode.WorldMatrix : Matrix4.Identity;
-            if (!MatricesNearlyEqual(world, _idleCamWorld, 1e-5f))
-            {
-                // Keep a few settle frames queued so when orbit/WASD stops, velocity→0
-                // and motion blur clears instead of freezing the last streak.
-                if (HasEnabledCinematicMotionBlur())
-                    _ppSettleFramesRemaining = 3;
-                return true;
-            }
-            if (Math.Abs(cam.AspectRatio - _idleCamAspect) > 1e-5f)
-                return true;
-            // While RT recreate is deferred (splitter drag / resize throttle), stretch-blit
-            // the last SDR — do not kick a full 3D record for size-only dirtiness.
-            if (!_viewportResizeDeferred
-                && (Math.Abs(viewportSize.X - _idleViewportSize.X) > 0.5f
-                    || Math.Abs(viewportSize.Y - _idleViewportSize.Y) > 0.5f))
-                return true;
-
-            if (_ppSettleFramesRemaining > 0)
-            {
-                _ppSettleFramesRemaining--;
-                return true;
-            }
-
-            return false;
-        }
-
-        private static bool HasEnabledCinematicMotionBlur()
-        {
-            var list = Virtual3D.Draw.GameRenderer.PostProcesses;
-            if (list == null)
-                return false;
-            for (int i = 0; i < list.Count; i++)
-            {
-                if (list[i] is Virtual3D.World.CinematicMotionBlur { Enabled: true })
-                    return true;
-            }
-            return false;
         }
 
         /// <summary>
@@ -5040,7 +5178,7 @@ namespace VirtualEditor.UI
                 return;
             }
 
-            bool splitterDrag = ISplitter.AnyDragging;
+            bool splitterDrag = ISplitter.AnyDragging || ISplitter.LayoutAnimating;
             bool throttled = (now - _lastRtResizeCommitMs) < ViewportResizeThrottleMs;
             bool unsettled = (now - _lastPendingViewportChangeMs) < ViewportResizeSettleMs;
 
@@ -5057,49 +5195,13 @@ namespace VirtualEditor.UI
             commit(width, height, renderScale);
             _lastRtResizeCommitMs = now;
             _viewportResizeDeferred = false;
-            // Force a 3D kick at the new resolution after stretch-blit preview.
-            InvalidateIdle3dCache();
-        }
-
-        private void InvalidateIdle3dCache()
-        {
-            _idleHasValidFrame = false;
-            _ppSettleFramesRemaining = 0;
         }
 
         /// <summary>
-        /// Force the next frame to re-record 3D (shading / grid / gizmo) instead of idle-blitting
-        /// the last SDR until the camera moves.
+        /// Kept for call sites that used to invalidate the idle cache. The viewport now
+        /// re-records every frame, so this is a no-op.
         /// </summary>
-        public void RequestViewportRefresh() => InvalidateIdle3dCache();
-
-        private void MarkIdleFrameCaptured(CameraComponent cam)
-        {
-            _idleHasValidFrame = true;
-            _idleContentEpoch = Virtual3D.Draw.GameRenderer.ContentEpoch;
-            _idleCamAspect = cam.AspectRatio;
-            _idleViewportSize = Size;
-            if (ShowTitleBar && !IsTabbed && !IsDockedGuest)
-                _idleViewportSize = new Vector2(Size.X, Math.Max(1f, Size.Y - TitleBarHeight));
-            var camNode = cam.Owner;
-            _idleCamWorld = camNode != null ? camNode.WorldMatrix : Matrix4.Identity;
-            _idleSelectedNode = EditorGlobals.SelectedNode;
-            _idleEditMode = EditorGlobals.EditMode;
-            _idleGizmoRootsCount = EditorGlobals.CurrentGraph?.GizmoRoots.Count ?? 0;
-            _idleGizmoDragging = EditorGlobals.CurrentGizmo != null && EditorGlobals.CurrentGizmo.IsDragging;
-        }
-
-        private static bool MatricesNearlyEqual(Matrix4 a, Matrix4 b, float eps)
-        {
-            return Math.Abs(a.M11 - b.M11) <= eps && Math.Abs(a.M12 - b.M12) <= eps
-                && Math.Abs(a.M13 - b.M13) <= eps && Math.Abs(a.M14 - b.M14) <= eps
-                && Math.Abs(a.M21 - b.M21) <= eps && Math.Abs(a.M22 - b.M22) <= eps
-                && Math.Abs(a.M23 - b.M23) <= eps && Math.Abs(a.M24 - b.M24) <= eps
-                && Math.Abs(a.M31 - b.M31) <= eps && Math.Abs(a.M32 - b.M32) <= eps
-                && Math.Abs(a.M33 - b.M33) <= eps && Math.Abs(a.M34 - b.M34) <= eps
-                && Math.Abs(a.M41 - b.M41) <= eps && Math.Abs(a.M42 - b.M42) <= eps
-                && Math.Abs(a.M43 - b.M43) <= eps && Math.Abs(a.M44 - b.M44) <= eps;
-        }
+        public void RequestViewportRefresh() { }
 
         private void TryApplySelectionOutline(bool useDx12, VulkanRTManager? rt, CameraComponent activeCam)
         {
@@ -5274,6 +5376,9 @@ namespace VirtualEditor.UI
 
         public void Dispose()
         {
+            if (GameInput.EditorLookTick == TickEditorLook)
+                GameInput.EditorLookTick = null;
+            Virtual3D.Draw.GameRenderer.EditorCameraLooking = false;
             Console.WriteLine("[SceneView] Dispose begin");
             ReleaseCinematicExportTarget();
             BeginEditorTeardown();

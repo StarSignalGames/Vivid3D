@@ -23,6 +23,7 @@ namespace Virtual3D.Draw
         private StridedDeviceAddressRegionKHR _waterCallableRegion;
         private readonly DescriptorSet[] _waterRtDescriptorSets = new DescriptorSet[2];
         private bool _waterRtPipelineReady;
+        private bool _loggedWaterRtMapsMissing;
 
         private void EnsureWaterRtPipeline()
         {
@@ -401,7 +402,17 @@ namespace Virtual3D.Draw
             }
 
             if (!traced)
-                Console.WriteLine("[VulkanRT] RT Water: draw without RT maps (TLAS/pipeline unavailable)");
+            {
+                if (!_loggedWaterRtMapsMissing)
+                {
+                    _loggedWaterRtMapsMissing = true;
+                    Console.WriteLine("[VulkanRT] RT Water: draw without RT maps (TLAS/pipeline unavailable)");
+                }
+            }
+            else
+            {
+                _loggedWaterRtMapsMissing = false;
+            }
 
             // Only draw onto HybridHdr when maps were actually traced this frame.
             ImageView colorTarget = (_hybridHdrView.Handle != 0 && LastOutputIsHybrid && traced)

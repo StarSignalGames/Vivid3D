@@ -28,6 +28,13 @@ namespace VirtualEditor.States
         private IUIProperties? _uiProperties;
         private IContent? _content;
         private IGameUITree? _uiTree;
+        private IEditorStatusBar? _statusBar;
+        private EditorTabGroup? _bottomTabGroup;
+        private ContentDrawer? _contentDrawer;
+        private float _bottomPinnedSplit;
+        private bool _bottomHeightAnimating;
+        private float _bottomAnimTargetH;
+        private const float StatusBarHeight = IEditorStatusBar.DefaultHeight;
 
         public override void InitState()
         {
@@ -42,6 +49,30 @@ namespace VirtualEditor.States
             SetupToolBar();
             SetupPanels();
             SetupDockLayout();
+            WindowDockManager.AfterLayoutApplied += OnDockLayoutApplied;
+        }
+
+        private void OnDockLayoutApplied()
+        {
+            if (_dockManager == null || UI.Dock != _dockManager)
+                return;
+            _bottomTabGroup = FindContentTabGroup(_dockManager.RootNode);
+            ConfigureBottomAutoHide();
+        }
+
+        private static EditorTabGroup? FindContentTabGroup(UIControl? node)
+        {
+            if (node is EditorTabGroup group)
+            {
+                foreach (var window in group.Windows)
+                {
+                    if (window is IContent)
+                        return group;
+                }
+            }
+            if (node is ISplitter split)
+                return FindContentTabGroup(split.Control1) ?? FindContentTabGroup(split.Control2);
+            return null;
         }
 
         private void SetupMainMenu()
@@ -257,64 +288,285 @@ namespace VirtualEditor.States
 
         private void SetupDockLayout()
         {
-            float availableHeight = Window.ClientSize.Y - 60f;
             float width = Math.Max(1f, Window.ClientSize.X);
+            float dockHeight = Math.Max(1f, Window.ClientSize.Y - 60f - StatusBarHeight);
 
             _dockManager = new WindowDockManager
             {
-                Size = new Vector2(Window.ClientSize.X, availableHeight),
+                Size = new Vector2(width, dockHeight),
                 Position = new Vector2(0, 60f),
-                LeftWidth = 250f,
-                RightWidth = 320f,
-                BottomHeight = 200f
+                RightWidth = 320f
             };
             UI.Dock = _dockManager;
 
-            // Left: UI Controls + UI Tree as tabs (replaces legacy IWindow.Dock)
-            var leftGroup = new EditorTabGroup();
-            leftGroup.AddWindow(_uiControls!);
-            leftGroup.AddWindow(_uiTree!);
-
-            // Center: GUI Viewport
             var centerGroup = new EditorTabGroup();
             centerGroup.AddWindow(_guiViewport!);
 
-            // Right: UI Properties
-            var rightGroup = new EditorTabGroup();
-            rightGroup.AddWindow(_uiProperties!);
+            var propsGroup = new EditorTabGroup();
+            propsGroup.AddWindow(_uiProperties!);
 
-            var centerRightSplit = new ISplitter
+            var toolsGroup = new EditorTabGroup();
+            toolsGroup.AddWindow(_uiControls!);
+            toolsGroup.AddWindow(_uiTree!, activate: false);
+
+            var rightSplit = new ISplitter
             {
-                Orientation = SplitterOrientation.Horizontal,
-                SplitPoint = (width - 320f) / width,
-                MinChildSize = 120f
+                Orientation = SplitterOrientation.Vertical,
+                SplitPoint = 0.55f,
+                MinChildSize = 80f
             };
-            centerRightSplit.Control1 = centerGroup;
-            centerRightSplit.Control2 = rightGroup;
+            rightSplit.Control1 = propsGroup;
+            rightSplit.Control2 = toolsGroup;
 
             var upperSplit = new ISplitter
             {
                 Orientation = SplitterOrientation.Horizontal,
-                SplitPoint = 250f / width,
+                SplitPoint = Math.Clamp((width - 320f) / width, 0.35f, 0.85f),
                 MinChildSize = 120f
             };
-            upperSplit.Control1 = leftGroup;
-            upperSplit.Control2 = centerRightSplit;
+            upperSplit.Control1 = centerGroup;
+            upperSplit.Control2 = rightSplit;
 
-            // Bottom: Content Browser
-            var bottomGroup = new EditorTabGroup();
+            // Bottom strip: click peeks the content drawer; double-click pins it into the layout.
+            var bottomGroup = new EditorTabGroup { AutoHideBottom = true };
             bottomGroup.AddWindow(_content!);
+            _bottomTabGroup = bottomGroup;
 
             var rootSplit = new ISplitter
             {
                 Orientation = SplitterOrientation.Vertical,
-                SplitPoint = (availableHeight - 200f) / Math.Max(1f, availableHeight),
-                MinChildSize = 80f
+                SplitPoint = 0.7f,
+                MinChildSize = 24f,
+                Control2FixedHeight = EditorTabGroup.TabBarHeight
             };
             rootSplit.Control1 = upperSplit;
             rootSplit.Control2 = bottomGroup;
 
             _dockManager.RootNode = rootSplit;
+
+            _contentDrawer = new ContentDrawer();
+            _contentDrawer.OnClosed = OnBottomDrawerClosed;
+            UI.AddOverlay(_contentDrawer);
+            ConfigureBottomAutoHide();
+
+            _statusBar = new IEditorStatusBar
+            {
+                Size = new Vector2(width, StatusBarHeight),
+                Position = new Vector2(0, Window.ClientSize.Y - StatusBarHeight)
+            };
+            UI.StatusBar = _statusBar;
+            _statusBar.OnToggleContentDrawer = () => PeekBottomTab(_content);
+        }
+
+        private void PeekBottomTab(IWindow? window)
+        {
+            var bottom = _bottomTabGroup;
+            if (_contentDrawer == null || UI == null)
+                return;
+
+            if (window == null)
+            {
+                if (_contentDrawer.IsOpen)
+                    _contentDrawer.Close();
+                return;
+            }
+
+            if (bottom != null && bottom.IsPinned(window))
+            {
+                int idx = bottom.Windows.IndexOf(window);
+                if (idx >= 0)
+                    bottom.ActiveTabIndex = idx;
+                if (_contentDrawer.IsOpen)
+                    _contentDrawer.Close();
+                return;
+            }
+
+            if (_contentDrawer.IsOpen && _contentDrawer.Hosted == window)
+            {
+                _contentDrawer.Close();
+                return;
+            }
+
+            if (_contentDrawer.Hosted != null && _contentDrawer.Hosted != window)
+            {
+                var prev = _contentDrawer.Hosted;
+                _contentDrawer.Detach();
+                bottom?.ReclaimFromPeek(prev);
+            }
+
+            bottom?.ReleaseChildForPeek(window);
+            if (bottom != null)
+            {
+                int idx = bottom.Windows.IndexOf(window);
+                if (idx >= 0)
+                    bottom.ActiveTabIndex = idx;
+            }
+
+            _contentDrawer.Attach(window);
+            _contentDrawer.Open();
+            SyncContentChip();
+        }
+
+        private void OnBottomDrawerClosed()
+        {
+            var hosted = _contentDrawer?.Hosted;
+            _contentDrawer?.Detach();
+            if (hosted != null)
+                _bottomTabGroup?.ReclaimFromPeek(hosted);
+            SyncContentChip();
+        }
+
+        private void OnBottomPinChanged()
+        {
+            var hosted = _contentDrawer?.Hosted;
+            if (hosted != null)
+            {
+                _contentDrawer?.Detach();
+                _contentDrawer?.CloseImmediate();
+                _bottomTabGroup?.ReclaimFromPeek(hosted);
+            }
+            BeginBottomPinnedHeightAnim();
+            SyncContentChip();
+        }
+
+        private void CancelBottomPinnedHeightAnim()
+        {
+            _bottomHeightAnimating = false;
+            ISplitter.LayoutAnimating = false;
+        }
+
+        private static float MeasureControl2Height(ISplitter split)
+        {
+            if (split.Control2 != null && split.Control2.Size.Y > 0.5f)
+                return split.Control2.Size.Y;
+            if (split.Control2FixedHeight is float fh)
+                return fh;
+            return EditorTabGroup.TabBarHeight;
+        }
+
+        private float TargetPinnedControl2Height(ISplitter split)
+        {
+            float total = Math.Max(1f, split.Size.Y);
+            float sp = _bottomPinnedSplit > 0.05f && _bottomPinnedSplit < 0.98f ? _bottomPinnedSplit : 0.70f;
+            const float pane = 6f;
+            return Math.Max(EditorTabGroup.TabBarHeight + 48f, total * (1f - sp) - pane);
+        }
+
+        private void BeginBottomPinnedHeightAnim()
+        {
+            var bottom = _bottomTabGroup;
+            if (bottom == null || _dockManager == null)
+                return;
+
+            if (bottom.Parent is not ISplitter split || split.Control2 != bottom)
+            {
+                ApplyBottomPinnedLayout();
+                return;
+            }
+
+            bool wantPinned = bottom.HasPinned;
+            if (!wantPinned && split.Control2FixedHeight == null)
+                _bottomPinnedSplit = split.SplitPoint;
+
+            float from = MeasureControl2Height(split);
+            float to = wantPinned ? TargetPinnedControl2Height(split) : EditorTabGroup.TabBarHeight;
+
+            if (!UIAnim.Enabled || Math.Abs(from - to) < 0.5f)
+            {
+                ApplyBottomPinnedLayout();
+                return;
+            }
+
+            _bottomHeightAnimating = true;
+            _bottomAnimTargetH = to;
+            ISplitter.LayoutAnimating = true;
+            split.MinChildSize = 24f;
+            split.Control2FixedHeight = from;
+            _dockManager.FlagLayoutDirty();
+        }
+
+        private void TickBottomPinnedHeightAnim(float dt)
+        {
+            if (!_bottomHeightAnimating)
+                return;
+
+            var bottom = _bottomTabGroup;
+            if (bottom?.Parent is not ISplitter split || split.Control2 != bottom)
+            {
+                CancelBottomPinnedHeightAnim();
+                ApplyBottomPinnedLayout();
+                return;
+            }
+
+            float cur = split.Control2FixedHeight ?? MeasureControl2Height(split);
+            float next = UIAnim.Approach(cur, _bottomAnimTargetH, dt, UIAnim.Medium);
+            if (Math.Abs(next - _bottomAnimTargetH) < 0.5f)
+            {
+                split.Control2FixedHeight = _bottomAnimTargetH;
+                FinishBottomPinnedHeightAnim();
+                return;
+            }
+
+            split.Control2FixedHeight = next;
+        }
+
+        private void FinishBottomPinnedHeightAnim()
+        {
+            _bottomHeightAnimating = false;
+            ApplyBottomPinnedLayoutCore();
+            ISplitter.LayoutAnimating = false;
+        }
+
+        private void ApplyBottomPinnedLayout()
+        {
+            CancelBottomPinnedHeightAnim();
+            ApplyBottomPinnedLayoutCore();
+        }
+
+        private void ApplyBottomPinnedLayoutCore()
+        {
+            var bottom = _bottomTabGroup;
+            if (bottom == null || _dockManager == null)
+                return;
+
+            if (bottom.Parent is not ISplitter split || split.Control2 != bottom)
+                return;
+
+            split.MinChildSize = 24f;
+            if (bottom.HasPinned)
+            {
+                if (split.Control2FixedHeight != null)
+                    split.Control2FixedHeight = null;
+                float sp = _bottomPinnedSplit > 0.05f && _bottomPinnedSplit < 0.98f ? _bottomPinnedSplit : 0.70f;
+                split.SplitPoint = sp;
+            }
+            else
+            {
+                if (split.Control2FixedHeight == null)
+                    _bottomPinnedSplit = split.SplitPoint;
+                split.Control2FixedHeight = EditorTabGroup.TabBarHeight;
+            }
+            _dockManager.FlagLayoutDirty();
+        }
+
+        private void ConfigureBottomAutoHide()
+        {
+            var bottom = _bottomTabGroup;
+            if (bottom == null)
+                return;
+
+            bottom.AutoHideBottom = true;
+            bottom.PeekRequested = PeekBottomTab;
+            bottom.PinChanged = OnBottomPinChanged;
+            ApplyBottomPinnedLayout();
+        }
+
+        private void SyncContentChip()
+        {
+            if (_statusBar == null)
+                return;
+            _statusBar.ContentDrawerOpen = _contentDrawer != null && _contentDrawer.IsOpen
+                && _contentDrawer.Hosted == _content;
         }
 
         private void ShowWindow(IWindow? window)
@@ -332,6 +584,19 @@ namespace VirtualEditor.States
                     (Window.ClientSize.X - window.Size.X) / 2f,
                     (Window.ClientSize.Y - window.Size.Y) / 2f);
                 UI.AddControl(window);
+                return;
+            }
+
+            var bottom = _bottomTabGroup;
+            if (bottom != null && bottom.Windows.Contains(window))
+            {
+                int index = bottom.Windows.IndexOf(window);
+                if (index >= 0)
+                    bottom.ActiveTabIndex = index;
+                if (bottom.IsPinned(window))
+                    PeekBottomTab(null);
+                else
+                    PeekBottomTab(window);
             }
         }
 
@@ -441,6 +706,7 @@ namespace VirtualEditor.States
         public override void UpdateState(FrameEventArgs args)
         {
             base.UpdateState(args);
+            TickBottomPinnedHeightAnim((float)args.Time);
             UpdateToolbarHighlights();
         }
 
@@ -474,16 +740,23 @@ namespace VirtualEditor.States
                 _toolBar.Position = new Vector2(0, 24);
             }
 
+            if (_statusBar != null)
+            {
+                _statusBar.Size = new Vector2(e.Width, StatusBarHeight);
+                _statusBar.Position = new Vector2(0, e.Height - StatusBarHeight);
+            }
+
             if (_dockManager != null)
             {
                 _dockManager.Position = new Vector2(0, 60f);
-                _dockManager.Size = new Vector2(e.Width, e.Height - 60f);
+                _dockManager.Size = new Vector2(e.Width, Math.Max(1f, e.Height - 60f - StatusBarHeight));
                 _dockManager.RecalculateLayout();
             }
         }
 
         public override void DestroyState()
         {
+            WindowDockManager.AfterLayoutApplied -= OnDockLayoutApplied;
             HistoryManager.OnHistoryChanged -= OnDesignerHistoryChanged;
 
             if (_guiViewport != null)
@@ -497,6 +770,16 @@ namespace VirtualEditor.States
 
             if (UI.Dock == _dockManager)
                 UI.Dock = null;
+            if (UI.StatusBar == _statusBar)
+                UI.StatusBar = null;
+            _statusBar = null;
+            _bottomTabGroup = null;
+            if (_contentDrawer != null)
+            {
+                _contentDrawer.Detach();
+                UI.Overlays.Remove(_contentDrawer);
+                _contentDrawer = null;
+            }
 
             if (_uiControls != null) { GameUI.EnsureFullyUndocked(_uiControls); _uiControls = null; }
             if (_uiTree != null) { GameUI.EnsureFullyUndocked(_uiTree); _uiTree = null; }

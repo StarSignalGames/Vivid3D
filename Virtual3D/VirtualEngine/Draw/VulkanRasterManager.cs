@@ -115,6 +115,10 @@ namespace Virtual3D.Draw
             OpaqueOnly = 1,
             /// <summary>Transparent Path color/transmittance cube only.</summary>
             TranslucentOnly = 2,
+            /// <summary>Static point-cube: unmoving casters only.</summary>
+            StaticOpaque = 3,
+            /// <summary>Dynamic point-cube face: movers in this face frustum.</summary>
+            DynamicOpaque = 4,
         }
         private PointShadowCasterFilter _pointShadowCasterFilter = PointShadowCasterFilter.SkipTranslucent;
         private bool _shadowIndirectReady;
@@ -185,6 +189,10 @@ namespace Virtual3D.Draw
         private const int Shadow2DViewportConvention = 4;
         private int _appliedShadow2DViewportConvention;
         private uint _shadowGeometryEpoch = 0;
+        private uint _shadowPoseSerialSeen = uint.MaxValue;
+        private uint _shadowClassEpoch = uint.MaxValue;
+        private bool _shadowClassTranslucent;
+        private bool _shadowClassDynamic;
         private uint[] _shadowGeometryEpochAtRender = new uint[MaxShadowSlots];
         private uint _lastVsmDemandGeometryEpoch = uint.MaxValue;
         private readonly List<int> _shadowCasterEntitiesScratch = new();
@@ -3973,6 +3981,9 @@ namespace Virtual3D.Draw
             UpdateSkyboxDescriptors(0);
             UpdateSkyboxDescriptors(1);
             _lastRenderTargetEpoch = _rt.RenderTargetEpoch;
+            // Play → fullscreen keeps the shadow cube images, but a resize can leave them
+            // undefined while the face bits still say "held". The next pass must refill.
+            InvalidatePointSplitFaces();
             Console.WriteLine("[VulkanRaster] Reset layout tracking and descriptors after render target recreation.");
         }
 
@@ -4238,9 +4249,9 @@ namespace Virtual3D.Draw
             _vk.CreateDescriptorSetLayout(_device, &globalLayoutInfo, null, out _globalDescriptorSetLayout);
 
             // Descriptor Set Layout for Shadow Maps (Set 2)
-            // Binding 0: point cubemaps, 1: 2D maps, 2-4: VSM, 5-6: VSM globals + point faces, 7: directional CSM
-            // Binding 8-9: cloud cookie, 10: point color/transmittance cubemaps
-            var shadowBindings = stackalloc DescriptorSetLayoutBinding[11];
+            // Binding 0: point cubemaps (dynamic / full), 1: 2D maps, 2-4: VSM, 5-6: VSM globals + point faces, 7: directional CSM
+            // Binding 8-9: cloud cookie, 10: point color/transmittance cubemaps, 11: static point cubes
+            var shadowBindings = stackalloc DescriptorSetLayoutBinding[12];
             shadowBindings[0] = new DescriptorSetLayoutBinding
             {
                 Binding = 0,
@@ -4322,9 +4333,18 @@ namespace Virtual3D.Draw
                 StageFlags = ShaderStageFlags.FragmentBit | ShaderStageFlags.ComputeBit,
                 PImmutableSamplers = null
             };
-
-            var shadowFlags = stackalloc DescriptorBindingFlags[11]
+            shadowBindings[11] = new DescriptorSetLayoutBinding
             {
+                Binding = 11,
+                DescriptorType = DescriptorType.CombinedImageSampler,
+                DescriptorCount = 16,
+                StageFlags = ShaderStageFlags.FragmentBit | ShaderStageFlags.ComputeBit,
+                PImmutableSamplers = null
+            };
+
+            var shadowFlags = stackalloc DescriptorBindingFlags[12]
+            {
+                DescriptorBindingFlags.UpdateAfterBindBit,
                 DescriptorBindingFlags.UpdateAfterBindBit,
                 DescriptorBindingFlags.UpdateAfterBindBit,
                 DescriptorBindingFlags.UpdateAfterBindBit,
@@ -4340,7 +4360,7 @@ namespace Virtual3D.Draw
             var shadowBindingFlagsInfo = new DescriptorSetLayoutBindingFlagsCreateInfo
             {
                 SType = StructureType.DescriptorSetLayoutBindingFlagsCreateInfo,
-                BindingCount = 11,
+                BindingCount = 12,
                 PBindingFlags = shadowFlags
             };
 
@@ -4348,7 +4368,7 @@ namespace Virtual3D.Draw
             {
                 SType = StructureType.DescriptorSetLayoutCreateInfo,
                 PNext = &shadowBindingFlagsInfo,
-                BindingCount = 11,
+                BindingCount = 12,
                 PBindings = shadowBindings,
                 Flags = DescriptorSetLayoutCreateFlags.UpdateAfterBindPoolBit // Allow dynamic updates
             };
@@ -10316,6 +10336,12 @@ namespace Virtual3D.Draw
                 if (!_rainHeightCaptureAllOpaque && !IsRasterShadowCaster(renderable))
                     continue;
 
+                bool staticCaster = renderable.MovementType != MovementType.Dynamic;
+                if (_pointShadowCasterFilter == PointShadowCasterFilter.StaticOpaque && !staticCaster)
+                    continue;
+                if (_pointShadowCasterFilter == PointShadowCasterFilter.DynamicOpaque && staticCaster)
+                    continue;
+
                 var entityTransform = registry.Transforms[e];
                 var worldAABB = ResolveShadowCasterWorldAabb(renderable, entityTransform);
                 if (_rainHeightCaptureAllOpaque
@@ -10347,7 +10373,10 @@ namespace Virtual3D.Draw
                 // Spot + directional: cull against the light/cascade view frustum (Silvennoinen
                 // receiver/caster cull lite). Point cubemap faces skip CPU frustum — homogeneous
                 // clipping decides coverage around 90° seams.
-                if ((basePush.LightType == 1 || basePush.LightType == 2) && !isTerrain && !_shadowFrustum.Intersects(worldAABB))
+                bool faceCull = _pointShadowCasterFilter == PointShadowCasterFilter.DynamicOpaque
+                    || _pointShadowCasterFilter == PointShadowCasterFilter.StaticOpaque
+                    || ((basePush.LightType == 1 || basePush.LightType == 2) && !isTerrain);
+                if (faceCull && !isTerrain && !_shadowFrustum.Intersects(worldAABB))
                     continue;
 
                 // Far directional casters that are tiny in world space contribute almost no
@@ -10443,6 +10472,7 @@ namespace Virtual3D.Draw
                     Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(ShadowPushConstants), &currentPush);
                     Hal(cmd).BindIndexBuffer(indexBufferHandle, indexBufferOffset, Virtual3D.Graphics.IndexType.UInt32);
                     Hal(cmd).DrawIndexed(indexCount, 1, firstIndex, 0, 0);
+                    NotePointShadowDraw(indexCount);
                     Hal(cmd).BindPipeline(_halShadowCubeTranslucentPipeline);
                     var texDS = _rt.TextureDescriptorSet;
                     BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowCubeTranslucentPipeline, 0, 1, &texDS);
@@ -10452,6 +10482,7 @@ namespace Virtual3D.Draw
                     Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(ShadowPushConstants), &currentPush);
                     Hal(cmd).BindIndexBuffer(indexBufferHandle, indexBufferOffset, Virtual3D.Graphics.IndexType.UInt32);
                     Hal(cmd).DrawIndexed(indexCount, 1, firstIndex, 0, 0);
+                    NotePointShadowDraw(indexCount);
                 }
             }
         }
@@ -10779,6 +10810,9 @@ namespace Virtual3D.Draw
                 _shadowCubemaps[slot] = CreateShadowCubemap(size);
                 _shadowCubemapLayouts[slot] = ImageLayout.Undefined;
                 _shadowColorCubemapLayouts[slot] = ImageLayout.Undefined;
+                ClearPointFaceSlot(_pointDynamicFaceValid, _pointDynamicFaceHash, slot);
+                if ((uint)slot < (uint)_pointDynamicLightValid.Length)
+                    _pointDynamicLightValid[slot] = false;
                 _shadowsDirty[0] = true;
                 _shadowsDirty[1] = true;
             }
@@ -10822,6 +10856,7 @@ namespace Virtual3D.Draw
 
         private void RenderShadowsECS(CommandBuffer cmd, List<int> lightIndices, ECSRegistry registry)
         {
+            NotePointShadowDiagStart();
             _shadowCpuCasterDraws = 0;
             _shadowIndirectUsed = false;
             _shadowIndirectReady = false;
@@ -10840,6 +10875,8 @@ namespace Virtual3D.Draw
             if (vsmEnabled && !mixedMode && !csmDirectional)
             {
                 WriteSceneGpuSpan(cmd, SceneGpuStamp.CsmStart, SceneGpuStamp.CsmEnd);
+                _psLights.AppendLine("  path=vsm (traditional cubes skipped)");
+                FlushPointShadowDiag();
                 return;
             }
 
@@ -10857,6 +10894,7 @@ namespace Virtual3D.Draw
             if (!anyShadowLight)
             {
                 WriteSceneGpuSpan(cmd, SceneGpuStamp.CsmStart, SceneGpuStamp.CsmEnd);
+                FlushPointShadowDiag();
                 return;
             }
 
@@ -10874,9 +10912,42 @@ namespace Virtual3D.Draw
 
             // Traditional spot/dir maps cache by light params only. When casters move, force redraw
             // (VSM points already handle this via DemandPagesForDynamicShadowCasters).
-            InvalidateTraditionalShadowMapsIfCastersMoved(registry);
-            PrepareShadowIndirect(registry);
-            EnsurePointFaceIndirectCapacity();
+            // Idle frames do not re-read every caster. A pose commit bumps ShadowPoseSerial;
+            // structure and material edits bump the geometry epoch.
+            if (_shadowPoseSerialSeen != GameGraph.ShadowPoseSerial)
+            {
+                InvalidateTraditionalShadowMapsIfCastersMoved(registry);
+                _shadowPoseSerialSeen = GameGraph.ShadowPoseSerial;
+            }
+            if (_shadowClassEpoch != _shadowGeometryEpoch)
+            {
+                _shadowClassTranslucent = HasTranslucentShadowCasters(registry);
+                _shadowClassDynamic = HasDynamicPointShadowPose(registry);
+                _shadowClassEpoch = _shadowGeometryEpoch;
+            }
+            bool translucentShadowCasters = _shadowClassTranslucent;
+            bool dynamicShadowPose = _shadowClassDynamic;
+            InvalidatePointSplitFacesOnPlayBoundary();
+            bool needLegacyShadowPass = false;
+            for (int li = 0; li < lightIndices.Count; li++)
+            {
+                var probe = registry.Lights[lightIndices[li]];
+                if (!probe.CastShadows || probe.ShadowMapIdx < 0)
+                    continue;
+                bool splitPoint = probe.Type == Light3DType.Point
+                    && probe.Mobility != LightMobility.Moving
+                    && !translucentShadowCasters;
+                if (!splitPoint)
+                {
+                    needLegacyShadowPass = true;
+                    break;
+                }
+            }
+            if (needLegacyShadowPass)
+            {
+                PrepareShadowIndirect(registry);
+                EnsurePointFaceIndirectCapacity();
+            }
 
             for (int i = 0; i < lightIndices.Count; i++)
             {
@@ -10902,8 +10973,30 @@ namespace Virtual3D.Draw
                 uint shadowRes = (uint)EngineSettings.ResolveShadowMapPixels(
                     light.Type,
                     light.ShadowResolution > 0 ? light.ShadowResolution : LightShadowQualityUtil.MidPixels);
-                // Directional CSM atlas size follows Settings Shadow Quality (Ultra=8K … Low=1K).
                 int slot = light.ShadowMapIdx;
+
+                // Split point cubes decide per face. The light-parameter cache would skip that
+                // check and freeze a mover whose root pose is still inside the cache threshold.
+                if (light.Type == Light3DType.Point
+                    && light.Mobility != LightMobility.Moving
+                    && !translucentShadowCasters)
+                {
+                    // Cubes are already filled and neither the light nor a caster has moved.
+                    // Re-hashing every face still walks the whole scene, which is the cost
+                    // left after the GPU draws themselves have stopped.
+                    if (!dynamicShadowPose
+                        && PointSplitCubesReady(slot)
+                        && TryReuseShadowMap(slot, light, transform, shadowRes))
+                    {
+                        NotePointShadowLight(light, slot, shadowRes, "split-held");
+                        NotePointShadowSkipped();
+                        continue;
+                    }
+                    NotePointShadowLight(light, slot, shadowRes, "split");
+                    RenderSplitPointShadowCubes(cmd, slot, shadowRes, lightPos, far, zRemap, registry);
+                    StoreShadowMapCache(slot, light, transform, shadowRes);
+                    continue;
+                }
 
                 // CSM reuses only when the camera is effectively still. Walking/looking rebuilds
                 // every frame so cascades do not swim (that read as jittery camera with cache on).
@@ -10919,12 +11012,16 @@ namespace Virtual3D.Draw
                         light.ShadowProj = _lastShadowProj[slot];
                         registry.Lights[entityIdx] = light;
                     }
+                    NotePointShadowLight(light, slot, shadowRes, "cached");
+                    NotePointShadowSkipped();
                     shadowMapsSkipped++;
                     continue;
                 }
 
                 if (light.Type == Light3DType.Point)
                 {
+                    NotePointShadowLight(light, slot, shadowRes, light.Mobility == LightMobility.Moving ? "brute-moving" : "brute-translucent");
+                    NotePointShadowBruteFaces(6);
                     var cubemap = EnsureShadowCubemap(slot, shadowRes);
                     var shadowOldLayout = _shadowCubemapLayouts[slot];
                     TransitionImageLayout(cmd, cubemap.Image, Format.D32Sfloat, shadowOldLayout, ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit, 1, 6);
@@ -11059,6 +11156,8 @@ namespace Virtual3D.Draw
 
                     if (light.Type == Light3DType.Directional && GameRenderer.EnableDirectionalCSM)
                     {
+                        NotePointShadowLight(light, slot, shadowRes, "directional-csm");
+                        NotePointShadowDirectional();
                         if (!csmGpuStamped)
                         {
                             WriteSceneGpuStamp(cmd, SceneGpuStamp.CsmStart);
@@ -11080,6 +11179,8 @@ namespace Virtual3D.Draw
                         continue;
                     }
 
+                    NotePointShadowLight(light, slot, shadowRes, light.Type == Light3DType.Spot ? "spot" : "directional-2d");
+                    NotePointShadowSpot();
                     var map2D = EnsureShadow2DMap(slot, shadowRes);
                     var shadowOldLayout = _shadow2DLayouts[slot];
                     TransitionImageLayout(cmd, map2D.Image, Format.D32Sfloat, shadowOldLayout, ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit);
@@ -11157,6 +11258,7 @@ namespace Virtual3D.Draw
 
             if (!csmGpuStamped)
                 WriteSceneGpuSpan(cmd, SceneGpuStamp.CsmStart, SceneGpuStamp.CsmEnd);
+            FlushPointShadowDiag();
         }
 
         private void PreUpdateShadowsECS(List<int> lightIndices, ECSRegistry registry)
@@ -11181,6 +11283,15 @@ namespace Virtual3D.Draw
 
                 if (light.CastShadows && shadowIdx < maxSlots)
                     light.ShadowMapIdx = shadowIdx++;
+
+                if (light.CastShadows && light.Type == Light3DType.Point && light.Mobility != LightMobility.Moving && light.ShadowMapIdx >= 0)
+                {
+                    uint face = (uint)EngineSettings.ResolveShadowMapPixels(
+                        Light3DType.Point,
+                        light.ShadowResolution > 0 ? light.ShadowResolution : LightShadowQualityUtil.MidPixels);
+                    EnsureShadowCubemap(light.ShadowMapIdx, face);
+                    EnsureStaticShadowCubemap(light.ShadowMapIdx, face);
+                }
 
                 registry.Lights[entityIdx] = light;
             }
@@ -12151,8 +12262,33 @@ namespace Virtual3D.Draw
                 PImageInfo = imageInfos2D
             };
 
-            var writes = stackalloc WriteDescriptorSet[2] { writeCube, write2D };
-            UpdateDeferredDescriptorSet(targetSet, new ReadOnlySpan<WriteDescriptorSet>(writes, 2));
+            var imageInfosStatic = stackalloc DescriptorImageInfo[16];
+            for (int i = 0; i < 16; i++)
+            {
+                var view = bindRealCubeMaps
+                    ? ((i < _shadowStaticCubemaps.Count) ? _shadowStaticCubemaps[i].CubeView : dummyCube)
+                    : dummyCube;
+                imageInfosStatic[i] = new DescriptorImageInfo
+                {
+                    Sampler = _shadowSampler,
+                    ImageView = view,
+                    ImageLayout = ImageLayout.ShaderReadOnlyOptimal
+                };
+            }
+
+            var writeStaticCube = new WriteDescriptorSet
+            {
+                SType = StructureType.WriteDescriptorSet,
+                DstSet = targetSet,
+                DstBinding = 11,
+                DstArrayElement = 0,
+                DescriptorCount = 16,
+                DescriptorType = DescriptorType.CombinedImageSampler,
+                PImageInfo = imageInfosStatic
+            };
+
+            var writes = stackalloc WriteDescriptorSet[3] { writeCube, write2D, writeStaticCube };
+            UpdateDeferredDescriptorSet(targetSet, new ReadOnlySpan<WriteDescriptorSet>(writes, 3));
 
             if (vsmPointActive)
                 UpdateVsmShadowDescriptors(frameIdx);
@@ -12970,6 +13106,10 @@ namespace Virtual3D.Draw
 
                 Console.WriteLine("[VulkanRaster] Dispose: shadows + buffers");
                 foreach (var cube in _shadowCubemaps)
+                {
+                    try { cube.Dispose(); } catch { }
+                }
+                foreach (var cube in _shadowStaticCubemaps)
                 {
                     try { cube.Dispose(); } catch { }
                 }

@@ -119,6 +119,25 @@ namespace Virtual3D.Input
         /// </summary>
         public static int SuppressMouseDeltaFrames { get; set; }
 
+        /// <summary>
+        /// Editor RMB look / orbit hides the OS cursor and wraps at the monitor edge.
+        /// <see cref="GameCursorOverlay.DesiredHostCursorState"/> reads this.
+        /// </summary>
+        public static bool EditorLookCursorHidden { get; set; }
+
+        /// <summary>
+        /// Editor RMB look grabs the cursor the same way play-mode FPS look does,
+        /// so <see cref="MouseDeltaX"/> is raw relative motion instead of a polled screen position.
+        /// </summary>
+        public static bool EditorLookCursorGrabbed { get; set; }
+
+        /// <summary>
+        /// Editor RMB look, invoked from the window update immediately after the mouse
+        /// poll. Same sample the FPS controller reads later in the frame — not buried
+        /// in the UI tree walk.
+        /// </summary>
+        public static Action? EditorLookTick;
+
         public static void ConsumeMouseDeltaSuppression()
         {
             if (SuppressMouseDeltaFrames <= 0)

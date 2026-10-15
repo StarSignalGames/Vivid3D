@@ -55,6 +55,9 @@ namespace Virtual3D.Draw
         /// <summary>When true, camera-facing billboard particles appear in RT reflection bounces (not primary rays).</summary>
         public static bool EnableBillboardReflections { get; set; } = true;
         public static bool EnableShadows { get; set; } = true;
+
+        /// <summary>Lights past the two shadow lights still add light. Off shades only those two.</summary>
+        public static bool EnableFillLights { get; set; } = true;
         /// <summary>
         /// Reflection misses sample the CubeMap sky cubemap (same as the skybox pass).
         /// Independent of <see cref="EnvIntensity"/> / PBR IBL. No-op under PBR sky.
@@ -105,6 +108,18 @@ namespace Virtual3D.Draw
         /// </summary>
         public static bool EnableRtWater { get; set; } = true;
 
+        /// <summary>
+        /// Set while the editor camera is looking, flying, or panning. Saved toggles stay put;
+        /// the frame uses <see cref="UseReflections"/> and the other <c>Use*</c> accessors.
+        /// </summary>
+        public static bool NavigationQualityCut { get; set; }
+
+        public static bool UseReflections => EnableReflections && !NavigationQualityCut;
+        public static bool UseTemporal => EnableTemporal && !NavigationQualityCut;
+        public static bool UseDistanceRtAa => EnableDistanceRtAa && !NavigationQualityCut;
+        public static bool UseRtAntiAliasing => EnableRtAntiAliasing && !NavigationQualityCut;
+        public static bool UseRtWater => EnableRtWater && !NavigationQualityCut;
+
         public static void NotifyManualEdit()
         {
             Setup = RaytracingSetup.Custom;
@@ -123,6 +138,7 @@ namespace Virtual3D.Draw
             EnableReflections = true;
             EnableBillboardReflections = true;
             EnableShadows = true;
+            EnableFillLights = true;
             EnableDielectricReflections = true;
             EnableSkyboxReflections = true;
             EnableRtAntiAliasing = true;
@@ -351,6 +367,7 @@ namespace Virtual3D.Draw
             EnableReflections = true;
             EnableBillboardReflections = true;
             EnableShadows = true;
+            EnableFillLights = true;
             EnableDielectricReflections = true;
             EnableSkyboxReflections = true;
             ReflectionMetallicMin = 0f;

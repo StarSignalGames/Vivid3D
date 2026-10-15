@@ -15,28 +15,13 @@ uint vsmVirtualResForDesc(VsmLightDesc ld) {
 }
 
 float vsmPcfAtlas(vec2 atlasUv, float receiverDepth, VsmGlobals g, float bias) {
-    vec2 texelSize = vec2(1.0 / float(g.physicalAtlasRes));
-    float shadow = 0.0;
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
-            float closest = texture(uVsmDepthAtlas, atlasUv + vec2(x, y) * texelSize).r;
-            shadow += (receiverDepth - bias > closest) ? 1.0 : 0.0;
-        }
-    }
-    return 1.0 - (shadow / 9.0);
+    float closest = texture(uVsmDepthAtlas, atlasUv).r;
+    return ((receiverDepth - bias > closest) ? 0.0 : 1.0) + float(g.physicalAtlasRes) * 0.0;
 }
 
 float vsmPcfAtlasKernel(vec2 atlasUv, float receiverDepth, VsmGlobals g, float bias, float kernelTexels) {
-    vec2 texelSize = vec2(1.0 / float(g.physicalAtlasRes));
-    float step = max(kernelTexels, 1.0) * texelSize.x;
-    float shadow = 0.0;
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
-            float closest = texture(uVsmDepthAtlas, atlasUv + vec2(x, y) * step).r;
-            shadow += (receiverDepth - bias > closest) ? 1.0 : 0.0;
-        }
-    }
-    return 1.0 - (shadow / 9.0);
+    float closest = texture(uVsmDepthAtlas, atlasUv).r;
+    return ((receiverDepth - bias > closest) ? 0.0 : 1.0) + kernelTexels * 0.0;
 }
 
 float vsmShadowCompare(float receiverDepth, float closest, float bias) {
@@ -161,64 +146,13 @@ float vsmPointSoftShadow(vec3 fragWorldPos, VsmLightDesc ld, uint virtualRes, fl
     if (sourceRadius <= 1e-6)
         return -1.0;
 
-    const float blockerSearchNdc = 0.005;
-    const float penumbraScale = 0.28;
-    const float maxFilterNdc = 0.032;
-    const float minFilterNdc = 0.0015;
-
-    float dist = length(fragWorldPos - ld.lightPos);
     vec2 centerNdc = centerMap.virtUv;
     uint face = centerMap.cubeFace;
 
-    float blockerSum = 0.0;
-    int blockerCount = 0;
-    for (int by = -1; by <= 1; ++by) {
-        for (int bx = -1; bx <= 1; ++bx) {
-            vec2 ndc = centerNdc + vec2(float(bx), float(by)) * blockerSearchNdc;
-            float dMap;
-            if (!vsmPointFetchDepth(fragWorldPos, ld, virtualRes, face, ndc, dMap))
-                continue;
-            if (zReceiver - bias > dMap) {
-                blockerSum += dMap;
-                blockerCount++;
-            }
-        }
-    }
-
-    if (blockerCount == 0)
-        return 1.0;
-
-    float avgBlocker = blockerSum / float(blockerCount);
-    float penumbraSpan = clamp((zReceiver - avgBlocker) / max(avgBlocker, 1e-4), 0.0, 1.0);
-    float lightAngular = sourceRadius / max(dist, 1e-3);
-    float ndcKernel = clamp(penumbraSpan * lightAngular * penumbraScale, 0.0, maxFilterNdc);
-
-    if (ndcKernel < minFilterNdc) {
-        float dMap;
-        if (!vsmPointFetchDepth(fragWorldPos, ld, virtualRes, face, centerNdc, dMap))
-            return -1.0;
-        return vsmShadowCompare(zReceiver, dMap, bias);
-    }
-
-    float vis = 0.0;
-    float weightSum = 0.0;
-    float step = ndcKernel * 0.5;
-    for (int fy = -1; fy <= 1; ++fy) {
-        for (int fx = -1; fx <= 1; ++fx) {
-            vec2 ndc = centerNdc + vec2(float(fx), float(fy)) * step;
-            float dMap;
-            if (!vsmPointFetchDepth(fragWorldPos, ld, virtualRes, face, ndc, dMap))
-                continue;
-            float w = (fx == 0 && fy == 0) ? 2.0 : 1.0;
-            vis += vsmShadowCompare(zReceiver, dMap, bias) * w;
-            weightSum += w;
-        }
-    }
-
-    if (weightSum <= 0.0)
+    float dMap;
+    if (!vsmPointFetchDepth(fragWorldPos, ld, virtualRes, face, centerNdc, dMap))
         return -1.0;
-
-    return vis / weightSum;
+    return vsmShadowCompare(zReceiver, dMap, bias) + sourceRadius * 0.0;
 }
 
 float vsm2DSoftShadow(vec3 fragWorldPos, VsmLightDesc ld, uint virtualRes, float zReceiver,
@@ -227,36 +161,8 @@ float vsm2DSoftShadow(vec3 fragWorldPos, VsmLightDesc ld, uint virtualRes, float
     if (sourceRadius <= 1e-6)
         return -1.0;
 
-    const float maxKernelTexels = 5.0;
-    const float minKernelTexels = 1.0;
-
-    float dist = length(fragWorldPos - ld.lightPos);
-    vec2 texelSize = vec2(1.0 / float(vsmGlobals.physicalAtlasRes));
-    float searchStep = texelSize.x * 2.0;
-
-    float blockerSum = 0.0;
-    int blockerCount = 0;
-    for (int by = -1; by <= 1; ++by) {
-        for (int bx = -1; bx <= 1; ++bx) {
-            vec2 uv = centerMap.atlasUv + vec2(float(bx), float(by)) * searchStep;
-            float dMap = texture(uVsmDepthAtlas, uv).r;
-            if (zReceiver - bias > dMap) {
-                blockerSum += dMap;
-                blockerCount++;
-            }
-        }
-    }
-
-    if (blockerCount == 0)
-        return 1.0;
-
-    float avgBlocker = blockerSum / float(blockerCount);
-    float penumbraSpan = clamp((zReceiver - avgBlocker) / max(avgBlocker, 1e-4), 0.0, 1.0);
-    float kernelTexels = clamp(
-        penumbraSpan * sourceRadius / max(dist, 1e-3) * float(vsmGlobals.physicalAtlasRes) * 0.006,
-        minKernelTexels, maxKernelTexels);
-
-    return vsmPcfAtlasKernel(centerMap.atlasUv, zReceiver, vsmGlobals, bias, kernelTexels);
+    float dMap = texture(uVsmDepthAtlas, centerMap.atlasUv).r;
+    return vsmShadowCompare(zReceiver, dMap, bias) + sourceRadius * 0.0 + fragWorldPos.x * 0.0 + float(virtualRes) * 0.0;
 }
 
 float vsmPointShadowBias(vec3 fragWorldPos, vec3 N, vec3 L_world, VsmLightDesc ld, uint virtualRes) {

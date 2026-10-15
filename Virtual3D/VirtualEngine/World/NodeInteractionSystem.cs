@@ -133,7 +133,11 @@ namespace Virtual3D.World
             float nextDist = float.MaxValue;
             float blockerDist = float.MaxValue;
 
-            if (sceneHit.Hit)
+            if (sceneHit.Hit && sceneHit.HitNode != null && sceneHit.HitNode.IsOmittedFromScenePick)
+            {
+                // Viewmodel clipped the ray. It is not a target and must not block the item behind it.
+            }
+            else if (sceneHit.Hit)
             {
                 GraphNode? interactable = FindInteractableAncestor(sceneHit.HitNode);
                 if (interactable != null)
@@ -194,6 +198,8 @@ namespace Virtual3D.World
             for (int i = 0; i < InteractableScratch.Count; i++)
             {
                 GraphNode node = InteractableScratch[i];
+                if (node.IsOmittedFromScenePick)
+                    continue;
                 if (node.InteractionCollision != InteractionCollisionType.Cube
                     && node.InteractionCollision != InteractionCollisionType.Convex)
                     continue;
@@ -437,7 +443,9 @@ namespace Virtual3D.World
 
         private static void CollectInteractables(GraphNode node, List<GraphNode> list)
         {
-            if (node.IsActive && node.IsAimHoverTarget)
+            // Held weapons live under the player. They stay Pickupable until the bag
+            // clears that flag; either way they must not win the aim hover outline.
+            if (node.IsActive && node.IsAimHoverTarget && !IsPlayerNode(node))
                 list.Add(node);
 
             foreach (var child in node.Children)
@@ -451,6 +459,8 @@ namespace Virtual3D.World
         {
             for (GraphNode? n = node; n != null; n = n.Parent as GraphNode)
             {
+                if (IsPlayerNode(n))
+                    return null;
                 if (n.IsAimHoverTarget)
                     return n;
             }

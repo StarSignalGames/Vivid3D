@@ -50,20 +50,32 @@ namespace Virtual3D.World
             GameObject[] snap = ArrayPool<GameObject>.Shared.Rent(n);
             for (int i = 0; i < n; i++)
                 snap[i] = children[i];
+            GameObject[]? previousSnap = _childSnap;
+            Action<GameObject>? previousBody = _childBody;
+            _childSnap = snap;
+            _childBody = body;
             try
             {
-                EngineJobSystem.ParallelFor(n, i =>
-                {
-                    GameObject child = snap[i];
-                    if (child != null)
-                        body(child);
-                }, MinCount);
+                EngineJobSystem.ParallelFor(n, _childAt, MinCount);
             }
             finally
             {
+                _childSnap = previousSnap;
+                _childBody = previousBody;
                 Array.Clear(snap, 0, n);
                 ArrayPool<GameObject>.Shared.Return(snap);
             }
+        }
+
+        private static GameObject[]? _childSnap;
+        private static Action<GameObject>? _childBody;
+        private static readonly Action<int> _childAt = ChildAt;
+
+        private static void ChildAt(int i)
+        {
+            GameObject child = _childSnap![i];
+            if (child != null)
+                _childBody!(child);
         }
 
         public static int ForGraphChildren(List<GameObject> children, Action<GraphNode> body)
@@ -113,17 +125,29 @@ namespace Virtual3D.World
                     snap[w++] = gn;
             }
 
+            GraphNode[]? previousSnap = _graphSnap;
+            Action<GraphNode>? previousBody = _graphBody;
+            _graphSnap = snap;
+            _graphBody = body;
             try
             {
-                EngineJobSystem.ParallelFor(gnCount, i => body(snap[i]), MinCount);
+                EngineJobSystem.ParallelFor(gnCount, _graphAt, MinCount);
             }
             finally
             {
+                _graphSnap = previousSnap;
+                _graphBody = previousBody;
                 Array.Clear(snap, 0, gnCount);
                 ArrayPool<GraphNode>.Shared.Return(snap);
             }
 
             return gnCount;
         }
+
+        private static GraphNode[]? _graphSnap;
+        private static Action<GraphNode>? _graphBody;
+        private static readonly Action<int> _graphAt = GraphAt;
+
+        private static void GraphAt(int i) => _graphBody!(_graphSnap![i]);
     }
 }

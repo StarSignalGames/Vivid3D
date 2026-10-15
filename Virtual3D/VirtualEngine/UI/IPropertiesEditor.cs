@@ -290,6 +290,7 @@ namespace Virtual3D.UI
         private const float ModifierActionsHeight = 36f;
         private List<PropertyBinder> _binders = new List<PropertyBinder>();
         private Dictionary<string, bool> _categoryExpanded = new Dictionary<string, bool>();
+        private readonly Dictionary<string, bool> _listExpanded = new Dictionary<string, bool>();
         private Dictionary<string, List<PropertyInfo>> _categoryProperties = new Dictionary<string, List<PropertyInfo>>();
         private static object? _propertyClipboard;
         private Dictionary<(object Target, string PropName), object?> _defaultValues = new Dictionary<(object Target, string PropName), object?>();
@@ -1766,7 +1767,7 @@ namespace Virtual3D.UI
 
             // --- PROPERTY DISCOVERY & GROUPING ---
             var categories = new Dictionary<string, List<PropertyData>>();
-            var preferredOrder = new List<string> { "Particle FX Control", "Transform", "Timeline", "Keyframe Data", "General", "State", "Emission", "Movement", "Particle", "Color", "Size", "Appearance", "Interaction" };
+            var preferredOrder = new List<string> { "Particle FX Control", "Transform", "Timeline", "Keyframe Data", "General", "Node", "State", "Emission", "Movement", "Particle", "Color", "Size", "Appearance", "Interaction" };
 
             if (_target != null)
             {
@@ -1784,6 +1785,7 @@ namespace Virtual3D.UI
                     if (browsableAttr != null && !browsableAttr.Browsable) continue;
                     if (_target is IDynamicProperties dp && !dp.IsPropertyVisible(prop.Name)) continue;
                     if (Attribute.IsDefined(prop, typeof(HideInEditorAttribute))) continue;
+                    if (IsHiddenGraphPinList(prop)) continue;
 
                     string catName = InferRootCategory(prop, _target);
                     if (!MatchesSearch(prop.Name, catName, SearchCategoryOf(prop))) continue;
@@ -1917,6 +1919,8 @@ namespace Virtual3D.UI
                 groupTitle = postGroup.Name;
             bool grouped = !string.IsNullOrWhiteSpace(groupTitle);
             bool groupEmitted = false;
+            foreach (var catName in sortedCategoryNames)
+                EnsureCategoryExpansionDefault(catName, sortedCategoryNames.Count);
             ComputeSharedLabelColumn(categories, sortedCategoryNames);
 
             foreach (var catName in sortedCategoryNames)
@@ -1932,18 +1936,7 @@ namespace Virtual3D.UI
                     newChildren.Add(new UIControl { Size = new Vector2(w, GameUI.CurrentTheme.FlatChrome ? 10 : 5), CanFocus = false, IsEnabled = false });
                 }
 
-                if (!_categoryExpanded.ContainsKey(catName))
-                {
-                    // Dense composite FX (explosions) create many emitter categories. Expanding
-                    // all of them by default exhausts Draw2D's per-frame VBO and blanks the UI.
-                    bool keepOpen =
-                        sortedCategoryNames.Count <= 4
-                        || catName.Equals("Particle FX Control", StringComparison.OrdinalIgnoreCase)
-                        || catName.Equals("Transform", StringComparison.OrdinalIgnoreCase)
-                        || catName.Equals("Particle FX", StringComparison.OrdinalIgnoreCase)
-                        || catName.StartsWith("Item ", StringComparison.OrdinalIgnoreCase);
-                    _categoryExpanded[catName] = keepOpen;
-                }
+                EnsureCategoryExpansionDefault(catName, sortedCategoryNames.Count);
 
                 if (grouped && !groupEmitted)
                 {
@@ -1959,7 +1952,11 @@ namespace Virtual3D.UI
                     GameUI.L(catName),
                     w,
                     _categoryExpanded[catName],
-                    expanded => _categoryExpanded[catName] = expanded);
+                    expanded =>
+                    {
+                        _categoryExpanded[catName] = expanded;
+                        RebuildUI();
+                    });
                 if (grouped)
                     section.Header.LabelIndent = 14f;
                 section.Header.PropertyCount = propsInCat.Count;
@@ -2737,7 +2734,10 @@ namespace Virtual3D.UI
         private class PropertyListHeader : UIControl
         {
             public string Title { get; set; } = "";
+            public int Count { get; set; }
+            public bool IsExpanded { get; set; } = true;
             public Action? OnAddClicked { get; set; }
+            public Action? OnToggle { get; set; }
 
             private readonly TextButton _addButton;
 
@@ -2759,6 +2759,16 @@ namespace Virtual3D.UI
                 AddChild(_addButton);
             }
 
+            public override void OnMouseDown(MouseButton button)
+            {
+                base.OnMouseDown(button);
+                if (button != MouseButton.Left || OnToggle == null)
+                    return;
+                if (LocalMouseHit.X > Size.X - 36f)
+                    return;
+                OnToggle.Invoke();
+            }
+
             public override void OnRender(Draw2D renderer, Font? font)
             {
                 var theme = GameUI.CurrentTheme;
@@ -2771,7 +2781,28 @@ namespace Virtual3D.UI
                         string display = Regex.Replace(Title, "([a-z])([A-Z])", "$1 $2");
                         float ts = 0.62f;
                         float ty = (Size.Y - f.Height * ts) * 0.5f + f.Ascent * ts;
-                        f.DrawString(renderer, display, new Vector2(12f, ty), ts, theme.PropListHeaderTextColor);
+                        Vector4 col = theme.PropListHeaderTextColor;
+                        if (!IsExpanded)
+                            col.W *= 0.75f;
+                        float cx = 16f;
+                        float cy = Size.Y * 0.5f;
+                        Vector4 chev = col;
+                        if (IsExpanded)
+                        {
+                            renderer.DrawLine(new Vector2(cx - 3.5f, cy - 1.5f), new Vector2(cx, cy + 2f), chev, 1.3f);
+                            renderer.DrawLine(new Vector2(cx, cy + 2f), new Vector2(cx + 3.5f, cy - 1.5f), chev, 1.3f);
+                        }
+                        else
+                        {
+                            renderer.DrawLine(new Vector2(cx - 1.5f, cy - 3.5f), new Vector2(cx + 2f, cy), chev, 1.3f);
+                            renderer.DrawLine(new Vector2(cx + 2f, cy), new Vector2(cx - 1.5f, cy + 3.5f), chev, 1.3f);
+                        }
+                        f.DrawString(renderer, display, new Vector2(28f, ty), ts, col);
+                        string count = Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        float cs = 0.58f;
+                        Vector2 csz = f.MeasureString(count, cs);
+                        float countX = Size.X - 36f - csz.X;
+                        f.DrawString(renderer, count, new Vector2(countX, ty), cs, col);
                     }
                     _addButton.Position = new Vector2(Size.X - 28, (Size.Y - _addButton.Size.Y) * 0.5f);
                     _addButton.NormalColor = theme.PropHeaderNormalColor;
@@ -3182,29 +3213,61 @@ namespace Virtual3D.UI
                 measured = font.MeasureString(labelText, PropertyLabelTextScale).X;
 
             bool flat = GameUI.CurrentTheme.FlatChrome;
-            float pad = flat
-                ? PropertyLabelLeftPadding + PropertyPinGutter
-                : PropertyLabelLeftPadding;
-            float required = pad + measured + (flat ? 12f : PropertyLabelValueGap);
-            float labelColumn = flat ? required : Math.Max(PropertyDefaultLabelColumn, required);
-            float maxColumn = Math.Max(flat ? 96f : PropertyDefaultLabelColumn, rowWidth - (flat ? 48f : PropertyMinValueWidth));
-            return Math.Min(Math.Max(labelColumn, flat ? 96f : 0f), maxColumn);
+            float reserve = flat ? PropertyPinGutter : PropertyLabelValueGap;
+            return PropertyLabelLeftPadding + measured + reserve;
+        }
+
+        private void EnsureCategoryExpansionDefault(string catName, int categoryCount)
+        {
+            if (_categoryExpanded.ContainsKey(catName))
+                return;
+            // Dense composite FX (explosions) create many emitter categories. Expanding
+            // all of them by default exhausts Draw2D's per-frame VBO and blanks the UI.
+            bool keepOpen =
+                categoryCount <= 4
+                || catName.Equals("Particle FX Control", StringComparison.OrdinalIgnoreCase)
+                || catName.Equals("Transform", StringComparison.OrdinalIgnoreCase)
+                || catName.Equals("Particle FX", StringComparison.OrdinalIgnoreCase)
+                || catName.StartsWith("Item ", StringComparison.OrdinalIgnoreCase);
+            if (catName.Equals("Node", StringComparison.OrdinalIgnoreCase))
+                keepOpen = false;
+            _categoryExpanded[catName] = keepOpen;
+        }
+
+        /// <summary>Material and logic graphs edit pins on the node, not as property lists.</summary>
+        private bool IsHiddenGraphPinList(PropertyInfo prop)
+        {
+            if (prop.Name is not ("Inputs" or "Outputs"))
+                return false;
+            if (prop.DeclaringType != typeof(EditorNode) || _target == null)
+                return false;
+            for (var type = _target.GetType(); type != null; type = type.BaseType)
+            {
+                if (type.Name is "MaterialNode" or "LogicNode")
+                    return true;
+            }
+            return false;
         }
 
         private void ComputeSharedLabelColumn(Dictionary<string, List<PropertyData>> categories, List<string> names)
         {
             float rowW = Math.Max(200f, _propertiesContainer.Size.X - 20f);
-            float col = PropertyDefaultLabelColumn;
+            bool flat = GameUI.CurrentTheme.FlatChrome;
+            float col = flat ? 0f : PropertyDefaultLabelColumn;
             foreach (var catName in names)
             {
                 if (!string.IsNullOrEmpty(CategoryFilter)
                     && !string.Equals(catName, CategoryFilter, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (flat && _categoryExpanded.TryGetValue(catName, out bool open) && !open)
                     continue;
                 if (!categories.TryGetValue(catName, out var list))
                     continue;
                 foreach (var prop in list)
                     col = Math.Max(col, ComputePropertyLabelColumnWidth(GetPropertyDisplayName(prop), rowW));
             }
+            if (flat && col < 1f)
+                col = PropertyLabelLeftPadding + PropertyPinGutter + 48f;
             _labelColumn = col;
         }
 
@@ -3473,15 +3536,20 @@ namespace Virtual3D.UI
                     renderer.DrawRoundedRectOutline(inset, pillSize, accent, 5f, 1.5f);
                 }
 
-                float pinA = IsPinned ? 0.95f : (0.28f + 0.55f * _hoverT);
-                Vector4 pinCol = IsPinned
-                    ? new Vector4(accent.X, accent.Y, accent.Z, pinA)
-                    : new Vector4(theme.PropListHeaderTextColor.X, theme.PropListHeaderTextColor.Y, theme.PropListHeaderTextColor.Z, pinA);
-                Vector2 pinC = PinCenter();
-                if (pinHot)
-                    renderer.DrawRoundedRect(pinC - new Vector2(8f, 8f), new Vector2(16f, 16f),
-                        new Vector4(accent.X, accent.Y, accent.Z, 0.16f), 4f);
-                DrawPinStar(renderer, pinC, 4.4f, pinCol);
+                // Decorator only when pinned or the row is hot (Blender keyframe dot).
+                bool showPin = IsPinned || _hoverT > 0.08f;
+                if (showPin)
+                {
+                    float pinA = IsPinned ? 0.95f : (0.35f + 0.55f * _hoverT);
+                    Vector4 pinCol = IsPinned
+                        ? new Vector4(accent.X, accent.Y, accent.Z, pinA)
+                        : new Vector4(theme.PropListHeaderTextColor.X, theme.PropListHeaderTextColor.Y, theme.PropListHeaderTextColor.Z, pinA);
+                    Vector2 pinC = PinCenter();
+                    if (pinHot)
+                        renderer.DrawRoundedRect(pinC - new Vector2(8f, 8f), new Vector2(16f, 16f),
+                            new Vector4(accent.X, accent.Y, accent.Z, 0.16f), 4f);
+                    DrawPinStar(renderer, pinC, 4.4f, pinCol);
+                }
             }
 
             internal bool IsPinHit(Vector2 p)
@@ -3492,7 +3560,9 @@ namespace Virtual3D.UI
 
             private Vector2 PinCenter()
             {
-                float x = GameUI.CurrentTheme.FlatChrome ? 26f : LabelWidth - 9f;
+                float x = GameUI.CurrentTheme.FlatChrome
+                    ? LabelWidth - PropertyPinGutter * 0.5f
+                    : LabelWidth - 9f;
                 return new Vector2(x, Size.Y * 0.5f);
             }
 
@@ -3976,17 +4046,16 @@ namespace Virtual3D.UI
             // Label column — width follows measured text + gap before value controls
             float labelY = (rowHeight - 18) / 2f;
             var description = prop.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()?.Description;
-            float labelPad = GameUI.CurrentTheme.FlatChrome
-                ? PropertyLabelLeftPadding + PropertyPinGutter
-                : PropertyLabelLeftPadding;
-            float labelTextWidth = Math.Max(20f, labelWidth - labelPad - PropertyLabelValueGap);
+            float labelPad = PropertyLabelLeftPadding;
+            float labelRightReserve = GameUI.CurrentTheme.FlatChrome ? PropertyPinGutter : PropertyLabelValueGap;
+            float labelTextWidth = Math.Max(20f, labelWidth - labelPad - labelRightReserve);
             var label = new HighlightedTextLabel { 
                 Text = formattedName, 
                 HighlightText = _searchFilter,
                 Position = new Vector2(labelPad, labelY), 
                 Size = new Vector2(labelTextWidth, 18), 
                 TextScale = PropertyLabelTextScale,
-                HorizontalAlignment = GameUI.CurrentTheme.FlatChrome ? UIAlignment.Right : UIAlignment.Left,
+                HorizontalAlignment = UIAlignment.Left,
                 TextColor = GameUI.CurrentTheme.FlatChrome ? GameUI.CurrentTheme.PropListHeaderTextColor : GameUI.CurrentTheme.TextColor,
                 Tooltip = string.IsNullOrEmpty(description) ? null : GameUI.L(description),
                 ClipsContent = true
@@ -3997,7 +4066,7 @@ namespace Virtual3D.UI
             if ((propType == typeof(Vector3) || propType == typeof(Vector4)) && (prop.Name.Contains("Color") || prop.Name.Contains("Tint") || prop.Name.Contains("Color4")))
             {
                 Vector4 colorVal = (propType == typeof(Vector3)) ? new Vector4((Vector3)val!, 1.0f) : (Vector4)val!;
-                var swatch = new ColorSwatch { Position = new Vector2(labelWidth - 22, (rowHeight - 14) / 2f), Size = new Vector2(14, 14), Color = colorVal };
+                var swatch = new ColorSwatch { Position = new Vector2(labelWidth + 4f, (rowHeight - 14) / 2f), Size = new Vector2(14, 14), Color = colorVal };
                 swatch.OnClick = () => OpenColorPicker(prop, swatch);
                 row.AddChild(swatch);
                 binders.Add(new PropertyBinder { Property = prop, Control = swatch, Background = bg });
@@ -4668,7 +4737,7 @@ namespace Virtual3D.UI
                 binders.Add(new PropertyBinder { Property = prop, Control = toggle, Background = bg });
                 
                 valArea.AutoSizeChildren = false;
-                valArea.HorizontalAlignment = HAlignment.Right;
+                valArea.HorizontalAlignment = HAlignment.Left;
                 valArea.AddChild(toggle);
             }
             else if (propType.IsEnum)
@@ -4788,11 +4857,22 @@ namespace Virtual3D.UI
             var list = prop.GetValue(_target) as System.Collections.IList;
             if (list == null) return;
 
-            // List Header
+            string listKey = prop.Name;
+            if (!_listExpanded.ContainsKey(listKey))
+                _listExpanded[listKey] = list.Count <= 3;
+
+            // List Header — Unity/Unreal array: count on the row, elements folded until opened.
             var headerRow = new PropertyListHeader
             {
                 Title = formattedName,
+                Count = list.Count,
+                IsExpanded = _listExpanded[listKey],
                 Size = new Vector2(w, 28)
+            };
+            headerRow.OnToggle = () =>
+            {
+                _listExpanded[listKey] = !_listExpanded[listKey];
+                RebuildUI();
             };
             headerRow.OnAddClicked = () =>
             {
@@ -4800,9 +4880,13 @@ namespace Virtual3D.UI
                 if (itemType == typeof(string)) list.Add("");
                 else if (itemType == typeof(float)) list.Add(0.0f);
                 else if (itemType == typeof(int)) list.Add(0);
+                _listExpanded[listKey] = true;
                 RebuildUI();
             };
             targetContainer.AddChild(headerRow);
+
+            if (!_listExpanded[listKey])
+                return;
 
             // List Items
             bool isAssetList = prop.Name.ToLower().Contains("texture") || prop.Name.ToLower().Contains("image") || prop.Name.ToLower().Contains("icon") || prop.Name.ToLower().Contains("fx") || prop.Name.ToLower().Contains("effect") || prop.Name.ToLower().Contains("event");
@@ -4815,7 +4899,25 @@ namespace Virtual3D.UI
                 var row = new PropertyRow { Size = new Vector2(w, rowHeight), Bg = itemBg };
                 row.AddChild(itemBg);
 
-                row.AddChild(new TextLabel { Text = $"  [{i}]", Position = new Vector2(30, isAssetList ? (rowHeight - 18) / 2f : 3), Size = new Vector2(130, 18), TextScale = 0.6f, TextColor = new Vector4(0.6f, 0.6f, 0.6f, 1.0f) });
+                string itemLabel = $"  [{i}]";
+                string? itemMeta = null;
+                if (list[index] is EditorPin pin)
+                {
+                    itemLabel = pin.Name;
+                    itemMeta = pin.Type.ToString();
+                }
+                row.AddChild(new TextLabel { Text = itemLabel, Position = new Vector2(28, isAssetList ? (rowHeight - 18) / 2f : 3), Size = new Vector2(itemMeta != null ? 110 : 130, 18), TextScale = 0.6f, TextColor = new Vector4(0.78f, 0.80f, 0.84f, 1.0f) });
+                if (itemMeta != null)
+                {
+                    row.AddChild(new TextLabel
+                    {
+                        Text = itemMeta,
+                        Position = new Vector2(140, isAssetList ? (rowHeight - 18) / 2f : 3),
+                        Size = new Vector2(w - 180, 18),
+                        TextScale = 0.58f,
+                        TextColor = new Vector4(0.55f, 0.58f, 0.64f, 1.0f)
+                    });
+                }
 
                 float valX = 160;
                 if (isAssetList)
@@ -5036,6 +5138,10 @@ namespace Virtual3D.UI
         {
             var catAttr = prop.GetCustomAttribute<System.ComponentModel.CategoryAttribute>();
             if (catAttr != null) return catAttr.Category;
+            // Graph chrome is not a domain property. Keep it in its own folded section.
+            if (prop.DeclaringType == typeof(EditorNode)
+                && prop.Name is "Name" or "Description" or "Position" or "Size" or "SideBySideLayout")
+                return "Node";
             if (target is GameObject go && go.Category != "General") return go.Category;
             string nameLower = prop.Name.ToLowerInvariant();
             if (nameLower.Contains("position") || nameLower.Contains("rotation") || nameLower.Contains("scale") || nameLower.Contains("pivot") || nameLower.Contains("anchor"))

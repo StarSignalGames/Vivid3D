@@ -243,9 +243,11 @@ namespace Virtual3D.UI
                             newY += centeringOffset.Y;
                         }
 
+                        // Roots only. A child within 30px of its parent (the conversation portrait)
+                        // was being stretched to the full parent, so authored insets never showed.
                         const float coverSnap = 30.0f;
-                        bool coversParent =
-                            designPos.X <= coverSnap && designPos.Y <= coverSnap
+                        bool coversParent = isRootContext
+                            && designPos.X <= coverSnap && designPos.Y <= coverSnap
                             && (designPos.X + designSize.X) >= parentDesign.X - coverSnap
                             && (designPos.Y + designSize.Y) >= parentDesign.Y - coverSnap;
 

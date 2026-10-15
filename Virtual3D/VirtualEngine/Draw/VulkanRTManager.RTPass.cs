@@ -84,7 +84,7 @@ namespace Virtual3D.Draw
             var finalInvProj = Matrix4.Invert(vProj);
 
             var rasterForWater = VulkanRasterManager.FindForRt(this);
-            bool wantsRtWater = RtSettings.EnableRtWater && rasterForWater != null && rasterForWater.WantsRtWater;
+            bool wantsRtWater = RtSettings.UseRtWater && rasterForWater != null && rasterForWater.WantsRtWater;
 
             if (hasRtGeometry)
             {

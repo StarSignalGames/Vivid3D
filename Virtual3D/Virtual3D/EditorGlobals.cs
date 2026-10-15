@@ -61,6 +61,13 @@ namespace VirtualEditor
         Triangles
     }
 
+    /// <summary>Scene View mouse look. Freelook needs RMB. AlwaysRotate follows the mouse.</summary>
+    public enum CameraMode
+    {
+        Freelook,
+        AlwaysRotate
+    }
+
     /// <summary>How the editor presents the viewport while playing.</summary>
     public enum PlayDisplayMode
     {
@@ -92,6 +99,9 @@ namespace VirtualEditor
         public bool ShowViewportSoundIcons { get; set; } = true;
         public bool ShowViewportEmptyNodeIcons { get; set; } = true;
         public bool ShowViewportParticleFxIcons { get; set; } = true;
+
+        /// <summary>Scene View bottom-left FPS / View / VRAM plate.</summary>
+        public bool ShowViewportFpsOverlay { get; set; } = true;
 
         // Display HDR (editor-global, Vulkan)
         public bool EnableDisplayHdr { get; set; }
@@ -547,6 +557,9 @@ namespace VirtualEditor
         // From former EditorGlobals
         public static GizmoSpace SpaceMode { get; set; } = GizmoSpace.Local;
 
+        /// <summary>Scene View camera mouse mode. Not saved; Freelook is the default each session.</summary>
+        public static CameraMode CameraMode { get; set; } = CameraMode.Freelook;
+
         private static GraphNode? _selectedNode;
         public static GraphNode? SelectedNode
         {
@@ -578,6 +591,9 @@ namespace VirtualEditor
         public static bool ShowViewportSoundIcons { get; set; } = true;
         public static bool ShowViewportEmptyNodeIcons { get; set; } = true;
         public static bool ShowViewportParticleFxIcons { get; set; } = true;
+
+        /// <summary>Scene View bottom-left FPS / View / VRAM plate.</summary>
+        public static bool ShowViewportFpsOverlay { get; set; } = true;
 
         /// <summary>Fired when <see cref="ViewportRenderMode"/> changes (menu bar + Scene View dropdown).</summary>
         public static event Action? ViewportRenderModeChanged;
@@ -622,6 +638,7 @@ namespace VirtualEditor
                     ShowViewportSoundIcons = ShowViewportSoundIcons,
                     ShowViewportEmptyNodeIcons = ShowViewportEmptyNodeIcons,
                     ShowViewportParticleFxIcons = ShowViewportParticleFxIcons,
+                    ShowViewportFpsOverlay = ShowViewportFpsOverlay,
                     EnableDisplayHdr = Virtual3D.Draw.HdrDisplay.Enable,
                     HdrOutputMode = Virtual3D.Draw.HdrDisplay.PreferredMode.ToString(),
                     HdrPaperWhiteNits = Virtual3D.Draw.HdrDisplay.PaperWhiteNits,
@@ -670,6 +687,7 @@ namespace VirtualEditor
                         ShowViewportSoundIcons = config.ShowViewportSoundIcons;
                         ShowViewportEmptyNodeIcons = config.ShowViewportEmptyNodeIcons;
                         ShowViewportParticleFxIcons = config.ShowViewportParticleFxIcons;
+                        ShowViewportFpsOverlay = config.ShowViewportFpsOverlay;
                         // Restore last hub project only when nothing was passed on the command line.
                         // Manager Open / CLI paths set ProjectPathFromCommandLine first; overwriting
                         // them here made VirtualEditor always reopen the previous project.

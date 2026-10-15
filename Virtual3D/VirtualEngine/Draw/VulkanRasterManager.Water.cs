@@ -74,7 +74,7 @@ namespace Virtual3D.Draw
 
         /// <summary>Water present and Enable RT Water is on (may still fall back if TLAS empty).</summary>
         public bool WantsRtWater =>
-            RtSettings.EnableRtWater && _waterSurfacesActive && _waterScratch.Count > 0;
+            RtSettings.UseRtWater && _waterSurfacesActive && _waterScratch.Count > 0;
 
         /// <summary>Set by the RT pass when water will be drawn after hybrid compose.</summary>
         public void SetDeferWaterDrawForRt(bool defer) => _deferWaterDrawForRt = defer;

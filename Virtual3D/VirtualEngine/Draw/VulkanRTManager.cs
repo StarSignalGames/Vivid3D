@@ -95,9 +95,9 @@ namespace Virtual3D.Draw
             MaxRayDistance = RtSettings.MaxRayDistance;
             ShadowRayBias = RtSettings.ShadowRayBias;
             BounceCount = RtSettings.BounceCount;
-            EnableReflections = RtSettings.EnableReflections ? 1 : 0;
-            EnableShadows = RtSettings.EnableShadows ? 1 : 0;
-            EnableTemporal = RtSettings.EnableTemporal ? 1 : 0;
+            EnableReflections = RtSettings.UseReflections ? 1 : 0;
+            EnableShadows = (RtSettings.EnableShadows ? 1 : 0) | (RtSettings.EnableFillLights ? 2 : 0);
+            EnableTemporal = RtSettings.UseTemporal ? 1 : 0;
             ReflectionMetallicMin = RtSettings.ReflectionMetallicMin;
             IndirectScale = RtSettings.IndirectScale;
             EnableDielectricReflections = RtSettings.EnableDielectricReflections ? 1 : 0;
@@ -107,8 +107,8 @@ namespace Virtual3D.Draw
             // Bits 1–2: RT AA toggles (no spare push ints under the 256-byte limit).
             EnableSkyboxReflections =
                 ((RtSettings.EnableSkyboxReflections && GameRenderer.UsesCubeMapSky) ? 1 : 0)
-                | (RtSettings.EnableRtAntiAliasing ? 2 : 0)
-                | (RtSettings.EnableDistanceRtAa ? 4 : 0);
+                | (RtSettings.UseRtAntiAliasing ? 2 : 0)
+                | (RtSettings.UseDistanceRtAa ? 4 : 0);
             GeometryCount = 0;
         }
     }
@@ -526,7 +526,7 @@ namespace Virtual3D.Draw
             || _blasPending.Count > 0
             || (_asManager != null && _asManager.HasQuarantinedBlas)
             || _rtQualitySettleFrames > 0
-            || (LastOutputIsHybrid && RtSettings.EnableTemporal && !_rtHistoryValid);
+            || (LastOutputIsHybrid && RtSettings.UseTemporal && !_rtHistoryValid);
         private Dictionary<(Mesh, bool), VulkanMeshResource> _meshCache = new Dictionary<(Mesh, bool), VulkanMeshResource>();
         private readonly List<Mesh> _blasPending = new List<Mesh>();
         /// <summary>Meshes that must jump the BLAS queue (Full RT / Raytraced).</summary>
@@ -1070,6 +1070,8 @@ namespace Virtual3D.Draw
                     _uiStableSdrTex.VulkanTexture.PreferredLayout = ImageLayout.General;
                 }
                 _uiStableCopyValid = _uiStableSdrImage.Handle != 0 && _uiStableSdrTex != null;
+                if (_uiStableCopyValid)
+                    GameRenderer.NoteViewportImage();
             }
         }
 
@@ -3144,7 +3146,7 @@ namespace Virtual3D.Draw
             var composePush = new HybridComposePush
             {
                 InvProj = Matrix4.Invert(vProj),
-                EnableRtAa = RtSettings.EnableRtAntiAliasing ? 1 : 0
+                EnableRtAa = RtSettings.UseRtAntiAliasing ? 1 : 0
             };
             _ctx.Vk.CmdPushConstants(cmd, _composePipelineLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(HybridComposePush), &composePush);
 
@@ -3508,10 +3510,26 @@ namespace Virtual3D.Draw
                     if (owner != null && _meshCache.TryGetValue((owner, false), out var ownedRes)
                         && ownedRes.BLAS.Handle == 0)
                     {
-                        ownedRes.BLAS = completed;
+                        if (ownedRes.InFlightChunk >= 0 && ownedRes.Chunks != null
+                            && ownedRes.InFlightChunk < ownedRes.Chunks.Length)
+                        {
+                            ownedRes.Chunks[ownedRes.InFlightChunk].Blas = completed;
+                            ownedRes.InFlightChunk = -1;
+                            if (FinishChunksIfReady(ownedRes))
+                            {
+                                _blasPending.Remove(owner);
+                                _blasPriority.Remove(owner);
+                            }
+                            else if (!_blasPending.Contains(owner))
+                                _blasPending.Insert(0, owner);
+                        }
+                        else
+                        {
+                            ownedRes.BLAS = completed;
+                            _blasPending.Remove(owner);
+                            _blasPriority.Remove(owner);
+                        }
                         _meshCache[(owner, false)] = ownedRes;
-                        _blasPending.Remove(owner);
-                        _blasPriority.Remove(owner);
                         RtHangDiag.NoteBlas($"TakeCompleted ownerMeshId={owner.MeshId} pending={_blasPending.Count}");
                     }
                     else
@@ -3554,29 +3572,142 @@ namespace Virtual3D.Draw
                         continue;
                     }
                     RtHangDiag.NoteBlas($"Pump CreateBLAS meshId={mesh.MeshId} priority={_blasPriority.Contains(mesh)} pendingLeft={_blasPending.Count}");
-                    res.BLAS = _asManager.CreateBLAS(
-                        res.VertexBuffer.GetDeviceAddress(),
-                        res.IndexBuffer.GetDeviceAddress(),
-                        (uint)mesh.Vertices.Length,
-                        (uint)res.IndexCount,
-                        allowUpdate: false,
-                        owner: mesh);
-                    if (res.BLAS.Handle == 0)
+                    bool done = StartNextBlas(mesh, res);
+                    _meshCache[(mesh, false)] = res;
+                    if (!done)
                     {
-                        // Still building (quarantined) or fence busy — retry next frame.
                         RtHangDiag.NoteBlas($"Pump quarantined/busy meshId={mesh.MeshId} hasQ={_asManager.HasQuarantinedBlas}");
                         if (!_blasPending.Contains(mesh))
                             _blasPending.Insert(0, mesh);
                     }
                     else
                     {
-                        _meshCache[(mesh, false)] = res;
                         _blasPriority.Remove(mesh);
                         RtHangDiag.NoteBlas($"Pump immediate meshId={mesh.MeshId}");
                     }
                     return;
                 }
             }
+        }
+
+        /// <summary>
+        /// One static BLAS, or the next sparse chunk. Quarantined builds leave
+        /// <see cref="VulkanMeshResource.InFlightChunk"/> set and return false.
+        /// </summary>
+        private bool StartNextBlas(Mesh mesh, VulkanMeshResource res)
+        {
+            if (!res.ChunksPlanned)
+                PlanMeshChunks(mesh, res);
+
+            if (res.Chunks == null)
+            {
+                res.BLAS = _asManager.CreateBLAS(
+                    res.VertexBuffer.GetDeviceAddress(),
+                    res.IndexBuffer.GetDeviceAddress(),
+                    (uint)mesh.Vertices.Length,
+                    res.IndexCount,
+                    allowUpdate: false,
+                    owner: mesh);
+                return res.BLAS.Handle != 0;
+            }
+
+            if (res.InFlightChunk >= 0)
+                return false;
+
+            int next = -1;
+            for (int i = 0; i < res.Chunks.Length; i++)
+            {
+                if (res.Chunks[i].Blas.Handle == 0)
+                {
+                    next = i;
+                    break;
+                }
+            }
+            if (next < 0)
+                return FinishChunksIfReady(res);
+
+            MeshBlasChunk chunk = res.Chunks[next];
+            res.InFlightChunk = next;
+            AccelerationStructureKHR built = _asManager.CreateBLAS(
+                res.VertexBuffer.GetDeviceAddress(),
+                chunk.IndexBuffer!.GetDeviceAddress(),
+                (uint)mesh.Vertices.Length,
+                chunk.IndexCount,
+                allowUpdate: false,
+                owner: mesh);
+            if (built.Handle != 0)
+            {
+                chunk.Blas = built;
+                res.InFlightChunk = -1;
+                return FinishChunksIfReady(res);
+            }
+            if (!_asManager.HasQuarantinedBlas)
+                res.InFlightChunk = -1;
+            return false;
+        }
+
+        private static bool FinishChunksIfReady(VulkanMeshResource res)
+        {
+            if (res.Chunks == null)
+                return res.BLAS.Handle != 0;
+            for (int i = 0; i < res.Chunks.Length; i++)
+            {
+                if (res.Chunks[i].Blas.Handle == 0)
+                    return false;
+            }
+            res.BLAS = res.Chunks[0].Blas;
+            return true;
+        }
+
+        private void PlanMeshChunks(Mesh mesh, VulkanMeshResource res)
+        {
+            res.ChunksPlanned = true;
+            uint[][]? parts = MeshBlasSplitter.TrySplit(mesh);
+            if (parts == null || parts.Length < 2)
+                return;
+
+            var chunks = new MeshBlasChunk[parts.Length];
+            for (int i = 0; i < parts.Length; i++)
+            {
+                chunks[i] = new MeshBlasChunk
+                {
+                    IndexBuffer = CreateChunkIndexBuffer(parts[i]),
+                    IndexCount = (uint)parts[i].Length
+                };
+            }
+            res.Chunks = chunks;
+        }
+
+        private static void AddStaticBlasInstances(
+            List<(int entity, AccelerationStructureKHR blas, uint sbtOffset, uint mask, SkeletalMeshComponent? skeletal)> renderables,
+            List<int> chunkIds,
+            int entity,
+            VulkanMeshResource mesh,
+            uint sbtOffset,
+            uint mask)
+        {
+            if (mesh.Chunks is { Length: > 1 } chunks && mesh.BLAS.Handle != 0)
+            {
+                for (int c = 0; c < chunks.Length; c++)
+                {
+                    renderables.Add((entity, chunks[c].Blas, sbtOffset, mask, null));
+                    chunkIds.Add(c);
+                }
+                return;
+            }
+            renderables.Add((entity, mesh.BLAS, sbtOffset, mask, null));
+            chunkIds.Add(-1);
+        }
+
+        private VulkanBuffer CreateChunkIndexBuffer(uint[] indices)
+        {
+            ulong iSize = (ulong)indices.Length * sizeof(uint);
+            var iBuf = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, iSize,
+                BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit | BufferUsageFlags.AccelerationStructureBuildInputReadOnlyBitKhr | BufferUsageFlags.IndexBufferBit | BufferUsageFlags.TransferSrcBit,
+                MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+            fixed (uint* pI = indices)
+                iBuf.CopyFrom(pI, iSize);
+            return iBuf;
         }
 
         /// <summary>
@@ -3603,19 +3734,13 @@ namespace Virtual3D.Draw
 
                 if (_asManager.IsBlasFenceIdle() && !_asManager.HasQuarantinedBlas)
                 {
-                    res.BLAS = _asManager.CreateBLAS(
-                        res.VertexBuffer.GetDeviceAddress(),
-                        res.IndexBuffer.GetDeviceAddress(),
-                        (uint)mesh.Vertices.Length,
-                        (uint)res.IndexCount,
-                        allowUpdate: false,
-                        owner: mesh);
-                    if (res.BLAS.Handle != 0)
+                    if (StartNextBlas(mesh, res))
                     {
                         _meshCache[(mesh, false)] = res;
                         _blasPriority.Remove(mesh);
                         return;
                     }
+                    _meshCache[(mesh, false)] = res;
                 }
 
                 if (!_blasPending.Contains(mesh))
@@ -4330,9 +4455,37 @@ namespace Virtual3D.Draw
                     });
                 }
                 else materials.Add(new RTMaterialData { AlbedoColor = Vector4.One, Metallic = 0.0f, Roughness = 0.5f, AO = 1, AlbedoMapIdx = -1, NormalMapIdx = -1, MetallicMapIdx = -1, RoughnessMapIdx = -1, AOMapIdx = -1, EmissiveMapIdx = -1 });
-                int geoIdx = geometryInfos.Count;
-                geometryInfos.Add(new RTGeometryInfo { VertexAddress = vertexAddress, IndexAddress = GetOrImportMesh(mesh).IndexBuffer.GetDeviceAddress(), MaterialIdx = matIdx, BoneOffset = boneOffset, IndexCount = (int)mesh.Indices.Length, VertexCount = mesh.Vertices?.Length ?? 0 });
-                geoIndices.Add(geoIdx);
+                VulkanMeshResource imported = GetOrImportMesh(mesh);
+                bool split = comp is not SkeletalMeshComponent
+                    && imported.Chunks is { Length: > 1 }
+                    && imported.BLAS.Handle != 0;
+                if (!split)
+                {
+                    int geoIdx = geometryInfos.Count;
+                    geometryInfos.Add(new RTGeometryInfo { VertexAddress = vertexAddress, IndexAddress = imported.IndexBuffer.GetDeviceAddress(), MaterialIdx = matIdx, BoneOffset = boneOffset, IndexCount = (int)mesh.Indices.Length, VertexCount = mesh.Vertices?.Length ?? 0 });
+                    geoIndices.Add(geoIdx);
+                }
+                else
+                {
+                    uint mask = isFullRt ? 0x01u : 0x02u;
+                    for (int c = 0; c < imported.Chunks!.Length; c++)
+                    {
+                        if (c > 0)
+                            renderables.Add((comp, imported.Chunks[c].Blas, sbtOffset, mask, null));
+                        MeshBlasChunk chunk = imported.Chunks[c];
+                        int geoIdx = geometryInfos.Count;
+                        geometryInfos.Add(new RTGeometryInfo
+                        {
+                            VertexAddress = vertexAddress,
+                            IndexAddress = chunk.IndexBuffer!.GetDeviceAddress(),
+                            MaterialIdx = matIdx,
+                            BoneOffset = boneOffset,
+                            IndexCount = (int)chunk.IndexCount,
+                            VertexCount = mesh.Vertices?.Length ?? 0
+                        });
+                        geoIndices.Add(geoIdx);
+                    }
+                }
             }
             if (materials.Count > 0) { ulong size = (ulong)(materials.Count * sizeof(RTMaterialData)); if (_materialBuffer == null || _materialBuffer.Size < size) { _materialBuffer?.Dispose(); _materialBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, size, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit); } fixed (void* pM = materials.ToArray()) _materialBuffer.CopyFrom(pM, size); }
             if (geometryInfos.Count > 0) { ulong size = (ulong)(geometryInfos.Count * sizeof(RTGeometryInfo)); if (_geometryBuffer == null || _geometryBuffer.Size < size) { _geometryBuffer?.Dispose(); _geometryBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, size, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit); } fixed (void* pG = geometryInfos.ToArray()) _geometryBuffer.CopyFrom(pG, size); }
@@ -4369,6 +4522,7 @@ namespace Virtual3D.Draw
         public void UpdateLightBuffer(System.Collections.Generic.IEnumerable<GameLight3D> lights)
         {
             var lightList = lights.ToList();
+            OrderLightsNearest(lightList, CurrentCamPos);
             int lightCount = Math.Min(lightList.Count, 16);
             for (int i = 0; i < lightCount; i++)
             {
@@ -4397,44 +4551,146 @@ namespace Virtual3D.Draw
         public void UpdateLightBuffer(ECSRegistry registry)
         {
             const float celestialSentinel = -7777f;
-            int count = 0;
+            var gathered = new List<RTLight>();
 
-            // PBR sky Sun/Moon must always fit in the 16-light budget — collect them first.
-            for (int pass = 0; pass < 2 && count < 16; pass++)
+            for (int i = 0; i < registry.EntityCount; i++)
             {
-                for (int i = 0; i < registry.EntityCount && count < 16; i++)
-                {
-                    if (!registry.EntityActive[i] || (registry.ComponentMask[i] & ECSRegistry.MaskLight) == 0)
-                        continue;
-                    var l = registry.Lights[i];
-                    if (l.Intensity <= 1e-5f)
-                        continue;
-                    bool isCelestial = l.SourceRadius == celestialSentinel;
-                    if (pass == 0 && !isCelestial) continue;
-                    if (pass == 1 && isCelestial) continue;
-
-                    var t = registry.Transforms[i];
-                    _lightArray[count] = BuildRTLight(
-                        t.WorldMatrix.ExtractTranslation(),
-                        l.Color,
-                        l.Intensity,
-                        l.Range,
-                        l.Direction,
-                        l.Type,
-                        l.InnerAngle,
-                        l.OuterAngle,
-                        l.ShadowMapIdx,
-                        l.ShadowView,
-                        l.ShadowProj,
-                        l.EnableVolumetric,
-                        l.HasSpecular,
-                        l.CastShadows ? EngineSettings.ResolveShadowMapPixels(l.Type, l.ShadowResolution > 0 ? l.ShadowResolution : 1024) : 0,
-                        l.SourceRadius);
-                    count++;
-                }
+                if (!registry.EntityActive[i] || (registry.ComponentMask[i] & ECSRegistry.MaskLight) == 0)
+                    continue;
+                var l = registry.Lights[i];
+                if (l.Intensity <= 1e-5f)
+                    continue;
+                var t = registry.Transforms[i];
+                var built = BuildRTLight(
+                    t.WorldMatrix.ExtractTranslation(),
+                    l.Color,
+                    l.Intensity,
+                    l.Range,
+                    l.Direction,
+                    l.Type,
+                    l.InnerAngle,
+                    l.OuterAngle,
+                    l.ShadowMapIdx,
+                    l.ShadowView,
+                    l.ShadowProj,
+                    l.EnableVolumetric,
+                    l.HasSpecular,
+                    l.CastShadows ? EngineSettings.ResolveShadowMapPixels(l.Type, l.ShadowResolution > 0 ? l.ShadowResolution : 1024) : 0,
+                    l.SourceRadius);
+                if (l.SourceRadius == celestialSentinel)
+                    built.Type = (int)Light3DType.Directional;
+                if (l.Type == Light3DType.Point && l.Mobility == LightMobility.Static && l.CastShadows && built.Pad2 == 0)
+                    built.PadRadius = 1f;
+                gathered.Add(built);
             }
+
+            OrderRtLightsNearest(gathered, CurrentCamPos);
+            int count = Math.Min(gathered.Count, 16);
+            for (int i = 0; i < count; i++)
+                _lightArray[i] = gathered[i];
             ClearUnusedLights(count);
             UploadLightBuffer();
+        }
+
+        /// <summary>
+        /// Slots 0 and 1 are the shadow lights: one directional, then the locals closest to the camera.
+        /// The shader traces only those two. The rest of the buffer still lights, without a shadow ray.
+        /// </summary>
+        private static void OrderLightsNearest(List<GameLight3D> lights, Vector3 camPos)
+        {
+            if (lights.Count <= 1)
+                return;
+            int sun = -1;
+            int nearA = -1;
+            int nearB = -1;
+            float dA = float.MaxValue;
+            float dB = float.MaxValue;
+            for (int i = 0; i < lights.Count; i++)
+            {
+                GameLight3D light = lights[i];
+                if (light.Type == Light3DType.Directional)
+                {
+                    if (sun < 0)
+                        sun = i;
+                    continue;
+                }
+                float d = ((light.Owner?.WorldPosition ?? Vector3.Zero) - camPos).LengthSquared;
+                if (d < dA)
+                {
+                    dB = dA;
+                    nearB = nearA;
+                    dA = d;
+                    nearA = i;
+                }
+                else if (d < dB)
+                {
+                    dB = d;
+                    nearB = i;
+                }
+            }
+            var shadow = new List<int>(2);
+            if (sun >= 0) shadow.Add(sun);
+            if (nearA >= 0) shadow.Add(nearA);
+            if (shadow.Count < 2 && nearB >= 0) shadow.Add(nearB);
+            PlaceShadowLightsFirst(lights, shadow, l => (l.Owner?.WorldPosition ?? Vector3.Zero - camPos).LengthSquared);
+        }
+
+        private static void OrderRtLightsNearest(List<RTLight> lights, Vector3 camPos)
+        {
+            if (lights.Count <= 1)
+                return;
+            int sun = -1;
+            int nearA = -1;
+            int nearB = -1;
+            float dA = float.MaxValue;
+            float dB = float.MaxValue;
+            for (int i = 0; i < lights.Count; i++)
+            {
+                RTLight light = lights[i];
+                if (light.Type == (int)Light3DType.Directional)
+                {
+                    if (sun < 0)
+                        sun = i;
+                    continue;
+                }
+                float d = (light.Position - camPos).LengthSquared;
+                if (d < dA)
+                {
+                    dB = dA;
+                    nearB = nearA;
+                    dA = d;
+                    nearA = i;
+                }
+                else if (d < dB)
+                {
+                    dB = d;
+                    nearB = i;
+                }
+            }
+            var shadow = new List<int>(2);
+            if (sun >= 0) shadow.Add(sun);
+            if (nearA >= 0) shadow.Add(nearA);
+            if (shadow.Count < 2 && nearB >= 0) shadow.Add(nearB);
+            PlaceShadowLightsFirst(lights, shadow, l => (l.Position - camPos).LengthSquared);
+        }
+
+        private static void PlaceShadowLightsFirst<T>(List<T> lights, List<int> shadow, Func<T, float> distanceSq)
+        {
+            var used = new HashSet<int>(shadow);
+            var ordered = new List<T>(lights.Count);
+            for (int i = 0; i < shadow.Count; i++)
+                ordered.Add(lights[shadow[i]]);
+            var rest = new List<int>();
+            for (int i = 0; i < lights.Count; i++)
+            {
+                if (!used.Contains(i))
+                    rest.Add(i);
+            }
+            rest.Sort((a, b) => distanceSq(lights[a]).CompareTo(distanceSq(lights[b])));
+            for (int i = 0; i < rest.Count; i++)
+                ordered.Add(lights[rest[i]]);
+            lights.Clear();
+            lights.AddRange(ordered);
         }
 
         private static int ComputeShadowPad2(Light3DType type, int shadowMapIdx)
@@ -4488,7 +4744,7 @@ namespace Virtual3D.Draw
             int pad2 = ComputeShadowPad2(type, shadowMapIdx);
             if (pad2 == 2)
             {
-                // Match raster CSM: use this light's resolution capped by EngineSettings.ShadowQuality.
+                // Match raster CSM: this light's resolution, capped by Settings Shadow Quality.
                 int res = EngineSettings.ResolveShadowMapPixels(Light3DType.Directional, shadowResolution);
                 invRes = 1.0f / res;
             }
@@ -4551,6 +4807,7 @@ namespace Virtual3D.Draw
 
         public void Render(GameGraph graph, Matrix4 view, Matrix4 proj, Vector3 camPos, float near = 0.1f, float far = 1000.0f)
         {
+            CurrentCamPos = camPos;
             var _renderCommandBuffer = _commandBuffers[GameRenderer.FrameIndex];
             var _renderFence = _renderFences[GameRenderer.FrameIndex];
             int frameIdx = GameRenderer.FrameIndex;
@@ -4706,6 +4963,7 @@ namespace Virtual3D.Draw
             // E. Light Buffer Update
             var activeLightsForGraph = new List<GameLight3D>();
             CollectLights(graph, activeLightsForGraph);
+            OrderLightsNearest(activeLightsForGraph, camPos);
             int lightCount = Math.Min(activeLightsForGraph.Count, 16);
             for (int i = 0; i < lightCount; i++)
             {
@@ -5028,6 +5286,7 @@ namespace Virtual3D.Draw
             }
 
             var renderables = new List<(int entity, AccelerationStructureKHR blas, uint sbtOffset, uint mask, SkeletalMeshComponent? skeletal)>();
+            var renderableChunks = new List<int>();
             // but we call it here too as a fallback/primary update point.
             UpdateBoneMatrices(registry);
 
@@ -5067,13 +5326,16 @@ namespace Virtual3D.Draw
                 {
                     var inst = GetOrCreateSkeletalInstance(renderable.SkeletalComp);
                     if (inst != null)
+                    {
                         renderables.Add((i, inst.BLAS, sbtOffset, mask, renderable.SkeletalComp));
+                        renderableChunks.Add(-1);
+                    }
                     else if (renderable.Mesh != null)
                     {
                         GetOrImportMesh(renderable.Mesh);
                         EnsureMeshBlas(renderable.Mesh, highPriority: prioritizeBlas);
                         var vMesh = GetOrImportMesh(renderable.Mesh);
-                        renderables.Add((i, vMesh.BLAS, sbtOffset, mask, null));
+                        AddStaticBlasInstances(renderables, renderableChunks, i, vMesh, sbtOffset, mask);
                     }
                 }
                 else
@@ -5081,7 +5343,7 @@ namespace Virtual3D.Draw
                     GetOrImportMesh(renderable.Mesh);
                     EnsureMeshBlas(renderable.Mesh, highPriority: prioritizeBlas);
                     var vMesh = GetOrImportMesh(renderable.Mesh);
-                    renderables.Add((i, vMesh.BLAS, sbtOffset, mask, null));
+                    AddStaticBlasInstances(renderables, renderableChunks, i, vMesh, sbtOffset, mask);
                 }
             }
 
@@ -5212,8 +5474,10 @@ namespace Virtual3D.Draw
             var geoIndices = new List<int>(); 
             var materials = new List<RTMaterialData>();
 
-            foreach (var r in renderables)
+            for (int ri = 0; ri < renderables.Count; ri++)
             {
+                var r = renderables[ri];
+                int chunkId = ri < renderableChunks.Count ? renderableChunks[ri] : -1;
                 var renderable = registry.Renderables[r.entity];
                 var mesh = renderable.Mesh!;
                 
@@ -5315,12 +5579,21 @@ namespace Virtual3D.Draw
                     vertexAddr = GetOrImportMesh(mesh).VertexBuffer.GetDeviceAddress();
                 }
 
+                VulkanMeshResource importedGeo = GetOrImportMesh(mesh);
+                ulong indexAddr = importedGeo.IndexBuffer.GetDeviceAddress();
+                int indexCount = (int)mesh.Indices.Length;
+                if (chunkId >= 0 && importedGeo.Chunks != null && chunkId < importedGeo.Chunks.Length
+                    && importedGeo.Chunks[chunkId].IndexBuffer != null)
+                {
+                    indexAddr = importedGeo.Chunks[chunkId].IndexBuffer!.GetDeviceAddress();
+                    indexCount = (int)importedGeo.Chunks[chunkId].IndexCount;
+                }
                 geometryInfos.Add(new RTGeometryInfo {
                     VertexAddress = vertexAddr,
-                    IndexAddress = GetOrImportMesh(mesh).IndexBuffer.GetDeviceAddress(),
+                    IndexAddress = indexAddr,
                     MaterialIdx = matIdx,
                     BoneOffset = renderable.IsSkeletal ? renderable.BoneOffset : -1,
-                    IndexCount = (int)mesh.Indices.Length,
+                    IndexCount = indexCount,
                     VertexCount = mesh.Vertices?.Length ?? 0
                 });
             }
@@ -5422,6 +5695,7 @@ namespace Virtual3D.Draw
                 }
             }
 
+            OrderRtLightsNearest(activeLights, camPos);
             int lightCount = Math.Min(activeLights.Count, 16);
             for (int i = 0; i < lightCount; i++) _lightArray[i] = activeLights[i];
             ClearUnusedLights(lightCount);
@@ -5493,7 +5767,7 @@ namespace Virtual3D.Draw
             // Never hybrid-compose / RT water while suspended or in post-reload BLAS hold —
             // that path plus bloom on HybridHdr raced Shift+Esc UI and DeviceLost.
             // Also require a live TLAS — "draw without RT maps" after hold-release DeviceLost on boot.
-            bool wantsRtWater = RtSettings.EnableRtWater
+            bool wantsRtWater = RtSettings.UseRtWater
                 && !_rtTraceSuspended
                 && !_rtPostReloadHold
                 && !blasQuarantined
@@ -6769,7 +7043,7 @@ namespace Virtual3D.Draw
                 RequestRtQualitySettle();
             }
 
-            if (RtSettings.EnableTemporal)
+            if (RtSettings.UseTemporal)
             {
                 TemporalAccumulate(cmd, view, proj, camPos, camForward);
                 CopyResultToHistory(cmd);
@@ -6821,9 +7095,9 @@ namespace Virtual3D.Draw
                     PhiLumaScale = RtSettings.LumaSensitivity,
                     SpatialStrength = RtSettings.SpatialStrength,
                     EnableFirefly = RtSettings.EnableFireflyClamp ? 1 : 0,
-                    RestoreAlbedo = (RtSettings.EnableTemporal && p == passes - 1) ? 1 : 0,
-                    UseVariance = RtSettings.EnableTemporal ? 1 : 0,
-                    EnableDistanceAa = RtSettings.EnableDistanceRtAa ? 1 : 0
+                    RestoreAlbedo = (RtSettings.UseTemporal && p == passes - 1) ? 1 : 0,
+                    UseVariance = RtSettings.UseTemporal ? 1 : 0,
+                    EnableDistanceAa = RtSettings.UseDistanceRtAa ? 1 : 0
                 };
                 _ctx.Vk.CmdPushConstants(cmd, _denoisePipelineLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(DenoiseConstants), &constants);
                 
@@ -6887,7 +7161,7 @@ namespace Virtual3D.Draw
 
         private void TemporalAccumulate(CommandBuffer cmd, Matrix4 view, Matrix4 proj, Vector3 camPos, Vector3 camForward)
         {
-            if (!RtSettings.EnableTemporal)
+            if (!RtSettings.UseTemporal)
                 return;
             var barrierToGen = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _rayResultImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit };
             var normalBarrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _renderNormalImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
@@ -6912,7 +7186,7 @@ namespace Virtual3D.Draw
                 HistoryAlpha = Math.Clamp(RtSettings.TemporalHistory, 0f, 0.99f),
                 PrevCamForward = _prevCamForward,
                 FrameCount = _rtHistoryValid ? Math.Max(_frameCount, 1) : 0,
-                EnableDistanceAa = RtSettings.EnableDistanceRtAa ? 1 : 0
+                EnableDistanceAa = RtSettings.UseDistanceRtAa ? 1 : 0
             };
             _ctx.Vk.CmdPushConstants(cmd, _temporalPipelineLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TemporalConstants), &constants);
 
@@ -7268,6 +7542,21 @@ namespace Virtual3D.Draw
         {
             if (mesh == null)
                 return;
+            if (mesh.Chunks != null)
+            {
+                for (int i = 0; i < mesh.Chunks.Length; i++)
+                {
+                    MeshBlasChunk chunk = mesh.Chunks[i];
+                    if (chunk.Blas.Handle != 0 && chunk.Blas.Handle != mesh.BLAS.Handle)
+                    {
+                        try { _asManager.DestroyBLAS(chunk.Blas); }
+                        catch (Exception ex) { Console.WriteLine($"[VulkanRT] DestroyBLAS chunk failed: {ex.Message}"); }
+                    }
+                    chunk.IndexBuffer?.Dispose();
+                    chunk.Blas = default;
+                }
+                mesh.Chunks = null;
+            }
             if (mesh.BLAS.Handle != 0)
             {
                 try { _asManager.DestroyBLAS(mesh.BLAS); }

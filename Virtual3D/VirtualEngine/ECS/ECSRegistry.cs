@@ -31,6 +31,8 @@ namespace Virtual3D.ECS
         public bool IsMoving;
         /// <summary>GraphNode.IsStatic — lightmap path only when static + has LM; else deferred realtime.</summary>
         public bool IsStatic;
+        /// <summary>GraphNode.MovementType — only classifier for static vs dynamic point shadow cubes.</summary>
+        public MovementType MovementType;
         public int BoneOffset;
         public SkeletalMeshComponent? SkeletalComp;
     }
@@ -53,6 +55,7 @@ namespace Virtual3D.ECS
         public float InnerAngle;
         public float OuterAngle;
         public int ShadowResolution;
+        public LightMobility Mobility;
         public Matrix4 ShadowView;
         public Matrix4 ShadowProj;
     }

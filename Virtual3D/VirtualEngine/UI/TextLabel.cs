@@ -32,6 +32,13 @@ namespace Virtual3D.UI
         [Category("Appearance")]
         public float LeftPadding { get; set; } = 0.0f;
 
+        private readonly List<string> _wrapLines = new();
+        private readonly List<int> _wrapStarts = new();
+        private string? _wrapText;
+        private Font? _wrapFont;
+        private int _wrapWidthPx = int.MinValue;
+        private float _wrapScale;
+
         public override void OnRender(Draw2D renderer, Font? font)
         {
             base.OnRender(renderer, font);
@@ -85,24 +92,33 @@ namespace Virtual3D.UI
                 font.DrawString(renderer, text, pos, TextScale, color);
         }
 
-        private void RenderWrapped(Draw2D renderer, Font font, Vector2 absPos)
+        private void EnsureWrap(Font font)
         {
-            float lineHeight = font.Height * TextScale;
-            float maxWidth = Size.X;
-            float y = absPos.Y + font.Ascent * TextScale;
-            Vector4 resolvedColor = ResolveLabelColor(GameUI.GetActiveTheme(OwnerUI));
-            bool perChar = CharacterAlphas != null && CharacterAlphas.Length >= Text.Length;
+            int widthPx = (int)MathF.Round(Size.X);
+            if (ReferenceEquals(_wrapText, Text) && ReferenceEquals(_wrapFont, font)
+                && _wrapWidthPx == widthPx && _wrapScale == TextScale)
+                return;
 
-            // Split on explicit newlines first
-            string[] paragraphs = Text.Split('\n');
+            _wrapText = Text;
+            _wrapFont = font;
+            _wrapWidthPx = widthPx;
+            _wrapScale = TextScale;
+            _wrapLines.Clear();
+            _wrapStarts.Clear();
+
+            string text = Text ?? "";
+            if (text.Length == 0 || Size.X <= 0f)
+                return;
+
+            string[] paragraphs = text.Split('\n');
             int globalIndex = 0;
-
-            foreach (var paragraph in paragraphs)
+            foreach (string paragraph in paragraphs)
             {
                 if (string.IsNullOrEmpty(paragraph))
                 {
-                    y += lineHeight;
-                    if (globalIndex < Text.Length && Text[globalIndex] == '\n')
+                    _wrapLines.Add("");
+                    _wrapStarts.Add(globalIndex);
+                    if (globalIndex < text.Length && text[globalIndex] == '\n')
                         globalIndex++;
                     continue;
                 }
@@ -110,22 +126,14 @@ namespace Virtual3D.UI
                 string[] words = paragraph.Split(' ');
                 string currentLine = "";
                 int lineStartIndex = globalIndex;
-
-                foreach (var word in words)
+                foreach (string word in words)
                 {
                     string testLine = string.IsNullOrEmpty(currentLine) ? word : currentLine + " " + word;
-                    float testWidth = font.MeasureString(testLine, TextScale).X;
-
-                    if (testWidth > maxWidth && !string.IsNullOrEmpty(currentLine))
+                    if (font.MeasureString(testLine, TextScale).X > Size.X && !string.IsNullOrEmpty(currentLine))
                     {
-                        float xOffset = 0;
-                        if (HorizontalAlignment == UIAlignment.Center) xOffset = (maxWidth - font.MeasureString(currentLine, TextScale).X) * 0.5f;
-                        else if (HorizontalAlignment == UIAlignment.Right) xOffset = maxWidth - font.MeasureString(currentLine, TextScale).X;
-                        else xOffset = LeftPadding;
-
-                        DrawWrappedLine(font, renderer, currentLine, lineStartIndex, new Vector2(absPos.X + xOffset, y), resolvedColor, perChar);
-                        y += lineHeight;
-                        lineStartIndex += currentLine.Length + 1; // + space
+                        _wrapLines.Add(currentLine);
+                        _wrapStarts.Add(lineStartIndex);
+                        lineStartIndex += currentLine.Length + 1;
                         currentLine = word;
                     }
                     else
@@ -136,18 +144,43 @@ namespace Virtual3D.UI
 
                 if (!string.IsNullOrEmpty(currentLine))
                 {
-                    float xOffset = 0;
-                    if (HorizontalAlignment == UIAlignment.Center) xOffset = (maxWidth - font.MeasureString(currentLine, TextScale).X) * 0.5f;
-                    else if (HorizontalAlignment == UIAlignment.Right) xOffset = maxWidth - font.MeasureString(currentLine, TextScale).X;
-                    else xOffset = LeftPadding;
-
-                    DrawWrappedLine(font, renderer, currentLine, lineStartIndex, new Vector2(absPos.X + xOffset, y), resolvedColor, perChar);
-                    y += lineHeight;
+                    _wrapLines.Add(currentLine);
+                    _wrapStarts.Add(lineStartIndex);
                 }
 
                 globalIndex += paragraph.Length;
-                if (globalIndex < Text.Length && Text[globalIndex] == '\n')
+                if (globalIndex < text.Length && text[globalIndex] == '\n')
                     globalIndex++;
+            }
+        }
+
+        private void RenderWrapped(Draw2D renderer, Font font, Vector2 absPos)
+        {
+            EnsureWrap(font);
+            float lineHeight = font.Height * TextScale;
+            float maxWidth = Size.X;
+            float y = absPos.Y + font.Ascent * TextScale;
+            Vector4 resolvedColor = ResolveLabelColor(GameUI.GetActiveTheme(OwnerUI));
+            bool perChar = CharacterAlphas != null && CharacterAlphas.Length >= (Text?.Length ?? 0);
+
+            for (int i = 0; i < _wrapLines.Count; i++)
+            {
+                string line = _wrapLines[i];
+                if (line.Length == 0)
+                {
+                    y += lineHeight;
+                    continue;
+                }
+
+                float lineW = font.MeasureString(line, TextScale).X;
+                float xOffset = HorizontalAlignment switch
+                {
+                    UIAlignment.Center => (maxWidth - lineW) * 0.5f,
+                    UIAlignment.Right => maxWidth - lineW,
+                    _ => LeftPadding
+                };
+                DrawWrappedLine(font, renderer, line, _wrapStarts[i], new Vector2(absPos.X + xOffset, y), resolvedColor, perChar);
+                y += lineHeight;
             }
         }
 

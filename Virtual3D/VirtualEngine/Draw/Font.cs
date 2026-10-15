@@ -3,6 +3,7 @@ using StbTrueTypeSharp;
 using System.Collections.Generic;
 using System.IO;
 using System;
+using System.Buffers;
 using System.Text;
 
 namespace Virtual3D.Draw
@@ -225,8 +226,10 @@ namespace Virtual3D.Draw
 
             bool perChar = charAlphas.Length >= text.Length;
             const int stackLimit = 256;
-            GlyphQuad[]? rented = text.Length > stackLimit ? new GlyphQuad[text.Length] : null;
-            Span<GlyphQuad> quads = rented != null ? rented : stackalloc GlyphQuad[text.Length];
+            GlyphQuad[]? rented = null;
+            Span<GlyphQuad> quads = text.Length > stackLimit
+                ? (rented = ArrayPool<GlyphQuad>.Shared.Rent(text.Length))
+                : stackalloc GlyphQuad[text.Length];
             int quadCount = 0;
 
             float measureX = position.X / scale;
@@ -268,6 +271,8 @@ namespace Virtual3D.Draw
 
             if (quadCount > 0)
                 renderer.DrawGlyphQuads(_fontTexture, quads.Slice(0, quadCount));
+            if (rented != null)
+                ArrayPool<GlyphQuad>.Shared.Return(rented);
         }
 
         private void DrawStringUnicode(Draw2D renderer, string text, Vector2 position, float scale, Vector4 color, ReadOnlySpan<float> charAlphas)
@@ -276,8 +281,10 @@ namespace Virtual3D.Draw
             EnsureGlyphs(text);
 
             const int stackLimit = 256;
-            GlyphQuad[]? rented = text.Length > stackLimit ? new GlyphQuad[text.Length] : null;
-            Span<GlyphQuad> quads = rented != null ? rented : stackalloc GlyphQuad[text.Length];
+            GlyphQuad[]? rented = null;
+            Span<GlyphQuad> quads = text.Length > stackLimit
+                ? (rented = ArrayPool<GlyphQuad>.Shared.Rent(text.Length))
+                : stackalloc GlyphQuad[text.Length];
             int quadCount = 0;
 
             float penX = position.X / scale;
@@ -325,6 +332,8 @@ namespace Virtual3D.Draw
 
             if (quadCount > 0)
                 renderer.DrawGlyphQuads(_fontTexture, quads.Slice(0, quadCount));
+            if (rented != null)
+                ArrayPool<GlyphQuad>.Shared.Return(rented);
         }
 
         public unsafe float DrawChar(Draw2D renderer, char c, Vector2 position, float scale, Vector4 color)
@@ -366,6 +375,61 @@ namespace Virtual3D.Draw
             }
 
             return (x * scale) - position.X;
+        }
+
+        /// <summary>Width of <paramref name="count"/> characters starting at <paramref name="start"/>, without allocating a slice.</summary>
+        public float MeasureWidth(string? text, int start, int count, float scale)
+        {
+            if (string.IsNullOrEmpty(text) || count <= 0)
+                return 0f;
+            if (start < 0)
+                start = 0;
+            if (start >= text.Length)
+                return 0f;
+            int end = start + count;
+            if (end > text.Length)
+                end = text.Length;
+            return _unicodeMode
+                ? MeasureWidthUnicode(text, start, end, scale)
+                : MeasureWidthLatin(text, start, end, scale);
+        }
+
+        private float MeasureWidthLatin(string text, int start, int end, float scale)
+        {
+            StbTrueType.stbtt_bakedchar[]? cdata = _cdata;
+            if (cdata == null)
+                return 0f;
+            float x = 0f;
+            for (int i = start; i < end; i++)
+            {
+                char c = text[i];
+                if (c < 32 || c >= 256)
+                    continue;
+                x += cdata[c - 32].xadvance;
+            }
+            return x * scale;
+        }
+
+        private float MeasureWidthUnicode(string text, int start, int end, float scale)
+        {
+            float width = 0f;
+            for (int i = start; i < end; i++)
+            {
+                if (!TryGetCodepoint(text, ref i, out int codepoint))
+                    continue;
+                if (codepoint == '\n')
+                    break;
+                if (codepoint < 32)
+                    continue;
+                if (!_glyphCache.TryGetValue(codepoint, out CachedGlyph g))
+                {
+                    RasterizeGlyph(codepoint);
+                    if (!_glyphCache.TryGetValue(codepoint, out g))
+                        continue;
+                }
+                width += g.XAdvance;
+            }
+            return width * scale;
         }
 
         public Vector2 MeasureString(string text, float scale)

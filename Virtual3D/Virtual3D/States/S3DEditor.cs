@@ -85,6 +85,7 @@ namespace VirtualEditor.States
         private IButton? _btnRotateStep;
         private IGizmoStepPopup? _activeStepPopup;
         private EnumSelector? _spaceSelector;
+        private EnumSelector? _cameraModeSelector;
         private EnumSelector? _editorModeSelector;
         private EnumSelector? _selectModeSelector;
         private IButton? _btnPlay;
@@ -94,12 +95,15 @@ namespace VirtualEditor.States
         private ISelector? _cameraSelector;
         private string? _toolbarThemeName;
         private List<CameraComponent> _cachedCameras = new List<CameraComponent>();
+        private int _cameraListStructureVersion = int.MinValue;
         private EditorPluginManager? _editorPluginManager;
         private EditorTabGroup? _sceneViewTabGroup;
         private EditorTabGroup? _fullPlayHostGroup;
         private EditorTabGroup? _bottomTabGroup;
         private ContentDrawer? _contentDrawer;
         private float _bottomPinnedSplit;
+        private bool _bottomHeightAnimating;
+        private float _bottomAnimTargetH;
         private bool _fullPlayActive;
         private bool _sceneLoadBusy;
         private bool _triedRestoreLastScene;
@@ -209,6 +213,9 @@ namespace VirtualEditor.States
             _sceneViewWindow = GlobalWindows.SceneView;
             if (_sceneViewWindow != null)
                 _sceneViewWindow.ShowToolOverlay = true;
+            // FPS/VRAM draws inside Scene View (bottom-left); skip the window chrome overlay.
+            if (Window is LightWindow lightWindow)
+                lightWindow.ShowFpsOverlay = false;
             _consoleWindow = GlobalWindows.ConsoleWindow;
             _consoleWindow.RegisterEditorConsole();
 
@@ -892,11 +899,107 @@ namespace VirtualEditor.States
                 _contentDrawer?.CloseImmediate();
                 ResolveBottomTabGroup()?.ReclaimFromPeek(hosted);
             }
-            ApplyBottomPinnedLayout();
+            BeginBottomPinnedHeightAnim();
             SyncContentChip();
         }
 
+        private void CancelBottomPinnedHeightAnim()
+        {
+            _bottomHeightAnimating = false;
+            ISplitter.LayoutAnimating = false;
+        }
+
+        private static float MeasureControl2Height(ISplitter split)
+        {
+            if (split.Control2 != null && split.Control2.Size.Y > 0.5f)
+                return split.Control2.Size.Y;
+            if (split.Control2FixedHeight is float fh)
+                return fh;
+            return EditorTabGroup.TabBarHeight;
+        }
+
+        private float TargetPinnedControl2Height(ISplitter split)
+        {
+            float total = Math.Max(1f, split.Size.Y);
+            float sp = _bottomPinnedSplit > 0.05f && _bottomPinnedSplit < 0.98f ? _bottomPinnedSplit : 0.70f;
+            const float pane = 6f;
+            return Math.Max(EditorTabGroup.TabBarHeight + 48f, total * (1f - sp) - pane);
+        }
+
+        private void BeginBottomPinnedHeightAnim()
+        {
+            var bottom = ResolveBottomTabGroup();
+            if (bottom == null || _dockManager == null)
+                return;
+
+            if (bottom.Parent is not ISplitter split || split.Control2 != bottom)
+            {
+                ApplyBottomPinnedLayout();
+                return;
+            }
+
+            bool wantPinned = bottom.HasPinned;
+            if (!wantPinned && split.Control2FixedHeight == null)
+                _bottomPinnedSplit = split.SplitPoint;
+
+            float from = MeasureControl2Height(split);
+            float to = wantPinned ? TargetPinnedControl2Height(split) : EditorTabGroup.TabBarHeight;
+
+            if (!UIAnim.Enabled || Math.Abs(from - to) < 0.5f)
+            {
+                ApplyBottomPinnedLayout();
+                return;
+            }
+
+            _bottomHeightAnimating = true;
+            _bottomAnimTargetH = to;
+            ISplitter.LayoutAnimating = true;
+            split.MinChildSize = 24f;
+            split.Control2FixedHeight = from;
+            _dockManager.FlagLayoutDirty();
+        }
+
+        private void TickBottomPinnedHeightAnim(float dt)
+        {
+            if (!_bottomHeightAnimating)
+                return;
+
+            var bottom = ResolveBottomTabGroup();
+            if (bottom?.Parent is not ISplitter split || split.Control2 != bottom)
+            {
+                CancelBottomPinnedHeightAnim();
+                ApplyBottomPinnedLayout();
+                return;
+            }
+
+            float cur = split.Control2FixedHeight ?? MeasureControl2Height(split);
+            float next = UIAnim.Approach(cur, _bottomAnimTargetH, dt, UIAnim.Medium);
+            if (Math.Abs(next - _bottomAnimTargetH) < 0.5f)
+            {
+                split.Control2FixedHeight = _bottomAnimTargetH;
+                FinishBottomPinnedHeightAnim();
+                return;
+            }
+
+            split.Control2FixedHeight = next;
+        }
+
+        private void FinishBottomPinnedHeightAnim()
+        {
+            _bottomHeightAnimating = false;
+            // Keep LayoutAnimating through the final SplitPoint / fixed-height swap
+            // so Scene View stretch-blits until the dock settles.
+            ApplyBottomPinnedLayoutCore();
+            ISplitter.LayoutAnimating = false;
+        }
+
         private void ApplyBottomPinnedLayout()
+        {
+            CancelBottomPinnedHeightAnim();
+            ApplyBottomPinnedLayoutCore();
+        }
+
+        private void ApplyBottomPinnedLayoutCore()
         {
             var bottom = ResolveBottomTabGroup();
             if (bottom == null || _dockManager == null)
@@ -923,6 +1026,23 @@ namespace VirtualEditor.States
             _dockManager.FlagLayoutDirty();
         }
 
+        /// <summary>
+        /// Layout restore used to construct a second Content Browser / Console and then
+        /// add the live ones as well. Keep the editor's instance of each.
+        /// </summary>
+        private static void CollapseToCanonical(EditorTabGroup group, IWindow? canonical)
+        {
+            if (canonical == null)
+                return;
+            Type type = canonical.GetType();
+            foreach (var extra in group.Windows.Where(w => w.GetType() == type && !ReferenceEquals(w, canonical)).ToList())
+            {
+                group.RemoveWindow(extra);
+                extra.IsVisible = false;
+                extra.IsEnabled = false;
+            }
+        }
+
         private void ConfigureBottomAutoHide()
         {
             var bottom = ResolveBottomTabGroup();
@@ -933,6 +1053,9 @@ namespace VirtualEditor.States
             bottom.AutoHideBottom = true;
             bottom.PeekRequested = PeekBottomTab;
             bottom.PinChanged = OnBottomPinChanged;
+
+            CollapseToCanonical(bottom, _contentBrowser);
+            CollapseToCanonical(bottom, _consoleWindow);
 
             if (_contentBrowser != null && !bottom.Windows.Contains(_contentBrowser))
                 bottom.AddWindow(_contentBrowser, activate: false);
@@ -1063,6 +1186,8 @@ namespace VirtualEditor.States
                         item.IsChecked = EditorGlobals.ShowViewportEmptyNodeIcons;
                     else if (item.Text == Loc.T("Particle FX"))
                         item.IsChecked = EditorGlobals.ShowViewportParticleFxIcons;
+                    else if (item.Text == Loc.T("FPS / VRAM"))
+                        item.IsChecked = EditorGlobals.ShowViewportFpsOverlay;
                 }
             };
             viewMenu.AddItem(new IMenuItem
@@ -1073,6 +1198,18 @@ namespace VirtualEditor.States
                 OnToggle = val =>
                 {
                     EditorGlobals.ShowViewportGrid = val;
+                    EditorGlobals.SaveEditorConfig();
+                    _sceneViewWindow?.RequestViewportRefresh();
+                }
+            });
+            viewMenu.AddItem(new IMenuItem
+            {
+                Text = Loc.T("FPS / VRAM"),
+                IsCheckable = true,
+                IsChecked = EditorGlobals.ShowViewportFpsOverlay,
+                OnToggle = val =>
+                {
+                    EditorGlobals.ShowViewportFpsOverlay = val;
                     EditorGlobals.SaveEditorConfig();
                     _sceneViewWindow?.RequestViewportRefresh();
                 }
@@ -1462,6 +1599,20 @@ namespace VirtualEditor.States
             };
             modeGroup.AddControl(_spaceSelector);
 
+            _cameraModeSelector = new EnumSelector(typeof(CameraMode))
+            {
+                Size = new Vector2(200, 24),
+                Icon = ProceduralIcons.Camera128,
+                SelectedValue = EditorGlobals.CameraMode,
+                Tooltip = Loc.T("Camera Mode. Freelook: hold RMB. Always Rotate: mouse turns the camera (Esc releases the cursor)."),
+                OnValueChanged = (val) =>
+                {
+                    if (val is CameraMode mode)
+                        EditorGlobals.CameraMode = mode;
+                }
+            };
+            modeGroup.AddControl(_cameraModeSelector);
+
             _selectModeSelector = new EnumSelector(typeof(SelectMode))
             {
                 Size = new Vector2(140, 24),
@@ -1776,6 +1927,7 @@ namespace VirtualEditor.States
             // Re-add camera from active scene view window if it exists
             if (_sceneViewWindow?.EditorCameraNode != null)
             {
+                _sceneViewWindow.EditorCameraNode.FolderName = "";
                 graph.AddRoot(_sceneViewWindow.EditorCameraNode);
             }
 
@@ -2709,6 +2861,7 @@ namespace VirtualEditor.States
             TryRestoreLastScene();
 
             float dt = (float)args.Time;
+            TickBottomPinnedHeightAnim(dt);
 
             HandleSceneHotkeys();
 
@@ -2753,8 +2906,16 @@ namespace VirtualEditor.States
             _sceneViewWindow?.UpdatePlayInputContext();
 
             // Paused: still render, but GameGraph.Update early-outs so simulation freezes.
-            EditorGlobals.CurrentGraph?.BeginSimulationFrame();
-            EditorGlobals.CurrentGraph?.Update(GameManager.ScaledDeltaTime(dt));
+            // A camera turn does not need a full graph walk; the viewport commits the editor camera itself.
+            // RMB look only rotates the camera. The graph walk catches up on release.
+            bool skipGraphForNavigation = !ProjectInfo.IsPlaySession
+                && (Virtual3D.Draw.GameRenderer.EditorViewportNavigating
+                    || Virtual3D.Draw.GameRenderer.EditorCameraLooking);
+            if (!skipGraphForNavigation)
+            {
+                EditorGlobals.CurrentGraph?.BeginSimulationFrame();
+                EditorGlobals.CurrentGraph?.Update(GameManager.ScaledDeltaTime(dt));
+            }
 
             // Center-pick after sim + post-interaction WorldMatrix refresh (crate lids, etc.).
             if (ProjectInfo.CurrentRunMode == RunMode.Playing)
@@ -2764,7 +2925,7 @@ namespace VirtualEditor.States
 
             // Play/paused: SceneView Render runs UpdateAnimationMatrices before BakeToECS.
             // Doing it here too walked the whole graph a second time every play frame.
-            if (!ProjectInfo.IsPlaySession)
+            if (!ProjectInfo.IsPlaySession && !skipGraphForNavigation)
             {
                 EditorGlobals.CurrentGraph?.UpdateAnimationMatrices();
             }
@@ -2788,6 +2949,7 @@ namespace VirtualEditor.States
             if (_btnScale != null) _btnScale.IsSelected = (EditorGlobals.EditMode == ObjectEditMode.Scale);
             if (_btnAlign != null) _btnAlign.IsSelected = (EditorGlobals.EditMode == ObjectEditMode.Align);
             if (_spaceSelector != null) _spaceSelector.SelectedValue = EditorGlobals.SpaceMode;
+            if (_cameraModeSelector != null) _cameraModeSelector.SelectedValue = EditorGlobals.CameraMode;
             if (_editorModeSelector != null) _editorModeSelector.SelectedValue = EditorGlobals.CurrentEditorMode;
             if (_selectModeSelector != null) _selectModeSelector.SelectedValue = EditorGlobals.CurrentSelectMode;
             if (_btnTranslateStep != null) _btnTranslateStep.IsSelected = GizmoGlobals.TranslateStepMode;
@@ -3168,30 +3330,16 @@ namespace VirtualEditor.States
         {
             if (_cameraSelector == null || EditorGlobals.CurrentGraph == null) return;
 
-            var currentCameras = new List<CameraComponent>();
-            FindCamerasInGraph(EditorGlobals.CurrentGraph, currentCameras);
-
-            bool listChanged = currentCameras.Count != _cachedCameras.Count;
-            if (!listChanged)
+            int structure = EditorGlobals.CurrentGraph.StructureVersion;
+            if (structure != _cameraListStructureVersion)
             {
-                for (int i = 0; i < currentCameras.Count; i++)
-                {
-                    if (currentCameras[i] != _cachedCameras[i] || currentCameras[i].Owner?.Name != _cachedCameras[i].Owner?.Name)
-                    {
-                        listChanged = true;
-                        break;
-                    }
-                }
-            }
-
-            if (listChanged)
-            {
+                var currentCameras = new List<CameraComponent>();
+                FindCamerasInGraph(EditorGlobals.CurrentGraph, currentCameras);
                 _cachedCameras = currentCameras;
+                _cameraListStructureVersion = structure;
                 var items = new List<string> { "None" };
                 foreach (var cam in _cachedCameras)
-                {
                     items.Add(cam.Owner?.Name ?? "Unnamed Camera");
-                }
                 _cameraSelector.Items = items;
             }
 

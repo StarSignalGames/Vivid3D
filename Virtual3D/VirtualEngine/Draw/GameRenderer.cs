@@ -1255,9 +1255,69 @@ namespace Virtual3D.Draw
         /// <summary>
         /// True while the background record/submit task is still inside GPU fence waits.
         /// SceneView must not join that task on the UI thread — that is what pins the editor to ~60 FPS.
+        /// Navigation present is the exception: it joins on purpose so the blit matches the mouse.
         /// </summary>
         public bool IsRenderTaskInFlight =>
             _activeRenderTask != null && !_activeRenderTask.IsCompleted;
+
+        /// <summary>
+        /// Editor camera look, fly, or pan. Lighting uses a cheaper cascade/RT path, and
+        /// SceneView presents the frame it just recorded instead of the previous one.
+        /// </summary>
+        public static bool EditorViewportNavigating { get; set; }
+
+        /// <summary>
+        /// RMB editor look. Stays on the deferred present used by play-in-editor so mouse
+        /// samples are not stalled behind a synchronous viewport wait. Fly/pan keep
+        /// <see cref="EditorViewportNavigating"/>'s immediate present.
+        /// </summary>
+        public static bool EditorViewportFreeLook { get; set; }
+
+        /// <summary>
+        /// RMB is rotating the editor camera. Skips graph/scene-graph work for the hold.
+        /// Does not change shading (that is <see cref="RtSettings.NavigationQualityCut"/>).
+        /// </summary>
+        public static bool EditorCameraLooking { get; set; }
+
+        /// <summary>Completed viewport images per second (UiStable copies), separate from the UI loop.</summary>
+        public static int ViewportFramesPerSecond { get; private set; }
+
+        private static int _viewportImageCount;
+        private static long _viewportFpsWindowStart;
+
+        /// <summary>Count one finished viewport image. The overlay samples this about once a second.</summary>
+        public static void NoteViewportImage()
+        {
+            _viewportImageCount++;
+        }
+
+        /// <summary>Refresh <see cref="ViewportFramesPerSecond"/> from images finished since the last sample.</summary>
+        public static int SampleViewportFramesPerSecond()
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (_viewportFpsWindowStart == 0)
+                _viewportFpsWindowStart = now;
+            double seconds = (now - _viewportFpsWindowStart) / (double)System.Diagnostics.Stopwatch.Frequency;
+            if (seconds >= 0.5)
+            {
+                ViewportFramesPerSecond = (int)Math.Round(_viewportImageCount / seconds);
+                _viewportImageCount = 0;
+                _viewportFpsWindowStart = now;
+            }
+            return ViewportFramesPerSecond;
+        }
+
+        /// <summary>
+        /// Record the current camera and block until its SDR copy is safe to blit.
+        /// Used while the editor camera is navigating so the presented image is this pose.
+        /// </summary>
+        public void PresentNavigationFrame(VulkanRTManager rt, CameraComponent camera, GameGraph graph)
+        {
+            WaitForActiveRenderTaskAndUiStable();
+            if (!TryRender(rt, camera, graph))
+                return;
+            WaitForActiveRenderTaskAndUiStable();
+        }
 
         public void Wait()
         {
@@ -1982,7 +2042,7 @@ namespace Virtual3D.Draw
             }
 
             bool wantsRtWater = !SkipRaytracePass
-                && RtSettings.EnableRtWater
+                && RtSettings.UseRtWater
                 && Rm != null
                 && Rm.WantsRtWater;
             bool needsFullRtPass = (snapshot.HasAnyRTNodes || wantsRtWater) && !SkipRaytracePass;

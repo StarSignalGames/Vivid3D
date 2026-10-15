@@ -141,6 +141,13 @@ namespace Virtual3D.UI
 
             base.OnUpdate(args);
 
+            // Opening click hits the selector before this overlay exists, so ProcessInput
+            // never sees that press. Clear the one-frame suppress here (input runs after
+            // update) — same as ControlGroup — otherwise the *next* click is eaten and
+            // the menu stays open until a second click.
+            if (SuppressOutsideClickOnce)
+                SuppressOutsideClickOnce = false;
+
             // Handle Mouse Wheel
             if (GameInput.MouseScrollDelta.Y != 0)
             {
@@ -194,14 +201,12 @@ namespace Virtual3D.UI
                 return true;
             }
 
-            // 2. Click-outside logic (only if not consumed by items)
+            // 2. Click-outside logic (only if not consumed by items).
+            // SuppressOutsideClickOnce is cleared in OnUpdate — do not burn a real click on it.
             if (!inputConsumed && Virtual3D.Input.GameInput.IsButtonPressed((int)MouseButton.Left))
             {
                 if (SuppressOutsideClickOnce)
-                {
-                    SuppressOutsideClickOnce = false;
                     return true;
-                }
 
                 if (!isInside)
                 {

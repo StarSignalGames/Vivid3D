@@ -1,3 +1,35 @@
+15/10/2026 - Point shadows: idle frames check one pose counter instead of every caster matrix
+15/10/2026 - Point shadows: lighting shader cube samples restored after the FPS sanity check
+15/10/2026 - Point shadows: a held split cube skips the per-frame caster walk and the indirect shadow rebuild
+15/10/2026 - Point shadows: every 5s log faces redrawn, why they were dirty, and triangles submitted
+15/10/2026 - Point shadows: node Movement Type picks the static or dynamic cube, and only changed faces of either cube are redrawn
+15/10/2026 - Point shadows: Static lights cache an unmoving cube and only redraw a face when a mover in that face changes
+15/10/2026 - Shadows: one depth sample per pixel (point, spot, sun, VSM) to measure filter cost against shadow-map draws
+15/10/2026 - Shadows: 8+8 PCSS taps for point and spot, 4-tap sun filter with a lit early-out, far cascades round-robin
+15/10/2026 - RT water: missing TLAS/pipeline is logged once until a water trace succeeds
+15/10/2026 - Frame allocs: wrapped UI text is cached, graph updates reuse delegates, text carets measure glyph advances, long strings rent glyph quads
+15/10/2026 - Runtime GC: SustainedLowLatency at process start; full collect only on scene load, then wait for finalizers
+15/10/2026 - Scene Graph: right-click a layer and Delete removes the layer; its nodes stay and return to the ungrouped list
+15/10/2026 - Ray tracing settings: Other lights add light toggles whether lights past the two shadow lights still contribute
+15/10/2026 - Ray tracing: C# picks the two shadow lights once per frame (sun, then the closest locals). Rays no longer search the light list
+15/10/2026 - Ray tracing: shadow the sun plus the closest local light (RT light buffer keeps directionals, then the lights nearest the camera)
+15/10/2026 - Ray tracing: shadow only the two strongest lights, one extra distance-AA ray, and split sparse large meshes into extra BLAS instances
+15/10/2026 - Scene View: always re-record 3D every frame (removed idle-skip that could stall look while WASD stayed full-rate)
+15/10/2026 - Toolbar Camera Mode: Freelook (hold RMB) or Always Rotate (mouse turns the camera, Esc releases the cursor)
+15/10/2026 - Properties: bool toggles sit on the left edge of the value column
+15/10/2026 - Properties: labels sit on the left and only as wide as the visible names; values fill the rest. Material and logic nodes hide Inputs/Outputs
+15/10/2026 - Properties: favourite star sits in a fixed column just to the right of the label, before the value
+15/10/2026 - Properties: pin stars only when pinned or hovered; graph name/position/size fold under Node; lists show a count and stay closed until opened (pin rows use the pin name)
+15/10/2026 - Material editor: preview sits left of the graph; properties and vars stay on the far right
+15/10/2026 - Material editor: preview over graph on the left, properties and vars on the right; content peeks from the bottom strip; stale layouts ignored
+15/10/2026 - Editor hub: nav rail, searchable workspace list, and a detail pane (Open / Pin); project actions sit with search
+15/10/2026 - Bottom strip: double-click pin/unpin eases Control2 height like the peek drawer; Scene View defers RT rebuild until the raise/fall settles (same as grip drag)
+15/10/2026 - Bottom strip: undock starts at most 70%×45% of the host; collapsing drawer/pin no longer paints over the tab strip
+15/10/2026 - Editor exe and taskbar use editor/v3dicon (same mark as the floating windows)
+15/10/2026 - GUI Designer: content browser peeks from the bottom strip (double-click pins); UI Controls/Tree sit under UI Properties; thumbnail slider scales the icon and keeps the name under it
+15/10/2026 - UI load: full-bleed snap applies to root controls only, so a child inset (conversation portrait) keeps its size
+15/10/2026 - Scene View: RMB look presents the current camera frame (120 Hz cap), cheaper shadows/RT while turning, cursor wrap, deferred click-pick; overlay shows View fps
+15/10/2026 - Scene View: FPS / VRAM plate sits in the bottom-left of the viewport
 15/10/2026 - Properties: labels sit against their field (right-aligned in the shared column)
 15/10/2026 - Properties: value fields share one edge and fill the width to the right of the longest label
 15/10/2026 - Properties: object name leads the banner; one shared value column; quiet section headers; path rows match the other fields

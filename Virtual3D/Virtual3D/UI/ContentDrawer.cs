@@ -152,10 +152,10 @@ namespace VirtualEditor.UI
             float sheetW = Math.Max(120f, Size.X - Margin * 2f);
             _sheetSize = new Vector2(sheetW, sheetH);
             float strip = EditorTabGroup.TabBarHeight;
-            // Open: sit above the bottom tab strip. Closed: fully below this overlay
-            // (overlay already ends at the status bar) so the sheet never paints over it.
+            // Open: sit above the bottom tab strip. Closed: park just under the strip so the
+            // collapse animation never paints over the tabs.
             float openY = Size.Y - strip - sheetH;
-            float closedY = Size.Y;
+            float closedY = Size.Y - strip;
             _sheetPos = new Vector2(Margin, closedY + (openY - closedY) * e);
 
             _closeBtn.Position = _sheetPos + new Vector2(_sheetSize.X - 28f, 6f);
@@ -208,6 +208,9 @@ namespace VirtualEditor.UI
             if (dimH > 1f)
                 renderer.DrawRect(Vector2.Zero, new Vector2(Size.X, dimH), new Vector4(0f, 0f, 0f, dim), null);
 
+            float stripTop = Math.Max(0f, Size.Y - EditorTabGroup.TabBarHeight);
+            renderer.PushScissor(Vector2.Zero, new Vector2(Size.X, stripTop));
+
             Vector4 sheet = theme.WindowBgColorTop;
             Vector4 header = theme.PropHeaderNormalColor;
             Vector4 outline = theme.TabBarSeparatorColor;
@@ -226,6 +229,7 @@ namespace VirtualEditor.UI
             }
 
             base.OnRender(renderer, font);
+            renderer.PopScissor();
         }
     }
 }

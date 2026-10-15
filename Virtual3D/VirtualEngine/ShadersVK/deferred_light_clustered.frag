@@ -61,6 +61,7 @@ layout(push_constant) uniform Constants {
 
 // Set 2, binding 0: Point light cubemap shadow maps
 layout(set = 2, binding = 0) uniform samplerCube uShadowMaps[16];
+layout(set = 2, binding = 11) uniform samplerCube uShadowMapsStatic[16];
 // Set 2, binding 1: Spot / Directional 2D shadow maps
 layout(set = 2, binding = 1) uniform sampler2D uShadowMaps2D[16];
 // Set 2, binding 8–9: volumetric cloud→ground transmittance cookie
@@ -97,7 +98,13 @@ float volShadowPoint(vec3 worldPos, RTLight light) {
     vec3 biasedPos = worldPos + toLight * biasWorld;
     vec3 fragToLight = biasedPos - light.Position;
     float currentDepth = length(fragToLight) / lightFar;
-    float closestDepth = texture(uShadowMaps[light.ShadowMapIdx], normalize(fragToLight)).r;
+    vec3 cubeDir = normalize(fragToLight);
+    float closestDepth = texture(uShadowMaps[light.ShadowMapIdx], cubeDir).r;
+    if (light._padRadius0 > 0.5)
+        closestDepth = min(closestDepth, texture(uShadowMapsStatic[light.ShadowMapIdx], cubeDir).r);
+    // Undefined cube memory is 0 and would black the light. A real caster stores > 0.
+    if (closestDepth <= 0.0)
+        closestDepth = 1.0;
     float bias = max(biasWorld / lightFar, 0.0002);
     return (currentDepth - bias > closestDepth) ? 0.0 : 1.0;
 }
@@ -304,21 +311,8 @@ float csmSampleCascade(
     if (!cascadeValid)
         return 1.0;
 
-    vec2 tileMin = csmAtlasOffset(cascade);
-    vec2 tileMax = tileMin + entry.info.xy;
-    vec2 halfTexel = vec2(light.ShadowTexelSizeX, light.ShadowTexelSizeY) * 0.5;
-    vec2 texelUV = vec2(light.ShadowTexelSizeX, light.ShadowTexelSizeY);
-    float shadow = 0.0;
-    for (int x = -1; x <= 1; ++x) {
-        for (int y = -1; y <= 1; ++y) {
-            vec2 sampleUv = clamp(atlasUv + vec2(float(x), float(y)) * texelUV,
-                tileMin + halfTexel, tileMax - halfTexel);
-            float blockerDepth = texture(uShadowMaps2D[nonuniformEXT(light.ShadowMapIdx)], sampleUv).r;
-            if (receiverZ - depthBias > blockerDepth)
-                shadow += 1.0;
-        }
-    }
-    return 1.0 - shadow / 9.0;
+    float centerDepth = texture(uShadowMaps2D[nonuniformEXT(light.ShadowMapIdx)], atlasUv).r;
+    return ((receiverZ - depthBias) > centerDepth) ? 0.0 : 1.0;
 }
 
 // viewDepth is camera-space |z| of the fragment (hoisted by caller — avoid viewMat * worldPos).
@@ -327,8 +321,6 @@ float ShadowDirectionalCsm(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight ligh
 
     DirectionalCsmEntry entry = directionalCsm[light.ShadowMapIdx];
     if (entry.info.w < 0.5) return 1.0;
-
-    int cascadeCount = clamp(int(entry.info.z + 0.5), 1, 4);
 
     int cascade = csmSelectCascade(viewDepth, entry);
     vec4 params = csmCascadeParams(entry, cascade);
@@ -346,31 +338,7 @@ float ShadowDirectionalCsm(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight ligh
 
     bool valid;
     float result = csmSampleCascade(cascade, entry, light, samplePos, bias, valid);
-
-    // Blend into the next cascade before the nominal split. Generation includes
-    // the matching 12% receiver overlap, so both samples are valid in this band.
-    if (cascade < cascadeCount - 1) {
-        float nominalNear = cascade == 0 ? 0.0
-            : (cascade == 1 ? entry.splits.x
-            : (cascade == 2 ? entry.splits.y : entry.splits.z));
-        float splitFar = cascade == 0 ? entry.splits.x
-            : (cascade == 1 ? entry.splits.y
-            : (cascade == 2 ? entry.splits.z : entry.splits.w));
-        float blendStart = mix(nominalNear, splitFar, 0.88);
-        float blend = smoothstep(blendStart, splitFar, viewDepth);
-        if (blend > 0.0) {
-            vec4 nextParams = csmCascadeParams(entry, cascade + 1);
-            float nextWorldTexel = max(nextParams.x, 1e-4);
-            float nextBias = max(
-                nextWorldTexel * (0.65 + 0.35 * tanTheta) * max(nextParams.y, 1e-7),
-                1e-6);
-            bool nextValid;
-            float nextResult = csmSampleCascade(
-                cascade + 1, entry, light, samplePos, nextBias, nextValid);
-            if (nextValid)
-                result = mix(result, nextResult, blend);
-        }
-    }
+    // One-tap test: do not sample the next cascade in the blend band.
 
     // Far-distance fade: past the shadow range there is no data — fade to lit
     // instead of popping at the last cascade edge.
@@ -455,13 +423,27 @@ vec3 ShadowPoint(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
     vec3 dir = PointShadowFaceDir(fromLight / receiverDistance, invResolution);
     int sm = light.ShadowMapIdx;
 
-    float lightRadius = SoftShadowEffectiveLightRadius(light.SourceRadius, range);
-    float opaqueVis = SoftShadowPointCubePcss(
-        uShadowMaps[nonuniformEXT(sm)], fromLight, range, invResolution, lightRadius);
+    float shadowFar = SoftShadowPointCubeFar(range);
+    float biasWorld = PointShadowBias(fromLight, receiverDistance, invResolution);
+    float zReceiver = max(receiverDistance - biasWorld, 0.0) / shadowFar;
+    float dDyn = textureLod(uShadowMaps[nonuniformEXT(sm)], dir, 0.0).r;
+    float d = dDyn;
+    // _padRadius0 > 0: this static point light has a cached world cube plus a mover cube.
+    if (light._padRadius0 > 0.5)
+        d = min(d, textureLod(uShadowMapsStatic[nonuniformEXT(sm)], dir, 0.0).r);
+    // Undefined cube memory is 0 and would black the light. A real caster stores > 0.
+    if (d <= 0.0)
+        d = 1.0;
+    float opaqueVis = zReceiver <= d ? 1.0 : 0.0;
+    float edgeFade = 1.0 - smoothstep(shadowFar * 0.82, shadowFar, receiverDistance);
+    opaqueVis = mix(1.0, opaqueVis, edgeFade);
     // Keep a soft ambient floor in deep umbra (matches lightmap hybrid + IBL fill feel).
     opaqueVis = mix(0.12, 1.0, opaqueVis);
     if (opaqueVis <= 0.001)
         return vec3(0.0);
+    // Split cubes keep the color map white. Sampling that 16-bit cube is a full extra fetch.
+    if (light._padRadius0 > 0.5)
+        return vec3(opaqueVis);
 
     vec3 T = texture(uShadowColorMaps[nonuniformEXT(sm)], dir).rgb;
     float lum = max(dot(T, vec3(0.2126, 0.7152, 0.0722)), 1e-4);

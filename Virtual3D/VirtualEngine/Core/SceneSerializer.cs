@@ -120,6 +120,7 @@ namespace Virtual3D.Core
             public string RenderKind { get; set; } = "Rasterizer";
             public string PhysicsType { get; set; } = "None";
             public bool IsStatic { get; set; }
+            public string MovementType { get; set; } = "Static";
             public float Friction { get; set; } = 0.2f;
             public float Restitution { get; set; } = 0.6f;
             public float Mass { get; set; }
@@ -291,6 +292,7 @@ namespace Virtual3D.Core
             public bool RtEnableReflections { get; set; } = true;
             public bool RtEnableBillboardReflections { get; set; } = true;
             public bool RtEnableShadows { get; set; } = true;
+            public bool RtEnableFillLights { get; set; } = true;
             public bool RtEnableSkyboxReflections { get; set; } = true;
             public float RtRoughnessScale { get; set; } = 1f;
             public float RtRoughnessBias { get; set; } = 0f;
@@ -1305,6 +1307,7 @@ namespace Virtual3D.Core
                 RtEnableBillboardReflections = RtSettings.EnableBillboardReflections,
                 RtEnableSkyboxReflections = RtSettings.EnableSkyboxReflections,
                 RtEnableShadows = RtSettings.EnableShadows,
+                RtEnableFillLights = RtSettings.EnableFillLights,
                 RtRoughnessScale = RtSettings.RoughnessScale,
                 RtRoughnessBias = RtSettings.RoughnessBias,
                 RtMetallicScale = RtSettings.MetallicScale,
@@ -1666,10 +1669,14 @@ namespace Virtual3D.Core
                 graph.CollapsedFolders = scene.CollapsedFolders != null
                     ? new List<string>(scene.CollapsedFolders)
                     : new List<string>();
-                graph.SceneFolders = scene.SceneFolders != null
-                    ? new List<string>(scene.SceneFolders)
-                    : new List<string>();
-                // Folders referenced by nodes but missing from SceneFolders (legacy scenes).
+                graph.SceneFolders?.Clear();
+                graph.SceneFolderParents?.Clear();
+                graph.SceneFolderVisible?.Clear();
+                graph.SceneFolderPhysicsEnabled?.Clear();
+                graph.SceneFolderUpdateEnabled?.Clear();
+                graph.SceneFolders = new List<string>();
+                // Layers are per scene and only exist when this scene's nodes use them.
+                // A copied SceneFolders list with no members must not appear in every scene.
                 MergeFolderNamesFromNodes(graph, scene.Roots);
                 ApplySceneFolderParents(graph, scene.SceneFolderParents);
                 ApplySceneFolderBoolFlags(graph, scene.SceneFolderVisible,
@@ -1837,6 +1844,7 @@ namespace Virtual3D.Core
                     RtSettings.EnableReflections = scene.RenderSettings.RtEnableReflections;
                     RtSettings.EnableBillboardReflections = scene.RenderSettings.RtEnableBillboardReflections;
                     RtSettings.EnableShadows = scene.RenderSettings.RtEnableShadows;
+                    RtSettings.EnableFillLights = scene.RenderSettings.RtEnableFillLights;
                     RtSettings.EnableSkyboxReflections = scene.RenderSettings.RtEnableSkyboxReflections;
                     RtSettings.RoughnessScale = scene.RenderSettings.RtRoughnessScale;
                     RtSettings.RoughnessBias = scene.RenderSettings.RtRoughnessBias;
@@ -1907,11 +1915,12 @@ namespace Virtual3D.Core
                 if (options?.GraphOnly != true)
                 {
                     GameRenderer.ReleaseSceneGpuResources();
-                    GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized);
+                    RuntimeGc.CollectAtTransition();
                 }
 
                 if (editorCamera != null)
                 {
+                    editorCamera.FolderName = "";
                     graph.AddRoot(editorCamera);
                 }
                 });
@@ -2090,6 +2099,7 @@ namespace Virtual3D.Core
                 RenderKind = node.RenderKind.ToString(),
                 PhysicsType = node.PhysicsType.ToString(),
                 IsStatic = node.IsStatic,
+                MovementType = node.MovementType.ToString(),
                 Friction = node.Friction,
                 Restitution = node.Restitution,
                 Mass = node.Mass,
@@ -2633,6 +2643,7 @@ namespace Virtual3D.Core
                 data.Properties["CastShadows"] = light.CastShadows;
                 data.Properties["HasSpecular"] = light.HasSpecular;
                 data.Properties["ShadowQuality"] = light.ShadowQuality.ToString();
+                data.Properties["Mobility"] = light.Mobility.ToString();
                 data.Properties["ShadowResolution"] = light.ShadowResolution;
                 data.Properties["ShadowBias"] = light.ShadowBias;
                 data.Properties["SourceRadius"] = light.SourceRadius;
@@ -3391,6 +3402,8 @@ namespace Virtual3D.Core
             if (Enum.TryParse<PhysicsType>(data.PhysicsType, out var pType)) node.PhysicsType = pType;
             
             node.IsStatic = data.IsStatic;
+            if (Enum.TryParse<MovementType>(data.MovementType, out var movementType))
+                node.MovementType = movementType;
             node.Friction = data.Friction;
             node.Restitution = data.Restitution;
             node.Mass = data.Mass;
@@ -3706,6 +3719,9 @@ namespace Virtual3D.Core
                                 int legacyRes = GetPropInt(data.Properties, "ShadowResolution", LightShadowQualityUtil.MidPixels);
                                 comp.ShadowResolution = legacyRes;
                             }
+                            if (data.Properties.TryGetValue("Mobility", out var mobilityObj)
+                                && Enum.TryParse(mobilityObj?.ToString(), ignoreCase: true, out LightMobility mobility))
+                                comp.Mobility = mobility;
                             comp.ShadowBias = GetPropFloat(data.Properties, "ShadowBias", 0.005f);
                             comp.SourceRadius = GetPropFloat(data.Properties, "SourceRadius", 0.0f);
                             comp.EnableVolumetric = GetPropBool(data.Properties, "EnableVolumetric", true);

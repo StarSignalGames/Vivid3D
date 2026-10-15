@@ -211,6 +211,28 @@ namespace Virtual3D.World
 
     public class GameGraph : IDisposable
     {
+        /// <summary>
+        /// Bumped when a shadow caster is created or its world pose is committed.
+        /// The shadow pass compares this instead of reading every caster matrix each frame.
+        /// </summary>
+        public static uint ShadowPoseSerial { get; private set; }
+
+        internal static void NotifyShadowPoseChanged() => ShadowPoseSerial++;
+
+        public GameGraph()
+        {
+            _updateRootAt = UpdateRootAt;
+            _refreshMovedRootAt = RefreshMovedRootAt;
+            _tickInteractionsAt = TickInteractionsAt;
+            _tickLogicsAt = TickLogicsAt;
+            _refreshInteractionMovedAt = RefreshInteractionMovedAt;
+            _refreshAnimRootAt = RefreshAnimRootAt;
+            _refreshFrustumRootAt = RefreshFrustumRootAt;
+            _clearMovedAt = ClearMovedAt;
+            _bakeRefreshAt = BakeRefreshAt;
+            _updateBonesAt = UpdateBonesAt;
+        }
+
         public PhysicsSystem? PhysicsSystem { get; private set; }
         public BodyInterface BodyInterface { get; private set; }
 
@@ -901,6 +923,7 @@ namespace Virtual3D.World
             SceneFolderPhysicsEnabled?.Clear();
             SceneFolderUpdateEnabled?.Clear();
             InvalidateLayerEffectiveCache();
+            BumpStructureVersion();
         }
 
         /// <summary>Transient runners spawned during play (e.g. EventRunner). Cleared on Stop.</summary>
@@ -936,6 +959,21 @@ namespace Virtual3D.World
         private readonly object _allRenderablesLock = new object();
         private readonly List<NodeComponent> _renderablesSnapshot = new List<NodeComponent>(256);
         private readonly List<GraphNode> _rootsSnapshot = new List<GraphNode>(64);
+        private float _frameDt;
+        private readonly Action<int> _updateRootAt;
+        private readonly Action<int> _refreshMovedRootAt;
+        private readonly Action<int> _tickInteractionsAt;
+        private readonly Action<int> _tickLogicsAt;
+        private readonly Action<int> _refreshInteractionMovedAt;
+        private readonly Action<int> _refreshAnimRootAt;
+        private readonly Action<int> _refreshFrustumRootAt;
+        private readonly Action<int> _clearMovedAt;
+        private readonly Action<int> _bakeRefreshAt;
+        private readonly Action<int> _updateBonesAt;
+        private List<NodeComponent>? _bakeRenderables;
+        private ECSRegistry? _bakeEcs;
+        private bool _bakeStructureDirty;
+        private List<NodeComponent>? _boneComps;
         private readonly List<(BodyID id1, BodyID id2, CollisionContact contact)> _pendingContactsScratch = new();
         private readonly HashSet<int> _liveRenderableEntitiesScratch = new HashSet<int>();
         public SceneBVH BVH { get; } = new SceneBVH();
@@ -2283,7 +2321,8 @@ namespace Virtual3D.World
                 _ = EngineJobSystem.WorkerCount;
             Profiler.BeginSampleIfCapturing("CPU: GraphNode.Update");
             CopyRootsSnapshot();
-            SceneGraphParallel.For(_rootsSnapshot.Count, i => _rootsSnapshot[i].Update(dt));
+            _frameDt = dt;
+            SceneGraphParallel.For(_rootsSnapshot.Count, _updateRootAt);
             Profiler.EndSampleIfCapturing("CPU: GraphNode.Update");
 
             // Parents (starship, missiles, …) often call base.Update() first — children
@@ -2292,15 +2331,8 @@ namespace Virtual3D.World
             // Skip static roots (HasMoved bubbles from any descendant MarkTransformDirty).
             Profiler.BeginSampleIfCapturing("CPU: UpdateWorldTransform");
             CopyRootsSnapshot();
-            SceneGraphParallel.For(_rootsSnapshot.Count, i =>
-            {
-                GraphNode? root = _rootsSnapshot[i];
-                if (root == null) return;
-                if (root.HasMoved)
-                    root.UpdateWorldTransform(Matrix4.Identity);
-                else if (root.Moving)
-                    root.TickMotionStateRecursive();
-            });
+            _frameDt = dt;
+            SceneGraphParallel.For(_rootsSnapshot.Count, _refreshMovedRootAt);
             Profiler.EndSampleIfCapturing("CPU: UpdateWorldTransform");
 
             // Tick NodeInteractions / NodeLogic while playing — independent of GraphNode.Update so
@@ -2309,23 +2341,19 @@ namespace Virtual3D.World
             {
                 Profiler.BeginSampleIfCapturing("CPU: NodeInteractions");
                 CopyRootsSnapshot();
-                SceneGraphParallel.For(_rootsSnapshot.Count, i => TickInteractionsRecursive(_rootsSnapshot[i], dt));
+                _frameDt = dt;
+                SceneGraphParallel.For(_rootsSnapshot.Count, _tickInteractionsAt);
                 Profiler.EndSampleIfCapturing("CPU: NodeInteractions");
 
                 Profiler.BeginSampleIfCapturing("CPU: NodeLogics");
                 CopyRootsSnapshot();
-                SceneGraphParallel.For(_rootsSnapshot.Count, i => TickLogicsRecursive(_rootsSnapshot[i], dt));
+                SceneGraphParallel.For(_rootsSnapshot.Count, _tickLogicsAt);
                 Profiler.EndSampleIfCapturing("CPU: NodeLogics");
 
                 // Interactions (crate lid tween, fans, …) only write Local/Euler.
                 // Refresh world matrices for movers, then push scripted poses into Jolt.
                 CopyRootsSnapshot();
-                SceneGraphParallel.For(_rootsSnapshot.Count, i =>
-                {
-                    GraphNode? root = _rootsSnapshot[i];
-                    if (root != null && root.HasMoved)
-                        root.UpdateWorldTransform(Matrix4.Identity);
-                });
+                SceneGraphParallel.For(_rootsSnapshot.Count, _refreshInteractionMovedAt);
                 // Jolt BodyInterface is not multi-writer safe — keep transform push serial.
                 if (!BodyInterface.IsNull)
                 {
@@ -2373,7 +2401,12 @@ namespace Virtual3D.World
             if (!GraphNode.IsEffectivelyVisible(node)) return;
 
             node.TickInteractions(dt);
-            SceneGraphParallel.ForGraphChildren(node.Children, child => TickInteractionsRecursive(child, dt));
+            List<GameObject> children = node.Children;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (children[i] is GraphNode child)
+                    TickInteractionsRecursive(child, dt);
+            }
         }
 
         private static void TickLogicsRecursive(GraphNode node, float dt)
@@ -2381,7 +2414,80 @@ namespace Virtual3D.World
             if (!GraphNode.IsEffectivelyVisible(node)) return;
 
             node.TickLogics(dt);
-            SceneGraphParallel.ForGraphChildren(node.Children, child => TickLogicsRecursive(child, dt));
+            List<GameObject> children = node.Children;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (children[i] is GraphNode child)
+                    TickLogicsRecursive(child, dt);
+            }
+        }
+
+        private void UpdateRootAt(int i)
+        {
+            GraphNode? root = _rootsSnapshot[i];
+            if (root != null)
+                root.Update(_frameDt);
+        }
+
+        private void RefreshMovedRootAt(int i)
+        {
+            GraphNode? root = _rootsSnapshot[i];
+            if (root == null)
+                return;
+            if (root.HasMoved)
+                root.UpdateWorldTransform(Matrix4.Identity);
+            else if (root.Moving)
+                root.TickMotionStateRecursive();
+        }
+
+        private void TickInteractionsAt(int i)
+        {
+            GraphNode? root = _rootsSnapshot[i];
+            if (root != null)
+                TickInteractionsRecursive(root, _frameDt);
+        }
+
+        private void TickLogicsAt(int i)
+        {
+            GraphNode? root = _rootsSnapshot[i];
+            if (root != null)
+                TickLogicsRecursive(root, _frameDt);
+        }
+
+        private void RefreshInteractionMovedAt(int i)
+        {
+            GraphNode? root = _rootsSnapshot[i];
+            if (root != null && root.HasMoved)
+                root.UpdateWorldTransform(Matrix4.Identity);
+        }
+
+        private void RefreshAnimRootAt(int i)
+        {
+            GraphNode? root = _rootsSnapshot[i];
+            if (root == null)
+                return;
+            if (root.HasMoved || root.BVHDirty)
+                root.UpdateWorldTransform(Matrix4.Identity);
+            else if (root.Moving)
+                root.TickMotionStateRecursive();
+        }
+
+        private void RefreshFrustumRootAt(int i)
+        {
+            GraphNode? root = _rootsSnapshot[i];
+            if (root != null && root.HasMoved)
+                root.UpdateWorldTransform(Matrix4.Identity);
+        }
+
+        private void ClearMovedAt(int i) => _rootsSnapshot[i].ClearMovedFlag();
+
+        private void BakeRefreshAt(int ri)
+            => RefreshRenderableEcsEntity(_bakeRenderables![ri], _bakeEcs!, _bakeStructureDirty);
+
+        private void UpdateBonesAt(int i)
+        {
+            if (_boneComps![i] is SkeletalMeshComponent skeletalMesh)
+                skeletalMesh.UpdateBoneMatrices();
         }
 
         /// <summary>
@@ -2512,15 +2618,7 @@ namespace Virtual3D.World
                 {
                     // 1. World matrices: only dirty roots (HasMoved bubbles from descendants).
                     CopyRootsSnapshot();
-                    SceneGraphParallel.For(_rootsSnapshot.Count, i =>
-                    {
-                        GraphNode? root = _rootsSnapshot[i];
-                        if (root == null) return;
-                        if (root.HasMoved || root.BVHDirty)
-                            root.UpdateWorldTransform(Matrix4.Identity);
-                        else if (root.Moving)
-                            root.TickMotionStateRecursive();
-                    });
+                    SceneGraphParallel.For(_rootsSnapshot.Count, _refreshAnimRootAt);
                     for (int ri = 0; ri < _rootsSnapshot.Count; ri++)
                     {
                         GraphNode? root = _rootsSnapshot[ri];
@@ -2574,12 +2672,8 @@ namespace Virtual3D.World
                         }
                         if (anySkeletal)
                         {
-                            int boneN = boneComps.Count;
-                            CpuParallel.ForGraphOrRender(boneN, i =>
-                            {
-                                if (boneComps[i] is SkeletalMeshComponent skeletalMesh)
-                                    skeletalMesh.UpdateBoneMatrices();
-                            });
+                            _boneComps = boneComps;
+                            CpuParallel.ForGraphOrRender(boneComps.Count, _updateBonesAt);
                         }
                     }
                 }
@@ -2606,13 +2700,7 @@ namespace Virtual3D.World
                 return;
 
             CopyRootsSnapshot();
-            SceneGraphParallel.For(_rootsSnapshot.Count, i =>
-            {
-                GraphNode? root = _rootsSnapshot[i];
-                if (root == null) return;
-                if (root.HasMoved)
-                    root.UpdateWorldTransform(Matrix4.Identity);
-            });
+            SceneGraphParallel.For(_rootsSnapshot.Count, _refreshFrustumRootAt);
 
             if (StructureDirty || BVH.Root == null || _bvhNeedsRebuild)
                 RebuildBVH();
@@ -2917,8 +3005,10 @@ namespace Virtual3D.World
                 EnsureRenderableEcsEntity(renderables[ri], ecs, structureDirty);
 
             // Bake refresh is render-prep: honor either MT Graph or MT Render.
-            CpuParallel.ForGraphOrRender(renderableCount, ri =>
-                RefreshRenderableEcsEntity(renderables[ri], ecs, structureDirty));
+            _bakeRenderables = renderables;
+            _bakeEcs = ecs;
+            _bakeStructureDirty = structureDirty;
+            CpuParallel.ForGraphOrRender(renderableCount, _bakeRefreshAt);
 
             for (int ri = 0; ri < renderableCount; ri++)
             {
@@ -2946,7 +3036,7 @@ namespace Virtual3D.World
                 UpdateNodeLightsRecursive(_rootsSnapshot[ri], ecs);
 
             CopyRootsSnapshot();
-            SceneGraphParallel.For(_rootsSnapshot.Count, i => _rootsSnapshot[i].ClearMovedFlag());
+            SceneGraphParallel.For(_rootsSnapshot.Count, _clearMovedAt);
 
             StructureDirty = false;
         }
@@ -2965,6 +3055,8 @@ namespace Virtual3D.World
                 component.EntityID = ecs.CreateEntity();
                 ecs.AddTransform(component.EntityID, smc.Owner.WorldMatrix);
                 ecs.AddRenderable(component.EntityID, smc.Mesh!, smc.Material!);
+                if (smc.CastShadows && smc.Owner.CastShadows)
+                    NotifyShadowPoseChanged();
                 ref var r = ref ecs.Renderables[component.EntityID];
                 r.RaytracedMaterial = smc.RaytracedMaterial;
                 r.RenderKind = smc.Owner.RenderKind;
@@ -2973,6 +3065,7 @@ namespace Virtual3D.World
                 r.IsSkeletal = false;
                 r.IsMoving = smc.Owner.Moving;
                 r.IsStatic = smc.Owner.IsStatic || smc.Owner.PhysicsType == PhysicsType.Terrain;
+                r.MovementType = smc.Owner.MovementType;
                 r.CastShadows = smc.CastShadows && smc.Owner.CastShadows;
                 if (smc.Mesh != null && (smc.Owner.HasMoved || structureDirty))
                     r.WorldAABB = smc.Mesh.LocalAABB.Transform(smc.Owner.WorldMatrix);
@@ -2989,6 +3082,8 @@ namespace Virtual3D.World
                 component.EntityID = ecs.CreateEntity();
                 ecs.AddTransform(component.EntityID, skWorld);
                 ecs.AddRenderable(component.EntityID, sk.Mesh!, sk.Material!);
+                if (skRoot.CastShadows)
+                    NotifyShadowPoseChanged();
                 ref var r = ref ecs.Renderables[component.EntityID];
                 r.RaytracedMaterial = sk.RaytracedMaterial;
                 r.RenderKind = skRoot.RenderKind;
@@ -2997,6 +3092,7 @@ namespace Virtual3D.World
                 r.IsSkeletal = true;
                 r.IsMoving = skRoot.Moving;
                 r.IsStatic = skRoot.IsStatic || skRoot.PhysicsType == PhysicsType.Terrain;
+                r.MovementType = skRoot.MovementType;
                 r.BoneOffset = sk.BoneOffset;
                 r.SkeletalComp = sk;
                 r.CastShadows = skRoot.CastShadows;
@@ -3018,6 +3114,7 @@ namespace Virtual3D.World
                 ref var r = ref ecs.Renderables[component.EntityID];
                 // Moving settle can change without HasMoved — always keep the flag current.
                 r.IsMoving = smc.Owner.Moving;
+                r.MovementType = smc.Owner.MovementType;
                 // RenderKind / materials / flags must sync every bake. Property edits only set
                 // Graph.IsDirty (not StructureDirty / HasMoved); skipping them left Raytraced
                 // stuck as Rasterizer in ECS so HasAnyRTNodes stayed false and hybrid never ran.
@@ -3041,6 +3138,8 @@ namespace Virtual3D.World
                     transform.PrevMatrix = transform.WorldMatrix;
                     transform.WorldMatrix = smc.Owner.WorldMatrix;
                     transform.IsDirty = true;
+                    if (r.CastShadows)
+                        NotifyShadowPoseChanged();
                 }
                 if (smc.Mesh != null && (smc.Owner.HasMoved || structureDirty))
                     r.WorldAABB = smc.Mesh.LocalAABB.Transform(smc.Owner.WorldMatrix);
@@ -3058,6 +3157,8 @@ namespace Virtual3D.World
                     transform.PrevMatrix = transform.WorldMatrix;
                     transform.WorldMatrix = skWorld;
                     transform.IsDirty = true;
+                    if (skRoot.CastShadows)
+                        NotifyShadowPoseChanged();
                 }
                 ref var r = ref ecs.Renderables[component.EntityID];
                 r.Material = sk.Material;
@@ -3069,6 +3170,7 @@ namespace Virtual3D.World
                 r.IsSkeletal = true;
                 r.IsMoving = skRoot.Moving;
                 r.IsStatic = skRoot.IsStatic || skRoot.PhysicsType == PhysicsType.Terrain;
+                r.MovementType = skRoot.MovementType;
                 r.BoneOffset = sk.BoneOffset;
                 r.SkeletalComp = sk;
                 r.CastShadows = skRoot.CastShadows;
@@ -3123,6 +3225,7 @@ namespace Virtual3D.World
                     ecs.Lights[light.EntityID].InnerAngle = light.InnerAngle;
                     ecs.Lights[light.EntityID].OuterAngle = light.OuterAngle;
                     ecs.Lights[light.EntityID].ShadowResolution = light.ShadowResolution;
+                    ecs.Lights[light.EntityID].Mobility = light.Mobility;
                     ecs.Lights[light.EntityID].SourceRadius = light.SourceRadius;
 
                     ref var ecsTransform = ref ecs.Transforms[light.EntityID];

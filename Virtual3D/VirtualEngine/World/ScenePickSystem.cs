@@ -248,6 +248,8 @@ namespace Virtual3D.World
                         continue;
                     if (!includeStaticMeshes && IsStaticPickNode(inst))
                         continue;
+                    if (IsOmittedPick(inst))
+                        continue;
                     if (GameGraph.IsIgnoredComponent(inst.Comp, ignoreNodes, ignoreSubtrees))
                         continue;
                     if (!GameMaths.RayAABBIntersect(start, dir, inst.WorldAABB, out float tAabb) || tAabb > maxDist)
@@ -429,6 +431,14 @@ namespace Virtual3D.World
         /// True when this pick instance belongs to a physics-static node
         /// (<see cref="GraphNode.IsStatic"/> on the mesh owner / pick root).
         /// </summary>
+        private static bool IsOmittedPick(in PickInstance inst)
+        {
+            if (inst.Node != null && inst.Node.IsOmittedFromScenePick)
+                return true;
+            GraphNode? owner = inst.Comp.Owner;
+            return owner != null && owner.IsOmittedFromScenePick;
+        }
+
         private static bool IsStaticPickNode(in PickInstance inst)
         {
             GraphNode? n = inst.Comp.Owner ?? inst.Node;
@@ -490,6 +500,8 @@ namespace Virtual3D.World
                     if (!includeSkeletalMeshes && inst.Comp is SkeletalMeshComponent)
                         continue;
                     if (!includeStaticMeshes && IsStaticPickNode(inst))
+                        continue;
+                    if (IsOmittedPick(inst))
                         continue;
                     if (GameGraph.IsIgnoredComponent(inst.Comp, ignoreNodes, ignoreSubtrees))
                         continue;
@@ -726,6 +738,8 @@ namespace Virtual3D.World
         private void CollectPickablesRecursive(GraphNode node)
         {
             if (!GraphNode.IsEffectivelyVisible(node))
+                return;
+            if (node.OmitFromScenePick)
                 return;
             if (node.IsEditorTransient && node.Name is not null
                 && (node.Name.StartsWith("Gizmo_", StringComparison.Ordinal)
@@ -1312,6 +1326,9 @@ namespace Virtual3D.World
                     return true;
                 if (!_graph.TryGetNodeFromBody(bodyID, out GraphNode node))
                     return true;
+
+                if (node.IsOmittedFromScenePick)
+                    return false;
 
                 // InteractionAim sets IncludeStaticMeshes=false to skip world statics (pier, ground).
                 // Still collide with static *interactables* (e.g. a docked boat with IsStatic + Interaction).

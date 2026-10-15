@@ -356,8 +356,8 @@ namespace Virtual3D.Draw
 
             DirectionalShadowProfile profile = EngineSettings.GetDirectionalShadowProfile();
             int cascadeCount = Math.Clamp(profile.CascadeCount, 1, 4);
-            // Settings Shadow Quality owns atlas size (Ultra=8K … Low=1K).
-            shadowRes = (uint)profile.AtlasPixels;
+            // Atlas size is this light's Shadow Quality (already GPU- and settings-capped).
+            // The profile still owns cascade count, splits, and the update schedule.
 
             // Light-dir change invalidates cached far cascades (hybrid schedule).
             if (slot < _lastShadowLightDir.Length
@@ -426,7 +426,10 @@ namespace Virtual3D.Draw
             if (cascadeCount > 2) cascadeViewProj[2] = prevCsm.CascadeViewProj2;
             if (cascadeCount > 3) cascadeViewProj[3] = prevCsm.CascadeViewProj3;
 
-            uint updateMask = profile.UpdateAllCascadesEveryFrame
+            // Near cascade every frame. Far cascades round-robin (Crytek/Flax).
+            // Redrawing all four every frame was a full extra geometry pass each.
+            bool updateAll = profile.UpdateAllCascadesEveryFrame && !GameRenderer.EditorViewportNavigating;
+            uint updateMask = updateAll
                 ? (1u << cascadeCount) - 1u
                 : SelectHybridCsmCascadeMask(slot, cascadeCount);
             _csmHybridClock++;

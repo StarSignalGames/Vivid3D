@@ -21,6 +21,12 @@ namespace Virtual3D.UI
         /// </summary>
         public static bool AnyDragging { get; private set; }
 
+        /// <summary>
+        /// True while a programmatic dock height animation runs (bottom strip pin/unpin).
+        /// SceneView treats this like <see cref="AnyDragging"/>.
+        /// </summary>
+        public static bool LayoutAnimating { get; set; }
+
         public float MinChildSize { get; set; } = 80f;
 
         /// <summary>

@@ -44,6 +44,7 @@ namespace GamePlayer
         [STAThread]
         static void Main(string[] args)
         {
+            RuntimeGc.EnableSustainedLowLatency();
             Console.WriteLine("Starting GamePlayer...");
 
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;

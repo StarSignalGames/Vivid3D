@@ -224,8 +224,9 @@ void main() {
         totalLo = albedo + emissive;
     } else {
     LightBuffer lBuf = LightBuffer(push.lightBufferAddress);
+    int lightN = rtShadeLightCount();
 
-    for (int l = 0; l < push.lightCount; l++) {
+    for (int l = 0; l < lightN; l++) {
         RTLight light = lBuf.lights[l];
         vec3 L;
         float dist;
@@ -248,12 +249,8 @@ void main() {
         
         float NdotL = max(dot(N, L), 0.0);
         float shadow = 0.0;
-        if (push.enableShadows != 0 && NdotL > 0.0) {
-            shadowPayload = 1.0;
-            float bias = max(push.shadowRayBias, 0.0001);
-            traceRayEXT(topLevelAS, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT | gl_RayFlagsSkipClosestHitShaderEXT, 0x03, 0, 0, 1, worldPos + N * bias, 0.001, L, max(dist - bias, 0.001), 1);
-            shadow = (shadowPayload > 0.5) ? 1.0 : 0.0;
-        }
+        if (rtShadowRaysOn() && NdotL > 0.0 && l < 2)
+            shadow = rtOcclusion(worldPos, N, L, dist);
         
         totalLo += (diffuseBRDF + specBRDF) * radiance * NdotL * (1.0 - shadow);
     }

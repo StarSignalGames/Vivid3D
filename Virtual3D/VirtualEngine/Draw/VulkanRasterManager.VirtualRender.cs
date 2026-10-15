@@ -328,10 +328,9 @@ namespace Virtual3D.Draw
 
             _shadowIndirectDrawCount = _shadowIndirectCmds.Count;
             _shadowIndirectReady = true;
-            // Only write the current frame slot. Updating the other set/buffer while its
-            // early-shadow CB is still pending is VUID-vkUpdateDescriptorSets-None-03047
-            // (fullscreen play recreate + dual-slot refresh was the crash). Mark the other
-            // slot invalid so the next frame flip rebuilds it with the same pack.
+            // Only write the current frame slot. The other slot keeps its own signature
+            // and rebuilds on its next turn if the pack changed. Clearing it here forced
+            // a full caster upload every frame.
             UpdateBuffer(ref _shadowIndirectInstanceBuffers[frame], _shadowIndirectInstances, BufferUsageFlags.StorageBufferBit);
             UpdateBuffer(ref _shadowIndirectCmdBuffers[frame], _shadowIndirectCmds, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit);
             if (_shadowIndirectInstances.Count > 0)
@@ -342,7 +341,6 @@ namespace Virtual3D.Draw
                 _shadowIndirectCachedTranslucent[frame] = _shadowTranslucentCasterCount;
                 _shadowIndirectSig[frame] = sig;
                 _shadowIndirectSlotValid[frame] = true;
-                _shadowIndirectSlotValid[frame ^ 1] = false;
             }
             else
             {

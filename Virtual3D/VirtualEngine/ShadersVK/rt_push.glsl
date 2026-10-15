@@ -23,7 +23,7 @@ layout(push_constant) uniform RTConstants {
     float shadowRayBias;
     int bounceCount;
     int enableReflections;
-    int enableShadows;
+    int enableShadows; // bit0 = shadow rays, bit1 = other lights still add light
     int enableTemporal;
     float reflectionMetallicMin;
     float indirectScale;
