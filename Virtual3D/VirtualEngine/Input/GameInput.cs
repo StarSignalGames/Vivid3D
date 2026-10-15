@@ -108,6 +108,12 @@ namespace Virtual3D.Input
         public static float ScreenMouseDeltaY;
 
         /// <summary>
+        /// True per-update cursor delta (OS GetCursorPos). Use for editor look/orbit/pan —
+        /// <see cref="MouseDeltaX"/> from OpenTK is often 0 at uncapped rates.
+        /// </summary>
+        public static Vector2 TrueMouseDelta => new Vector2(ScreenMouseDeltaX, ScreenMouseDeltaY);
+
+        /// <summary>
         /// When &gt; 0, the next input sample(s) zero mouse deltas (used after SetCursorPos wraps
         /// so the teleport does not rotate/translate/orbit).
         /// </summary>

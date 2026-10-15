@@ -54,7 +54,40 @@ namespace VirtualEditor.UI
         /// <summary>Optional extra multi-select highlight predicate (in addition to <see cref="SelectedItem"/>).</summary>
         public Func<T, bool>? IsItemSelectedExtra { get; set; }
         public float MinHeight { get; set; } = 100f;
-        public float RowHeight { get; set; } = 24f;
+        private float _rowHeight = 24f;
+        /// <summary>Base row height; flat (Modern) chrome adds <see cref="FlatRowPadding"/> for roomier lists.</summary>
+        public float RowHeight
+        {
+            get => _rowHeight + (GameUI.CurrentTheme?.FlatChrome == true ? FlatRowPadding : 0f);
+            set { _rowHeight = value; _contentHeightDirty = true; }
+        }
+        public const float FlatRowPadding = 4f;
+        private float _measuredRowHeight;
+        private T? _paintHover;
+        private T? _fadeHover;
+        private float _hoverFade;
+        private float _selTargetY = -1f;
+        private float _selDrawY = -1f;
+
+        public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+        {
+            base.OnUpdate(args);
+            float dt = (float)args.Time;
+
+            if (!AreItemsEqual(_fadeHover, _paintHover))
+            {
+                _fadeHover = _paintHover;
+                _hoverFade = 0f;
+            }
+            _hoverFade = UIAnim.Approach(_hoverFade, _paintHover != null ? 1f : 0f, dt, UIAnim.Fast);
+
+            if (_selTargetY < 0f)
+                _selDrawY = -1f;
+            else if (_selDrawY < 0f || Math.Abs(_selDrawY - _selTargetY) > RowHeight * 12f)
+                _selDrawY = _selTargetY;
+            else
+                _selDrawY = UIAnim.Approach(_selDrawY, _selTargetY, dt, UIAnim.Medium);
+        }
 
         private float _lastTotalHeight = 0;
         private bool _contentHeightDirty = true;
@@ -120,8 +153,11 @@ namespace VirtualEditor.UI
         /// </summary>
         private void EnsureFlat()
         {
+            if (_measuredRowHeight != RowHeight)
+                _contentHeightDirty = true;
             if (!_flatDirty && !_contentHeightDirty)
                 return;
+            _measuredRowHeight = RowHeight;
 
             _flat.Clear();
             if (Provider != null)
@@ -216,10 +252,9 @@ namespace VirtualEditor.UI
             }
 
             // Draw vertical column backgrounds for the 3 toggles (bright/dark/bright)
-            if (typeof(T) == typeof(GraphNode) && bandHeight > 0f)
+            if (typeof(T) == typeof(GraphNode) && bandHeight > 0f && !GameUI.CurrentTheme.FlatChrome)
             {
-                bool isLightTheme = ThemeFactory.KindOf(GameUI.CurrentTheme) is ThemeKind.Light or ThemeKind.LightFlat
-                    or ThemeKind.Sky or ThemeKind.One or ThemeKind.Metal;
+                bool isLightTheme = ThemeFactory.IsLightTheme(GameUI.CurrentTheme);
                 Vector4 brightCol = isLightTheme
                     ? new Vector4(0.0f, 0.0f, 0.0f, 0.02f)
                     : new Vector4(1.0f, 1.0f, 1.0f, 0.02f);
@@ -233,6 +268,10 @@ namespace VirtualEditor.UI
             }
 
             _rowPaint.Clear();
+            _selTargetY = GameUI.CurrentTheme.FlatChrome && SelectedItem != null ? GetItemContentY(SelectedItem) : -1f;
+            _paintHover = GameUI.DragData == null && IsHovered && GameUI.CurrentTheme.FlatChrome
+                ? GetNodeAtPosition(GetHitLocalMouse())
+                : default;
             T? dragHover = null;
             if (GameUI.DragData != null && IsHovered)
             {
@@ -334,6 +373,8 @@ namespace VirtualEditor.UI
                 TextScale = textScale,
                 NameOffset = nameOffset,
                 Selected = selected,
+                PrimarySelected = selected && AreItemsEqual(SelectedItem, row.Item),
+                Hovered = !selected && !isDraggedOver && _paintHover != null && AreItemsEqual(_paintHover, row.Item),
                 Dragged = isDraggedOver,
                 HasChildren = row.HasChildren,
                 Expanded = row.Expanded,
@@ -348,6 +389,9 @@ namespace VirtualEditor.UI
                 paint.HasToggles = true;
                 paint.Vis = ProceduralIcons.Eye;
                 paint.VisColor = layer.EffectivelyVisible ? ToggleVisOn : ToggleOff;
+                paint.ShowVis = paint.Hovered || paint.Selected || !layer.EffectivelyVisible;
+                paint.ShowPhys = paint.Hovered || paint.Selected || !layer.EffectivelyPhysicsEnabled;
+                paint.ShowUpd = paint.Hovered || paint.Selected || !layer.EffectivelyUpdateEnabled;
                 paint.Phys = ProceduralIcons.Physics;
                 paint.PhysColor = layer.EffectivelyPhysicsEnabled ? TogglePhysOn : ToggleOff;
                 paint.Upd = ProceduralIcons.GraphUpdate;
@@ -362,6 +406,9 @@ namespace VirtualEditor.UI
                 paint.HasToggles = true;
                 paint.Vis = ProceduralIcons.Eye;
                 paint.VisColor = vis ? ToggleVisOn : ToggleOff;
+                paint.ShowVis = paint.Hovered || paint.Selected || !vis;
+                paint.ShowPhys = paint.Hovered || paint.Selected || !phys;
+                paint.ShowUpd = paint.Hovered || paint.Selected || !upd;
                 paint.Phys = ProceduralIcons.Physics;
                 paint.PhysColor = phys ? TogglePhysOn : ToggleOff;
                 paint.Upd = ProceduralIcons.GraphUpdate;
@@ -475,9 +522,28 @@ namespace VirtualEditor.UI
             Tex2D arrowDown = ProceduralIcons.ArrowDown;
             Tex2D arrowRight = ProceduralIcons.ArrowRight;
 
+            UITheme theme = GameUI.CurrentTheme;
+            bool flat = theme.FlatChrome;
             for (int i = 0; i < _rowPaint.Count; i++)
             {
                 TreeRowPaint row = _rowPaint[i];
+                if (flat && !row.Dragged)
+                {
+                    float drawY = row.PrimarySelected && _selDrawY >= 0f ? _selDrawY : row.Y;
+                    Vector2 inPos = new Vector2(row.X + 4f, drawY + 1f);
+                    Vector2 inSize = new Vector2(Math.Max(0f, row.W - 8f), row.H - 2f);
+                    if (row.Selected)
+                    {
+                        renderer.DrawRoundedRect(inPos, inSize, theme.ContentItemSelectedBgTop, 5f);
+                        renderer.DrawRoundedRect(new Vector2(inPos.X, inPos.Y + 5f), new Vector2(3f, Math.Max(0f, inSize.Y - 10f)), theme.ContentItemSelectedOutline, 1.5f);
+                    }
+                    else if (row.Hovered)
+                    {
+                        Vector4 h = theme.ContentItemHoverBgTop;
+                        renderer.DrawRoundedRect(inPos, inSize, new Vector4(h.X, h.Y, h.Z, h.W * _hoverFade), 5f);
+                    }
+                    continue;
+                }
                 if (row.Dragged)
                 {
                     renderer.DrawRect(new Vector2(row.X, row.Y), new Vector2(row.W, row.H), new Vector4(0.35f, 0.35f, 0.15f, 0.5f), null);
@@ -532,7 +598,7 @@ namespace VirtualEditor.UI
             for (int i = 0; i < _rowPaint.Count; i++)
             {
                 TreeRowPaint row = _rowPaint[i];
-                if (!row.HasToggles || row.Vis == null)
+                if (!row.HasToggles || row.Vis == null || !row.ShowVis)
                     continue;
                 renderer.DrawRect(new Vector2(row.X + row.W - 62, row.Cy - 8), new Vector2(16, 16), row.VisColor, row.Vis);
             }
@@ -540,7 +606,7 @@ namespace VirtualEditor.UI
             for (int i = 0; i < _rowPaint.Count; i++)
             {
                 TreeRowPaint row = _rowPaint[i];
-                if (!row.HasToggles || row.Phys == null)
+                if (!row.HasToggles || row.Phys == null || !row.ShowPhys)
                     continue;
                 renderer.DrawRect(new Vector2(row.X + row.W - 42, row.Cy - 8), new Vector2(16, 16), row.PhysColor, row.Phys);
             }
@@ -548,7 +614,7 @@ namespace VirtualEditor.UI
             for (int i = 0; i < _rowPaint.Count; i++)
             {
                 TreeRowPaint row = _rowPaint[i];
-                if (!row.HasToggles || row.Upd == null)
+                if (!row.HasToggles || row.Upd == null || !row.ShowUpd)
                     continue;
                 renderer.DrawRect(new Vector2(row.X + row.W - 22, row.Cy - 8), new Vector2(16, 16), row.UpdColor, row.Upd);
             }
@@ -565,7 +631,8 @@ namespace VirtualEditor.UI
         private struct TreeRowPaint
         {
             public float X, Y, W, H, Indent, Cy, TextY, TextScale, NameOffset;
-            public bool Selected, Dragged, HasChildren, Expanded, HasToggles;
+            public bool Selected, PrimarySelected, Hovered, Dragged, HasChildren, Expanded, HasToggles;
+            public bool ShowVis, ShowPhys, ShowUpd;
             public Tex2D? Icon;
             public string Label;
             public Vector4 TextColor;
@@ -588,9 +655,13 @@ namespace VirtualEditor.UI
                     float localX = localMouse.X;
 
                     // Layer root: toggle visibility / physics / graph-update for all members.
+                    bool rowReveal = (_paintHover != null && AreItemsEqual(_paintHover, clickedItem))
+                        || AreItemsEqual(SelectedItem, clickedItem)
+                        || (IsItemSelectedExtra?.Invoke(clickedItem) ?? false);
+
                     if (clickedItem is SceneFolderNode layer)
                     {
-                        if (localX >= Size.X - 22 && localX < Size.X - 6)
+                        if ((rowReveal || !layer.EffectivelyUpdateEnabled) && localX >= Size.X - 22 && localX < Size.X - 6)
                         {
                             layer.ToggleMembersUpdate();
                             if (EditorGlobals.CurrentGraph != null)
@@ -598,7 +669,7 @@ namespace VirtualEditor.UI
                             return;
                         }
 
-                        if (localX >= Size.X - 42 && localX < Size.X - 26)
+                        if ((rowReveal || !layer.EffectivelyPhysicsEnabled) && localX >= Size.X - 42 && localX < Size.X - 26)
                         {
                             layer.ToggleMembersPhysics();
                             if (EditorGlobals.CurrentGraph != null)
@@ -610,7 +681,7 @@ namespace VirtualEditor.UI
                             return;
                         }
 
-                        if (localX >= Size.X - 62 && localX < Size.X - 46)
+                        if ((rowReveal || !layer.EffectivelyVisible) && localX >= Size.X - 62 && localX < Size.X - 46)
                         {
                             layer.ToggleMembersVisible();
                             return;
@@ -632,7 +703,10 @@ namespace VirtualEditor.UI
 
                     if (clickedItem is GraphNode node)
                     {
-                        if (localX >= Size.X - 22 && localX < Size.X - 6)
+                        bool vis = GraphNode.IsDisplayedVisible(node);
+                        bool phys = GraphNode.IsDisplayedPhysicsEnabled(node);
+                        bool upd = GraphNode.IsDisplayedUpdateEnabled(node);
+                        if ((rowReveal || !upd) && localX >= Size.X - 22 && localX < Size.X - 6)
                         {
                             node.UpdateEnabled = !node.UpdateEnabled;
                             if (EditorGlobals.CurrentGraph != null)
@@ -641,7 +715,7 @@ namespace VirtualEditor.UI
                             }
                             return;
                         }
-                        else if (localX >= Size.X - 42 && localX < Size.X - 26)
+                        else if ((rowReveal || !phys) && localX >= Size.X - 42 && localX < Size.X - 26)
                         {
                             node.PhysicsEnabled = !node.PhysicsEnabled;
                             if (EditorGlobals.CurrentGraph != null)
@@ -652,7 +726,7 @@ namespace VirtualEditor.UI
                             }
                             return;
                         }
-                        else if (localX >= Size.X - 62 && localX < Size.X - 46)
+                        else if ((rowReveal || !vis) && localX >= Size.X - 62 && localX < Size.X - 46)
                         {
                             node.IsVisible = !node.IsVisible;
                             return;
@@ -797,9 +871,7 @@ namespace VirtualEditor.UI
             SelectedItem = item;
         }
 
-        private static bool IsLightTreeTheme() =>
-            ThemeFactory.KindOf(GameUI.CurrentTheme) is ThemeKind.Light or ThemeKind.LightFlat
-                or ThemeKind.Sky or ThemeKind.One or ThemeKind.Metal;
+        private static bool IsLightTreeTheme() => ThemeFactory.IsLightTheme(GameUI.CurrentTheme);
 
         /// <summary>
         /// Y offset of <paramref name="item"/> in tree content space, or -1 if not found / collapsed away.

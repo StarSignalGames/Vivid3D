@@ -161,6 +161,9 @@ namespace VirtualEditor.UI
         private readonly List<IconBlit> _iconBlits = new();
         private int _hoveredIndex = -1;
         private int _selectedIndex = -1;
+        private int _quickLookIndex = -1;
+        private int _dwellIndex = -1;
+        private float _hoverDwell;
         private bool _isDragging = false;
         private Vector2 _dragStart;
         private Vector2 _dragStartGlobal;
@@ -353,6 +356,25 @@ namespace VirtualEditor.UI
                     font.DrawString(renderer, fullText, textPos, nameScale, GameUI.CurrentTheme.TextColor);
                 }
             }
+
+            DrawQuickLook(renderer, font);
+        }
+
+        private void DrawQuickLook(Draw2D renderer, Font? font)
+        {
+            if (_quickLookIndex < 0 || _quickLookIndex >= Items.Count || _isDragging)
+                return;
+            ContentItem item = Items[_quickLookIndex];
+            Vector2 tile = new Vector2(220f, 168f);
+            Vector2 itemPos = GetItemPositionAt(_quickLookIndex);
+            float x = itemPos.X + ItemSize.X + 12f;
+            if (x + tile.X > Size.X - 4f)
+                x = itemPos.X - tile.X - 12f;
+            float y = Math.Clamp(itemPos.Y, 4f, Math.Max(4f, Size.Y - tile.Y - 4f));
+            var theme = GameUI.CurrentTheme;
+            renderer.DrawRoundedRect(new Vector2(x, y), tile, theme.MenuBgColor, 8f);
+            renderer.DrawRoundedRectOutline(new Vector2(x, y), tile, theme.MenuBorderColor, 8f, 1f);
+            DrawItemPreview(renderer, font, item, new Vector2(x + 8f, y + 8f), new Vector2(tile.X - 16f, tile.Y - 16f), true, false);
         }
 
         /// <summary>
@@ -688,6 +710,18 @@ namespace VirtualEditor.UI
         public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
         {
             base.OnUpdate(args);
+            float dt = Math.Clamp((float)args.Time, 0f, 0.1f);
+            if (_hoveredIndex != _dwellIndex)
+            {
+                _dwellIndex = _hoveredIndex;
+                _hoverDwell = 0f;
+            }
+            else
+                _hoverDwell += dt;
+            bool space = GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Space);
+            _quickLookIndex = !_isDragging && _hoveredIndex >= 0 && (space || _hoverDwell >= 0.45f)
+                ? _hoveredIndex
+                : -1;
             // Keep drag-start alive after the cursor leaves this grid (OnMouseMove stops).
             TryBeginItemDrag();
         }

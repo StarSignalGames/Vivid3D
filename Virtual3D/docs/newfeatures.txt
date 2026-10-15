@@ -1,3 +1,8 @@
+10/2026 - S3DEditor bottom tabs: click to peek a drawer, double-click to dock that tab (double-click again returns it to the strip)
+10/2026 - S3DEditor layout: Scene Graph + Properties stacked on the right so the 3D viewport can use the full left
+10/2026 - Content Drawer: Content Browser slides up over the viewport (Ctrl+Space or status-bar Content chip); Dock in Layout pins it to the bottom dock; click-away and Esc dismiss
+10/2026 - Properties editor: drag a number label to scrub (Shift fine, Ctrl coarse, one undo step); Alt+click / right-click category header to fold all; Esc clears search
+10/2026 - Scene View tool overlay: top-left floating strip (Omni/Translate/Rotate/Scale/Align + step snaps) with hover fades and tooltips; header toolbar kept
 10/2026 - NodeInteractionEvent: engine interaction with EventPath; Activate/Deactivate Interaction event actions toggle IsActive (usable + Use prompt)
 10/2026 - Docs: currentUpdates.html — plain heading/detail list of engine and editor changes after 04/10/2026
 10/2026 - Docs: ItchFeatures.html — plain heading/detail feature list for itch.io updates (EngineFeatures.html unchanged)

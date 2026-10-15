@@ -144,8 +144,9 @@ namespace Virtual3D.World
             {
                 _yaw = value;
                 _yawInitialized = true;
-                EnsureHeadCamera();
-                ApplyLookTransforms();
+                _headNode = FindDirectHead();
+                if (_headNode != null)
+                    ApplyLookTransforms();
             }
         }
 
@@ -159,8 +160,9 @@ namespace Virtual3D.World
                 float maxPitch = MathHelper.DegreesToRadians(MaxPitchDegrees);
                 _pitch = MathHelper.Clamp(value, -maxPitch, maxPitch);
                 _yawInitialized = true;
-                EnsureHeadCamera();
-                ApplyLookTransforms();
+                _headNode = FindDirectHead();
+                if (_headNode != null)
+                    ApplyLookTransforms();
             }
         }
 
@@ -649,9 +651,77 @@ namespace Virtual3D.World
                 Graph.StructureDirty = true;
         }
 
+        private GraphNode? FindDirectHead()
+        {
+            foreach (var child in GraphChildren)
+            {
+                if (string.Equals(child.Name, HeadNodeName, StringComparison.OrdinalIgnoreCase))
+                    return child;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Older loads created a new head while applying LookYaw before children existed,
+        /// then saved every copy. Keep the head that actually holds the weapon mount.
+        /// </summary>
+        private void PruneDuplicateHeads()
+        {
+            var heads = new List<GraphNode>();
+            foreach (var child in GraphChildren)
+            {
+                if (string.Equals(child.Name, HeadNodeName, StringComparison.OrdinalIgnoreCase))
+                    heads.Add(child);
+            }
+            if (heads.Count <= 1)
+                return;
+
+            GraphNode keep = heads[0];
+            int best = -1;
+            for (int i = 0; i < heads.Count; i++)
+            {
+                int score = ScoreHead(heads[i]);
+                if (score >= best)
+                {
+                    best = score;
+                    keep = heads[i];
+                }
+            }
+
+            for (int i = 0; i < heads.Count; i++)
+            {
+                if (!ReferenceEquals(heads[i], keep))
+                    RemoveChild(heads[i]);
+            }
+
+            if (Graph != null)
+            {
+                Graph.StructureDirty = true;
+                Graph.IsDirty = true;
+            }
+        }
+
+        private static int ScoreHead(GraphNode head)
+        {
+            int score = head.GetComponent<CameraComponent>() != null ? 1 : 0;
+            foreach (var child in head.GraphChildren)
+            {
+                if (!string.Equals(child.Name, WeaponMountName, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                score += 10;
+                foreach (var _ in child.GraphChildren)
+                {
+                    score += 100;
+                    break;
+                }
+            }
+            return score;
+        }
+
         private void EnsureHeadCamera()
         {
-            _headNode = FindChildByName(HeadNodeName);
+            PruneDuplicateHeads();
+            _headNode = FindDirectHead();
             if (_headNode == null)
             {
                 _headNode = new GraphNode { Name = HeadNodeName };

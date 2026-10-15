@@ -167,21 +167,29 @@ namespace Virtual3D.UI
             Vector2 trackSize = new Vector2(barW, Math.Max(0f, trackH - 2f));
 
             float trackAlpha = MathHelper.Lerp(0f, (_isDragging || wheelEngaged) ? 0.78f : 0.62f, expand);
+            bool flat = theme.FlatChrome;
             if (trackAlpha > 0.01f)
             {
                 Vector4 trackTop = ScaleAlpha(theme.ScrollbarTrackTopColor, trackAlpha);
-                Vector4 trackBottom = ScaleAlpha(theme.ScrollbarTrackBottomColor, trackAlpha * 0.92f);
-                renderer.DrawRoundedRectGradientVertical(trackPos, trackSize, trackTop, trackBottom, trackRadius, BlendMode.Alpha);
-
-                if (engaged)
+                if (flat)
                 {
-                    renderer.DrawRoundedRectOutline(
-                        trackPos,
-                        trackSize,
-                        ScaleAlpha(theme.ScrollbarTrackBorderColor, trackAlpha * 0.7f),
-                        trackRadius,
-                        1.0f,
-                        BlendMode.Alpha);
+                    renderer.DrawRoundedRect(trackPos, trackSize, trackTop, trackRadius, BlendMode.Alpha);
+                }
+                else
+                {
+                    Vector4 trackBottom = ScaleAlpha(theme.ScrollbarTrackBottomColor, trackAlpha * 0.92f);
+                    renderer.DrawRoundedRectGradientVertical(trackPos, trackSize, trackTop, trackBottom, trackRadius, BlendMode.Alpha);
+
+                    if (engaged)
+                    {
+                        renderer.DrawRoundedRectOutline(
+                            trackPos,
+                            trackSize,
+                            ScaleAlpha(theme.ScrollbarTrackBorderColor, trackAlpha * 0.7f),
+                            trackRadius,
+                            1.0f,
+                            BlendMode.Alpha);
+                    }
                 }
             }
 
@@ -205,34 +213,41 @@ namespace Virtual3D.UI
             thumbTop = ScaleAlpha(thumbTop, thumbAlpha);
             thumbBottom = ScaleAlpha(thumbBottom, thumbAlpha);
 
-            if (engaged)
+            if (flat)
             {
-                renderer.DrawRoundedRect(
-                    thumbPos + new Vector2(0f, 1f),
-                    thumbSize,
-                    ScaleAlpha(theme.ScrollbarThumbShadowColor, expand),
-                    thumbRadius,
-                    BlendMode.Alpha);
+                renderer.DrawRoundedRect(thumbPos, thumbSize, thumbTop, thumbRadius, BlendMode.Solid);
             }
-
-            renderer.DrawRoundedRectGradientVertical(thumbPos, thumbSize, thumbTop, thumbBottom, thumbRadius, BlendMode.Solid);
-
-            if (engaged)
+            else
             {
-                renderer.DrawRoundedRectOutline(
-                    thumbPos,
-                    thumbSize,
-                    ScaleAlpha(thumbBorder, activeThumb ? 1f : 0.85f),
-                    thumbRadius,
-                    1.0f,
-                    BlendMode.Solid);
+                if (engaged)
+                {
+                    renderer.DrawRoundedRect(
+                        thumbPos + new Vector2(0f, 1f),
+                        thumbSize,
+                        ScaleAlpha(theme.ScrollbarThumbShadowColor, expand),
+                        thumbRadius,
+                        BlendMode.Alpha);
+                }
 
-                renderer.DrawRect(
-                    thumbPos + new Vector2(1f, 1f),
-                    new Vector2(Math.Max(0f, thumbSize.X - 2f), 1f),
-                    new Vector4(1f, 1f, 1f, 0.12f * expand),
-                    null,
-                    BlendMode.Alpha);
+                renderer.DrawRoundedRectGradientVertical(thumbPos, thumbSize, thumbTop, thumbBottom, thumbRadius, BlendMode.Solid);
+
+                if (engaged)
+                {
+                    renderer.DrawRoundedRectOutline(
+                        thumbPos,
+                        thumbSize,
+                        ScaleAlpha(thumbBorder, activeThumb ? 1f : 0.85f),
+                        thumbRadius,
+                        1.0f,
+                        BlendMode.Solid);
+
+                    renderer.DrawRect(
+                        thumbPos + new Vector2(1f, 1f),
+                        new Vector2(Math.Max(0f, thumbSize.X - 2f), 1f),
+                        new Vector4(1f, 1f, 1f, 0.12f * expand),
+                        null,
+                        BlendMode.Alpha);
+                }
             }
         }
 

@@ -28,15 +28,14 @@ namespace VirtualEditor.UI
     /// <summary>Professional workspace launcher for the editor home screen.</summary>
     public sealed class EditorHubView : UIControl
     {
-        private const float HeaderHeight = 76f;
+        private const float HeaderHeight = 72f;
         private const float FooterHeight = 44f;
-        private const float SidebarWidth = 228f;
-        private const float ContentPadding = 20f;
-        private const float CardGap = 16f;
-        private const float CardWidth = 240f;
-        private const float CardHeight = 136f;
-        private const float SearchBarHeight = 32f;
-        private const float SearchToGridGap = 20f;
+        private const float ContentPadding = 28f;
+        private const float CardGap = 14f;
+        private const float CardWidth = 220f;
+        private const float CardHeight = 176f;
+        private const float SearchBarHeight = 34f;
+        private float _chipBandBottom = 120f;
 
         private readonly IStateHost _host;
         private readonly Action _browseProject;
@@ -171,16 +170,13 @@ namespace VirtualEditor.UI
             Vector4 vignette = theme?.HubOverlayColor ?? new Vector4(0.02f, 0.03f, 0.06f, 0.35f);
             renderer.DrawRect(Vector2.Zero, Size, vignette, null, BlendMode.Alpha);
 
-            Vector4 separator = theme?.HubSeparatorColor ?? new Vector4(0.22f, 0.24f, 0.28f, 0.55f);
-            float headerY = HeaderHeight;
-            renderer.DrawRect(new Vector2(0, headerY - 1), new Vector2(Size.X, 1), separator, null, BlendMode.Alpha);
+            Vector4 separator = theme?.HubSeparatorColor ?? new Vector4(1f, 1f, 1f, 0.06f);
+            separator.W *= 0.45f;
 
             float footerTop = Size.Y - FooterHeight;
+            renderer.DrawRect(new Vector2(ContentPadding, _chipBandBottom + 6f), new Vector2(Size.X - ContentPadding * 2f, 1f), separator, null, BlendMode.Alpha);
             renderer.DrawRect(new Vector2(0, footerTop), new Vector2(Size.X, 1), separator, null, BlendMode.Alpha);
-            renderer.DrawRoundedRect(new Vector2(0, footerTop), new Vector2(Size.X, FooterHeight), theme?.HubFooterBgColor ?? new Vector4(0.06f, 0.07f, 0.09f, 0.92f), 0f, BlendMode.Solid);
-
-            float sidebarRight = SidebarWidth;
-            renderer.DrawRect(new Vector2(sidebarRight, HeaderHeight), new Vector2(1, footerTop - HeaderHeight), theme?.HubSidebarDividerColor ?? new Vector4(0.18f, 0.20f, 0.24f, 0.5f), null, BlendMode.Alpha);
+            renderer.DrawRect(new Vector2(0, footerTop), new Vector2(Size.X, FooterHeight), theme?.HubFooterBgColor ?? new Vector4(0.06f, 0.07f, 0.09f, 0.92f), null, BlendMode.Solid);
 
             base.OnRender(renderer, font);
         }
@@ -209,7 +205,7 @@ namespace VirtualEditor.UI
                 _logoImage = new IImage
                 {
                     Image = new Tex2D(logoPath),
-                    Size = new Vector2(168, 84)
+                    Size = new Vector2(72, 36)
                 };
                 AddChild(_logoImage);
             }
@@ -349,26 +345,54 @@ namespace VirtualEditor.UI
         {
             float w = Size.X;
             float h = Size.Y;
-            float mainLeft = SidebarWidth + ContentPadding;
-            float mainWidth = Math.Max(200f, w - mainLeft - ContentPadding);
-            float mainTop = HeaderHeight + ContentPadding;
-            float mainBottom = h - FooterHeight - ContentPadding;
-            float mainHeight = Math.Max(120f, mainBottom - mainTop);
+            float mainLeft = ContentPadding;
+            float mainWidth = Math.Max(200f, w - ContentPadding * 2f);
+            float mainBottom = h - FooterHeight - 16f;
 
             if (_logoImage != null)
-                _logoImage.Position = new Vector2(w - _logoImage.Size.X - 24f, 14f);
+                _logoImage.Position = new Vector2(w - _logoImage.Size.X - 20f, 16f);
+
+            float logoReserve = _logoImage != null ? _logoImage.Size.X + 36f : 20f;
+            if (_searchInput != null)
+            {
+                float searchW = Math.Clamp(w * 0.32f, 220f, 420f);
+                float searchX = w - logoReserve - searchW;
+                _searchInput.Position = new Vector2(searchX, 18f);
+                _searchInput.Size = new Vector2(searchW, SearchBarHeight);
+            }
 
             if (_titleLabel != null)
             {
-                _titleLabel.Position = new Vector2(24f, 18f);
-                _titleLabel.Size = new Vector2(320f, 28f);
+                float titleRight = _searchInput != null ? _searchInput.Position.X - 16f : w - 200f;
+                _titleLabel.Position = new Vector2(ContentPadding, 14f);
+                _titleLabel.Size = new Vector2(Math.Max(120f, titleRight - ContentPadding), 28f);
             }
 
             if (_subtitleLabel != null)
             {
-                _subtitleLabel.Position = new Vector2(24f, 46f);
-                _subtitleLabel.Size = new Vector2(360f, 20f);
+                _subtitleLabel.Position = new Vector2(ContentPadding, 42f);
+                _subtitleLabel.Size = new Vector2(420f, 18f);
             }
+
+            float chipX = ContentPadding;
+            float chipY = HeaderHeight + 8f;
+            float chipRight = w - ContentPadding;
+            float bandBottom = chipY + 30f;
+            for (int i = 0; i < _sidebarItems.Count; i++)
+            {
+                var item = _sidebarItems[i];
+                float itemW = item.MeasureWidth();
+                if (chipX + itemW > chipRight && chipX > ContentPadding)
+                {
+                    chipX = ContentPadding;
+                    chipY += 38f;
+                }
+                item.Position = new Vector2(chipX, chipY);
+                item.Size = new Vector2(itemW, 30f);
+                chipX += itemW + 8f;
+                bandBottom = chipY + 30f;
+            }
+            _chipBandBottom = bandBottom;
 
             if (_languageSelector != null)
             {
@@ -390,23 +414,7 @@ namespace VirtualEditor.UI
             }
 
 
-            float sidebarTop = HeaderHeight + 12f;
-            float itemH = 34f;
-            float itemGap = 4f;
-            for (int i = 0; i < _sidebarItems.Count; i++)
-            {
-                var item = _sidebarItems[i];
-                item.Position = new Vector2(12f, sidebarTop + i * (itemH + itemGap));
-                item.Size = new Vector2(SidebarWidth - 24f, itemH);
-            }
-
-            if (_searchInput != null)
-            {
-                _searchInput.Position = new Vector2(mainLeft, mainTop);
-                _searchInput.Size = new Vector2(Math.Min(360f, mainWidth), SearchBarHeight);
-            }
-
-            float gridTop = mainTop + SearchBarHeight + SearchToGridGap;
+            float gridTop = _chipBandBottom + 18f;
             float gridHeight = mainBottom - gridTop;
             if (_scrollContainer != null)
             {
@@ -443,7 +451,7 @@ namespace VirtualEditor.UI
         }
 
         private float GetGridRowWidth() =>
-            Math.Max(200f, Size.X - SidebarWidth - ContentPadding * 2f) - 24f;
+            Math.Max(200f, Size.X - ContentPadding * 2f) - 8f;
 
         private void RebuildGrid()
         {
@@ -553,7 +561,7 @@ namespace VirtualEditor.UI
 
             float rowWidth = GetGridRowWidth();
             float cardW = CardWidth;
-            float rowH = CardHeight * 1.2f;
+            float rowH = CardHeight + 8f;
             int cardsPerRow = Math.Max(1, (int)((rowWidth + CardGap) / (cardW + CardGap)));
 
             for (int i = 0; i < list.Count; i += cardsPerRow)
@@ -708,21 +716,28 @@ namespace VirtualEditor.UI
             CanBeEdited = true;
         }
 
+        public float MeasureWidth()
+        {
+            Font? font = GameUI.CurrentTheme?.Font ?? GameUI.CurrentFont;
+            const float scale = 0.70f;
+            float text = font != null ? font.MeasureString(Label ?? "", scale).X : (Label?.Length ?? 8) * 7f;
+            return MathF.Max(64f, text + 28f);
+        }
+
         public override void OnRender(Draw2D renderer, Font? font)
         {
             var theme = GameUI.CurrentTheme;
-            float radius = 6f;
-            Vector4 bg = IsSelected
-                ? (theme?.HubSidebarSelectedBgColor ?? new Vector4(0.16f, 0.20f, 0.28f, 0.95f))
-                : (_isHovered
-                    ? (theme?.HubSidebarHoverBgColor ?? new Vector4(0.12f, 0.14f, 0.18f, 0.85f))
-                    : (theme?.HubSidebarIdleBgColor ?? new Vector4(0.08f, 0.09f, 0.11f, 0.4f)));
-            renderer.DrawRoundedRect(Vector2.Zero, Size, bg, radius, BlendMode.Solid);
-
+            Vector4 accent = theme?.HubAccentColor ?? new Vector4(0.45f, 0.62f, 0.98f, 1f);
             if (IsSelected)
             {
-                Vector4 accent = theme?.HubAccentColor ?? new Vector4(0.35f, 0.55f, 0.95f, 1f);
-                renderer.DrawRoundedRect(Vector2.Zero, new Vector2(3f, Size.Y), accent, 2f, BlendMode.Solid);
+                renderer.DrawRoundedRect(Vector2.Zero, Size, new Vector4(accent.X, accent.Y, accent.Z, theme != null && theme.IsLight ? 0.16f : 0.22f), 15f, BlendMode.Alpha);
+                renderer.DrawRoundedRectOutline(Vector2.Zero, Size, new Vector4(accent.X, accent.Y, accent.Z, 0.55f), 15f, 1f, BlendMode.Alpha);
+            }
+            else if (_isHovered)
+            {
+                Vector4 hover = theme?.HubSidebarHoverBgColor ?? new Vector4(1f, 1f, 1f, 0.06f);
+                hover.W = MathF.Min(hover.W, 0.10f);
+                renderer.DrawRoundedRect(Vector2.Zero, Size, hover, 15f, BlendMode.Alpha);
             }
 
             Font? drawFont = theme?.Font ?? font ?? GameUI.CurrentFont;
@@ -730,11 +745,13 @@ namespace VirtualEditor.UI
                 return;
 
             Vector4 textColor = IsSelected
-                ? (theme?.HubSidebarSelectedTextColor ?? new Vector4(0.95f, 0.96f, 0.98f, 1f))
-                : (theme?.HubSidebarTextColor ?? new Vector4(0.72f, 0.75f, 0.80f, 0.95f));
-            float scale = IsSelected ? 0.76f : 0.72f;
+                ? (theme?.HubSidebarSelectedTextColor ?? Vector4.One)
+                : (theme?.HubSidebarTextColor ?? new Vector4(0.62f, 0.66f, 0.72f, 1f));
+            const float scale = 0.70f;
             float y = (Size.Y - drawFont.Height * scale) * 0.5f + drawFont.Ascent * scale;
-            drawFont.DrawString(renderer, Label, new Vector2(14f, y), scale, textColor);
+            float textW = drawFont.MeasureString(Label, scale).X;
+            float x = MathF.Max(12f, (Size.X - textW) * 0.5f);
+            drawFont.DrawString(renderer, Label, new Vector2(x, y), scale, textColor);
         }
     }
 
@@ -749,12 +766,8 @@ namespace VirtualEditor.UI
             if (drawFont == null)
                 return;
 
-            drawFont.DrawString(renderer, Title.ToUpperInvariant(), new Vector2(2f, 4f), 0.62f,
-                theme?.HubSectionHeaderTextColor ?? new Vector4(0.52f, 0.56f, 0.62f, 0.95f));
-
-            float lineY = Size.Y - 2f;
-            renderer.DrawRect(new Vector2(0, lineY), new Vector2(Size.X, 1),
-                theme?.HubSeparatorColor ?? new Vector4(0.22f, 0.24f, 0.28f, 0.45f), null, BlendMode.Alpha);
+            drawFont.DrawString(renderer, Title, new Vector2(2f, 2f), 0.70f,
+                theme?.HubSectionHeaderTextColor ?? new Vector4(0.55f, 0.58f, 0.64f, 0.9f));
         }
     }
 }

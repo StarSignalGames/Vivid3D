@@ -278,17 +278,28 @@ namespace Virtual3D.Draw
             string? meshStem = null)
         {
             string tag = string.IsNullOrEmpty(logTag) ? "TextureImporter" : logTag;
-            string? stem = meshStem;
+            string? stem = string.IsNullOrWhiteSpace(meshStem) ? null : meshStem;
             if (string.IsNullOrEmpty(stem) && !string.IsNullOrEmpty(baseMapPath))
                 stem = GetPrefix(Path.GetFileNameWithoutExtension(baseMapPath)!);
 
-            // FBX with DefaultMaterial often has no TextureDiffuse — discover albedo beside the mesh.
+            // No authored map tip and no mesh stem: leave slots empty.
+            // Never scan the project for bare *_albedo / *_normal / etc. — that assigns
+            // unrelated textures (esp. .lfm reload of untextured FBX materials).
+            if (string.IsNullOrEmpty(baseMapPath) && string.IsNullOrEmpty(stem))
+            {
+                MaterialPBR.EnsureEmissiveDefaults(mat);
+                return;
+            }
+
+            // FBX with DefaultMaterial often has no TextureDiffuse — discover albedo beside the mesh
+            // only when we have a stem/base to match (never suffix-only across Content/).
             if (mat.AlbedoMap == null)
             {
                 string? albedoPath = null;
                 if (!string.IsNullOrEmpty(baseMapPath))
                     albedoPath = FindMapHeuristic(baseMapPath, "Albedo", searchDirs);
-                albedoPath ??= FindSiblingMap(searchDirs, "Albedo", preferredPrefix: stem);
+                if (albedoPath == null && !string.IsNullOrEmpty(stem))
+                    albedoPath = FindSiblingMap(searchDirs, "Albedo", preferredPrefix: stem);
 
                 if (albedoPath != null)
                 {
@@ -317,12 +328,6 @@ namespace Virtual3D.Draw
 
             if (string.IsNullOrEmpty(baseMapPath) && string.IsNullOrEmpty(stem))
             {
-                // Still try suffix-only discovery for remaining maps
-                mat.NormalMap ??= TryLoadSiblingMap(searchDirs, "Normal", null, tag);
-                TryAssignDedicatedMetallicRoughness(mat, heuristicBase: null, searchDirs, stem: null, tag);
-                // AO / Emissive / Height maps intentionally not discovered on model import.
-                // Packed RM/ORM only fills metallic/roughness slots still missing after dedicated maps.
-                ApplyPackedMetallicRoughnessMaps(mat, mat.AlbedoMap?.Path, searchDirs, logTag);
                 MaterialPBR.EnsureEmissiveDefaults(mat);
                 return;
             }
@@ -330,7 +335,7 @@ namespace Virtual3D.Draw
             string heuristicBase = baseMapPath ?? (stem + "_albedo.png");
 
             mat.NormalMap ??= TryLoadHeuristicMap(heuristicBase, "Normal", searchDirs, logTag)
-                ?? TryLoadSiblingMap(searchDirs, "Normal", stem, tag);
+                ?? (!string.IsNullOrEmpty(stem) ? TryLoadSiblingMap(searchDirs, "Normal", stem, tag) : null);
             TryAssignDedicatedMetallicRoughness(mat, heuristicBase, searchDirs, stem, tag);
             // AO / Emissive / Height maps intentionally not discovered on model import.
 
@@ -365,7 +370,8 @@ namespace Virtual3D.Draw
                 Tex2D? tex = !string.IsNullOrEmpty(heuristicBase)
                     ? TryLoadHeuristicMap(heuristicBase, "Metalic", searchDirs, tag)
                     : null;
-                tex ??= TryLoadSiblingMap(searchDirs, "Metalic", stem, tag);
+                if (tex == null && !string.IsNullOrEmpty(stem))
+                    tex = TryLoadSiblingMap(searchDirs, "Metalic", stem, tag);
                 if (tex != null)
                     mat.MetallicMap = tex;
             }
@@ -375,7 +381,8 @@ namespace Virtual3D.Draw
                 Tex2D? tex = !string.IsNullOrEmpty(heuristicBase)
                     ? TryLoadHeuristicMap(heuristicBase, "Roughness", searchDirs, tag)
                     : null;
-                tex ??= TryLoadSiblingMap(searchDirs, "Roughness", stem, tag);
+                if (tex == null && !string.IsNullOrEmpty(stem))
+                    tex = TryLoadSiblingMap(searchDirs, "Roughness", stem, tag);
                 if (tex != null)
                     mat.RoughnessMap = tex;
             }

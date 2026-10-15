@@ -232,7 +232,8 @@ namespace Virtual3D.UI
                 theme.ButtonNormalBorderColor,
                 4f,
                 1f);
-            DrawCloseMark(renderer, closePos, closeW, closeH, theme.WindowTitleTextColor);
+            ChromeGlyphs.DrawCloseMark(renderer, closePos + new Vector2(closeW * 0.5f, closeH * 0.5f),
+                Math.Min(closeW, closeH), theme.WindowTitleTextColor);
 
             if (entry.Image != null)
             {
@@ -278,17 +279,6 @@ namespace Virtual3D.UI
                 theme.WindowBorderColor,
                 radius,
                 1.2f);
-        }
-
-        private static void DrawCloseMark(Draw2D renderer, Vector2 pos, float w, float h, Vector4 color)
-        {
-            float pad = MathF.Max(6f, w * 0.30f);
-            Vector2 tl = pos + new Vector2(pad, pad);
-            Vector2 br = pos + new Vector2(w - pad, h - pad);
-            Vector2 tr = pos + new Vector2(w - pad, pad);
-            Vector2 bl = pos + new Vector2(pad, h - pad);
-            renderer.DrawLine(tl, br, color, 1.6f);
-            renderer.DrawLine(tr, bl, color, 1.6f);
         }
 
         private static string TruncateToWidth(Font font, string text, float maxWidth, float scale)

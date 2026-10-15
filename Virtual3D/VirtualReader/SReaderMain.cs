@@ -151,10 +151,10 @@ namespace VirtualReader
             viewMenu.AddItem(_toggleIndexItem);
 
             var themeMenu = new IVerticalMenu();
-            ThemeKind currentTheme = ThemeFactory.KindOf(GameUI.CurrentTheme);
-            foreach (ThemeKind kind in Enum.GetValues<ThemeKind>())
+            EditorThemeKind currentTheme = ThemeFactory.EditorKindOf(GameUI.CurrentTheme);
+            foreach (EditorThemeKind kind in Enum.GetValues<EditorThemeKind>())
             {
-                ThemeKind captured = kind;
+                EditorThemeKind captured = kind;
                 var item = new IMenuItem
                 {
                     Text = FormatThemeName(kind),
@@ -226,9 +226,9 @@ namespace VirtualReader
             _shell!.ToolBar = _toolBar;
         }
 
-        private void ApplyTheme(ThemeKind kind)
+        private void ApplyTheme(EditorThemeKind kind)
         {
-            GameUI.CurrentTheme = ThemeFactory.Create(kind);
+            GameUI.CurrentTheme = ThemeFactory.CreateEditor(kind);
             ProceduralIcons.InvalidateTransportIcons();
 
             string themeInfoPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "currenttheme.info");
@@ -241,7 +241,7 @@ namespace VirtualReader
                 Console.WriteLine($"[VirtualReader] Failed to save currenttheme.info: {ex.Message}");
             }
 
-            var kinds = Enum.GetValues<ThemeKind>();
+            var kinds = Enum.GetValues<EditorThemeKind>();
             for (int i = 0; i < _themeItems.Count && i < kinds.Length; i++)
                 _themeItems[i].IsChecked = kinds[i] == kind;
         }
@@ -254,11 +254,8 @@ namespace VirtualReader
                 try
                 {
                     string saved = File.ReadAllText(themeInfoPath).Trim();
-                    if (Enum.TryParse(saved, out ThemeKind savedKind))
-                    {
-                        GameUI.CurrentTheme = ThemeFactory.Create(savedKind);
-                        return;
-                    }
+                    GameUI.CurrentTheme = ThemeFactory.CreateEditor(ThemeFactory.ParseEditorTheme(saved));
+                    return;
                 }
                 catch (Exception ex)
                 {
@@ -266,10 +263,10 @@ namespace VirtualReader
                 }
             }
 
-            GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.Dark);
+            GameUI.CurrentTheme = ThemeFactory.CreateEditor(EditorThemeKind.ModernDark);
         }
 
-        private static string FormatThemeName(ThemeKind kind)
+        private static string FormatThemeName(EditorThemeKind kind)
             => Regex.Replace(kind.ToString(), "([a-z])([A-Z])", "$1 $2");
 
         private void LayoutShell()

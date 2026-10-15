@@ -37,6 +37,7 @@ namespace Virtual3D.UI
         public Action? OnRightClick;
 
         private bool _isDragging;
+        private float _hotT;
 
         public ISlider()
         {
@@ -72,6 +73,9 @@ namespace Virtual3D.UI
             // even if release happened over another control and OnMouseUp was missed.
             if (_isDragging && !GameInput.IsButtonDown((int)MouseButton.Left))
                 EndDrag();
+
+            float dt = Math.Max(0.0001f, (float)args.Time);
+            _hotT = UIAnim.Approach(_hotT, (_isHovered || _isDragging) ? 1f : 0f, dt, UIAnim.Fast);
         }
 
         public override void OnMouseUp(MouseButton button)
@@ -107,9 +111,11 @@ namespace Virtual3D.UI
         /// <summary>Called by GameUI when LMB is up but this slider still holds the mouse lock.</summary>
         public void ForceEndDrag() => EndDrag();
 
+        private float TrackInset => GameUI.CurrentTheme.FlatChrome ? 7f : 2f;
+
         private void UpdateValueFromMouse()
         {
-            float inset = 2f;
+            float inset = TrackInset;
             float usableW = Math.Max(1f, Size.X - inset * 2f);
             Value = Math.Clamp((LocalMouseHit.X - inset) / usableW, 0f, 1f);
         }
@@ -120,36 +126,63 @@ namespace Virtual3D.UI
             Vector4 accent = theme.TabActiveHeaderLineColor;
             bool active = _isHovered || _isDragging;
 
-            float inset = 2f;
-            float trackH = 7f;
-            float trackY = (Size.Y - trackH) * 0.5f;
-            float trackW = Math.Max(0f, Size.X - inset * 2f);
-            Vector2 trackPos = new Vector2(inset, trackY);
-            float trackRadius = trackH * 0.5f;
+            if (theme.FlatChrome)
+            {
+                float inset = TrackInset;
+                float trackH = 2f;
+                float trackY = (Size.Y - trackH) * 0.5f;
+                float trackW = Math.Max(0f, Size.X - inset * 2f);
+                Vector2 trackPos = new Vector2(inset, trackY);
+                float trackRadius = trackH * 0.5f;
+                Vector4 track = theme.SliderTrackBgTopColor;
+                if (trackW > 0.5f)
+                    renderer.DrawRoundedRect(trackPos, new Vector2(trackW, trackH), track, trackRadius, BlendMode.Solid);
+
+                float fillW = Math.Clamp(trackW * Value, 0f, trackW);
+                if (fillW > 0.5f)
+                    renderer.DrawRoundedRect(trackPos, new Vector2(fillW, trackH), accent, Math.Min(trackRadius, fillW * 0.5f), BlendMode.Solid);
+
+                float thumbR = 5f + _hotT;
+                float thumbD = thumbR * 2f;
+                float thumbX = inset + trackW * Value - thumbR;
+                Vector2 thumbPos = new Vector2(thumbX, (Size.Y - thumbD) * 0.5f);
+                Vector4 thumbFill = _isDragging ? theme.ButtonPressedTopColor : Vector4.Lerp(theme.ButtonNormalTopColor, theme.ButtonHoverTopColor, _hotT);
+                Vector4 thumbBorder = Vector4.Lerp(theme.ButtonNormalBorderColor, accent, 0.35f + 0.45f * _hotT);
+                renderer.DrawRoundedRect(thumbPos, new Vector2(thumbD, thumbD), thumbFill, thumbR, BlendMode.Solid);
+                renderer.DrawRoundedRectOutline(thumbPos, new Vector2(thumbD, thumbD), thumbBorder, thumbR, 1f, BlendMode.Solid);
+                return;
+            }
+
+            float insetLegacy = 2f;
+            float trackHLegacy = 7f;
+            float trackYLegacy = (Size.Y - trackHLegacy) * 0.5f;
+            float trackWLegacy = Math.Max(0f, Size.X - insetLegacy * 2f);
+            Vector2 trackPosLegacy = new Vector2(insetLegacy, trackYLegacy);
+            float trackRadiusLegacy = trackHLegacy * 0.5f;
 
             Vector4 trackTop = ScaleColor(theme.SliderTrackBgTopColor, 0.95f);
             Vector4 trackBottom = ScaleColor(theme.SliderTrackBgBottomColor, 0.90f);
 
-            if (trackW > 0.5f)
+            if (trackWLegacy > 0.5f)
             {
-                renderer.DrawRoundedRectGradientVertical(trackPos, new Vector2(trackW, trackH), trackTop, trackBottom, trackRadius, BlendMode.Solid);
-                renderer.DrawRoundedRectOutline(trackPos, new Vector2(trackW, trackH), theme.SliderTrackBorderColor * new Vector4(1f, 1f, 1f, 0.75f), trackRadius, 1.0f, BlendMode.Solid);
+                renderer.DrawRoundedRectGradientVertical(trackPosLegacy, new Vector2(trackWLegacy, trackHLegacy), trackTop, trackBottom, trackRadiusLegacy, BlendMode.Solid);
+                renderer.DrawRoundedRectOutline(trackPosLegacy, new Vector2(trackWLegacy, trackHLegacy), theme.SliderTrackBorderColor * new Vector4(1f, 1f, 1f, 0.75f), trackRadiusLegacy, 1.0f, BlendMode.Solid);
             }
 
             Vector4 fillTop = Vector4.Lerp(theme.SliderFillTopColor, accent * new Vector4(0.78f, 0.78f, 0.78f, 1f) + new Vector4(0.08f, 0.08f, 0.10f, 0f), 0.82f);
             Vector4 fillBottom = Vector4.Lerp(theme.SliderFillBottomColor, accent * new Vector4(0.56f, 0.56f, 0.56f, 1f) + new Vector4(0.04f, 0.04f, 0.06f, 0f), 0.82f);
-            float fillW = Math.Clamp(trackW * Value, 0f, trackW);
-            if (fillW > 0.5f)
+            float fillWLegacy = Math.Clamp(trackWLegacy * Value, 0f, trackWLegacy);
+            if (fillWLegacy > 0.5f)
             {
-                float fillRadius = Math.Min(trackRadius, fillW * 0.5f);
-                renderer.DrawRoundedRectGradientVertical(trackPos, new Vector2(fillW, trackH), fillTop, fillBottom, fillRadius, BlendMode.Solid);
-                renderer.DrawRect(trackPos + new Vector2(1, 1), new Vector2(Math.Max(0f, fillW - 2), 1), new Vector4(1f, 1f, 1f, 0.12f), null, BlendMode.Alpha);
+                float fillRadius = Math.Min(trackRadiusLegacy, fillWLegacy * 0.5f);
+                renderer.DrawRoundedRectGradientVertical(trackPosLegacy, new Vector2(fillWLegacy, trackHLegacy), fillTop, fillBottom, fillRadius, BlendMode.Solid);
+                renderer.DrawRect(trackPosLegacy + new Vector2(1, 1), new Vector2(Math.Max(0f, fillWLegacy - 2), 1), new Vector4(1f, 1f, 1f, 0.12f), null, BlendMode.Alpha);
             }
 
             float handleW = active ? 9f : 7f;
             float handleH = active ? 16f : 14f;
-            float handleTravel = Math.Max(0f, trackW - handleW);
-            float handleX = inset + handleW * 0.5f + handleTravel * Value;
+            float handleTravel = Math.Max(0f, trackWLegacy - handleW);
+            float handleX = insetLegacy + handleW * 0.5f + handleTravel * Value;
             Vector2 handlePos = new Vector2(handleX - handleW * 0.5f, (Size.Y - handleH) * 0.5f);
             float handleRadius = 3f;
 

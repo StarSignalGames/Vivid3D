@@ -1795,18 +1795,18 @@ namespace Virtual3D.World
     }
 
     /// <summary>
-    /// Rebuild world matrices for dirty roots (full parent chain). Call after interactions
-    /// or immediately before interaction aim so pick matches the drawn pose.
+    /// Rebuild world matrices for all roots (full parent chain) so pick AABBs match
+    /// the drawn pose. Always refreshes — sparse scenes can leave HasMoved false with
+    /// a stale Identity WorldMatrix after load/clear-flag races.
     /// </summary>
     public void RefreshPickWorldTransforms()
     {
         foreach (var root in Roots)
         {
             if (root == null) continue;
-            if (root.HasMoved)
-                root.UpdateWorldTransform(Matrix4.Identity);
+            root.UpdateWorldTransform(Matrix4.Identity);
         }
-        _scenePick?.InvalidateStructure();
+        _scenePick?.InvalidateInstanceList();
     }
 
     private bool AnyRootHasMoved()
@@ -1855,7 +1855,6 @@ namespace Virtual3D.World
         if (q.RebuildAcceleration || StructureDirty)
         {
             RefreshPickWorldTransforms();
-            EnsureScenePick().InvalidateStructure();
         }
         else if (AnyRootHasMoved())
         {

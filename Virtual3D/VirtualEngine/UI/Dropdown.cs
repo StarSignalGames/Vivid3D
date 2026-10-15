@@ -270,13 +270,23 @@ namespace Virtual3D.UI
                 _scrollOffset = 0;
             }
             
-            Vector4 topColor = GameUI.CurrentTheme.DropdownBgColorTop;
-            Vector4 bottomColor = GameUI.CurrentTheme.DropdownBgColorBottom;
-            renderer.DrawRectVerticalGradient(Vector2.Zero, Size, topColor, bottomColor, null);
-
-            // Draw Border with accent - inset by 1px to ensure highlights aren't clipped by viewport
-            Vector4 borderColor = GameUI.CurrentTheme.DropdownBorderColor;
-            renderer.DrawRectOutline(Vector2.One, Size - Vector2.One * 2, borderColor, 1.0f);
+            var theme = GameUI.CurrentTheme;
+            bool flat = theme.FlatChrome;
+            float panelRadius = flat ? 8f : 0f;
+            if (flat)
+            {
+                renderer.DrawRoundedRect(new Vector2(0f, 3f), Size + new Vector2(0f, 2f),
+                    new Vector4(0f, 0f, 0f, theme.IsLight ? 0.10f : 0.32f), panelRadius + 2f);
+                renderer.DrawRoundedRect(Vector2.Zero, Size, theme.DropdownBgColorTop, panelRadius);
+                renderer.DrawRoundedRectOutline(Vector2.Zero, Size, theme.DropdownBorderColor, panelRadius, 1f);
+            }
+            else
+            {
+                Vector4 topColor = theme.DropdownBgColorTop;
+                Vector4 bottomColor = theme.DropdownBgColorBottom;
+                renderer.DrawRectVerticalGradient(Vector2.Zero, Size, topColor, bottomColor, null);
+                renderer.DrawRectOutline(Vector2.One, Size - Vector2.One * 2, theme.DropdownBorderColor, 1.0f);
+            }
 
             // Push scissor for ITEMS ONLY (within the border)
             renderer.PushScissor(Vector2.One, Size - Vector2.One * 2);
@@ -301,9 +311,26 @@ namespace Virtual3D.UI
                     bool isSelected = i == SelectedIndex;
                     bool isHovered = i == _hoveredIndex;
 
-                    if (isSelected)
+                    if (flat)
                     {
-                        Vector4 bar = GameUI.CurrentTheme.DropdownSelectionBarColor;
+                        float pad = 4f;
+                        Vector2 pillPos = new Vector2(itemPos.X + pad, itemPos.Y + 2f);
+                        Vector2 pillSize = new Vector2(Math.Max(1f, itemSize.X - pad * 2f), Math.Max(1f, itemSize.Y - 4f));
+                        float pillR = 5f;
+                        Vector4 bar = theme.DropdownSelectionBarColor;
+                        if (isSelected)
+                        {
+                            renderer.DrawRoundedRect(pillPos, pillSize, bar * new Vector4(1f, 1f, 1f, 0.18f), pillR, BlendMode.Alpha);
+                            renderer.DrawRoundedRect(pillPos, new Vector2(3f, pillSize.Y), bar, 1.5f);
+                        }
+                        if (isHovered && !isSelected)
+                            renderer.DrawRoundedRect(pillPos, pillSize, theme.DropdownHoverColor, pillR, BlendMode.Alpha);
+                        else if (isHovered && isSelected)
+                            renderer.DrawRoundedRect(pillPos, pillSize, bar * new Vector4(1f, 1f, 1f, 0.10f), pillR, BlendMode.Alpha);
+                    }
+                    else if (isSelected)
+                    {
+                        Vector4 bar = theme.DropdownSelectionBarColor;
                         Vector4 fill = bar * new Vector4(1f, 1f, 1f, 0.16f);
                         renderer.DrawRect(itemPos, itemSize, fill, null, BlendMode.Alpha);
                         renderer.DrawRect(itemPos, new Vector2(3, itemSize.Y), bar, null);
@@ -315,16 +342,18 @@ namespace Virtual3D.UI
                             1.5f);
                     }
 
-                    if (isHovered && !isSelected)
+                    if (!flat)
                     {
-                        renderer.DrawRect(itemPos, itemSize, GameUI.CurrentTheme.DropdownHoverColor, null, BlendMode.Alpha);
-                        renderer.DrawRect(itemPos, new Vector2(3, itemSize.Y), GameUI.CurrentTheme.DropdownSelectionBarColor, null);
-                    }
-                    else if (isHovered && isSelected)
-                    {
-                        // Slightly brighter fill when hovering the current selection
-                        Vector4 bar = GameUI.CurrentTheme.DropdownSelectionBarColor;
-                        renderer.DrawRect(itemPos, itemSize, bar * new Vector4(1f, 1f, 1f, 0.1f), null, BlendMode.Alpha);
+                        if (isHovered && !isSelected)
+                        {
+                            renderer.DrawRect(itemPos, itemSize, theme.DropdownHoverColor, null, BlendMode.Alpha);
+                            renderer.DrawRect(itemPos, new Vector2(3, itemSize.Y), theme.DropdownSelectionBarColor, null);
+                        }
+                        else if (isHovered && isSelected)
+                        {
+                            Vector4 bar = theme.DropdownSelectionBarColor;
+                            renderer.DrawRect(itemPos, itemSize, bar * new Vector4(1f, 1f, 1f, 0.1f), null, BlendMode.Alpha);
+                        }
                     }
 
                     // Draw Text with better padding

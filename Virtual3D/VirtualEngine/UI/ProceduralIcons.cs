@@ -45,6 +45,7 @@ namespace Virtual3D.UI
         private static Tex2D? _play;
         private static Tex2D? _arrowDown;
         private static Tex2D? _arrowRight;
+        private static Tex2D? _close;
 
         private static Tex2D? _omni32;
         private static Tex2D? _translate32;
@@ -137,6 +138,8 @@ namespace Virtual3D.UI
         }
         public static Tex2D ArrowDown => _arrowDown ??= CreateArrowDownIcon();
         public static Tex2D ArrowRight => _arrowRight ??= CreateArrowRightIcon();
+        /// <summary>Geometric xmark for window/tab close — not the letter X.</summary>
+        public static Tex2D Close => _close ??= CreateCloseIcon();
 
         public static void InvalidateTransportIcons()
         {
@@ -908,6 +911,22 @@ namespace Virtual3D.UI
                     PutPixel(data, cx + (int)(6 * Math.Cos(a)), cy + (int)(6 * Math.Sin(a)), 160);
                 }
             }, 255, 230, 80); // golden – sun/lightmap
+        }
+
+        private static Tex2D CreateCloseIcon()
+        {
+            return CreateIcon(data =>
+            {
+                // 2px-weight xmark, inset so it sits in a 16px ghost button.
+                void Stroke(int x0, int y0, int x1, int y1)
+                {
+                    DrawLine(data, x0, y0, x1, y1, 240);
+                    DrawLine(data, x0 + 1, y0, x1 + 1, y1, 200);
+                    DrawLine(data, x0, y0 + 1, x1, y1 + 1, 200);
+                }
+                Stroke(4, 4, 11, 11);
+                Stroke(11, 4, 4, 11);
+            });
         }
 
         private static Tex2D CreateExitIcon()

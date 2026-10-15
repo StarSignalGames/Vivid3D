@@ -120,7 +120,7 @@ namespace Virtual3D.UI
             }
 
             renderer.DrawRoundedRectGradientVertical(Vector2.Zero, Size, top, bottom, radius, BlendMode.Alpha);
-            renderer.DrawRoundedRectOutline(Vector2.Zero, Size, border, radius, 0.75f, BlendMode.Alpha);
+            renderer.DrawRoundedRectOutline(Vector2.Zero, Size, border, radius, theme.FlatChrome ? 1f : 0.75f, BlendMode.Alpha);
         }
 
         public override void OnRender(Draw2D renderer, Font? font)

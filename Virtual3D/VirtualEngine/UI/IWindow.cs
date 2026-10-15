@@ -52,7 +52,8 @@ namespace Virtual3D.UI
         }
 
         /// <summary>Matches the rounded body drawn in <see cref="OnRender"/>.</summary>
-        public override float VisualCornerRadius => 8.0f;
+        public override float VisualCornerRadius =>
+            GameUI.CurrentTheme != null && GameUI.CurrentTheme.FlatChrome ? 12f : 8f;
 
         /// <summary>Frost the scene before fill/outline so chrome is not in the capture.</summary>
         protected override bool PreRendersBackdropChildren => true;
@@ -486,7 +487,7 @@ namespace Virtual3D.UI
             ClipsContent = true;
 
             // Initialize Title Buttons
-            _closeBtn = CreateChromeButton("X", new Vector4(0.8f, 0.2f, 0.2f, 0.8f), "Close");
+            _closeBtn = CreateChromeButton("X", new Vector4(0.8f, 0.2f, 0.2f, 0.8f), "Close", ProceduralIcons.Close);
             _closeBtn.OnClick = () =>
             {
                 if (DragsOSWindow && OwnerUI?.Host != null)
@@ -512,14 +513,19 @@ namespace Virtual3D.UI
             base.AddChild((Virtual3D.World.GameObject)_minBtn);
         }
 
-        private IButton CreateChromeButton(string text, Vector4 color, string tooltip)
+        private IButton CreateChromeButton(string text, Vector4 color, string tooltip, Tex2D? icon = null)
         {
+            bool glyph = icon != null;
             return new IButton
             {
-                Text = text,
+                Text = glyph ? "" : text,
+                Icon = icon,
+                IconOnly = glyph,
+                TintIcon = true,
+                HoverIconScale = 1.0f,
                 IsInternal = true,
                 CanBeEdited = false,
-                Size = new Vector2(20, 16),
+                Size = glyph ? new Vector2(22, 22) : new Vector2(20, 16),
                 Color = color,
                 HoverColor = color * 1.2f,
                 TextColor = Vector4.One,
@@ -586,7 +592,7 @@ namespace Virtual3D.UI
             // Layout Chrome Buttons
             float bx = Size.X - 5;
             _closeBtn.IsVisible = ShowCloseButton && !IsTabbed && !IsDockedGuest;
-            if (_closeBtn.IsVisible) { _closeBtn.Position = new Vector2(bx - _closeBtn.Size.X, (TitleBarHeight - _closeBtn.Size.Y) / 2); bx -= 22; }
+            if (_closeBtn.IsVisible) { _closeBtn.Position = new Vector2(bx - _closeBtn.Size.X, (TitleBarHeight - _closeBtn.Size.Y) / 2); bx -= _closeBtn.Size.X + 4; }
             _maxBtn.IsVisible = ShowMaximizeButton && !IsTabbed && !IsDockedGuest;
             if (_maxBtn.IsVisible) { _maxBtn.Position = new Vector2(bx - _maxBtn.Size.X, (TitleBarHeight - _maxBtn.Size.Y) / 2); bx -= 22; }
             _minBtn.IsVisible = ShowMinimizeButton && !IsTabbed && !IsDockedGuest;
@@ -874,6 +880,13 @@ namespace Virtual3D.UI
             Vector4 titleTop = TitleBarColorTop;
             Vector4 titleBottom = TitleBarColorBottom;
             Vector4 borderColor = BorderColor;
+            if (theme.FlatChrome && !IsTabbed && !IsDockedGuest)
+            {
+                bgTop = theme.PropHeaderNormalColor;
+                bgBottom = bgTop;
+                titleTop = bgTop;
+                titleBottom = bgTop;
+            }
 
             renderer.DrawRoundedRectGradientVertical(Vector2.Zero, Size, bgTop, bgBottom, radius);
 
@@ -898,7 +911,8 @@ namespace Virtual3D.UI
                 {
                     renderer.DrawRectGradientVertical(Vector2.Zero, new Vector2(Size.X, TitleBarHeight), titleTop, titleBottom, null);
                 }
-                renderer.DrawLine(new Vector2(0, TitleBarHeight - 1), new Vector2(Size.X, TitleBarHeight - 1), new Vector4(0.4f, 0.4f, 0.4f, 0.5f));
+                renderer.DrawLine(new Vector2(0, TitleBarHeight - 1), new Vector2(Size.X, TitleBarHeight - 1),
+                    theme.FlatChrome ? theme.TabBarSeparatorColor : new Vector4(0.4f, 0.4f, 0.4f, 0.5f));
                 
                 if (DockedEntries.Count > 0)
                 {
@@ -1115,8 +1129,9 @@ namespace Virtual3D.UI
         /// </summary>
         private void DrawWindowDropShadow(Draw2D renderer, float radius)
         {
-            const float o = 4f;
-            var c = new Vector4(0f, 0f, 0f, 0.40f);
+            bool flat = GameUI.CurrentTheme != null && GameUI.CurrentTheme.FlatChrome;
+            float o = flat ? 10f : 4f;
+            var c = flat ? new Vector4(0f, 0f, 0f, 0.22f) : new Vector4(0f, 0f, 0f, 0.40f);
             float r = Math.Max(0f, radius);
             float bottomW = Math.Max(0f, Size.X - r + o);
             float rightH = Math.Max(0f, Size.Y - r);
@@ -1124,6 +1139,14 @@ namespace Virtual3D.UI
                 renderer.DrawRect(new Vector2(r, Size.Y), new Vector2(bottomW, o), c, null);
             if (rightH > 0f)
                 renderer.DrawRect(new Vector2(Size.X, r), new Vector2(o, rightH), c, null);
+            if (flat)
+            {
+                var soft = new Vector4(0f, 0f, 0f, 0.10f);
+                if (bottomW > 0f)
+                    renderer.DrawRect(new Vector2(r, Size.Y + o), new Vector2(bottomW, 8f), soft, null);
+                if (rightH > 0f)
+                    renderer.DrawRect(new Vector2(Size.X + o, r), new Vector2(8f, rightH), soft, null);
+            }
         }
 
         public void Dock(IWindow win)

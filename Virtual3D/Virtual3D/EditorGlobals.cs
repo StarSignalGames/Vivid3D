@@ -107,6 +107,13 @@ namespace VirtualEditor
 
         /// <summary>Last .scene opened or saved in S3DEditor (absolute path). Restored on next editor open.</summary>
         public string LastScenePath { get; set; } = "";
+
+        /// <summary>Scene View tool strip edge: 0 left, 1 right, 2 top, 3 bottom.</summary>
+        public int SceneToolEdge { get; set; }
+        public bool SceneToolCollapsed { get; set; }
+
+        /// <summary>Main editor toolbar edge: 0 top, 1 left, 2 right, 3 bottom.</summary>
+        public int ToolBarDock { get; set; }
     }
 
     public static class EditorGlobals
@@ -191,6 +198,13 @@ namespace VirtualEditor
         /// Cleared after a restore attempt.
         /// </summary>
         public static string? PendingSceneRestorePath { get; set; }
+
+        /// <summary>Scene View tool strip edge: 0 left, 1 right, 2 top, 3 bottom.</summary>
+        public static int SceneToolEdge { get; set; }
+        public static bool SceneToolCollapsed { get; set; }
+
+        /// <summary>Main editor toolbar edge: 0 top, 1 left, 2 right, 3 bottom.</summary>
+        public static int ToolBarDock { get; set; }
 
         public static SelectMode CurrentSelectMode { get; set; } = SelectMode.Node;
         public static GameTile? ActiveEditTile { get; set; }
@@ -615,7 +629,10 @@ namespace VirtualEditor
                     HdrUiBrightness = Virtual3D.Draw.HdrDisplay.UiBrightness,
                     UiLanguage = Loc.Current.ToIsoCode(),
                     PlayDisplayMode = PreferredPlayDisplayMode.ToString(),
-                    LastScenePath = CurrentScenePath ?? ""
+                    LastScenePath = CurrentScenePath ?? "",
+                    SceneToolEdge = SceneToolEdge,
+                    SceneToolCollapsed = SceneToolCollapsed,
+                    ToolBarDock = ToolBarDock
                 };
                 string json = JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
                 File.WriteAllText(ConfigFilePath, json);
@@ -645,6 +662,9 @@ namespace VirtualEditor
                     if (config != null)
                     {
                         ShowViewportGrid = config.ShowViewportGrid;
+                        SceneToolEdge = Math.Clamp(config.SceneToolEdge, 0, 3);
+                        SceneToolCollapsed = config.SceneToolCollapsed;
+                        ToolBarDock = Math.Clamp(config.ToolBarDock, 0, 3);
                         ShowViewportLightIcons = config.ShowViewportLightIcons;
                         ShowViewportCameraIcons = config.ShowViewportCameraIcons;
                         ShowViewportSoundIcons = config.ShowViewportSoundIcons;

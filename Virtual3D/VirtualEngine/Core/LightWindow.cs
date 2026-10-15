@@ -550,7 +550,9 @@ namespace Virtual3D.Core
 
             if (!FloatingWindowManager.SuppressMainUiInput)
             {
-                Vector2 currentScreenMouse = new Vector2(Location.X + MouseState.X, Location.Y + MouseState.Y);
+                // OS cursor position every update — OpenTK MouseState.Delta is often 0 at
+                // uncapped editor rates, so RMB look would skip 50–100px of motion.
+                Vector2 currentScreenMouse = UiCoordinates.GetCursorScreenPosition();
                 if (_firstMouseUpdate)
                 {
                     _lastScreenMouse = currentScreenMouse;
@@ -560,11 +562,21 @@ namespace Virtual3D.Core
                 GameInput.ScreenMouseDeltaX = currentScreenMouse.X - _lastScreenMouse.X;
                 GameInput.ScreenMouseDeltaY = currentScreenMouse.Y - _lastScreenMouse.Y;
                 _lastScreenMouse = currentScreenMouse;
+                GameInput.ScreenMouseX = currentScreenMouse.X;
+                GameInput.ScreenMouseY = currentScreenMouse.Y;
 
                 GameInput.MouseX = MouseState.X;
                 GameInput.MouseY = MouseState.Y;
-                GameInput.MouseDeltaX = MouseState.Delta.X;
-                GameInput.MouseDeltaY = MouseState.Delta.Y;
+                if (GameInput.IsGameMouseLocked)
+                {
+                    GameInput.MouseDeltaX = MouseState.Delta.X;
+                    GameInput.MouseDeltaY = MouseState.Delta.Y;
+                }
+                else
+                {
+                    GameInput.MouseDeltaX = GameInput.ScreenMouseDeltaX;
+                    GameInput.MouseDeltaY = GameInput.ScreenMouseDeltaY;
+                }
                 GameInput.ConsumeMouseDeltaSuppression();
                 GameInput.SuppressLookDeltaInGuiMode();
                 GameInput.MouseScrollDelta = MouseState.ScrollDelta;

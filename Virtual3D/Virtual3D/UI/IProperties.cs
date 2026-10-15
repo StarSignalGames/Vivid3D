@@ -58,6 +58,10 @@ namespace VirtualEditor.UI
             {
                 EditorGlobals.PropertyTargetPinned = true;
             };
+            _editor.IsSubjectLocked = () => EditorGlobals.PropertyTargetPinned;
+            _editor.ToggleSubjectLock = ToggleSubjectLock;
+            _editor.SubjectParentName = SubjectParentName;
+            _editor.OpenSubjectParent = OpenSubjectParent;
             AddChild(_editor);
         }
 
@@ -136,6 +140,26 @@ namespace VirtualEditor.UI
                 _editor.BannerSource = null;
                 _editor.RebuildUI();
             }
+        }
+
+        private static void ToggleSubjectLock()
+        {
+            EditorGlobals.PropertyTargetPinned = !EditorGlobals.PropertyTargetPinned;
+            if (!EditorGlobals.PropertyTargetPinned && EditorGlobals.SelectedNode != null)
+                EditorGlobals.PropertyTarget = EditorGlobals.SelectedNode;
+        }
+
+        private static string? SubjectParentName()
+        {
+            GraphNode? node = EditorGlobals.PropertyTarget as GraphNode ?? EditorGlobals.SelectedNode;
+            return (node?.Parent as GraphNode)?.Name;
+        }
+
+        private static void OpenSubjectParent()
+        {
+            GraphNode? node = EditorGlobals.PropertyTarget as GraphNode ?? EditorGlobals.SelectedNode;
+            if (node?.Parent is GraphNode parent)
+                EditorGlobals.SetSelection(parent, parent, EditorGlobals.PropertyTargetPinned);
         }
 
         private void BindTarget(object selected)

@@ -1080,8 +1080,8 @@ namespace VirtualEditor.UI
             _searchBar = new TextInput
             {
                 Placeholder = Loc.T("Search scene nodes..."),
-                Size = new Vector2(220, 24),
-                TextScale = 0.75f,
+                Size = new Vector2(220, 28),
+                TextScale = 0.72f,
                 Tooltip = Loc.T("Search scene nodes by name")
             };
             _searchBar.OnTextChanged = (text) =>

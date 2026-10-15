@@ -134,19 +134,13 @@ namespace Virtual3D.UI
         private HoveredZone? _hoveredZone;
         private CompassTarget _hoveredCompassTarget = CompassTarget.None;
         private bool _showEmptyCompass;
-
-        /// <summary>
-        /// Edge band for outer L/R/T/B guides — based on mouse position (not window center).
-        /// Circular distance to mid-edge buttons failed for Bottom/Top when the cursor
-        /// was on the edge but not horizontally/vertically centered on the button.
-        /// </summary>
-        private float OuterEdgeBand =>
-            Math.Max(160f, Math.Min(Size.X, Size.Y) * 0.28f);
-
-        private bool ShowOuterLeft(Vector2 mouse) => mouse.X <= OuterEdgeBand;
-        private bool ShowOuterRight(Vector2 mouse) => mouse.X >= Size.X - OuterEdgeBand;
-        private bool ShowOuterTop(Vector2 mouse) => mouse.Y <= OuterEdgeBand;
-        private bool ShowOuterBottom(Vector2 mouse) => mouse.Y >= Size.Y - OuterEdgeBand;
+        private float _dropFraction = 0.34f;
+        private float _compassReveal;
+        private float _compassDt;
+        private long _compassStamp;
+        private Vector2 _previewAnimPos;
+        private Vector2 _previewAnimSize;
+        private bool _previewAnimReady;
 
         // Serialization State
         private string? _lastSavedJson;
@@ -158,7 +152,7 @@ namespace Virtual3D.UI
             CanBeEdited = false;
         }
 
-        public void DockWindow(IWindow window, DockArea area)
+        public void DockWindow(IWindow window, DockArea area, float fraction = 0.34f)
         {
             if (window == null || window.NoDockingAllowed) return;
 
@@ -172,6 +166,7 @@ namespace Virtual3D.UI
                 return g;
             }
 
+            float f = Math.Clamp(fraction, 0.18f, 0.55f);
             if (RootNode == null)
             {
                 switch (area)
@@ -181,7 +176,7 @@ namespace Virtual3D.UI
                         break;
                     case DockArea.Left:
                         {
-                            var newSplit = new ISplitter { Orientation = SplitterOrientation.Horizontal, SplitPoint = 0.3f, MinChildSize = MinChildSize };
+                            var newSplit = new ISplitter { Orientation = SplitterOrientation.Horizontal, SplitPoint = f, MinChildSize = MinChildSize };
                             RootNode = newSplit;
                             newSplit.Control1 = CreateGroup();
                             newSplit.Control2 = null;
@@ -189,7 +184,7 @@ namespace Virtual3D.UI
                         break;
                     case DockArea.Right:
                         {
-                            var newSplit = new ISplitter { Orientation = SplitterOrientation.Horizontal, SplitPoint = 0.7f, MinChildSize = MinChildSize };
+                            var newSplit = new ISplitter { Orientation = SplitterOrientation.Horizontal, SplitPoint = 1f - f, MinChildSize = MinChildSize };
                             RootNode = newSplit;
                             newSplit.Control1 = null;
                             newSplit.Control2 = CreateGroup();
@@ -197,7 +192,7 @@ namespace Virtual3D.UI
                         break;
                     case DockArea.Top:
                         {
-                            var newSplit = new ISplitter { Orientation = SplitterOrientation.Vertical, SplitPoint = 0.3f, MinChildSize = MinChildSize };
+                            var newSplit = new ISplitter { Orientation = SplitterOrientation.Vertical, SplitPoint = f, MinChildSize = MinChildSize };
                             RootNode = newSplit;
                             newSplit.Control1 = CreateGroup();
                             newSplit.Control2 = null;
@@ -205,7 +200,7 @@ namespace Virtual3D.UI
                         break;
                     case DockArea.Bottom:
                         {
-                            var newSplit = new ISplitter { Orientation = SplitterOrientation.Vertical, SplitPoint = 0.7f, MinChildSize = MinChildSize };
+                            var newSplit = new ISplitter { Orientation = SplitterOrientation.Vertical, SplitPoint = 1f - f, MinChildSize = MinChildSize };
                             RootNode = newSplit;
                             newSplit.Control1 = null;
                             newSplit.Control2 = CreateGroup();
@@ -235,7 +230,7 @@ namespace Virtual3D.UI
                 case DockArea.Left:
                     {
                         var oldRoot = RootNode;
-                        var newSplit = new ISplitter { Orientation = SplitterOrientation.Horizontal, SplitPoint = 0.3f, MinChildSize = MinChildSize };
+                        var newSplit = new ISplitter { Orientation = SplitterOrientation.Horizontal, SplitPoint = f, MinChildSize = MinChildSize };
                         RootNode = newSplit;
                         newSplit.Control1 = CreateGroup();
                         newSplit.Control2 = oldRoot;
@@ -245,7 +240,7 @@ namespace Virtual3D.UI
                 case DockArea.Right:
                     {
                         var oldRoot = RootNode;
-                        var newSplit = new ISplitter { Orientation = SplitterOrientation.Horizontal, SplitPoint = 0.7f, MinChildSize = MinChildSize };
+                        var newSplit = new ISplitter { Orientation = SplitterOrientation.Horizontal, SplitPoint = 1f - f, MinChildSize = MinChildSize };
                         RootNode = newSplit;
                         newSplit.Control1 = oldRoot;
                         newSplit.Control2 = CreateGroup();
@@ -255,7 +250,7 @@ namespace Virtual3D.UI
                 case DockArea.Top:
                     {
                         var oldRoot = RootNode;
-                        var newSplit = new ISplitter { Orientation = SplitterOrientation.Vertical, SplitPoint = 0.3f, MinChildSize = MinChildSize };
+                        var newSplit = new ISplitter { Orientation = SplitterOrientation.Vertical, SplitPoint = f, MinChildSize = MinChildSize };
                         RootNode = newSplit;
                         newSplit.Control1 = CreateGroup();
                         newSplit.Control2 = oldRoot;
@@ -265,7 +260,7 @@ namespace Virtual3D.UI
                 case DockArea.Bottom:
                     {
                         var oldRoot = RootNode;
-                        var newSplit = new ISplitter { Orientation = SplitterOrientation.Vertical, SplitPoint = 0.7f, MinChildSize = MinChildSize };
+                        var newSplit = new ISplitter { Orientation = SplitterOrientation.Vertical, SplitPoint = 1f - f, MinChildSize = MinChildSize };
                         RootNode = newSplit;
                         newSplit.Control1 = oldRoot;
                         newSplit.Control2 = CreateGroup();
@@ -313,44 +308,39 @@ namespace Virtual3D.UI
             float midX = w / 2f;
             float midY = h / 2f;
 
-            bool showLeftOuter = ShowOuterLeft(mMouse);
-            bool showRightOuter = ShowOuterRight(mMouse);
-            bool showTopOuter = ShowOuterTop(mMouse);
-            bool showBottomOuter = ShowOuterBottom(mMouse);
+            bool overLeftOuter = mMouse.X >= 12f && mMouse.X <= 48f && mMouse.Y >= midY - 18f && mMouse.Y <= midY + 18f;
+            bool overRightOuter = mMouse.X >= w - 48f && mMouse.X <= w - 12f && mMouse.Y >= midY - 18f && mMouse.Y <= midY + 18f;
+            bool overTopOuter = mMouse.X >= midX - 18f && mMouse.X <= midX + 18f && mMouse.Y >= 12f && mMouse.Y <= 48f;
+            bool overBottomOuter = mMouse.X >= midX - 18f && mMouse.X <= midX + 18f && mMouse.Y >= h - 48f && mMouse.Y <= h - 12f;
 
-            bool overLeftOuter = showLeftOuter
-                && (mMouse.X >= 15 && mMouse.X <= 55 && mMouse.Y >= midY - 20 && mMouse.Y <= midY + 20);
-            bool overRightOuter = showRightOuter
-                && (mMouse.X >= w - 55 && mMouse.X <= w - 15 && mMouse.Y >= midY - 20 && mMouse.Y <= midY + 20);
-            bool overTopOuter = showTopOuter
-                && (mMouse.X >= midX - 20 && mMouse.X <= midX + 20 && mMouse.Y >= 15 && mMouse.Y <= 55);
-            bool overBottomOuter = showBottomOuter
-                && (mMouse.X >= midX - 20 && mMouse.X <= midX + 20 && mMouse.Y >= h - 55 && mMouse.Y <= h - 15);
-
-            bool canLeftOuter = (w * 0.3f) >= MinDockSize;
-            bool canRightOuter = (w * 0.3f) >= MinDockSize;
-            bool canTopOuter = (h * 0.3f) >= MinDockSize;
-            bool canBottomOuter = (h * 0.3f) >= MinDockSize;
+            bool canLeftOuter = (w * 0.5f) >= MinDockSize;
+            bool canRightOuter = (w * 0.5f) >= MinDockSize;
+            bool canTopOuter = (h * 0.5f) >= MinDockSize;
+            bool canBottomOuter = (h * 0.5f) >= MinDockSize;
 
             if (overTopOuter && canTopOuter)
             {
                 _hoveredDockArea = DockArea.Top;
                 _hoveredOuterGuide = DockArea.Top;
+                _dropFraction = OuterFraction(mMouse.Y);
             }
             else if (overBottomOuter && canBottomOuter)
             {
                 _hoveredDockArea = DockArea.Bottom;
                 _hoveredOuterGuide = DockArea.Bottom;
+                _dropFraction = OuterFraction(h - mMouse.Y);
             }
             else if (overLeftOuter && canLeftOuter)
             {
                 _hoveredDockArea = DockArea.Left;
                 _hoveredOuterGuide = DockArea.Left;
+                _dropFraction = OuterFraction(mMouse.X);
             }
             else if (overRightOuter && canRightOuter)
             {
                 _hoveredDockArea = DockArea.Right;
                 _hoveredOuterGuide = DockArea.Right;
+                _dropFraction = OuterFraction(w - mMouse.X);
             }
 
             if (!_hoveredDockArea.HasValue && RootNode != null)
@@ -371,10 +361,10 @@ namespace Virtual3D.UI
                         float rx = targetMouse.X - cx;
                         float ry = targetMouse.Y - cy;
 
-                        bool canLeftInner = (zone.Size.X - 6f) * 0.3f >= MinDockSize;
-                        bool canRightInner = (zone.Size.X - 6f) * 0.3f >= MinDockSize;
-                        bool canTopInner = (zone.Size.Y - 6f) * 0.3f >= MinDockSize;
-                        bool canBottomInner = (zone.Size.Y - 6f) * 0.3f >= MinDockSize;
+                        bool canLeftInner = (zone.Size.X - 6f) * 0.5f >= MinDockSize;
+                        bool canRightInner = (zone.Size.X - 6f) * 0.5f >= MinDockSize;
+                        bool canTopInner = (zone.Size.Y - 6f) * 0.5f >= MinDockSize;
+                        bool canBottomInner = (zone.Size.Y - 6f) * 0.5f >= MinDockSize;
 
                         // Entire tab strip merges as a Center tab (not only the empty residual after tabs).
                         if (zone.TabGroup != null && targetMouse.Y >= 0 && targetMouse.Y <= 28f
@@ -386,6 +376,8 @@ namespace Virtual3D.UI
                         {
                             _hoveredCompassTarget = HitTestCompass(
                                 rx, ry, canLeftInner, canRightInner, canTopInner, canBottomInner);
+                            if (_hoveredCompassTarget is CompassTarget.Left or CompassTarget.Right or CompassTarget.Top or CompassTarget.Bottom)
+                                _dropFraction = SideFraction(rx, ry, _hoveredCompassTarget);
                         }
                     }
                 }
@@ -399,13 +391,15 @@ namespace Virtual3D.UI
                 float rx = mMouse.X - cx;
                 float ry = mMouse.Y - cy;
 
-                bool canLeftEmpty = (w * 0.3f) >= MinDockSize;
-                bool canRightEmpty = (w * 0.3f) >= MinDockSize;
-                bool canTopEmpty = (h * 0.3f) >= MinDockSize;
-                bool canBottomEmpty = (h * 0.3f) >= MinDockSize;
+                bool canLeftEmpty = (w * 0.5f) >= MinDockSize;
+                bool canRightEmpty = (w * 0.5f) >= MinDockSize;
+                bool canTopEmpty = (h * 0.5f) >= MinDockSize;
+                bool canBottomEmpty = (h * 0.5f) >= MinDockSize;
 
                 _hoveredCompassTarget = HitTestCompass(
                     rx, ry, canLeftEmpty, canRightEmpty, canTopEmpty, canBottomEmpty);
+                if (_hoveredCompassTarget is CompassTarget.Left or CompassTarget.Right or CompassTarget.Top or CompassTarget.Bottom)
+                    _dropFraction = SideFraction(rx, ry, _hoveredCompassTarget);
                 if (_hoveredCompassTarget != CompassTarget.None)
                 {
                     _hoveredDockArea = _hoveredCompassTarget switch
@@ -421,27 +415,40 @@ namespace Virtual3D.UI
         }
 
         /// <summary>
-        /// VS-style dock compass: L/R/T/B buttons first; otherwise Center for the enlarged C
-        /// and the rest of the 130×130 plate (avoids dead gaps that left CompassTarget.None).
+        /// Diamond compass. Cardinal arms first, then the center tab target, then the rest of the plate.
         /// </summary>
         private static CompassTarget HitTestCompass(
             float rx, float ry, bool canLeft, bool canRight, bool canTop, bool canBottom)
         {
-            if (rx >= -60 && rx <= -25 && ry >= -20 && ry <= 20 && canLeft)
+            if (rx >= -62 && rx <= -22 && ry >= -18 && ry <= 18 && canLeft)
                 return CompassTarget.Left;
-            if (rx >= 25 && rx <= 60 && ry >= -20 && ry <= 20 && canRight)
+            if (rx >= 22 && rx <= 62 && ry >= -18 && ry <= 18 && canRight)
                 return CompassTarget.Right;
-            if (rx >= -20 && rx <= 20 && ry >= -60 && ry <= -25 && canTop)
+            if (rx >= -18 && rx <= 18 && ry >= -62 && ry <= -22 && canTop)
                 return CompassTarget.Top;
-            if (rx >= -20 && rx <= 20 && ry >= 25 && ry <= 60 && canBottom)
+            if (rx >= -18 && rx <= 18 && ry >= 22 && ry <= 62 && canBottom)
                 return CompassTarget.Bottom;
-            // Enlarged center button
-            if (rx >= -28 && rx <= 28 && ry >= -28 && ry <= 28)
+            if (rx >= -20 && rx <= 20 && ry >= -20 && ry <= 20)
                 return CompassTarget.Center;
-            // Remainder of compass plate defaults to Center (tab into this pane)
-            if (rx >= -65 && rx <= 65 && ry >= -65 && ry <= 65)
+            if (rx >= -70 && rx <= 70 && ry >= -70 && ry <= 70)
                 return CompassTarget.Center;
             return CompassTarget.None;
+        }
+
+        private static float OuterFraction(float distanceFromEdge) =>
+            MathHelper.Lerp(0.46f, 0.24f, Math.Clamp(distanceFromEdge / 72f, 0f, 1f));
+
+        private static float SideFraction(float rx, float ry, CompassTarget target)
+        {
+            float reach = target switch
+            {
+                CompassTarget.Left => (-rx - 18f) / 44f,
+                CompassTarget.Right => (rx - 18f) / 44f,
+                CompassTarget.Top => (-ry - 18f) / 44f,
+                CompassTarget.Bottom => (ry - 18f) / 44f,
+                _ => 0.45f
+            };
+            return MathHelper.Lerp(0.26f, 0.5f, Math.Clamp(reach, 0f, 1f));
         }
 
         private bool ExecutePendingDrop(IWindow window)
@@ -450,7 +457,7 @@ namespace Virtual3D.UI
 
             if (_hoveredDockArea.HasValue)
             {
-                DockWindow(window, _hoveredDockArea.Value);
+                DockWindow(window, _hoveredDockArea.Value, _dropFraction);
                 ClearDockHover();
                 return true;
             }
@@ -469,19 +476,19 @@ namespace Virtual3D.UI
                             didDock = true;
                             break;
                         case CompassTarget.Left:
-                            SplitWindow(_hoveredZone.TabGroup, window, SplitterOrientation.Horizontal, true);
+                            SplitWindow(_hoveredZone.TabGroup, window, SplitterOrientation.Horizontal, true, _dropFraction);
                             didDock = true;
                             break;
                         case CompassTarget.Right:
-                            SplitWindow(_hoveredZone.TabGroup, window, SplitterOrientation.Horizontal, false);
+                            SplitWindow(_hoveredZone.TabGroup, window, SplitterOrientation.Horizontal, false, _dropFraction);
                             didDock = true;
                             break;
                         case CompassTarget.Top:
-                            SplitWindow(_hoveredZone.TabGroup, window, SplitterOrientation.Vertical, true);
+                            SplitWindow(_hoveredZone.TabGroup, window, SplitterOrientation.Vertical, true, _dropFraction);
                             didDock = true;
                             break;
                         case CompassTarget.Bottom:
-                            SplitWindow(_hoveredZone.TabGroup, window, SplitterOrientation.Vertical, false);
+                            SplitWindow(_hoveredZone.TabGroup, window, SplitterOrientation.Vertical, false, _dropFraction);
                             didDock = true;
                             break;
                     }
@@ -532,19 +539,19 @@ namespace Virtual3D.UI
                                 didDock = true;
                                 break;
                             case CompassTarget.Left:
-                                SplitEmptySlot(_hoveredZone.Splitter, _hoveredZone.SlotIndex, window, SplitterOrientation.Horizontal, true);
+                                SplitEmptySlot(_hoveredZone.Splitter, _hoveredZone.SlotIndex, window, SplitterOrientation.Horizontal, true, _dropFraction);
                                 didDock = true;
                                 break;
                             case CompassTarget.Right:
-                                SplitEmptySlot(_hoveredZone.Splitter, _hoveredZone.SlotIndex, window, SplitterOrientation.Horizontal, false);
+                                SplitEmptySlot(_hoveredZone.Splitter, _hoveredZone.SlotIndex, window, SplitterOrientation.Horizontal, false, _dropFraction);
                                 didDock = true;
                                 break;
                             case CompassTarget.Top:
-                                SplitEmptySlot(_hoveredZone.Splitter, _hoveredZone.SlotIndex, window, SplitterOrientation.Vertical, true);
+                                SplitEmptySlot(_hoveredZone.Splitter, _hoveredZone.SlotIndex, window, SplitterOrientation.Vertical, true, _dropFraction);
                                 didDock = true;
                                 break;
                             case CompassTarget.Bottom:
-                                SplitEmptySlot(_hoveredZone.Splitter, _hoveredZone.SlotIndex, window, SplitterOrientation.Vertical, false);
+                                SplitEmptySlot(_hoveredZone.Splitter, _hoveredZone.SlotIndex, window, SplitterOrientation.Vertical, false, _dropFraction);
                                 didDock = true;
                                 break;
                         }
@@ -655,7 +662,7 @@ namespace Virtual3D.UI
             return null;
         }
 
-        public void SplitWindow(EditorTabGroup target, IWindow dragged, SplitterOrientation orientation, bool draggedFirst)
+        public void SplitWindow(EditorTabGroup target, IWindow dragged, SplitterOrientation orientation, bool draggedFirst, float fraction = 0.34f)
         {
             GameUI.EnsureFullyUndocked(dragged);
 
@@ -665,7 +672,8 @@ namespace Virtual3D.UI
 
             var splitter = new ISplitter { Orientation = orientation, MinChildSize = MinChildSize };
             splitter.Size = target.Size;
-            splitter.SplitPoint = draggedFirst ? 0.3f : 0.7f;
+            float f = Math.Clamp(fraction, 0.18f, 0.55f);
+            splitter.SplitPoint = draggedFirst ? f : 1f - f;
 
             var parent = target.Parent;
 
@@ -708,7 +716,7 @@ namespace Virtual3D.UI
             NormalizeDockTree();
         }
 
-        public void SplitEmptySlot(ISplitter parentSplitter, int slotIndex, IWindow dragged, SplitterOrientation orientation, bool draggedFirst)
+        public void SplitEmptySlot(ISplitter parentSplitter, int slotIndex, IWindow dragged, SplitterOrientation orientation, bool draggedFirst, float fraction = 0.34f)
         {
             GameUI.EnsureFullyUndocked(dragged);
 
@@ -734,7 +742,8 @@ namespace Virtual3D.UI
                     : new Vector2(parentSplitter.Size.X, parentSplitter.Size.Y - parentAbsSplit - paneSize);
             }
             
-            newSplitter.SplitPoint = draggedFirst ? 0.3f : 0.7f;
+            float slotFraction = Math.Clamp(fraction, 0.18f, 0.55f);
+            newSplitter.SplitPoint = draggedFirst ? slotFraction : 1f - slotFraction;
 
             if (draggedFirst)
             {
@@ -1036,32 +1045,32 @@ namespace Virtual3D.UI
 
         public void RenderCompassOverlay(Draw2D renderer, Font? font)
         {
-            if (GameUI.DragData is IWindow draggedWindow && draggedWindow != (UIControl)this && !draggedWindow.NoDockingAllowed)
+            bool dragging = GameUI.DragData is IWindow draggedWindow && draggedWindow != (UIControl)this && !draggedWindow.NoDockingAllowed;
+            TickCompass(dragging);
+            if (!dragging || _compassReveal < 0.02f)
+                return;
+
             {
-                // Outer guides: only the edges near the mouse (edge bands, not window-center distance).
                 float midX = Size.X / 2f;
                 float midY = Size.Y / 2f;
                 Vector2 mouse = LocalMouseHit;
+                float reveal = _compassReveal;
 
-                bool canLeftOuter = (Size.X * 0.3f) >= MinDockSize;
-                bool canRightOuter = (Size.X * 0.3f) >= MinDockSize;
-                bool canTopOuter = (Size.Y * 0.3f) >= MinDockSize;
-                bool canBottomOuter = (Size.Y * 0.3f) >= MinDockSize;
+                bool canLeftOuter = (Size.X * 0.5f) >= MinDockSize;
+                bool canRightOuter = (Size.X * 0.5f) >= MinDockSize;
+                bool canTopOuter = (Size.Y * 0.5f) >= MinDockSize;
+                bool canBottomOuter = (Size.Y * 0.5f) >= MinDockSize;
 
-                if (ShowOuterLeft(mouse))
-                    DrawCompassButton(renderer, font, "L", 15, midY - 20, 40, 40, _hoveredOuterGuide == DockArea.Left, canLeftOuter);
-                if (ShowOuterRight(mouse))
-                    DrawCompassButton(renderer, font, "R", Size.X - 55, midY - 20, 40, 40, _hoveredOuterGuide == DockArea.Right, canRightOuter);
-                if (ShowOuterTop(mouse))
-                    DrawCompassButton(renderer, font, "T", midX - 20, 15, 40, 40, _hoveredOuterGuide == DockArea.Top, canTopOuter);
-                if (ShowOuterBottom(mouse))
-                    DrawCompassButton(renderer, font, "B", midX - 20, Size.Y - 55, 40, 40, _hoveredOuterGuide == DockArea.Bottom, canBottomOuter);
+                DrawEdgeGuide(renderer, DockArea.Left, new Vector2(12f, midY - 16f), mouse, _hoveredOuterGuide == DockArea.Left, canLeftOuter, reveal);
+                DrawEdgeGuide(renderer, DockArea.Right, new Vector2(Size.X - 44f, midY - 16f), mouse, _hoveredOuterGuide == DockArea.Right, canRightOuter, reveal);
+                DrawEdgeGuide(renderer, DockArea.Top, new Vector2(midX - 16f, 12f), mouse, _hoveredOuterGuide == DockArea.Top, canTopOuter, reveal);
+                DrawEdgeGuide(renderer, DockArea.Bottom, new Vector2(midX - 16f, Size.Y - 44f), mouse, _hoveredOuterGuide == DockArea.Bottom, canBottomOuter, reveal);
 
-                // Draw outer edge preview
                 if (_hoveredDockArea.HasValue)
                 {
                     float w = Size.X;
                     float h = Size.Y;
+                    float f = Math.Clamp(_dropFraction, 0.18f, 0.55f);
                     Vector2 pos = Vector2.Zero;
                     Vector2 size = Vector2.Zero;
 
@@ -1069,19 +1078,19 @@ namespace Virtual3D.UI
                     {
                         case DockArea.Left:
                             pos = Vector2.Zero;
-                            size = new Vector2(w * 0.3f, h);
+                            size = new Vector2(w * f, h);
                             break;
                         case DockArea.Right:
-                            pos = new Vector2(w * 0.7f, 0);
-                            size = new Vector2(w * 0.3f, h);
+                            pos = new Vector2(w * (1f - f), 0);
+                            size = new Vector2(w * f, h);
                             break;
                         case DockArea.Top:
                             pos = Vector2.Zero;
-                            size = new Vector2(w, h * 0.3f);
+                            size = new Vector2(w, h * f);
                             break;
                         case DockArea.Bottom:
-                            pos = new Vector2(0, h * 0.7f);
-                            size = new Vector2(w, h * 0.3f);
+                            pos = new Vector2(0, h * (1f - f));
+                            size = new Vector2(w, h * f);
                             break;
                         case DockArea.Center:
                             pos = Vector2.Zero;
@@ -1102,24 +1111,25 @@ namespace Virtual3D.UI
                     // 1. Draw preview highlight
                     if (_hoveredCompassTarget != CompassTarget.None)
                     {
+                        float f = Math.Clamp(_dropFraction, 0.18f, 0.55f);
                         Vector2 previewPos = targetPos;
                         Vector2 previewSize = targetSize;
 
                         switch (_hoveredCompassTarget)
                         {
                             case CompassTarget.Left:
-                                previewSize = new Vector2(targetSize.X * 0.3f, targetSize.Y);
+                                previewSize = new Vector2(targetSize.X * f, targetSize.Y);
                                 break;
                             case CompassTarget.Right:
-                                previewPos = targetPos + new Vector2(targetSize.X * 0.7f, 0);
-                                previewSize = new Vector2(targetSize.X * 0.3f, targetSize.Y);
+                                previewPos = targetPos + new Vector2(targetSize.X * (1f - f), 0);
+                                previewSize = new Vector2(targetSize.X * f, targetSize.Y);
                                 break;
                             case CompassTarget.Top:
-                                previewSize = new Vector2(targetSize.X, targetSize.Y * 0.3f);
+                                previewSize = new Vector2(targetSize.X, targetSize.Y * f);
                                 break;
                             case CompassTarget.Bottom:
-                                previewPos = targetPos + new Vector2(0, targetSize.Y * 0.7f);
-                                previewSize = new Vector2(targetSize.X, targetSize.Y * 0.3f);
+                                previewPos = targetPos + new Vector2(0, targetSize.Y * (1f - f));
+                                previewSize = new Vector2(targetSize.X, targetSize.Y * f);
                                 break;
                         }
                         DrawZonePreview(renderer, previewPos, previewSize, true);
@@ -1129,84 +1139,166 @@ namespace Virtual3D.UI
                         DrawZonePreview(renderer, targetPos, targetSize, false);
                     }
 
-                    // 2. Compass diamond at pane center while mouse is over that pane
-                    renderer.DrawRoundedRect(new Vector2(cx - 65, cy - 65), new Vector2(130, 130), new Vector4(0.1f, 0.1f, 0.12f, 0.85f), 12f);
-                    renderer.DrawRoundedRectOutline(new Vector2(cx - 65, cy - 65), new Vector2(130, 130), new Vector4(0.3f, 0.3f, 0.35f, 0.6f), 12f, 1.5f);
-
-                    bool canLeftInner = (targetSize.X - 6f) * 0.3f >= MinDockSize;
-                    bool canRightInner = (targetSize.X - 6f) * 0.3f >= MinDockSize;
-                    bool canTopInner = (targetSize.Y - 6f) * 0.3f >= MinDockSize;
-                    bool canBottomInner = (targetSize.Y - 6f) * 0.3f >= MinDockSize;
-
-                    DrawCompassButton(renderer, font, "C", cx - 20, cy - 20, 40, 40, _hoveredCompassTarget == CompassTarget.Center);
-                    DrawCompassButton(renderer, font, "L", cx - 60, cy - 20, 35, 40, _hoveredCompassTarget == CompassTarget.Left, canLeftInner);
-                    DrawCompassButton(renderer, font, "R", cx + 25, cy - 20, 35, 40, _hoveredCompassTarget == CompassTarget.Right, canRightInner);
-                    DrawCompassButton(renderer, font, "T", cx - 20, cy - 60, 40, 35, _hoveredCompassTarget == CompassTarget.Top, canTopInner);
-                    DrawCompassButton(renderer, font, "B", cx - 20, cy + 25, 40, 35, _hoveredCompassTarget == CompassTarget.Bottom, canBottomInner);
+                    bool canLeftInner = (targetSize.X - 6f) * 0.5f >= MinDockSize;
+                    bool canRightInner = (targetSize.X - 6f) * 0.5f >= MinDockSize;
+                    bool canTopInner = (targetSize.Y - 6f) * 0.5f >= MinDockSize;
+                    bool canBottomInner = (targetSize.Y - 6f) * 0.5f >= MinDockSize;
+                    DrawDiamond(renderer, new Vector2(cx, cy), canLeftInner, canRightInner, canTopInner, canBottomInner, _compassReveal);
                 }
                 else if (_showEmptyCompass)
                 {
-                    // Draw compass background and targets in the middle of the manager
                     float cx = Size.X / 2f;
                     float cy = Size.Y / 2f;
-
-                    renderer.DrawRoundedRect(new Vector2(cx - 65, cy - 65), new Vector2(130, 130), new Vector4(0.1f, 0.1f, 0.12f, 0.85f), 12f);
-                    renderer.DrawRoundedRectOutline(new Vector2(cx - 65, cy - 65), new Vector2(130, 130), new Vector4(0.3f, 0.3f, 0.35f, 0.6f), 12f, 1.5f);
-
-                    bool canLeftEmpty = (Size.X * 0.3f) >= MinDockSize;
-                    bool canRightEmpty = (Size.X * 0.3f) >= MinDockSize;
-                    bool canTopEmpty = (Size.Y * 0.3f) >= MinDockSize;
-                    bool canBottomEmpty = (Size.Y * 0.3f) >= MinDockSize;
-
-                    DrawCompassButton(renderer, font, "C", cx - 20, cy - 20, 40, 40, _hoveredCompassTarget == CompassTarget.Center);
-                    DrawCompassButton(renderer, font, "L", cx - 60, cy - 20, 35, 40, _hoveredCompassTarget == CompassTarget.Left, canLeftEmpty);
-                    DrawCompassButton(renderer, font, "R", cx + 25, cy - 20, 35, 40, _hoveredCompassTarget == CompassTarget.Right, canRightEmpty);
-                    DrawCompassButton(renderer, font, "T", cx - 20, cy - 60, 40, 35, _hoveredCompassTarget == CompassTarget.Top, canTopEmpty);
-                    DrawCompassButton(renderer, font, "B", cx - 20, cy + 25, 40, 35, _hoveredCompassTarget == CompassTarget.Bottom, canBottomEmpty);
+                    bool canLeftEmpty = (Size.X * 0.5f) >= MinDockSize;
+                    bool canRightEmpty = (Size.X * 0.5f) >= MinDockSize;
+                    bool canTopEmpty = (Size.Y * 0.5f) >= MinDockSize;
+                    bool canBottomEmpty = (Size.Y * 0.5f) >= MinDockSize;
+                    DrawDiamond(renderer, new Vector2(cx, cy), canLeftEmpty, canRightEmpty, canTopEmpty, canBottomEmpty, _compassReveal);
                 }
             }
         }
 
-        private void DrawCompassButton(Draw2D renderer, Font? font, string label, float x, float y, float w, float h, bool isHovered, bool isEnabled = true)
+        private void TickCompass(bool show)
         {
-            Vector2 pos = new Vector2(x, y);
-            Vector2 dim = new Vector2(w, h);
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            float dt = _compassStamp == 0 ? 0.016f : (now - _compassStamp) / (float)System.Diagnostics.Stopwatch.Frequency;
+            _compassStamp = now;
+            _compassDt = Math.Clamp(dt, 0f, 0.05f);
+            _compassReveal = UIAnim.Approach(_compassReveal, show ? 1f : 0f, _compassDt, 14f);
+            if (!show)
+                _previewAnimReady = false;
+        }
 
-            Vector4 btnColor;
-            Vector4 strokeColor;
-            Vector4 textColor = isEnabled ? Vector4.One : new Vector4(0.4f, 0.4f, 0.4f, 0.5f);
-
-            if (!isEnabled)
+        private void DrawEdgeGuide(Draw2D renderer, DockArea area, Vector2 pos, Vector2 mouse, bool hovered, bool enabled, float reveal)
+        {
+            Vector2 center = pos + new Vector2(16f, 16f);
+            float dist = (mouse - center).Length;
+            float near = 1f - Math.Clamp(dist / 220f, 0f, 1f);
+            float nudge = (hovered ? 3f : near * 4f) * reveal;
+            Vector2 shift = area switch
             {
-                btnColor = new Vector4(0.12f, 0.12f, 0.14f, 0.4f);
-                strokeColor = new Vector4(0.25f, 0.25f, 0.25f, 0.3f);
+                DockArea.Left => new Vector2(nudge, 0f),
+                DockArea.Right => new Vector2(-nudge, 0f),
+                DockArea.Top => new Vector2(0f, nudge),
+                _ => new Vector2(0f, -nudge)
+            };
+            DrawNode(renderer, pos + shift, new Vector2(32f, 32f), area, hovered, enabled, reveal * (0.55f + 0.45f * near), false);
+        }
+
+        private void DrawDiamond(Draw2D renderer, Vector2 center, bool canLeft, bool canRight, bool canTop, bool canBottom, float reveal)
+        {
+            var theme = GameUI.CurrentTheme;
+            float plate = 148f * (0.9f + 0.1f * reveal);
+            Vector2 origin = center - new Vector2(plate * 0.5f);
+            Vector4 shadow = new Vector4(0f, 0f, 0f, (theme.IsLight ? 0.12f : 0.35f) * reveal);
+            Vector4 plateFill = theme.IsLight
+                ? new Vector4(1f, 1f, 1f, 0.94f * reveal)
+                : new Vector4(theme.WindowBgColorTop.X, theme.WindowBgColorTop.Y, theme.WindowBgColorTop.Z, 0.94f * reveal);
+            Vector4 plateLine = new Vector4(theme.HubAccentColor.X, theme.HubAccentColor.Y, theme.HubAccentColor.Z, 0.28f * reveal);
+            renderer.DrawRoundedRect(origin + new Vector2(0f, 3f), new Vector2(plate, plate), shadow, 22f);
+            renderer.DrawRoundedRect(origin, new Vector2(plate, plate), plateFill, 20f);
+            renderer.DrawRoundedRectOutline(origin, new Vector2(plate, plate), plateLine, 20f, 1f);
+
+            DrawNode(renderer, center + new Vector2(-56f, -16f) - new Vector2((1f - reveal) * 8f, 0f), new Vector2(34f, 32f), DockArea.Left, _hoveredCompassTarget == CompassTarget.Left, canLeft, reveal, false);
+            DrawNode(renderer, center + new Vector2(22f, -16f) + new Vector2((1f - reveal) * 8f, 0f), new Vector2(34f, 32f), DockArea.Right, _hoveredCompassTarget == CompassTarget.Right, canRight, reveal, false);
+            DrawNode(renderer, center + new Vector2(-16f, -56f) - new Vector2(0f, (1f - reveal) * 8f), new Vector2(32f, 34f), DockArea.Top, _hoveredCompassTarget == CompassTarget.Top, canTop, reveal, false);
+            DrawNode(renderer, center + new Vector2(-16f, 22f) + new Vector2(0f, (1f - reveal) * 8f), new Vector2(32f, 34f), DockArea.Bottom, _hoveredCompassTarget == CompassTarget.Bottom, canBottom, reveal, false);
+            DrawNode(renderer, center + new Vector2(-16f, -16f), new Vector2(32f, 32f), DockArea.Center, _hoveredCompassTarget == CompassTarget.Center, true, reveal, true);
+        }
+
+        private void DrawNode(Draw2D renderer, Vector2 pos, Vector2 size, DockArea area, bool hovered, bool enabled, float reveal, bool centerTab)
+        {
+            var theme = GameUI.CurrentTheme;
+            Vector4 accent = theme.HubAccentColor;
+            float radius = centerTab ? 8f : 7f;
+            Vector4 fill;
+            Vector4 line;
+            Vector4 glyph;
+            if (!enabled)
+            {
+                fill = new Vector4(0.5f, 0.5f, 0.5f, 0.08f * reveal);
+                line = new Vector4(0.5f, 0.5f, 0.5f, 0.18f * reveal);
+                glyph = new Vector4(0.55f, 0.55f, 0.58f, 0.35f * reveal);
+            }
+            else if (hovered)
+            {
+                fill = new Vector4(accent.X, accent.Y, accent.Z, 0.95f * reveal);
+                line = new Vector4(Math.Min(1f, accent.X + 0.25f), Math.Min(1f, accent.Y + 0.25f), Math.Min(1f, accent.Z + 0.25f), reveal);
+                glyph = new Vector4(1f, 1f, 1f, reveal);
+                pos -= new Vector2(1f, 1f);
+                size += new Vector2(2f, 2f);
             }
             else
             {
-                btnColor = isHovered ? new Vector4(0.2f, 0.45f, 0.85f, 0.9f) : new Vector4(0.18f, 0.18f, 0.22f, 0.95f);
-                strokeColor = isHovered ? new Vector4(0.35f, 0.65f, 1.0f, 1.0f) : new Vector4(0.4f, 0.4f, 0.4f, 0.5f);
+                fill = theme.IsLight
+                    ? new Vector4(0.93f, 0.94f, 0.96f, 0.95f * reveal)
+                    : new Vector4(1f, 1f, 1f, 0.06f * reveal);
+                line = new Vector4(accent.X, accent.Y, accent.Z, 0.35f * reveal);
+                glyph = theme.IsLight
+                    ? new Vector4(0.2f, 0.24f, 0.3f, 0.9f * reveal)
+                    : new Vector4(0.9f, 0.92f, 0.96f, 0.9f * reveal);
             }
 
-            renderer.DrawRoundedRect(pos, dim, btnColor, 4f);
-            renderer.DrawRoundedRectOutline(pos, dim, strokeColor, 4f, 1f);
-
-            if (font != null)
+            renderer.DrawRoundedRect(pos, size, fill, radius);
+            renderer.DrawRoundedRectOutline(pos, size, line, radius, hovered ? 1.5f : 1f);
+            Vector2 c = pos + size * 0.5f;
+            if (centerTab)
             {
-                Vector2 labelSize = font.MeasureString(label, 0.7f);
-                font.DrawString(renderer, label, new Vector2(x + (w - labelSize.X) / 2f, y + h / 2f + font.Ascent * 0.7f / 2f), 0.7f, textColor);
+                renderer.DrawRoundedRect(c + new Vector2(-7f, -6f), new Vector2(14f, 9f), glyph, 2f);
+                renderer.DrawRoundedRect(c + new Vector2(-5f, -1f), new Vector2(12f, 7f), new Vector4(glyph.X, glyph.Y, glyph.Z, glyph.W * 0.55f), 2f);
             }
+            else
+            {
+                DrawChevron(renderer, c, area, glyph);
+            }
+        }
+
+        private static void DrawChevron(Draw2D renderer, Vector2 c, DockArea area, Vector4 color)
+        {
+            Vector2 tip, a, b;
+            const float s = 5.5f;
+            switch (area)
+            {
+                case DockArea.Left:
+                    tip = c + new Vector2(-s, 0f); a = c + new Vector2(s, -s); b = c + new Vector2(s, s); break;
+                case DockArea.Right:
+                    tip = c + new Vector2(s, 0f); a = c + new Vector2(-s, -s); b = c + new Vector2(-s, s); break;
+                case DockArea.Top:
+                    tip = c + new Vector2(0f, -s); a = c + new Vector2(-s, s); b = c + new Vector2(s, s); break;
+                default:
+                    tip = c + new Vector2(0f, s); a = c + new Vector2(-s, -s); b = c + new Vector2(s, -s); break;
+            }
+            renderer.DrawLine(a, tip, color, 2f);
+            renderer.DrawLine(tip, b, color, 2f);
         }
 
         private void DrawZonePreview(Draw2D renderer, Vector2 pos, Vector2 size, bool isHovered)
         {
-            if (size.X <= 0 || size.Y <= 0) return;
+            if (size.X <= 1f || size.Y <= 1f) return;
 
-            Vector4 fillColor = isHovered ? new Vector4(0.2f, 0.45f, 0.85f, 0.25f) : new Vector4(0.2f, 0.45f, 0.85f, 0.05f);
-            Vector4 strokeColor = isHovered ? new Vector4(0.35f, 0.65f, 1.0f, 0.8f) : new Vector4(0.35f, 0.65f, 1.0f, 0.2f);
-            float thickness = isHovered ? 2.5f : 1f;
+            float dt = _compassDt;
+            if (!_previewAnimReady || (pos - _previewAnimPos).Length > 240f)
+            {
+                _previewAnimPos = pos;
+                _previewAnimSize = size;
+                _previewAnimReady = true;
+            }
+            else
+            {
+                _previewAnimPos = new Vector2(
+                    UIAnim.Approach(_previewAnimPos.X, pos.X, dt, 18f),
+                    UIAnim.Approach(_previewAnimPos.Y, pos.Y, dt, 18f));
+                _previewAnimSize = new Vector2(
+                    UIAnim.Approach(_previewAnimSize.X, size.X, dt, 18f),
+                    UIAnim.Approach(_previewAnimSize.Y, size.Y, dt, 18f));
+            }
 
-            renderer.DrawRect(pos, size, fillColor, null);
-            renderer.DrawRectOutline(pos, size, strokeColor, thickness);
+            var accent = GameUI.CurrentTheme.HubAccentColor;
+            float radius = Math.Min(10f, Math.Min(_previewAnimSize.X, _previewAnimSize.Y) * 0.08f);
+            Vector4 fill = new Vector4(accent.X, accent.Y, accent.Z, isHovered ? 0.22f : 0.08f);
+            Vector4 stroke = new Vector4(accent.X, accent.Y, accent.Z, isHovered ? 0.85f : 0.28f);
+            renderer.DrawRoundedRect(_previewAnimPos, _previewAnimSize, fill, radius);
+            renderer.DrawRoundedRectOutline(_previewAnimPos, _previewAnimSize, stroke, radius, isHovered ? 1.5f : 1f);
         }
 
         private HoveredZone? FindHoveredZone(UIControl node, Vector2 mousePos)
@@ -1345,6 +1437,12 @@ namespace Virtual3D.UI
             PropertyNameCaseInsensitive = true
         };
 
+        /// <summary>
+        /// Bump when the default S3DEditor dock tree changes (e.g. graph+properties on the right).
+        /// Saved layouts with a lower revision are ignored so the new default can take effect.
+        /// </summary>
+        public const int S3DEditorLayoutRevision = 3;
+
         public static string LayoutsDirectory =>
             Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Layouts");
 
@@ -1454,6 +1552,24 @@ namespace Virtual3D.UI
                 string json = File.ReadAllText(path);
                 var savedLayout = JsonSerializer.Deserialize<SavedLayoutDto>(json, LayoutJsonOptions);
                 if (savedLayout == null) return;
+
+                if (stateName == "S3DEditor" && savedLayout.LayoutRevision < S3DEditorLayoutRevision)
+                {
+                    Console.WriteLine($"[WindowDockManager] Skipping stale S3DEditor layout (rev {savedLayout.LayoutRevision} < {S3DEditorLayoutRevision})");
+                    try
+                    {
+                        var fresh = SerializeCurrentLayout();
+                        string dir = Path.GetDirectoryName(initialPath)!;
+                        if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                        File.WriteAllText(initialPath, JsonSerializer.Serialize(fresh, LayoutJsonOptions));
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[WindowDockManager] Could not refresh initial layout: {ex.Message}");
+                    }
+                    FlagLayoutDirty();
+                    return;
+                }
 
                 ApplySavedLayout(savedLayout, markDirty: false, sourceJson: json);
                 Console.WriteLine($"[WindowDockManager] Successfully loaded layout from {path}");
@@ -1691,6 +1807,8 @@ namespace Virtual3D.UI
             else if (dto.Type == "TabGroup" || dto.Type == "Window")
             {
                 var group = new EditorTabGroup();
+                if (dto.AutoHideBottom)
+                    group.AutoHideBottom = true;
 
                 if (dto.Type == "Window")
                 {
@@ -1709,6 +1827,8 @@ namespace Virtual3D.UI
                     {
                         restoredWindows.Add(win);
                         group.AddWindow(win, activate: false);
+                        if (tab.Pinned)
+                            group.SetPinned(win, true);
                     }
                 }
 
@@ -1889,9 +2009,11 @@ namespace Virtual3D.UI
 
         private SavedLayoutDto SerializeCurrentLayout()
         {
+            string parent = GetActiveStateName() ?? "";
             var dto = new SavedLayoutDto
             {
-                Parent = GetActiveStateName() ?? "",
+                Parent = parent,
+                LayoutRevision = parent == "S3DEditor" ? S3DEditorLayoutRevision : 1,
                 Root = SerializeNode(RootNode),
                 Editor = CaptureEditorLayoutState?.Invoke()
             };
@@ -1975,8 +2097,10 @@ namespace Virtual3D.UI
                     {
                         Title = w.Title,
                         Content = w.GetType().FullName,
-                        FilePath = w.LayoutRestorePath
+                        FilePath = w.LayoutRestorePath,
+                        Pinned = group.AutoHideBottom && group.IsPinned(w)
                     }).ToList(),
+                    AutoHideBottom = group.AutoHideBottom,
                     ActiveTab = persistActive
                 };
             }
@@ -1990,6 +2114,7 @@ namespace Virtual3D.UI
         public string Title { get; set; } = "";
         public string? Content { get; set; }
         public string? FilePath { get; set; }
+        public bool Pinned { get; set; }
     }
 
     public class LayoutNodeDto
@@ -2004,6 +2129,7 @@ namespace Virtual3D.UI
         public List<string> Tabs { get; set; } = new List<string>();
         public List<TabEntryDto> TabEntries { get; set; } = new List<TabEntryDto>();
         public int ActiveTab { get; set; }
+        public bool AutoHideBottom { get; set; }
     }
 
     public class FloatingWindowDto
@@ -2041,6 +2167,8 @@ namespace Virtual3D.UI
     {
         /// <summary>Editor state that owns this layout (e.g. S3DEditor, SMaterialEditor).</summary>
         public string Parent { get; set; } = "";
+        /// <summary>Default-tree generation. Missing/0 means pre-revision layouts.</summary>
+        public int LayoutRevision { get; set; }
         public LayoutEditorStateDto? Editor { get; set; }
         public LayoutNodeDto? Root { get; set; }
         public List<FloatingWindowDto> Floating { get; set; } = new List<FloatingWindowDto>();

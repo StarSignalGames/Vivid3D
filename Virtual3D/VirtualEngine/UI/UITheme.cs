@@ -7,6 +7,12 @@ namespace Virtual3D.UI
     {
         public string Name { get; set; } = "Base";
 
+        /// <summary>Light surfaces with dark text (icons, tree band tints, etc. adapt).</summary>
+        public bool IsLight { get; set; }
+
+        /// <summary>Flat chrome: no gloss lines or drop shadows under buttons and controls.</summary>
+        public bool FlatChrome { get; set; }
+
         // General Colors (Defaults to Neutral Dark)
         public Vector4 TextColor { get; set; } = Vector4.One;
         public Vector4 TreeViewTextColor { get; set; } = Vector4.One;

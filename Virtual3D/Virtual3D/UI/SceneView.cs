@@ -73,6 +73,10 @@ namespace VirtualEditor.UI
 
         private readonly SceneViewSelectionStrip _selectionStrip = new();
         private SceneViewRenderDropdown? _renderDropdown;
+        private SceneViewToolOverlay? _toolOverlay;
+
+        /// <summary>Show the top-left transform / snap tool strip (scene editor only).</summary>
+        public bool ShowToolOverlay { get; set; }
         private const float CameraAltSlowFactor = 2.5f;
         private const float WheelDollyUnits = 2.0f;
         private const float MiddlePanUnitsPerPixel = 0.022f;
@@ -268,6 +272,7 @@ namespace VirtualEditor.UI
             this._scrollContainer.IsVisible = true;
 
             _renderDropdown = new SceneViewRenderDropdown(this);
+            _toolOverlay = new SceneViewToolOverlay(this);
 
             LightWindow.AfterSwapchainPresent += PumpDeferred3dAfterPresent;
         }
@@ -1282,8 +1287,9 @@ namespace VirtualEditor.UI
                 bool rmbDown = GameInput.IsButtonDown((int)MouseButton.Right);
                 if (_rmbContextPending && rmbDown)
                 {
-                    // Raw deltas, not cursor position: look capture can recentre/hide the cursor.
-                    _rmbDragAccum += MathF.Abs(GameInput.MouseDeltaX) + MathF.Abs(GameInput.MouseDeltaY);
+                    // OS cursor delta every update — MouseState.Delta often stays 0 at editor rates.
+                    Vector2 accum = GameInput.TrueMouseDelta;
+                    _rmbDragAccum += MathF.Abs(accum.X) + MathF.Abs(accum.Y);
                     _rmbHoldTime += dt;
                     if (_rmbDragAccum > RmbClickSlopPx || _rmbHoldTime > RmbClickMaxHoldSec)
                     {
@@ -1334,9 +1340,10 @@ namespace VirtualEditor.UI
                     CancelOrbitCamera();
                     CancelFrameCameraAnimation();
                     float pan = MiddlePanUnitsPerPixel * GetEditorCameraSpeedScale();
+                    Vector2 panLook = GameInput.TrueMouseDelta;
                     Vector3 panDelta = new Vector3(
-                        -GameInput.MouseDeltaX * pan,
-                        GameInput.MouseDeltaY * pan,
+                        -panLook.X * pan,
+                        panLook.Y * pan,
                         0f);
                     if (panDelta.LengthSquared > 0f)
                         camNode.Move(panDelta, TransformSpace.Local);
@@ -1352,8 +1359,9 @@ namespace VirtualEditor.UI
                     if (userLook)
                     {
                         CancelFrameCameraAnimation();
-                        _cameraYaw -= GameInput.MouseDeltaX * OrbitMouseSensitivity;
-                        _cameraPitch -= GameInput.MouseDeltaY * OrbitMouseSensitivity;
+                        Vector2 look = GameInput.TrueMouseDelta;
+                        _cameraYaw -= look.X * OrbitMouseSensitivity;
+                        _cameraPitch -= look.Y * OrbitMouseSensitivity;
                         _cameraPitch = MathHelper.Clamp(_cameraPitch, -MathHelper.PiOver2 + 0.1f, MathHelper.PiOver2 - 0.1f);
 
                         camNode.LocalRotation = Matrix4.CreateRotationX(_cameraPitch) * Matrix4.CreateRotationY(_cameraYaw);
@@ -1411,6 +1419,11 @@ namespace VirtualEditor.UI
             {
                 try { _renderDropdown?.Draw(renderer, font, titleHeight); }
                 catch (Exception ex) { Console.WriteLine($"[SceneView] Render dropdown: {ex.Message}"); }
+                if (ShowToolOverlay)
+                {
+                    try { _toolOverlay?.Draw(renderer, font, titleHeight); }
+                    catch (Exception ex) { Console.WriteLine($"[SceneView] Tool overlay: {ex.Message}"); }
+                }
             }
 
             if (GameRenderer == null)
@@ -1725,6 +1738,9 @@ namespace VirtualEditor.UI
                         && EditorGlobals.CurrentGizmo.DragVisual.IsActive)
                     {
                         GizmoOverlayRenderer.Draw(renderer, font, activeCam, viewportSize, titleHeight, EditorGlobals.CurrentGizmo.DragVisual);
+                        var visual = EditorGlobals.CurrentGizmo.DragVisual;
+                        if (!string.IsNullOrEmpty(visual.ValueText))
+                            PointerReadout.Set(string.IsNullOrEmpty(visual.AxisLabel) ? visual.ValueText : visual.AxisLabel + "  " + visual.ValueText);
                     }
 
                     DrawSelectedLightCameraAxisProbes(renderer, activeCam, viewportSize, titleHeight);
@@ -2253,6 +2269,9 @@ namespace VirtualEditor.UI
             if (button == MouseButton.Left && _renderDropdown != null && _renderDropdown.TryPress())
                 return;
 
+            if (button == MouseButton.Left && ShowToolOverlay && _toolOverlay != null && _toolOverlay.TryPress())
+                return;
+
             if (button == MouseButton.Left && _selectionStrip.IsInteractable && _selectionStrip.TryClick(this))
                 return;
 
@@ -2522,7 +2541,7 @@ namespace VirtualEditor.UI
                 if (!gizmo.IsDragging && GameInput.IsButtonDown((int)MouseButton.Left)
                     && TryGetViewportMouse(out Vector2 localMouse, out Vector2 viewportSize))
                 {
-                    Vector2 delta = new Vector2(GameInput.MouseDeltaX, GameInput.MouseDeltaY);
+                    Vector2 delta = GameInput.TrueMouseDelta;
                     gizmo.OnMouseMove(localMouse, delta, EditorCamera, viewportSize);
                 }
             }
@@ -2619,11 +2638,14 @@ namespace VirtualEditor.UI
         private Vector2 BeginOrSamplePointerCapture(out bool wrapped)
         {
             Vector2 screen = UiCoordinates.GetCursorScreenPosition();
-            Vector2 delta = Vector2.Zero;
+            Vector2 delta;
             if (_captureMouseActive)
                 delta = screen - _captureLastScreenPos;
             else
+            {
                 _captureMouseActive = true;
+                delta = GameInput.TrueMouseDelta;
+            }
 
             _captureLastScreenPos = screen;
             wrapped = UiCoordinates.TryWrapCursorAtMonitorEdges(delta);
@@ -2721,6 +2743,9 @@ namespace VirtualEditor.UI
                 _middlePanActive = false;
 
             if (button == MouseButton.Left && _renderDropdown != null && _renderDropdown.TryRelease())
+                return;
+
+            if (button == MouseButton.Left && ShowToolOverlay && _toolOverlay != null && _toolOverlay.TryRelease())
                 return;
 
             if (button == MouseButton.Right)

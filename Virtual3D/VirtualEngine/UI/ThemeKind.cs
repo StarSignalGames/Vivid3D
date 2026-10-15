@@ -13,6 +13,15 @@ namespace Virtual3D.UI
         One,
         DarkPro,
         Metal,
-        Solid
+        Solid,
+        ModernLight,
+        ModernDark
+    }
+
+    /// <summary>Themes offered for editor chrome. Game GUI still uses <see cref="ThemeKind"/>.</summary>
+    public enum EditorThemeKind
+    {
+        ModernLight,
+        ModernDark
     }
 }

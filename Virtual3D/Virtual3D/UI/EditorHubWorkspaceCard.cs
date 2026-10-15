@@ -12,16 +12,16 @@ namespace VirtualEditor.UI
     /// <summary>Large workspace tile used on the editor hub home screen.</summary>
     public sealed class EditorHubWorkspaceCard : UIControl
     {
-        private const float IconBox = 44f;
-        private const float Padding = 16f;
-        private const float HintReserve = 22f;
-        private const float BaseTitleScale = 0.82f;
-        private const float BaseDescriptionScale = 0.713f;
-        private const float HoverGrowth = 0.2f;
+        private const float Padding = 18f;
+        private const float IconSize = 28f;
+        private const float HintReserve = 26f;
+        private const float TitleScale = 0.86f;
+        private const float DescriptionScale = 0.68f;
+        private const float Radius = 16f;
 
         private readonly CardDescriptionText _description;
 
-        public Vector2 BaseSize { get; set; } = new Vector2(240, 136);
+        public Vector2 BaseSize { get; set; } = new Vector2(220, 176);
         public string Title { get; set; } = "";
         public string Description
         {
@@ -33,7 +33,8 @@ namespace VirtualEditor.UI
         public Vector4 AccentColor { get; set; } = new Vector4(0.35f, 0.55f, 0.95f, 1f);
 
         public float HoverAmount => _hoverT;
-        public float HoverScale => 1f + HoverGrowth * _hoverT;
+        /// <summary>Hover is drawn inside the tile so neighbors stay put.</summary>
+        public float HoverScale => 1f;
 
         private float _hoverT;
         private bool _pressed;
@@ -72,18 +73,12 @@ namespace VirtualEditor.UI
 
         private void LayoutContent()
         {
-            float scale = HoverScale;
-            float iconBox = IconBox * scale;
-            float padding = Padding * scale;
-            float textX = padding + iconBox + 12f * scale;
-            float textWidth = Math.Max(40f, Size.X - textX - 14f * scale);
-            float titleBlock = (4f + 20f + 6f) * scale;
-            float descY = padding + titleBlock;
-            // Keep description clear of the hover "Open workspace" hint.
-            float descHeight = Math.Max(24f, Size.Y - descY - HintReserve * scale - 4f * scale);
+            float textWidth = Math.Max(40f, BaseSize.X - Padding * 2f);
+            float descY = Padding + IconSize + 36f;
+            float descHeight = Math.Max(28f, BaseSize.Y - descY - HintReserve);
 
-            _description.TextScale = BaseDescriptionScale * scale;
-            _description.Position = new Vector2(textX, descY);
+            _description.TextScale = DescriptionScale;
+            _description.Position = new Vector2(Padding, descY);
             _description.Size = new Vector2(textWidth, descHeight);
         }
 
@@ -125,64 +120,66 @@ namespace VirtualEditor.UI
         public override void OnRender(Draw2D renderer, Font? font)
         {
             var theme = GameUI.CurrentTheme;
-            float scale = HoverScale;
-            float radius = (theme?.CornerRadius ?? 8f) * scale;
-            Vector2 cardSize = BaseSize * scale;
+            Vector2 cardSize = BaseSize;
 
-            Vector4 shadow = new Vector4(0f, 0f, 0f, 0.22f + _hoverT * 0.12f);
-            renderer.DrawRoundedRect(new Vector2(0, 3f * scale), cardSize, shadow, radius + 1f, BlendMode.Alpha);
-
-            Vector4 cardTop = theme?.HubCardTopColor ?? new Vector4(0.14f, 0.15f, 0.18f, 0.98f);
-            Vector4 cardBottom = theme?.HubCardBottomColor ?? new Vector4(0.10f, 0.11f, 0.13f, 0.98f);
-            Vector4 cardHoverTop = theme?.HubCardHoverTopColor ?? new Vector4(0.18f, 0.20f, 0.26f, 0.98f);
-            Vector4 cardHoverBottom = theme?.HubCardHoverBottomColor ?? new Vector4(0.13f, 0.15f, 0.19f, 0.98f);
+            Vector4 cardTop = theme?.HubCardTopColor ?? new Vector4(0.11f, 0.12f, 0.145f, 0.98f);
+            Vector4 cardBottom = theme?.HubCardBottomColor ?? new Vector4(0.075f, 0.08f, 0.10f, 0.98f);
+            Vector4 cardHoverTop = theme?.HubCardHoverTopColor ?? new Vector4(0.15f, 0.16f, 0.20f, 1f);
+            Vector4 cardHoverBottom = theme?.HubCardHoverBottomColor ?? new Vector4(0.10f, 0.11f, 0.14f, 1f);
             Vector4 top = Vector4.Lerp(cardTop, cardHoverTop, _hoverT);
             Vector4 bottom = Vector4.Lerp(cardBottom, cardHoverBottom, _hoverT);
             if (_pressed)
             {
-                top *= 0.92f;
-                bottom *= 0.92f;
+                top *= 0.94f;
+                bottom *= 0.94f;
             }
 
-            renderer.DrawRoundedRectGradientVertical(Vector2.Zero, cardSize, top, bottom, radius, BlendMode.Solid);
+            Vector2 origin = Vector2.Zero;
+            renderer.DrawRoundedRectGradientVertical(origin, cardSize, top, bottom, Radius, BlendMode.Solid);
 
-            Vector4 accent = AccentColor * new Vector4(1f, 1f, 1f, 0.85f + _hoverT * 0.15f);
-            renderer.DrawRoundedRect(Vector2.Zero, new Vector2(4f * scale, cardSize.Y), accent, 3f * scale, BlendMode.Solid);
-            renderer.DrawRect(new Vector2(4f * scale, 0), new Vector2(cardSize.X - 4f * scale, 2f * scale), accent * new Vector4(1f, 1f, 1f, 0.35f), null, BlendMode.Alpha);
+            Vector4 accent = AccentColor;
+            float wash = 0.07f + 0.10f * _hoverT;
+            renderer.DrawRoundedRect(
+                origin + new Vector2(cardSize.X - 78f, 10f),
+                new Vector2(92f, 92f),
+                new Vector4(accent.X, accent.Y, accent.Z, wash),
+                46f,
+                BlendMode.Alpha);
 
-            Vector4 cardBorder = theme?.HubCardBorderColor ?? new Vector4(0.28f, 0.30f, 0.34f, 0.9f);
-            Vector4 border = Vector4.Lerp(cardBorder, accent * new Vector4(1.1f, 1.1f, 1.1f, 1f), _hoverT * 0.75f);
-            renderer.DrawRoundedRectOutline(Vector2.Zero, cardSize, border, radius, 1.2f * scale, BlendMode.Solid);
+            renderer.DrawRect(
+                origin + new Vector2(18f, 1.5f),
+                new Vector2(cardSize.X - 36f, 1f),
+                new Vector4(1f, 1f, 1f, 0.06f + 0.08f * _hoverT),
+                null,
+                BlendMode.Alpha);
 
-            float padding = Padding * scale;
-            float iconBox = IconBox * scale;
-            Vector2 iconPos = new Vector2(padding, padding);
-            Vector4 iconBg = accent * new Vector4(0.22f, 0.22f, 0.24f, 0.45f + _hoverT * 0.15f);
-            renderer.DrawRoundedRect(iconPos, new Vector2(iconBox, iconBox), iconBg, 10f * scale, BlendMode.Solid);
+            Vector4 idleBorder = theme?.HubCardBorderColor ?? new Vector4(1f, 1f, 1f, 0.08f);
+            idleBorder.W = MathF.Min(idleBorder.W, 0.22f);
+            Vector4 hotBorder = new Vector4(accent.X, accent.Y, accent.Z, 0.35f + 0.55f * _hoverT);
+            Vector4 border = Vector4.Lerp(idleBorder, hotBorder, _hoverT);
+            renderer.DrawRoundedRectOutline(origin, cardSize, border, Radius, 1f + _hoverT, BlendMode.Alpha);
+
+            Vector2 iconPos = origin + new Vector2(Padding, Padding);
             if (Icon != null)
-            {
-                float pad = 8f * scale;
-                renderer.DrawRect(iconPos + new Vector2(pad, pad), new Vector2(iconBox - pad * 2f), Vector4.One, Icon, Vector2.Zero, Vector2.One);
-            }
+                renderer.DrawRect(iconPos, new Vector2(IconSize, IconSize), Vector4.One, Icon, Vector2.Zero, Vector2.One);
 
             Font? drawFont = theme?.Font ?? font ?? GameUI.CurrentFont;
             if (drawFont != null)
             {
-                float titleScale = BaseTitleScale * scale;
-                float textX = iconPos.X + iconBox + 12f * scale;
-                float titleY = iconPos.Y + 4f * scale;
-                float titleMaxW = Math.Max(40f, cardSize.X - textX - 14f * scale);
-                string title = TruncateTitle(drawFont, Title, titleMaxW, titleScale);
-                drawFont.DrawString(renderer, title, new Vector2(textX, titleY), titleScale, theme?.HubCardTitleTextColor ?? Vector4.One);
+                float titleY = iconPos.Y + IconSize + 14f;
+                float titleMaxW = Math.Max(40f, cardSize.X - Padding * 2f);
+                string title = TruncateTitle(drawFont, Title, titleMaxW, TitleScale);
+                drawFont.DrawString(renderer, title, new Vector2(Padding, titleY), TitleScale, theme?.HubCardTitleTextColor ?? Vector4.One);
 
-                if (_hoverT > 0.05f)
+                if (_hoverT > 0.04f)
                 {
-                    string hint = Loc.T("Open workspace");
-                    float hintScale = 0.58f * scale;
+                    string hint = Loc.T("Open");
+                    float hintScale = 0.62f;
                     Vector2 hintSize = drawFont.MeasureString(hint, hintScale);
-                    float hintX = cardSize.X - hintSize.X - 14f * scale;
-                    float hintY = cardSize.Y - hintSize.Y - 10f * scale;
-                    drawFont.DrawString(renderer, hint, new Vector2(hintX, hintY), hintScale, accent * new Vector4(1f, 1f, 1f, 0.55f + _hoverT * 0.45f));
+                    float hintX = cardSize.X - hintSize.X - Padding;
+                    float hintY = origin.Y + cardSize.Y - hintSize.Y - 12f;
+                    float a = 0.25f + 0.75f * _hoverT;
+                    drawFont.DrawString(renderer, hint, new Vector2(hintX, hintY), hintScale, new Vector4(accent.X, accent.Y, accent.Z, a));
                 }
             }
 

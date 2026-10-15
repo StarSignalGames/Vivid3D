@@ -5,7 +5,7 @@ using System.ComponentModel;
 
 namespace Virtual3D.UI
 {
-    public enum HAlignment { Left, Center }
+    public enum HAlignment { Left, Center, Right }
 
     public class IHBox : UIControl, ILayoutContainer
     {
@@ -178,17 +178,14 @@ namespace Virtual3D.UI
 
                     float currentX = Padding.X;
 
-                    // Handle Horizontal Centering
-                    if (HorizontalAlignment == HAlignment.Center)
+                    if (HorizontalAlignment == HAlignment.Center || HorizontalAlignment == HAlignment.Right)
                     {
                         float totalChildrenWidth = 0;
                         foreach (var child in Children)
-                        {
                             totalChildrenWidth += child.Size.X;
-                        }
                         totalChildrenWidth += (Children.Count - 1) * Interval;
-
-                        currentX = Padding.X + (Size.X - Padding.X - Padding.Z - totalChildrenWidth) / 2.0f;
+                        float slack = Size.X - Padding.X - Padding.Z - totalChildrenWidth;
+                        currentX = Padding.X + (HorizontalAlignment == HAlignment.Center ? slack * 0.5f : slack);
                     }
 
                     foreach (var child in Children)

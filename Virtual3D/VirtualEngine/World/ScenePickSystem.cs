@@ -153,6 +153,9 @@ namespace Virtual3D.World
             }
         }
 
+        /// <summary>
+        /// Graph topology / mesh geometry changed — drop GPU BLAS caches.
+        /// </summary>
         public void InvalidateStructure()
         {
             lock (_gate)
@@ -160,6 +163,18 @@ namespace Virtual3D.World
                 _structureDirty = true;
                 // Drop GPU pick BLAS caches — lightmap unwrap / ReplaceGeometry changes topology.
                 DisposeMeshBuffersUnlocked();
+            }
+        }
+
+        /// <summary>
+        /// Instance poses changed — rebuild the pick instance list next cast.
+        /// Keeps mesh GPU BLAS (do not dispose on every editor click).
+        /// </summary>
+        public void InvalidateInstanceList()
+        {
+            lock (_gate)
+            {
+                _structureDirty = true;
             }
         }
 
@@ -292,8 +307,32 @@ namespace Virtual3D.World
                     }
                 }
 
+                // CPU MeshBVH fallback when GPU miss/fail but AABB candidates exist
+                // (procedural primitives / sparse scenes / suspended TraceRays).
+                if (!best.Hit)
+                    best = RayCastCpuFallback(_gpuCollidables, start, dir, maxDist);
+
                 return best.Hit ? best : RayCastHit.Miss;
             }
+        }
+
+        private static RayCastHit RayCastCpuFallback(
+            List<Collidable> collidables,
+            Vector3 start,
+            Vector3 dir,
+            float maxDist)
+        {
+            RayCastHit best = RayCastHit.Miss;
+            best.Distance = float.MaxValue;
+            for (int i = 0; i < collidables.Count; i++)
+            {
+                Collidable c = collidables[i];
+                RayCastHit hit = MeshPickUtility.IntersectComponent(c.Comp, start, dir, maxDist);
+                if (!hit.Hit || hit.Distance >= best.Distance)
+                    continue;
+                best = hit;
+            }
+            return best;
         }
 
         /// <summary>
@@ -707,9 +746,10 @@ namespace Virtual3D.World
 
                     GetOrCreateMeshGpu(mesh);
                     Matrix4 world = c.Owner?.WorldMatrix ?? node.WorldMatrix;
-                    Matrix4 inv;
-                    try { inv = Matrix4.Invert(world); }
-                    catch { continue; }
+                    // Prefer a validated inverse — garbage Invert() at large world poses
+                    // makes local-space GPU rays miss while the mesh still draws.
+                    if (!MeshPickUtility.TryInvertWorld(world, out Matrix4 inv))
+                        inv = Matrix4.Identity;
 
                     // Always derive static-mesh pick bounds from the live world matrix.
                     // Preferring NodeComponent.WorldAABB is unsafe: default (0,0)-(0,0) passes
@@ -751,9 +791,8 @@ namespace Virtual3D.World
                 PickInstance inst = _instances[i];
                 GraphNode? owner = inst.Comp.Owner ?? inst.Node;
                 Matrix4 world = owner.WorldMatrix;
-                Matrix4 inv;
-                try { inv = Matrix4.Invert(world); }
-                catch { continue; }
+                if (!MeshPickUtility.TryInvertWorld(world, out Matrix4 inv))
+                    inv = Matrix4.Identity;
 
                 BoundingBox aabb = inst.Mesh.LocalAABB.Transform(world);
                 if (inst.Comp is SkeletalMeshComponent

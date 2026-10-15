@@ -51,6 +51,7 @@ namespace Virtual3D.UI
         public Tex2D? Icon { get; set; }
         public bool IsEnabled { get; set; } = true;
         public bool ForceGutter { get; set; } = false;
+        private float _hoverT;
 
         public IMenuItem()
         {
@@ -83,6 +84,13 @@ namespace Virtual3D.UI
             }
 
             return consumed || isInside;
+        }
+
+        public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+        {
+            base.OnUpdate(args);
+            _hoverT = UIAnim.Approach(_hoverT, (_isHovered && IsEnabled && !IsSeparator) ? 1f : 0f,
+                Math.Max(0.0001f, (float)args.Time), UIAnim.Fast);
         }
 
         public override void OnMouseEnter()
@@ -178,19 +186,24 @@ namespace Virtual3D.UI
 
             base.OnRender(renderer, font);
 
-            if (_isHovered && IsEnabled)
+            var theme = GameUI.CurrentTheme;
+            float hoverAmt = theme.FlatChrome ? _hoverT : (_isHovered && IsEnabled ? 1f : 0f);
+            if (hoverAmt > 0.01f)
             {
                 float radius = 4.0f;
-                renderer.DrawRoundedRect(new Vector2(3, 2), new Vector2(Size.X - 6, Size.Y - 4), HoverBackgroundColor, radius);
+                Vector4 hover = HoverBackgroundColor;
+                renderer.DrawRoundedRect(new Vector2(3, 2), new Vector2(Size.X - 6, Size.Y - 4),
+                    new Vector4(hover.X, hover.Y, hover.Z, hover.W * hoverAmt), radius);
             }
 
-            var theme = GameUI.CurrentTheme;
             // Prefer host-passed editor font (IBM Plex) over theme.Font.
             Font? drawFont = font ?? theme?.Font;
             if (drawFont != null && !string.IsNullOrEmpty(Text))
             {
-                float menuScale = TextScale * 0.85f;
+                float menuScale = TextScale * (Parent is IMainMenu && theme != null && theme.FlatChrome ? 0.78f : 0.85f);
                 Vector4 color = theme != null ? theme.TextColor : new Vector4(0.88f, 0.88f, 0.88f, 1.0f);
+                if (theme != null && theme.FlatChrome && Parent is IMainMenu && hoverAmt < 0.45f)
+                    color = theme.PropListHeaderTextColor;
                 if (!IsEnabled)
                 {
                     color *= 0.4f; // Muted/grayed out for disabled state
@@ -207,10 +220,25 @@ namespace Virtual3D.UI
                 if (IsCheckable)
                 {
                     float checkX = 8;
-                    renderer.DrawRectOutline(new Vector2(checkX, (Size.Y - 14) * 0.5f), new Vector2(14, 14), color * 0.5f, 1f);
-                    if (IsChecked)
+                    Vector2 boxPos = new Vector2(checkX, (Size.Y - 14) * 0.5f);
+                    Vector2 boxSize = new Vector2(14, 14);
+                    if (theme.FlatChrome)
                     {
-                        renderer.DrawRect(new Vector2(checkX + 3, (Size.Y - 8) * 0.5f), new Vector2(8, 8), color, null);
+                        float r = 3.5f;
+                        renderer.DrawRoundedRectOutline(boxPos, boxSize, color * 0.5f, r, 1f);
+                        if (IsChecked)
+                        {
+                            float cx = boxPos.X + 7f;
+                            float cy = boxPos.Y + 7f;
+                            renderer.DrawLine(new Vector2(cx - 3.2f, cy + 0.2f), new Vector2(cx - 0.6f, cy + 3.4f), color, 1.6f);
+                            renderer.DrawLine(new Vector2(cx - 0.6f, cy + 3.4f), new Vector2(cx + 3.8f, cy - 2.6f), color, 1.6f);
+                        }
+                    }
+                    else
+                    {
+                        renderer.DrawRectOutline(boxPos, boxSize, color * 0.5f, 1f);
+                        if (IsChecked)
+                            renderer.DrawRect(new Vector2(checkX + 3, (Size.Y - 8) * 0.5f), new Vector2(8, 8), color, null);
                     }
                 }
                 else if (Icon != null)
@@ -222,18 +250,7 @@ namespace Virtual3D.UI
                 
                 drawFont.DrawString(renderer, Text, new Vector2(textX, y), menuScale, color);
 
-                if (SubMenu != null)
-                {
-                    // Draw a modern, clean vector chevron instead of character '>'
-                    float chevronScale = 3.5f;
-                    Vector2 tip = new Vector2(Size.X - 12, Size.Y * 0.5f);
-                    Vector2 p0 = new Vector2(tip.X - chevronScale, tip.Y - chevronScale);
-                    Vector2 p1 = new Vector2(tip.X, tip.Y);
-                    Vector2 p2 = new Vector2(tip.X - chevronScale, tip.Y + chevronScale);
-                    renderer.DrawLine(p0, p1, color, 1.2f);
-                    renderer.DrawLine(p1, p2, color, 1.2f);
-                }
-                else if (!string.IsNullOrEmpty(ShortcutText))
+                if (SubMenu == null && !string.IsNullOrEmpty(ShortcutText))
                 {
                     // Draw shortcut text right-aligned with muted color
                     float sw = drawFont.MeasureString(ShortcutText, menuScale).X;
@@ -250,7 +267,6 @@ namespace Virtual3D.UI
 
             float menuScale = TextScale * 0.85f;
             float width = drawFont.MeasureString(Text, menuScale).X + 20; // Padding
-            if (SubMenu != null) width += 20;
             if (ForceGutter) width += 24;
             else
             {

@@ -14,12 +14,55 @@ namespace Virtual3D.Draw
     public static class NativeModelCache
     {
         private const string Magic = "LFMDL";
-        private const int CurrentVersion = 34; // Recook without legacy LOD or ODO geometry.
+        private const int CurrentVersion = 35; // Dedupe requires full vert/index equality (v34 sampled-hash false matches).
         private const int LfmStreamBufferSize = 1 << 20; // 1 MiB — better for large sequential .lfm reads/writes
 
         public static bool IsCurrentCache(string cachePath)
         {
             return TryReadCacheVersion(cachePath, out int version) && version == CurrentVersion;
+        }
+
+        /// <summary>
+        /// True when <paramref name="cachePath"/> exists, matches <see cref="CurrentVersion"/>,
+        /// and is not older than the source model (FBX/OBJ/etc.). When the source is missing
+        /// (VFS-only), version match alone is enough.
+        /// </summary>
+        public static bool IsUsableCacheForSource(string cachePath, string? sourcePath)
+        {
+            if (!IsCurrentCache(cachePath))
+                return false;
+
+            if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
+                return true;
+
+            try
+            {
+                // Prefer last-write (edit). Also treat a newer creation time as an update
+                // (some tools rewrite the file with a fresh CreationTime).
+                DateTime sourceStamp = SourceContentStampUtc(sourcePath);
+                DateTime cacheStamp = File.GetLastWriteTimeUtc(cachePath);
+                if (sourceStamp > cacheStamp)
+                {
+                    Console.WriteLine(
+                        $"[NativeModelCache] Stale cache — source newer than .lfm " +
+                        $"(source={sourceStamp:u}, cache={cacheStamp:u}): {Path.GetFileName(sourcePath)}");
+                    return false;
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[NativeModelCache] Cache freshness check failed ({ex.Message}); treating as stale.");
+                return false;
+            }
+        }
+
+        /// <summary>Latest of LastWriteTimeUtc / CreationTimeUtc for the source asset.</summary>
+        public static DateTime SourceContentStampUtc(string sourcePath)
+        {
+            DateTime write = File.GetLastWriteTimeUtc(sourcePath);
+            DateTime create = File.GetCreationTimeUtc(sourcePath);
+            return create > write ? create : write;
         }
 
         public static bool TryReadCacheVersion(string cachePath, out int version)
@@ -106,25 +149,27 @@ namespace Virtual3D.Draw
 
                     bool foundDuplicate = false;
 
-                    // Hash + write from spans — no intermediate byte[] / ToArray copies.
+                    // Hash is a filter only — inner/outer cubes share vert/index counts and
+                    // the old 5-sample hash often collided, collapsing both to one mesh
+                    // (backface cull then hides the room on .lfm reload).
                     long currentHash = CalculateHash(
                         MemoryMarshal.AsBytes(mesh.Vertices.AsSpan()),
                         MemoryMarshal.AsBytes(mesh.Indices.AsSpan()));
 
                     if (meshBuckets.TryGetValue(bucketKey, out var uniqueMeshesInBucket))
                     {
-                        // Check against ALL unique meshes that have the same counts
                         foreach (var uniqueMesh in uniqueMeshesInBucket)
                         {
-                            if (uniqueMesh.hash == currentHash)
-                            {
-                                // Confirmed Duplicate!
-                                bw.Write((byte)1); // Type: Duplicate
-                                bw.Write(uniqueMesh.index);
-                                bw.Write(mesh.MeshId);
-                                foundDuplicate = true;
-                                break;
-                            }
+                            if (uniqueMesh.hash != currentHash)
+                                continue;
+                            if (!MeshesBinaryEqual(mesh, model.Meshes[uniqueMesh.index]))
+                                continue;
+
+                            bw.Write((byte)1); // Type: Duplicate
+                            bw.Write(uniqueMesh.index);
+                            bw.Write(mesh.MeshId);
+                            foundDuplicate = true;
+                            break;
                         }
                     }
 
@@ -359,7 +404,12 @@ namespace Virtual3D.Draw
                             // Packed RM paths are not valid dedicated maps. When search dirs are
                             // available, skip them here so ApplyMissingPBRMaps can prefer
                             // *_metallic / *_roughness siblings and unpack RM only if still missing.
-                            bool rediscoverMaps = searchDirs != null;
+                            bool hasCachedMapPath =
+                                !string.IsNullOrWhiteSpace(albP)
+                                || !string.IsNullOrWhiteSpace(normP)
+                                || !string.IsNullOrWhiteSpace(metP)
+                                || !string.IsNullOrWhiteSpace(rougP);
+                            bool rediscoverMaps = searchDirs != null && hasCachedMapPath;
                             mat.MetallicMap = rediscoverMaps && TextureImporter.IsPackedMetallicRoughnessPath(metP)
                                 ? null
                                 : TryLoadCachedTexture(metP, "Metallic", model);
@@ -370,11 +420,18 @@ namespace Virtual3D.Draw
                             mat.AOMap = null;
                             mat.EmissiveMap = null;
 
-                            if (searchDirs != null)
+                            // Empty cached paths are authoritative: untextured FBX materials must
+                            // stay untextured. Do not scan Content/ for random *_albedo siblings.
+                            if (rediscoverMaps)
                             {
-                                string? baseMap = albP ?? normP ?? metP;
-                                TextureImporter.ApplyMissingPBRMaps(mat, baseMap, searchDirs, "NativeModelCache");
-                                foreach (var tex in new Tex2D?[] { mat.NormalMap, mat.MetallicMap, mat.RoughnessMap })
+                                string? baseMap =
+                                    !string.IsNullOrWhiteSpace(albP) ? albP
+                                    : !string.IsNullOrWhiteSpace(normP) ? normP
+                                    : !string.IsNullOrWhiteSpace(metP) ? metP
+                                    : !string.IsNullOrWhiteSpace(rougP) ? rougP
+                                    : null;
+                                TextureImporter.ApplyMissingPBRMaps(mat, baseMap, searchDirs!, "NativeModelCache");
+                                foreach (var tex in new Tex2D?[] { mat.AlbedoMap, mat.NormalMap, mat.MetallicMap, mat.RoughnessMap })
                                 {
                                     if (tex != null && !model.LoadedTextures.Contains(tex))
                                         model.LoadedTextures.Add(tex);
@@ -853,12 +910,22 @@ namespace Virtual3D.Draw
             lod0.OdoBuildStatus = lod0.OdoAsset.IsValid ? "valid_cached" : "invalid_cached_odo";
         }
 
+        private static bool MeshesBinaryEqual(Mesh a, Mesh b)
+        {
+            if (ReferenceEquals(a, b))
+                return true;
+            if (a.Vertices.Length != b.Vertices.Length || a.Indices.Length != b.Indices.Length)
+                return false;
+            return MemoryMarshal.AsBytes(a.Vertices.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(b.Vertices.AsSpan()))
+                && MemoryMarshal.AsBytes(a.Indices.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(b.Indices.AsSpan()));
+        }
+
         private static long CalculateHash(ReadOnlySpan<byte> vData, ReadOnlySpan<byte> iData)
         {
             unchecked
             {
                 long hash = 17;
-                // High-speed sampled hash for large buffers (dedupe only — not cryptographic).
+                // Coarse filter before MeshesBinaryEqual — not cryptographic.
                 hash = HashBytes(vData, hash);
                 hash = HashBytes(iData, hash);
                 return hash;
@@ -872,21 +939,14 @@ namespace Virtual3D.Draw
                 long hash = currentHash;
                 int len = data.Length;
                 hash = hash * 31 + len;
+                if (len == 0)
+                    return hash;
 
-                if (len > 0)
-                {
-                    // Use long math for mid/quarter indices — 3*len overflows int above ~715MB
-                    // (common for high-poly FBX vertex buffers) and throws IndexOutOfRangeException.
-                    hash = hash * 31 + data[0];
-                    hash = hash * 31 + data[len / 2];
-                    hash = hash * 31 + data[len - 1];
-
-                    if (len > 100)
-                    {
-                        hash = hash * 31 + data[len / 4];
-                        hash = hash * 31 + data[(int)(3L * len / 4)];
-                    }
-                }
+                // Stride sample (~64 probes) so flipped normals / winding change the hash.
+                int step = Math.Max(1, len / 64);
+                for (int i = 0; i < len; i += step)
+                    hash = hash * 31 + data[i];
+                hash = hash * 31 + data[len - 1];
                 return hash;
             }
         }

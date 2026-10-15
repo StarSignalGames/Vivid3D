@@ -1,3 +1,31 @@
+15/10/2026 - Properties: labels sit against their field (right-aligned in the shared column)
+15/10/2026 - Properties: value fields share one edge and fill the width to the right of the longest label
+15/10/2026 - Properties: object name leads the banner; one shared value column; quiet section headers; path rows match the other fields
+15/10/2026 - Editor chrome: floating windows sit one step above the docks; selections, settings title, sliders, search fields, and the menu are quieter
+15/10/2026 - Toolbar: slim dot grip; left and right docks collapse menus to icons that open a flyout
+15/10/2026 - Settings: left side is category headers plus selectable sub-categories; post processes sit under one header, and the properties editor shows an upper header with each group's own sub-headers
+15/10/2026 - Tools → Settings: one window with Render, Global, each post process, Engine, Editor, Project, Scene, and GUI on the left, and the properties editor on the right
+15/10/2026 - Toolbar grip: accent drag handle; the bar floats while dragged and a highlight shows the edge it will dock to on release
+15/10/2026 - Dock compass: chevron diamond and edge guides in the theme accent; the drop preview follows the pointer and the split uses that size
+15/10/2026 - Main toolbar: grip docks it to the top, left, right, or bottom; left and right become a vertical strip beside the dock
+15/10/2026 - Editor hub: pill filters replace the sidebar; workspace cards are quiet tiles (accent wash, large radius, still grid) with Open on hover
+15/10/2026 - Editor interaction: changed-value dots and category counts, command palette recents/groups/shortcuts, toolbar More overflow, draggable Scene View tool strip, pointer drag readout, properties lock + parent breadcrumb, Scene Graph hover actions, content type chips + thumbnail size + Quick Look
+15/10/2026 - Properties category headers: kind-colour spine + trailing plus/minus (no disc or chevron beside the name)
+15/10/2026 - S3DEditor bottom dock: Content, Console and other bottom tabs sit as a strip; click peeks a rising drawer, double-click pins that tab into the layout (double-click again unpins)
+15/10/2026 - Dock tabs: single-tab groups sit 3px further left
+15/10/2026 - Dock tabs: close is a small red rounded rectangle (no x); status bar Content chip is bottom-left, Editor Jobs 64px to its right
+15/10/2026 - Modern chrome controls: rounded text fields with accent focus ring, pill selectors + rotating chevron, rounded dropdowns with hover pills, solid checkboxes/sliders (circle thumb), overlay scroll thumbs, themed command palette, rounded menu checks, status-bar progress capsules; menu/toolbar skip the bottom hairline
+15/10/2026 - Dock tab bars: floating rounded pills, sliding accent underline, circular geometric close mark (not a typed X); window chrome and content drawer use the same close glyph
+15/10/2026 - Properties category headers: disclosure rows with rotating circular chevron, kind colour (category/component/interaction/pinned), no group-box cards; count as muted text
+15/10/2026 - S3DEditor default dock: Scene Graph above Properties on the right; viewport is a single wide pane on the left
+15/10/2026 - Properties editor: search matches category/component names; pin star + Pinned card (saved in propertypins.info); X/Y/Z/W axis chips drag-scrub (Shift fine, Ctrl coarse)
+15/10/2026 - Properties editor (Modern themes): rounded category cards with count pill + rotating chevron, sentence-case titles, transparent rows with fading hover/focus pills, reset-arrow + bar for modified values, themed right-click menu (Reset/Copy/Paste/Copy name/Expand all/Collapse all), slim vector axis ticks, rounded swatches with alpha checker, card-style target banner
+15/10/2026 - Menus: removed submenu ">" chevrons (main menu bar and dropdowns)
+15/10/2026 - S3DEditor toolbar: ControlGroups replaced by flush ToolClusters + hairline dividers; uniform 28×26 icon buttons, 24px selectors
+15/10/2026 - Modern chrome motion: button hover/selection fades, tab hover fade + sliding active indicator, tree hover fade + gliding selection, menus unfold with soft shadow
+15/10/2026 - Modern chrome: flat dock tabs (hover pill, accent active tab), quiet splitter gaps, roomier tree rows with rounded selection + accent bar and hover wash, flat toolbar groups/grips
+15/10/2026 - Editor themes: only Modern Light / Modern Dark (flat chrome, ghost icon buttons, no zebra rows); old saved themes migrate by light/dark; game GUI themes unchanged
+14/10/2026 - .lfm model cache: auto-recook when source FBX/OBJ is newer (mtime/ctime) than the cache
 14/10/2026 - Interaction aim: reverted to Jolt (no per-frame Vulkan mesh pick; set Physics Type on interactables)
 14/10/2026 - Event Activate/Deactivate Interaction: toggles GraphNode.Interaction (inspector Interaction), not script IsActive
 14/10/2026 - Particle FX editor: Translate/Rotate step snap buttons on the toolbar (same as S3DEditor)

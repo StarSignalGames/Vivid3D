@@ -14,6 +14,11 @@ namespace Virtual3D.UI
             public string Label { get; set; } = "";
             public Action? OnSelect { get; set; }
             public bool IsSelected { get; set; }
+            /// <summary>Group label. Clicks do not select it.</summary>
+            public bool IsHeader { get; set; }
+            public float Indent { get; set; }
+            public string GroupKey { get; set; } = "";
+            public bool Collapsed { get; set; }
             
             private ICheckbox? _checkbox;
             public ICheckbox? Checkbox 
@@ -59,18 +64,47 @@ namespace Virtual3D.UI
             public override void OnRender(Draw2D renderer, Font? font)
             {
                 var theme = GameUI.GetActiveTheme(OwnerUI);
-                Vector4 bgCol = IsSelected
-                    ? theme.CategorySidebarSelectedBgColor
-                    : (_isHovered ? theme.CategorySidebarHoverBgColor : theme.CategorySidebarIdleBgColor);
-                renderer.DrawRect(Vector2.Zero, Size, bgCol, null);
-                renderer.DrawLine(new Vector2(0, Size.Y - 1), new Vector2(Size.X, Size.Y - 1), theme.CategorySidebarSeparatorColor);
+                if (theme.FlatChrome)
+                {
+                    if (!IsHeader && (IsSelected || _isHovered))
+                    {
+                        Vector4 fill = IsSelected
+                            ? new Vector4(theme.TextColor.X, theme.TextColor.Y, theme.TextColor.Z, theme.IsLight ? 0.08f : 0.07f)
+                            : theme.CategorySidebarHoverBgColor;
+                        renderer.DrawRoundedRect(new Vector2(6f, 2f), new Vector2(Math.Max(1f, Size.X - 12f), Math.Max(1f, Size.Y - 4f)), fill, 6f);
+                        if (IsSelected)
+                            renderer.DrawRoundedRect(new Vector2(7f, 7f), new Vector2(2f, Math.Max(1f, Size.Y - 14f)), theme.ButtonSelectedBorderColor, 1f);
+                    }
+                }
+                else
+                {
+                    if (!IsHeader)
+                    {
+                        Vector4 bgCol = IsSelected
+                            ? theme.CategorySidebarSelectedBgColor
+                            : (_isHovered ? theme.CategorySidebarHoverBgColor : theme.CategorySidebarIdleBgColor);
+                        renderer.DrawRect(Vector2.Zero, Size, bgCol, null);
+                    }
+                    renderer.DrawLine(new Vector2(0, Size.Y - 1), new Vector2(Size.X, Size.Y - 1), theme.CategorySidebarSeparatorColor);
+                }
 
-                float textX = 10;
+                float textX = 10 + Indent;
+
+                if (IsHeader)
+                {
+                    Vector4 mark = theme.CategorySidebarTextColor;
+                    mark.W *= 0.7f;
+                    float cy = Size.Y * 0.5f;
+                    if (Collapsed)
+                        renderer.DrawLine(new Vector2(textX, cy - 4f), new Vector2(textX + 5f, cy), mark, 1.4f);
+                    else
+                        renderer.DrawLine(new Vector2(textX, cy - 2f), new Vector2(textX + 5f, cy + 3f), mark, 1.4f);
+                    textX += 12f;
+                }
                 
                 if (_checkbox != null)
                 {
-                    // Internal check box position relative to CategoryItem
-                    _checkbox.Position = new Vector2(8, (Size.Y - _checkbox.Size.Y) * 0.5f);
+                    _checkbox.Position = new Vector2(textX, (Size.Y - _checkbox.Size.Y) * 0.5f);
                     textX += _checkbox.Size.X + 8;
                 }
 
@@ -80,10 +114,12 @@ namespace Virtual3D.UI
                 Font? drawFont = theme?.Font ?? font ?? GameUI.CurrentFont;
                 if (drawFont != null)
                 {
-                    float textScale = 0.85f;
+                    float textScale = IsHeader ? 0.68f : 0.85f;
                     float textY = (Size.Y - drawFont.Height * textScale) * 0.5f + drawFont.Ascent * textScale;
-                    Vector4 textColor = IsSelected ? theme.CategorySidebarSelectedTextColor : theme.CategorySidebarTextColor;
-                    drawFont.DrawString(renderer, Label, new Vector2(textX, textY), textScale, textColor);
+                    Vector4 textColor = IsHeader
+                        ? theme.PropListHeaderTextColor
+                        : (IsSelected ? theme.CategorySidebarSelectedTextColor : theme.CategorySidebarTextColor);
+                    drawFont.DrawString(renderer, IsHeader ? Label.ToUpperInvariant() : Label, new Vector2(textX, textY), textScale, textColor);
                 }
             }
         }
@@ -127,6 +163,20 @@ namespace Virtual3D.UI
                     item.Size = new Vector2(Size.X, item.Size.Y);
                 }
             }
+        }
+
+        public CategoryItem AddHeader(string label, Action onToggle)
+        {
+            var item = new CategoryItem
+            {
+                Label = label,
+                IsHeader = true,
+                Size = new Vector2(Size.X, 26f)
+            };
+            item.OnSelect = onToggle;
+            _items.Add(item);
+            _container.AddChild(item);
+            return item;
         }
 
         public CategoryItem AddItem(string label, Action onSelect)

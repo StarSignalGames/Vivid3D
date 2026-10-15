@@ -216,9 +216,15 @@ namespace Virtual3D.UI
             return Text.Length;
         }
 
+        private float _focusT;
+        private float _hoverT;
+
         public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
         {
             base.OnUpdate(args);
+            float dt = Math.Max(0.0001f, (float)args.Time);
+            _focusT = UIAnim.Approach(_focusT, HasKeyboardFocus ? 1f : 0f, dt, UIAnim.Fast);
+            _hoverT = UIAnim.Approach(_hoverT, _isHovered && !HasKeyboardFocus ? 1f : 0f, dt, UIAnim.Fast);
 
             if (!HasKeyboardFocus)
             {
@@ -479,8 +485,27 @@ namespace Virtual3D.UI
             Vector4 selection = IsSearchBar ? GameUI.CurrentTheme.SearchBarSelectionColor : GameUI.CurrentTheme.InputSelectionColor;
             Vector4 cursor = IsSearchBar ? GameUI.CurrentTheme.SearchBarCursorColor : GameUI.CurrentTheme.InputCursorColor;
 
-            renderer.DrawRect(Vector2.Zero, Size, bg, null, BlendMode.Solid);
-            renderer.DrawRectOutline(Vector2.Zero, Size, border, 1.0f);
+            var theme = GameUI.CurrentTheme;
+            float fieldRadius = 0f;
+            if (theme.FlatChrome)
+            {
+                fieldRadius = Math.Min(6f, Size.Y * 0.5f);
+                Vector4 accent = theme.ButtonSelectedBorderColor;
+                if (_hoverT > 0.01f)
+                    border = Vector4.Lerp(border, theme.ButtonHoverBorderColor, _hoverT * 0.7f);
+                if (_focusT > 0.01f)
+                    border = Vector4.Lerp(border, accent, _focusT);
+                renderer.DrawRoundedRect(Vector2.Zero, Size, bg, fieldRadius);
+                renderer.DrawRoundedRectOutline(Vector2.Zero, Size, border, fieldRadius, 1f);
+                if (_focusT > 0.02f)
+                    renderer.DrawRoundedRectOutline(new Vector2(-1f, -1f), Size + new Vector2(2f, 2f),
+                        new Vector4(accent.X, accent.Y, accent.Z, 0.35f * _focusT), fieldRadius + 1f, 1.5f);
+            }
+            else
+            {
+                renderer.DrawRect(Vector2.Zero, Size, bg, null, BlendMode.Solid);
+                renderer.DrawRectOutline(Vector2.Zero, Size, border, 1.0f);
+            }
 
             if (font != null)
             {
@@ -510,7 +535,14 @@ namespace Virtual3D.UI
                     float drawSelEndX = Math.Min(visibleW, selEndX);
                     
                     if (drawSelEndX > drawSelX)
-                        renderer.DrawRect(new Vector2(x + drawSelX, 4), new Vector2(drawSelEndX - drawSelX, Size.Y - 8), selection, null, BlendMode.Alpha);
+                    {
+                        Vector2 selPos = new Vector2(x + drawSelX, 4);
+                        Vector2 selSize = new Vector2(drawSelEndX - drawSelX, Size.Y - 8);
+                        if (theme.FlatChrome)
+                            renderer.DrawRoundedRect(selPos, selSize, selection, 3f, BlendMode.Alpha);
+                        else
+                            renderer.DrawRect(selPos, selSize, selection, null, BlendMode.Alpha);
+                    }
                 }
 
                 // Text
@@ -527,7 +559,8 @@ namespace Virtual3D.UI
                     float cursorX = font.MeasureString(text.Substring(0, _cursorPos), TextScale).X - _scrollOffset;
                     if (cursorX >= 0 && cursorX <= visibleW)
                     {
-                        renderer.DrawRect(new Vector2(x + cursorX, 4), new Vector2(2, Size.Y - 8), cursor, null, BlendMode.Solid);
+                        float cursorW = theme.FlatChrome ? 1.5f : 2f;
+                        renderer.DrawRect(new Vector2(x + cursorX, 4), new Vector2(cursorW, Size.Y - 8), cursor, null, BlendMode.Solid);
                     }
                 }
 

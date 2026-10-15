@@ -110,7 +110,13 @@ namespace Virtual3D.UI
 
             float targetShrink = _isPressed && _isHovered ? 6.0f : 0.0f; // 3px each side = 6px total
             _currentShrinkOffset += (targetShrink - _currentShrinkOffset) * MathHelper.Clamp(20.0f * dt, 0, 1.0f);
+
+            _hoverT = UIAnim.Approach(_hoverT, _isHovered ? 1f : 0f, dt, UIAnim.Fast);
+            _selectT = UIAnim.Approach(_selectT, IsSelected ? 1f : 0f, dt, UIAnim.Medium);
         }
+
+        private float _hoverT;
+        private float _selectT;
 
         public override void OnRender(Draw2D renderer, Font? font)
         {
@@ -162,20 +168,51 @@ namespace Virtual3D.UI
                     borderColor = SelectionColor == new Vector4(0.2f, 0.4f, 0.8f, 1.0f) ? theme.ButtonSelectedBorderColor : SelectionColor; // Selection highlight border
                 }
 
-                // 1. Draw subtle drop shadow to lift the button
-                renderer.DrawRoundedRect(new Vector2(0, 1.0f), Size, new Vector4(0.0f, 0.0f, 0.0f, 0.35f), radius, BlendMode.Alpha);
-
-                // 2. Draw the main gradient background
-                renderer.DrawRoundedRectGradientVertical(Vector2.Zero, Size, topColor, bottomColor, radius, BlendMode.Alpha);
-
-                // 3. Draw a subtle top highlight/bevel line
-                if (highlightOpacity > 0.0f)
+                if (theme.FlatChrome)
                 {
-                    renderer.DrawLine(new Vector2(radius, 1.0f), new Vector2(Size.X - radius, 1.0f), new Vector4(1.0f, 1.0f, 1.0f, highlightOpacity), 1.0f);
+                    bool pressLit = _isPressed && _isHovered;
+                    if (IconOnly)
+                    {
+                        // Ghost button: selection tint and hover wash fade in independently.
+                        Vector4 a = theme.ButtonSelectedBorderColor;
+                        float selAlpha = (theme.IsLight ? 0.16f : 0.28f) * _selectT;
+                        if (selAlpha > 0.002f)
+                            renderer.DrawRoundedRect(Vector2.Zero, Size, new Vector4(a.X, a.Y, a.Z, selAlpha), radius, BlendMode.Alpha);
+                        Vector4 hover = pressLit
+                            ? (iconStyle ? topColor : theme.ButtonPressedTopColor)
+                            : (iconStyle ? theme.IconButtonHoverBgTopColor : theme.ButtonHoverTopColor);
+                        float hoverAlpha = pressLit ? 1f : _hoverT * (1f - _selectT * 0.5f);
+                        if (hoverAlpha > 0.002f)
+                            renderer.DrawRoundedRect(Vector2.Zero, Size, new Vector4(hover.X, hover.Y, hover.Z, hover.W * hoverAlpha), radius, BlendMode.Alpha);
+                        if (pressLit)
+                            renderer.DrawRoundedRectOutline(Vector2.Zero, Size, borderColor, radius, 1f, BlendMode.Alpha);
+                    }
+                    else
+                    {
+                        Vector4 normal = iconStyle ? theme.IconButtonBgTopColor : theme.ButtonNormalTopColor;
+                        Vector4 hoverFill = iconStyle ? theme.IconButtonHoverBgTopColor : theme.ButtonHoverTopColor;
+                        Vector4 fill = pressLit ? topColor : Vector4.Lerp(normal, hoverFill, _hoverT);
+                        renderer.DrawRoundedRect(Vector2.Zero, Size, fill, radius, BlendMode.Alpha);
+                        renderer.DrawRoundedRectOutline(Vector2.Zero, Size, borderColor, radius, 1f, BlendMode.Alpha);
+                    }
                 }
+                else
+                {
+                    // 1. Draw subtle drop shadow to lift the button
+                    renderer.DrawRoundedRect(new Vector2(0, 1.0f), Size, new Vector4(0.0f, 0.0f, 0.0f, 0.35f), radius, BlendMode.Alpha);
 
-                // 4. Draw the outline border
-                renderer.DrawRoundedRectOutline(Vector2.Zero, Size, borderColor, radius, 0.75f, BlendMode.Alpha);
+                    // 2. Draw the main gradient background
+                    renderer.DrawRoundedRectGradientVertical(Vector2.Zero, Size, topColor, bottomColor, radius, BlendMode.Alpha);
+
+                    // 3. Draw a subtle top highlight/bevel line
+                    if (highlightOpacity > 0.0f)
+                    {
+                        renderer.DrawLine(new Vector2(radius, 1.0f), new Vector2(Size.X - radius, 1.0f), new Vector4(1.0f, 1.0f, 1.0f, highlightOpacity), 1.0f);
+                    }
+
+                    // 4. Draw the outline border
+                    renderer.DrawRoundedRectOutline(Vector2.Zero, Size, borderColor, radius, 0.75f, BlendMode.Alpha);
+                }
             }
 
             // Draw Text and/or Icon
@@ -203,7 +240,7 @@ namespace Virtual3D.UI
                     y = 6f; // place icon at top
                 }
 
-                if (IconOnly && IsSelected)
+                if (IconOnly && IsSelected && !theme.FlatChrome)
                 {
                     Vector2 highlightSize = scaledIconSize; // Match scaledIconSize exactly so selection glow doesn't make the icon look larger
                     float hX = (Size.X - highlightSize.X) * 0.5f;

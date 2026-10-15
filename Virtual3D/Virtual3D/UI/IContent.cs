@@ -33,6 +33,9 @@ namespace VirtualEditor.UI
         private IButton _btnUp;
         private TextInput _searchBar;
         private IButton _btnFilter;
+        private IButton _chipModels = null!;
+        private IButton _chipScripts = null!;
+        private ISlider _thumbSize = null!;
         private bool _showImages = false;
         private bool _showModels = true;
         private bool _showScripts = true;
@@ -105,12 +108,41 @@ namespace VirtualEditor.UI
 
             _btnFilter = new IButton
             {
-                Text = Loc.T("Filter"),
-                Size = new Vector2(60, 24),
-                Tooltip = Loc.T("Filter asset types")
+                Text = Loc.T("Images"),
+                Size = new Vector2(64, 24),
+                Tooltip = Loc.T("Show images")
             };
-            _btnFilter.OnClick = () => OpenFilterDropdown(_btnFilter);
+            _btnFilter.OnClick = () => { _showImages = !_showImages; SyncTypeChips(); Refresh(); };
             contentToolBar.AddTool(_btnFilter);
+            _chipModels = new IButton
+            {
+                Text = Loc.T("Models"),
+                Size = new Vector2(68, 24),
+                Tooltip = Loc.T("Show 3D models")
+            };
+            _chipModels.OnClick = () => { _showModels = !_showModels; SyncTypeChips(); Refresh(); };
+            contentToolBar.AddTool(_chipModels);
+            _chipScripts = new IButton
+            {
+                Text = Loc.T("Scripts"),
+                Size = new Vector2(68, 24),
+                Tooltip = Loc.T("Show scripts")
+            };
+            _chipScripts.OnClick = () => { _showScripts = !_showScripts; SyncTypeChips(); Refresh(); };
+            contentToolBar.AddTool(_chipScripts);
+            _thumbSize = new ISlider
+            {
+                Size = new Vector2(88, 22),
+                Value = 0.45f,
+                Tooltip = Loc.T("Thumbnail size")
+            };
+            _thumbSize.OnValueChanged = scale =>
+            {
+                float t = 0.72f + scale * 0.7f;
+                _grid.ItemSize = new Vector2(140f * t, 100f * t);
+            };
+            contentToolBar.AddTool(_thumbSize);
+            SyncTypeChips();
 
             ToolBar = contentToolBar;
 
@@ -1190,6 +1222,13 @@ namespace VirtualEditor.UI
             else if (ext == ".hdr") item.IconColor = new Vector4(0.95f, 0.55f, 0.2f, 1.0f); // Warm orange for HDR skyboxes
             else if (ext == ".pk3") item.IconColor = new Vector4(0.9f, 0.2f, 0.2f, 1.0f); // Red for maps
             else if (ext == ".ttf" || ext == ".otf") item.IconColor = new Vector4(0.85f, 0.75f, 0.35f, 1.0f); // Warm gold for fonts
+        }
+
+        private void SyncTypeChips()
+        {
+            _btnFilter.IsSelected = _showImages;
+            _chipModels.IsSelected = _showModels;
+            _chipScripts.IsSelected = _showScripts;
         }
 
         private void OpenFilterDropdown(IButton button)

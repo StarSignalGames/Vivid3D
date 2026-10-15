@@ -105,7 +105,7 @@ namespace Virtual3D.Manager
             }
 
             // Set Theme
-            GameUI.CurrentTheme = new ThemeDark();
+            GameUI.CurrentTheme = new ThemeModernDark();
 
             // Load projects.info data
             LoadProjectsInfo();

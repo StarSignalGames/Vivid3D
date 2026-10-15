@@ -14,12 +14,17 @@ namespace Virtual3D.UI
     {
         public string Name { get; set; } = "";
         public string Category { get; set; } = "";
+        /// <summary>Go, Edit, View, or a custom group. Empty derives from the name prefix.</summary>
+        public string Group { get; set; } = "";
+        /// <summary>Shown on the right of the row, e.g. Ctrl+Z.</summary>
+        public string Shortcut { get; set; } = "";
         public Action Action { get; set; } = () => {};
     }
 
     public class ICommandPalette : UIControl
     {
         public static readonly List<CommandItem> GlobalCommands = new List<CommandItem>();
+        private static readonly List<string> RecentNames = new List<string>();
 
         private TextInput _searchBar;
         private IScrollContainer _scroller;
@@ -39,8 +44,8 @@ namespace Virtual3D.UI
 
         public ICommandPalette()
         {
-            Size = new Vector2(400, 300);
-            BackgroundColor = new Vector4(0.1f, 0.1f, 0.12f, 0.98f);
+            Size = new Vector2(480, 360);
+            BackgroundColor = Vector4.Zero;
             ClipsContent = true;
 
             // Center to the top of the window
@@ -118,23 +123,12 @@ namespace Virtual3D.UI
         private void PopulateCommands()
         {
             // Core library commands
-            AddCommand("Themes: Switch to Dark Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.Dark); SaveTheme(ThemeKind.Dark); });
-            AddCommand("Themes: Switch to Dark Flat Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.DarkFlat); SaveTheme(ThemeKind.DarkFlat); });
-            AddCommand("Themes: Switch to Light Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.Light); SaveTheme(ThemeKind.Light); });
-            AddCommand("Themes: Switch to Light Flat Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.LightFlat); SaveTheme(ThemeKind.LightFlat); });
-            AddCommand("Themes: Switch to Arcade Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.Arcade); SaveTheme(ThemeKind.Arcade); });
-            AddCommand("Themes: Switch to Sky Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.Sky); SaveTheme(ThemeKind.Sky); });
-            AddCommand("Themes: Switch to Beauty Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.Beauty); SaveTheme(ThemeKind.Beauty); });
-            AddCommand("Themes: Switch to Station Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.Station); SaveTheme(ThemeKind.Station); });
-            AddCommand("Themes: Switch to One Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.One); SaveTheme(ThemeKind.One); });
-            AddCommand("Themes: Switch to Dark Pro Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.DarkPro); SaveTheme(ThemeKind.DarkPro); });
-            AddCommand("Themes: Switch to Metal Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.Metal); SaveTheme(ThemeKind.Metal); });
-            AddCommand("Themes: Switch to Solid Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.Solid); SaveTheme(ThemeKind.Solid); });
+            AddCommand("Themes: Switch to Modern Light", () => { GameUI.CurrentTheme = ThemeFactory.CreateEditor(EditorThemeKind.ModernLight); SaveTheme(EditorThemeKind.ModernLight); }, group: "View");
+            AddCommand("Themes: Switch to Modern Dark", () => { GameUI.CurrentTheme = ThemeFactory.CreateEditor(EditorThemeKind.ModernDark); SaveTheme(EditorThemeKind.ModernDark); }, group: "View");
 
-            // Undo / Redo
-            AddCommand("Edit: Undo", () => HistoryManager.Undo());
-            AddCommand("Edit: Redo", () => HistoryManager.Redo());
-            AddCommand("System: Clear UI Interaction Statics", () => GameUI.ClearStatics());
+            AddCommand("Edit: Undo", () => HistoryManager.Undo(), "Ctrl+Z", "Edit");
+            AddCommand("Edit: Redo", () => HistoryManager.Redo(), "Ctrl+Y", "Edit");
+            AddCommand("System: Clear UI Interaction Statics", () => GameUI.ClearStatics(), group: "Edit");
 
             // Pull dynamically registered commands from YEditor
             foreach (var cmd in GlobalCommands)
@@ -146,12 +140,43 @@ namespace Virtual3D.UI
             }
         }
 
-        private void AddCommand(string name, Action action)
+        private void AddCommand(string name, Action action, string shortcut = "", string group = "")
         {
-            _commands.Add(new CommandItem { Name = name, Action = action });
+            _commands.Add(new CommandItem { Name = name, Action = action, Shortcut = shortcut, Group = group });
         }
 
-        private void SaveTheme(ThemeKind kind)
+        private static string GroupOf(CommandItem cmd)
+        {
+            if (!string.IsNullOrWhiteSpace(cmd.Group))
+                return cmd.Group;
+            int colon = cmd.Name.IndexOf(':');
+            if (colon <= 0)
+                return "Edit";
+            string head = cmd.Name.Substring(0, colon).Trim();
+            return head switch
+            {
+                "Workspace" => "Go",
+                "Themes" => "View",
+                "System" => "Edit",
+                _ => head
+            };
+        }
+
+        private static string LabelOf(CommandItem cmd)
+        {
+            int colon = cmd.Name.IndexOf(':');
+            return colon > 0 ? cmd.Name.Substring(colon + 1).Trim() : cmd.Name;
+        }
+
+        private static void Remember(CommandItem cmd)
+        {
+            RecentNames.Remove(cmd.Name);
+            RecentNames.Insert(0, cmd.Name);
+            if (RecentNames.Count > 6)
+                RecentNames.RemoveAt(RecentNames.Count - 1);
+        }
+
+        private void SaveTheme(EditorThemeKind kind)
         {
             try
             {
@@ -163,44 +188,148 @@ namespace Virtual3D.UI
 
         private void UpdateSearch(string text)
         {
-            Console.WriteLine($"[ICommandPalette] UpdateSearch text='{text}', commands count={_commands.Count}");
             _listContainer.ClearChildren();
+            _filteredCommands.Clear();
 
             if (string.IsNullOrWhiteSpace(text))
             {
-                _filteredCommands = _commands.ToList();
+                var recent = new List<CommandItem>();
+                foreach (string name in RecentNames)
+                {
+                    CommandItem? cmd = _commands.FirstOrDefault(c => c.Name == name);
+                    if (cmd != null)
+                        recent.Add(cmd);
+                }
+                if (recent.Count > 0)
+                    AddGroup("Recent", recent);
+
+                foreach (string group in OrderedGroups(_commands))
+                    AddGroup(group, _commands.Where(c => GroupOf(c) == group).ToList());
             }
             else
             {
                 _filteredCommands = _commands
-                    .Where(c => c.Name.Contains(text, StringComparison.OrdinalIgnoreCase))
+                    .Where(c => c.Name.Contains(text, StringComparison.OrdinalIgnoreCase)
+                        || GroupOf(c).Contains(text, StringComparison.OrdinalIgnoreCase)
+                        || c.Shortcut.Contains(text, StringComparison.OrdinalIgnoreCase))
                     .ToList();
+                foreach (var cmd in _filteredCommands)
+                    AddRow(cmd);
             }
 
-            foreach (var cmd in _filteredCommands)
-            {
-                var btn = new IButton
-                {
-                    Text = cmd.Name,
-                    Size = new Vector2(Size.X - 16, 24),
-                    TextScale = 0.8f,
-                    OnClick = () => { cmd.Action(); Close(); },
-                    BackgroundColor = new Vector4(0.15f, 0.15f, 0.18f, 1.0f),
-                    HoverColor = new Vector4(0.25f, 0.35f, 0.5f, 1.0f)
-                };
-                _listContainer.AddChild(btn, false);
-            }
-
-            float contentH = _listContainer.GetContentHeight();
+            float contentH = Math.Max(28f, _listContainer.GetContentHeight());
             _listContainer.Size = new Vector2(Size.X, contentH);
+            float height = Math.Clamp(56f + contentH, 140f, 460f);
+            Size = new Vector2(480f, height);
+        }
+
+        private static IEnumerable<string> OrderedGroups(List<CommandItem> commands)
+        {
+            string[] preferred = { "Go", "Edit", "View" };
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string name in preferred)
+            {
+                if (commands.Any(c => GroupOf(c) == name))
+                {
+                    seen.Add(name);
+                    yield return name;
+                }
+            }
+            foreach (string name in commands.Select(GroupOf).Distinct().OrderBy(n => n, StringComparer.Ordinal))
+            {
+                if (seen.Add(name))
+                    yield return name;
+            }
+        }
+
+        private void AddGroup(string title, List<CommandItem> commands)
+        {
+            if (commands.Count == 0)
+                return;
+            _listContainer.AddChild(new PaletteHeader(title) { Size = new Vector2(Size.X - 16f, 18f) }, false);
+            foreach (var cmd in commands)
+                AddRow(cmd);
+        }
+
+        private void AddRow(CommandItem cmd)
+        {
+            if (!_filteredCommands.Contains(cmd))
+                _filteredCommands.Add(cmd);
+            var row = new PaletteRow(LabelOf(cmd), cmd.Shortcut)
+            {
+                Size = new Vector2(Size.X - 16f, 28f)
+            };
+            row.OnClick = () =>
+            {
+                Remember(cmd);
+                cmd.Action();
+                Close();
+            };
+            _listContainer.AddChild(row, false);
         }
 
         private void TryExecuteFirst()
         {
             if (_filteredCommands.Count > 0)
             {
+                Remember(_filteredCommands[0]);
                 _filteredCommands[0].Action();
                 Close();
+            }
+        }
+
+        private sealed class PaletteHeader : UIControl
+        {
+            private readonly string _title;
+            public PaletteHeader(string title) { _title = title; CanFocus = false; IsEnabled = false; }
+
+            public override void OnRender(Draw2D renderer, Font? font)
+            {
+                Font? draw = font ?? GameUI.CurrentTheme.Font ?? GameUI.CurrentFont;
+                if (draw == null)
+                    return;
+                var theme = GameUI.CurrentTheme;
+                float scale = 0.62f;
+                float y = (Size.Y - draw.Height * scale) * 0.5f + draw.Ascent * scale;
+                draw.DrawString(renderer, _title.ToUpperInvariant(), new Vector2(8f, y), scale, theme.PropListHeaderTextColor);
+            }
+        }
+
+        private sealed class PaletteRow : UIControl
+        {
+            private readonly string _label;
+            private readonly string _shortcut;
+            public Action? OnClick { get; set; }
+
+            public PaletteRow(string label, string shortcut)
+            {
+                _label = label;
+                _shortcut = shortcut;
+            }
+
+            public override void OnMouseDown(MouseButton button)
+            {
+                base.OnMouseDown(button);
+                if (button == MouseButton.Left)
+                    OnClick?.Invoke();
+            }
+
+            public override void OnRender(Draw2D renderer, Font? font)
+            {
+                var theme = GameUI.CurrentTheme;
+                if (IsHovered)
+                    renderer.DrawRoundedRect(new Vector2(2f, 1f), new Vector2(Size.X - 4f, Size.Y - 2f), theme.MenuHoverBgColor, 5f);
+                Font? draw = font ?? theme.Font ?? GameUI.CurrentFont;
+                if (draw == null)
+                    return;
+                const float scale = 0.78f;
+                float y = (Size.Y - draw.Height * scale) * 0.5f + draw.Ascent * scale;
+                draw.DrawString(renderer, _label, new Vector2(10f, y), scale, theme.TextColor);
+                if (!string.IsNullOrEmpty(_shortcut))
+                {
+                    Vector2 m = draw.MeasureString(_shortcut, 0.66f);
+                    draw.DrawString(renderer, _shortcut, new Vector2(Size.X - m.X - 10f, y), 0.66f, theme.PropListHeaderTextColor);
+                }
             }
         }
 
@@ -228,9 +357,14 @@ namespace Virtual3D.UI
 
         public override void OnRender(Draw2D renderer, Font? font)
         {
-            float radius = 8.0f;
-            renderer.DrawRoundedRect(Vector2.Zero, Size, BackgroundColor, radius);
-            renderer.DrawRoundedRectOutline(Vector2.Zero, Size, GameUI.CurrentTheme.SplitterHoverColor, radius, 2.0f);
+            var theme = GameUI.CurrentTheme;
+            float radius = theme.FlatChrome ? 10f : 8f;
+            Vector4 bg = theme.MenuBgColor;
+            if (theme.FlatChrome)
+                renderer.DrawRoundedRect(new Vector2(0f, 4f), Size + new Vector2(0f, 3f),
+                    new Vector4(0f, 0f, 0f, theme.IsLight ? 0.12f : 0.38f), radius + 2f);
+            renderer.DrawRoundedRect(Vector2.Zero, Size, bg, radius);
+            renderer.DrawRoundedRectOutline(Vector2.Zero, Size, theme.DropdownBorderColor, radius, theme.FlatChrome ? 1f : 2f);
             base.OnRender(renderer, font);
         }
     }

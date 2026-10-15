@@ -50,10 +50,7 @@ namespace VirtualEditor.States
         private ICinematicEditor? _cinematicEditor;
         private INavigationDialog? _navigationDialog;
         private IPhysicsDialog? _physicsDialog;
-        private IRenderSettingsDialog? _renderSettingsDialog;
-        private IGlobalSettingsDialog? _globalSettingsDialog;
-        private IPostProcessEditor? _postProcessEditor;
-        private readonly GuiSettingsSheet _guiSettingsSheet = new GuiSettingsSheet();
+        private ISettingsWindow? _settingsWindow;
         private IConsoleWindow? _consoleWindow;
         private IInternetRadioWindow? _radioWindow;
         private INesPlayerWindow?     _nesPlayerWindow;
@@ -69,17 +66,16 @@ namespace VirtualEditor.States
         private float _recoveryIdleSeconds;
 
         // Chrome UI
-        private const float ChromeTopHeight = 60f;
         private const float StatusBarHeight = IEditorStatusBar.DefaultHeight;
 
         private IMainMenu? _mainMenu;
         private IToolBar? _toolBar;
         private IEditorStatusBar? _statusBar;
-        private ControlGroup? _transformGroup;
-        private ControlGroup? _modeGroup;
-        private ControlGroup? _snapGroup;
-        private ControlGroup? _cameraGroup;
-        private ControlGroup? _playbackGroup;
+        private ToolCluster? _transformGroup;
+        private ToolCluster? _modeGroup;
+        private ToolCluster? _snapGroup;
+        private ToolCluster? _cameraGroup;
+        private ToolCluster? _playbackGroup;
         private IButton? _btnOmni;
         private IButton? _btnTranslate;
         private IButton? _btnRotate;
@@ -102,6 +98,8 @@ namespace VirtualEditor.States
         private EditorTabGroup? _sceneViewTabGroup;
         private EditorTabGroup? _fullPlayHostGroup;
         private EditorTabGroup? _bottomTabGroup;
+        private ContentDrawer? _contentDrawer;
+        private float _bottomPinnedSplit;
         private bool _fullPlayActive;
         private bool _sceneLoadBusy;
         private bool _triedRestoreLastScene;
@@ -182,13 +180,14 @@ namespace VirtualEditor.States
             _dockManager = new WindowDockManager
             {
                 Size = new Vector2(Window.ClientSize.X, DockContentHeight()),
-                Position = new Vector2(0, ChromeTopHeight),
-                LeftWidth = 260f,
-                RightWidth = 300f,
+                Position = new Vector2(0, 60f),
+                LeftWidth = 80f,
+                RightWidth = 340f,
                 TopHeight = 180f,
                 BottomHeight = 200f
             };
             UI.Dock = _dockManager;
+            ApplyChromeLayout();
             WindowDockManager.AfterLayoutApplied += OnDockLayoutApplied;
 
             // Instantiate/get panels
@@ -208,6 +207,8 @@ namespace VirtualEditor.States
             _sceneGraphWindow = GlobalWindows.SceneGraph;
             _propertiesWindow = GlobalWindows.Properties;
             _sceneViewWindow = GlobalWindows.SceneView;
+            if (_sceneViewWindow != null)
+                _sceneViewWindow.ShowToolOverlay = true;
             _consoleWindow = GlobalWindows.ConsoleWindow;
             _consoleWindow.RegisterEditorConsole();
 
@@ -223,43 +224,40 @@ namespace VirtualEditor.States
             _sceneViewWindow.IsVisible = true;
             _consoleWindow.IsVisible = true;
 
-            // Center Group containing 3D Scene View
+            // Viewport takes the left; Scene Graph + Properties stack on the right
+            // so the 3D view has a continuous, wider frame.
             var centerGroup = new EditorTabGroup();
             centerGroup.AddWindow(_sceneViewWindow);
             _sceneViewTabGroup = centerGroup;
 
-            // Right Group containing Properties
-            var rightGroup = new EditorTabGroup();
-            rightGroup.AddWindow(_propertiesWindow);
+            var graphGroup = new EditorTabGroup();
+            graphGroup.AddWindow(_sceneGraphWindow);
 
-            // Split between Center and Right (horizontal split)
-            var centerRightSplit = new ISplitter
+            var propsGroup = new EditorTabGroup();
+            propsGroup.AddWindow(_propertiesWindow);
+
+            var rightSplit = new ISplitter
             {
-                Orientation = SplitterOrientation.Horizontal,
-                SplitPoint = 0.7f,
+                Orientation = SplitterOrientation.Vertical,
+                SplitPoint = 0.38f,
                 MinChildSize = 50f
             };
-            centerRightSplit.Control1 = centerGroup;
-            centerRightSplit.Control2 = rightGroup;
+            rightSplit.Control1 = graphGroup;
+            rightSplit.Control2 = propsGroup;
 
-            // Left Group containing Scene Graph
-            var leftGroup = new EditorTabGroup();
-            leftGroup.AddWindow(_sceneGraphWindow);
-
-            // Upper part: split between Left and CenterRight (horizontal split)
             var upperSplit = new ISplitter
             {
                 Orientation = SplitterOrientation.Horizontal,
-                SplitPoint = 0.2f,
+                SplitPoint = 0.78f,
                 MinChildSize = 50f
             };
-            upperSplit.Control1 = leftGroup;
-            upperSplit.Control2 = centerRightSplit;
+            upperSplit.Control1 = centerGroup;
+            upperSplit.Control2 = rightSplit;
 
-            // Bottom Group containing Content Browser and Console Output
-            var bottomGroup = new EditorTabGroup();
+            // Bottom strip: Content + Console sit as tabs. Click peeks a drawer; double-click pins.
+            var bottomGroup = new EditorTabGroup { AutoHideBottom = true };
             bottomGroup.AddWindow(_contentBrowser);
-            bottomGroup.AddWindow(_consoleWindow);
+            bottomGroup.AddWindow(_consoleWindow, activate: false);
             _bottomTabGroup = bottomGroup;
 
             // Root split: split between Upper part and Bottom part (vertical split)
@@ -267,12 +265,18 @@ namespace VirtualEditor.States
             {
                 Orientation = SplitterOrientation.Vertical,
                 SplitPoint = 0.7f,
-                MinChildSize = 50f
+                MinChildSize = 24f,
+                Control2FixedHeight = EditorTabGroup.TabBarHeight
             };
             rootSplit.Control1 = upperSplit;
             rootSplit.Control2 = bottomGroup;
 
             _dockManager.RootNode = rootSplit;
+
+            _contentDrawer = new ContentDrawer();
+            _contentDrawer.OnClosed = OnBottomDrawerClosed;
+            UI.AddOverlay(_contentDrawer);
+            ConfigureBottomAutoHide();
 
             EditorConsole.WriteLine("Editor ready.", 0.45f, 0.95f, 0.55f);
             VulkanRTManager.EnableSkeletalPickGpuReadback = true;
@@ -325,7 +329,7 @@ namespace VirtualEditor.States
             {
                 Id = "dialog-render-settings",
                 EnsureVisible = DocsEnsureRenderSettings,
-                AfterCapture = () => DocsHideDialog(_renderSettingsDialog)
+                AfterCapture = () => DocsHideDialog(_settingsWindow)
             });
             targets.Dialogs.Add(new DocsDialogCapture
             {
@@ -607,15 +611,8 @@ namespace VirtualEditor.States
 
         private IWindow? DocsEnsureRenderSettings()
         {
-            if (_renderSettingsDialog == null)
-            {
-                _renderSettingsDialog = new IRenderSettingsDialog();
-                _renderSettingsDialog.Position = new Vector2(Window.ClientSize.X / 2f - 235f, Window.ClientSize.Y / 2f - 250f);
-                UI.AddControl(_renderSettingsDialog);
-            }
-            _renderSettingsDialog.IsVisible = true;
-            _renderSettingsDialog.IsEnabled = true;
-            return _renderSettingsDialog;
+            OpenSettings(SettingsPage.Render, toggle: false);
+            return _settingsWindow;
         }
 
         private IWindow? DocsEnsureLightmapper()
@@ -775,12 +772,36 @@ namespace VirtualEditor.States
             else
             {
                 var parent = window.Parent;
+                var bottom = ResolveBottomTabGroup();
+                if (bottom != null && bottom.Windows.Contains(window))
+                {
+                    int index = bottom.Windows.IndexOf(window);
+                    if (index >= 0)
+                        bottom.ActiveTabIndex = index;
+                    if (bottom.IsPinned(window))
+                        PeekBottomTab(null);
+                    else
+                        PeekBottomTab(window);
+                    return;
+                }
+
                 if (parent is Virtual3D.UI.EditorTabGroup tabGroup)
                 {
                     int index = tabGroup.Windows.IndexOf(window);
                     if (index >= 0)
                     {
-                        tabGroup.ActiveTabIndex = index;
+                        if (tabGroup.AutoHideBottom)
+                        {
+                            tabGroup.ActiveTabIndex = index;
+                            if (tabGroup.IsPinned(window))
+                                PeekBottomTab(null);
+                            else
+                                PeekBottomTab(window);
+                        }
+                        else
+                        {
+                            tabGroup.ActiveTabIndex = index;
+                        }
                     }
                 }
                 else if (parent is Virtual3D.UI.IWindow hostWindow)
@@ -797,6 +818,136 @@ namespace VirtualEditor.States
                     BringFloatingRootToFront(window);
                 }
             }
+        }
+
+        private void ToggleContentDrawer()
+        {
+            PeekBottomTab(_contentBrowser);
+        }
+
+        private void PeekBottomTab(IWindow? window)
+        {
+            var bottom = ResolveBottomTabGroup();
+            if (_contentDrawer == null || UI == null)
+                return;
+
+            if (window == null)
+            {
+                if (_contentDrawer.IsOpen)
+                    _contentDrawer.Close();
+                return;
+            }
+
+            if (bottom != null && bottom.IsPinned(window))
+            {
+                int idx = bottom.Windows.IndexOf(window);
+                if (idx >= 0)
+                    bottom.ActiveTabIndex = idx;
+                if (_contentDrawer.IsOpen)
+                    _contentDrawer.Close();
+                return;
+            }
+
+            if (_contentDrawer.IsOpen && _contentDrawer.Hosted == window)
+            {
+                _contentDrawer.Close();
+                return;
+            }
+
+            if (_contentDrawer.Hosted != null && _contentDrawer.Hosted != window)
+            {
+                var prev = _contentDrawer.Hosted;
+                _contentDrawer.Detach();
+                bottom?.ReclaimFromPeek(prev);
+            }
+
+            bottom?.ReleaseChildForPeek(window);
+            if (bottom != null)
+            {
+                int idx = bottom.Windows.IndexOf(window);
+                if (idx >= 0)
+                    bottom.ActiveTabIndex = idx;
+            }
+
+            _contentDrawer.Attach(window);
+            _contentDrawer.Open();
+            SyncContentChip();
+        }
+
+        private void OnBottomDrawerClosed()
+        {
+            var hosted = _contentDrawer?.Hosted;
+            _contentDrawer?.Detach();
+            if (hosted != null)
+                ResolveBottomTabGroup()?.ReclaimFromPeek(hosted);
+            SyncContentChip();
+        }
+
+        private void OnBottomPinChanged()
+        {
+            var hosted = _contentDrawer?.Hosted;
+            if (hosted != null)
+            {
+                _contentDrawer?.Detach();
+                _contentDrawer?.CloseImmediate();
+                ResolveBottomTabGroup()?.ReclaimFromPeek(hosted);
+            }
+            ApplyBottomPinnedLayout();
+            SyncContentChip();
+        }
+
+        private void ApplyBottomPinnedLayout()
+        {
+            var bottom = ResolveBottomTabGroup();
+            if (bottom == null || _dockManager == null)
+                return;
+
+            ISplitter? split = bottom.Parent as ISplitter;
+            if (split == null || split.Control2 != bottom)
+                return;
+
+            split.MinChildSize = 24f;
+            if (bottom.HasPinned)
+            {
+                if (split.Control2FixedHeight != null)
+                    split.Control2FixedHeight = null;
+                float sp = _bottomPinnedSplit > 0.05f && _bottomPinnedSplit < 0.98f ? _bottomPinnedSplit : 0.70f;
+                split.SplitPoint = sp;
+            }
+            else
+            {
+                if (split.Control2FixedHeight == null)
+                    _bottomPinnedSplit = split.SplitPoint;
+                split.Control2FixedHeight = EditorTabGroup.TabBarHeight;
+            }
+            _dockManager.FlagLayoutDirty();
+        }
+
+        private void ConfigureBottomAutoHide()
+        {
+            var bottom = ResolveBottomTabGroup();
+            if (bottom == null)
+                return;
+
+            _bottomTabGroup = bottom;
+            bottom.AutoHideBottom = true;
+            bottom.PeekRequested = PeekBottomTab;
+            bottom.PinChanged = OnBottomPinChanged;
+
+            if (_contentBrowser != null && !bottom.Windows.Contains(_contentBrowser))
+                bottom.AddWindow(_contentBrowser, activate: false);
+            if (_consoleWindow != null && !bottom.Windows.Contains(_consoleWindow))
+                bottom.AddWindow(_consoleWindow, activate: false);
+
+            ApplyBottomPinnedLayout();
+        }
+
+        private void SyncContentChip()
+        {
+            if (_statusBar == null)
+                return;
+            _statusBar.ContentDrawerOpen = _contentDrawer != null && _contentDrawer.IsOpen
+                && _contentDrawer.Hosted == _contentBrowser;
         }
 
         /// <summary>
@@ -890,8 +1041,8 @@ namespace VirtualEditor.States
                     SetEditorMode(EditorMode.MeshEdit);
                 ShowWindow(_propertiesWindow);
             }});
-            windowsMenu.AddItem(new IMenuItem { Text = Loc.T("Content Browser"),   Icon = ProceduralIcons.Window,     Tooltip = Loc.T("Show Content Browser"),   OnClick = () => ShowWindow(_contentBrowser) });
-            windowsMenu.AddItem(new IMenuItem { Text = Loc.T("Console Output"),    Icon = ProceduralIcons.Window,     Tooltip = Loc.T("Show Console Output"),    OnClick = () => ShowWindow(_consoleWindow) });
+            windowsMenu.AddItem(new IMenuItem { Text = Loc.T("Content Browser"),   Icon = ProceduralIcons.Window,     Tooltip = Loc.T("Content drawer (Ctrl+Space); double-click tab to dock"),   OnClick = ToggleContentDrawer });
+            windowsMenu.AddItem(new IMenuItem { Text = Loc.T("Console Output"),    Icon = ProceduralIcons.Window,     Tooltip = Loc.T("Console drawer; double-click tab to dock"),    OnClick = () => ShowWindow(_consoleWindow) });
             var windowsTab = new IMenuItem(Loc.T("Windows"), null) { SubMenu = windowsMenu };
 
             var viewMenu = new IVerticalMenu();
@@ -1023,14 +1174,7 @@ namespace VirtualEditor.States
 
             // --- Tools Menu ---
             var toolsMenu = new IVerticalMenu();
-            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Render Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenRenderSettings() });
-            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Global Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenGlobalSettings() });
-            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Post Processes"), Icon = ProceduralIcons.Settings, OnClick = () => OpenPostProcesses() });
-            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Engine Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenEngineSettings() });
-            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Editor Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenEditorSettings() });
-            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Project Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenProjectSettings() });
-            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Scene Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenSceneSettings() });
-            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("GUI Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenGuiSettings() });
+            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenSettings(SettingsPage.Render) });
             toolsMenu.AddItem(new IMenuItem { IsSeparator = true });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Lightmapper"), Icon = ProceduralIcons.Lightmapper, OnClick = () => OpenLightmapper() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("CSG Tools"), Icon = ProceduralIcons.Node, OnClick = () => OpenCsgTools() });
@@ -1211,18 +1355,26 @@ namespace VirtualEditor.States
             UI.MainMenu = _mainMenu;
 
 
-            // --- ToolBar (ControlGroups: Transform | Mode | Snap | Camera | Playback) ---
-            _toolBar = new IToolBar();
+            // --- ToolBar (ToolClusters: Transform | Mode | Snap | Camera | Playback) ---
+            _toolBar = new IToolBar { PaddingLeft = 8f, PaddingRight = 8f, Interval = 8f, CollapseOverflow = true, AllowEdgeDock = true };
+            _toolBar.SetDockEdge((ToolBarDockEdge)EditorGlobals.ToolBarDock, notify: false);
+            _toolBar.DockEdgeChanged = () =>
+            {
+                EditorGlobals.ToolBarDock = (int)_toolBar.DockEdge;
+                EditorGlobals.SaveEditorConfig();
+                ApplyChromeLayout();
+            };
+            _toolBar.FloatingChanged = ApplyChromeLayout;
             _toolBar.Size = new Vector2(Window.ClientSize.X, 36);
             _toolBar.Position = new Vector2(0, 24);
 
-            var transformGroup = new ControlGroup(Loc.T("Transform"));
+            var transformGroup = new ToolCluster(Loc.T("Transform"));
             _transformGroup = transformGroup;
             _btnOmni = new IButton
             {
                 Icon = ProceduralIcons.Omni32,
                 IconOnly = true,
-                Size = new Vector2(23, 20),
+                Size = new Vector2(28, 26),
                 TintIcon = false,
                 Tooltip = Loc.T("Omni Gizmo (Move, Rotate, Scale)"),
                 OnClick = () => EditorGlobals.EditMode = ObjectEditMode.Omni
@@ -1233,7 +1385,7 @@ namespace VirtualEditor.States
             {
                 Icon = ProceduralIcons.Translate32,
                 IconOnly = true,
-                Size = new Vector2(23, 20),
+                Size = new Vector2(28, 26),
                 TintIcon = false,
                 Tooltip = Loc.T("Translate Gizmo"),
                 OnClick = () => EditorGlobals.EditMode = ObjectEditMode.Translate
@@ -1244,7 +1396,7 @@ namespace VirtualEditor.States
             {
                 Icon = ProceduralIcons.Rotate32,
                 IconOnly = true,
-                Size = new Vector2(23, 20),
+                Size = new Vector2(28, 26),
                 TintIcon = false,
                 Tooltip = Loc.T("Rotate Gizmo"),
                 OnClick = () => EditorGlobals.EditMode = ObjectEditMode.Rotate
@@ -1255,7 +1407,7 @@ namespace VirtualEditor.States
             {
                 Icon = ProceduralIcons.Scale32,
                 IconOnly = true,
-                Size = new Vector2(23, 20),
+                Size = new Vector2(28, 26),
                 TintIcon = false,
                 Tooltip = Loc.T("Scale Gizmo"),
                 OnClick = () => EditorGlobals.EditMode = ObjectEditMode.Scale
@@ -1266,7 +1418,7 @@ namespace VirtualEditor.States
             {
                 Icon = ProceduralIcons.Align32,
                 IconOnly = true,
-                Size = new Vector2(23, 20),
+                Size = new Vector2(28, 26),
                 TintIcon = false,
                 Tooltip = Loc.T("Align Gizmo (snap bounds to surface). Right-click for options."),
                 OnClick = () => EditorGlobals.EditMode = ObjectEditMode.Align,
@@ -1275,13 +1427,14 @@ namespace VirtualEditor.States
             transformGroup.AddControl(_btnAlign);
             _toolBar.AddTool(transformGroup);
 
-            _toolBar.AddSeparator(10);
+            _toolBar.AddTool(new ToolDivider());
 
-            var modeGroup = new ControlGroup(Loc.T("Mode"));
+            var modeGroup = new ToolCluster(Loc.T("Mode"));
             _modeGroup = modeGroup;
             _editorModeSelector = new EnumSelector(typeof(EditorMode))
             {
-                Size = new Vector2(160, 20),
+                Size = new Vector2(160, 24),
+                Icon = ProceduralIcons.SceneView,
                 SelectedValue = EditorGlobals.CurrentEditorMode,
                 Tooltip = Loc.T("Editor Mode (Scene / Terrain / Scene Draw / Decal Painter / Mesh Edit)"),
                 OnValueChanged = (val) =>
@@ -1294,7 +1447,8 @@ namespace VirtualEditor.States
 
             _spaceSelector = new EnumSelector(typeof(GizmoSpace))
             {
-                Size = new Vector2(140, 20),
+                Size = new Vector2(140, 24),
+                Icon = ProceduralIcons.Translate32,
                 SelectedValue = EditorGlobals.SpaceMode,
                 Tooltip = Loc.T("Gizmo Space (Local / World)"),
                 OnValueChanged = (val) =>
@@ -1310,7 +1464,8 @@ namespace VirtualEditor.States
 
             _selectModeSelector = new EnumSelector(typeof(SelectMode))
             {
-                Size = new Vector2(140, 20),
+                Size = new Vector2(140, 24),
+                Icon = ProceduralIcons.Node32,
                 SelectedValue = SelectMode.Node,
                 Tooltip = Loc.T("Selection Mode"),
                 OnValueChanged = (val) =>
@@ -1328,15 +1483,15 @@ namespace VirtualEditor.States
             modeGroup.AddControl(_selectModeSelector);
             _toolBar.AddTool(modeGroup);
 
-            _toolBar.AddSeparator(10);
+            _toolBar.AddTool(new ToolDivider());
 
-            var snapGroup = new ControlGroup(Loc.T("Snap"));
+            var snapGroup = new ToolCluster(Loc.T("Snap"));
             _snapGroup = snapGroup;
             _btnTranslateStep = new IButton
             {
                 Icon = ProceduralIcons.TranslateStep32,
                 IconOnly = true,
-                Size = new Vector2(23, 20),
+                Size = new Vector2(28, 26),
                 TintIcon = false,
                 Tooltip = Loc.T("Translate step snap"),
                 OnClick = () =>
@@ -1352,7 +1507,7 @@ namespace VirtualEditor.States
             {
                 Icon = ProceduralIcons.RotateStep32,
                 IconOnly = true,
-                Size = new Vector2(23, 20),
+                Size = new Vector2(28, 26),
                 TintIcon = false,
                 Tooltip = Loc.T("Rotate step snap"),
                 OnClick = () =>
@@ -1365,14 +1520,15 @@ namespace VirtualEditor.States
             snapGroup.AddControl(_btnRotateStep);
             _toolBar.AddTool(snapGroup);
 
-            _toolBar.AddSeparator(10);
+            _toolBar.AddTool(new ToolDivider());
 
-            var cameraGroup = new ControlGroup(Loc.T("Camera"));
+            var cameraGroup = new ToolCluster(Loc.T("Camera"));
             _cameraGroup = cameraGroup;
             _cameraSelector = new ISelector
             {
                 Label = Loc.T("Game Cam"),
-                Size = new Vector2(200, 20),
+                Icon = ProceduralIcons.Camera128,
+                Size = new Vector2(200, 24),
                 Items = new List<string> { "None" },
                 SelectedIndex = 0,
                 Tooltip = Loc.T("Active Game Camera")
@@ -1384,7 +1540,7 @@ namespace VirtualEditor.States
             cameraGroup.AddControl(_cameraSelector);
             _toolBar.AddTool(cameraGroup);
 
-            var playbackGroup = new ControlGroup(Loc.T("Playback"))
+            var playbackGroup = new ToolCluster(Loc.T("Playback"))
             {
                 HorizontalAnchor = UIAnchorX.Center
             };
@@ -1393,7 +1549,7 @@ namespace VirtualEditor.States
             {
                 Icon = ProceduralIcons.Play32,
                 IconOnly = true,
-                Size = new Vector2(23, 20),
+                Size = new Vector2(28, 26),
                 TintIcon = false,
                 Tooltip = Loc.T("Play Scene"),
                 OnClick = StartPlay
@@ -1404,7 +1560,7 @@ namespace VirtualEditor.States
             {
                 Icon = ProceduralIcons.Pause32,
                 IconOnly = true,
-                Size = new Vector2(23, 20),
+                Size = new Vector2(28, 26),
                 TintIcon = false,
                 Tooltip = Loc.T("Pause / Resume (F1)"),
                 OnClick = TogglePausePlay
@@ -1415,7 +1571,7 @@ namespace VirtualEditor.States
             {
                 Icon = ProceduralIcons.Stop32,
                 IconOnly = true,
-                Size = new Vector2(23, 20),
+                Size = new Vector2(28, 26),
                 TintIcon = false,
                 Tooltip = Loc.T("Stop Scene"),
                 OnClick = StopPlay
@@ -1424,7 +1580,8 @@ namespace VirtualEditor.States
 
             _playDisplaySelector = new EnumSelector(typeof(PlayDisplayMode))
             {
-                Size = new Vector2(90, 20),
+                Size = new Vector2(90, 24),
+                Icon = ProceduralIcons.Window32,
                 ShowTypePrefix = false,
                 SelectedValue = EditorGlobals.PreferredPlayDisplayMode,
                 Tooltip = Loc.T("Play display (Full / Editor)")
@@ -1448,12 +1605,79 @@ namespace VirtualEditor.States
                 Position = new Vector2(0, Window.ClientSize.Y - StatusBarHeight)
             };
             UI.StatusBar = _statusBar;
+            _statusBar.OnToggleContentDrawer = ToggleContentDrawer;
 
             ProjectInfo.CurrentRunMode = RunMode.Stopped;
         }
 
-        private float DockContentHeight() =>
-            Math.Max(0f, Window.ClientSize.Y - ChromeTopHeight - StatusBarHeight);
+        private float DockContentHeight()
+        {
+            if (_dockManager != null && _dockManager.Size.Y > 1f)
+                return _dockManager.Size.Y;
+            return Math.Max(0f, Window.ClientSize.Y - 60f - StatusBarHeight);
+        }
+
+        /// <summary>Place the menu, toolbar, dock, and status bar from the toolbar's dock edge.</summary>
+        private void ApplyChromeLayout()
+        {
+            float w = Window.ClientSize.X;
+            float h = Window.ClientSize.Y;
+            const float menuH = 24f;
+            const float barH = 36f;
+
+            if (_mainMenu != null)
+            {
+                _mainMenu.Position = Vector2.Zero;
+                _mainMenu.Size = new Vector2(w, menuH);
+            }
+
+            if (_statusBar != null)
+            {
+                _statusBar.Size = new Vector2(w, StatusBarHeight);
+                _statusBar.Position = new Vector2(0f, h - StatusBarHeight);
+            }
+
+            float bodyTop = menuH;
+            float bodyH = Math.Max(0f, h - menuH - StatusBarHeight);
+            float dockX = 0f, dockY = bodyTop, dockW = w, dockH = bodyH;
+
+            if (_toolBar != null && _toolBar.IsVisible && !_toolBar.IsFloating)
+            {
+                float thick = _toolBar.IsVertical ? _toolBar.MeasureDockSpan() : barH;
+                switch (_toolBar.DockEdge)
+                {
+                    case ToolBarDockEdge.Left:
+                        _toolBar.Position = new Vector2(0f, bodyTop);
+                        _toolBar.Size = new Vector2(thick, bodyH);
+                        dockX = thick;
+                        dockW = Math.Max(0f, w - thick);
+                        break;
+                    case ToolBarDockEdge.Right:
+                        _toolBar.Position = new Vector2(w - thick, bodyTop);
+                        _toolBar.Size = new Vector2(thick, bodyH);
+                        dockW = Math.Max(0f, w - thick);
+                        break;
+                    case ToolBarDockEdge.Bottom:
+                        _toolBar.Position = new Vector2(0f, h - StatusBarHeight - barH);
+                        _toolBar.Size = new Vector2(w, barH);
+                        dockH = Math.Max(0f, bodyH - barH);
+                        break;
+                    default:
+                        _toolBar.Position = new Vector2(0f, bodyTop);
+                        _toolBar.Size = new Vector2(w, barH);
+                        dockY = bodyTop + barH;
+                        dockH = Math.Max(0f, bodyH - barH);
+                        break;
+                }
+            }
+
+            if (_dockManager != null && _dockManager.IsVisible)
+            {
+                _dockManager.Position = new Vector2(dockX, dockY);
+                _dockManager.Size = new Vector2(dockW, dockH);
+                _dockManager.RecalculateLayout();
+            }
+        }
 
         private void TryRestoreLastScene()
         {
@@ -2474,12 +2698,8 @@ namespace VirtualEditor.States
                 _statusBar.Position = new Vector2(0, Window.ClientSize.Y - StatusBarHeight);
             }
             if (_dockManager != null)
-            {
                 _dockManager.IsVisible = true;
-                _dockManager.Position = new Vector2(0, ChromeTopHeight);
-                _dockManager.Size = new Vector2(Window.ClientSize.X, DockContentHeight());
-                _dockManager.RecalculateLayout();
-            }
+            ApplyChromeLayout();
         }
 
         public override void UpdateState(FrameEventArgs args)
@@ -2550,6 +2770,7 @@ namespace VirtualEditor.States
             }
 
             UpdateToolbarHighlights();
+            SyncContentChip();
 
             if (DocsCaptureSession.IsActive)
             {
@@ -2643,6 +2864,11 @@ namespace VirtualEditor.States
             if (GameInput.IsKeyPressed(Keys.V))
             {
                 EditorNodeCommands.PasteNode();
+                return;
+            }
+            if (GameInput.IsKeyPressed(Keys.Space))
+            {
+                ToggleContentDrawer();
             }
         }
 
@@ -3063,30 +3289,7 @@ namespace VirtualEditor.States
                 return;
             }
 
-            if (_mainMenu != null)
-            {
-                _mainMenu.Size = new Vector2(e.Width, 24);
-                _mainMenu.Position = new Vector2(0, 0);
-            }
-
-            if (_toolBar != null)
-            {
-                _toolBar.Size = new Vector2(e.Width, 36);
-                _toolBar.Position = new Vector2(0, 24);
-            }
-
-            if (_statusBar != null)
-            {
-                _statusBar.Size = new Vector2(e.Width, StatusBarHeight);
-                _statusBar.Position = new Vector2(0, e.Height - StatusBarHeight);
-            }
-
-            if (_dockManager != null)
-            {
-                _dockManager.Position = new Vector2(0, ChromeTopHeight);
-                _dockManager.Size = new Vector2(e.Width, Math.Max(0f, e.Height - ChromeTopHeight - StatusBarHeight));
-                _dockManager.RecalculateLayout();
-            }
+            ApplyChromeLayout();
         }
 
         private GraphNode? FindNodeOrChildByName(GraphNode parent, string name)
@@ -3309,6 +3512,8 @@ namespace VirtualEditor.States
             GlobalWindows.ContentBrowser = null;
             GlobalWindows.ConsoleWindow = null;
 
+            if (_sceneViewWindow != null)
+                _sceneViewWindow.ShowToolOverlay = false;
             _sceneViewWindow = null;
             _sceneGraphWindow = null;
             _propertiesWindow = null;
@@ -3344,6 +3549,12 @@ namespace VirtualEditor.States
             if (UI.StatusBar == _statusBar) UI.StatusBar = null;
             _statusBar = null;
             _bottomTabGroup = null;
+            if (_contentDrawer != null)
+            {
+                _contentDrawer.Detach();
+                UI.Overlays.Remove(_contentDrawer);
+                _contentDrawer = null;
+            }
 
             NavigationEditor.ResetAll();
             NavigationEditor.OnSceneGraphChanged = null;
@@ -3557,61 +3768,26 @@ namespace VirtualEditor.States
                 PrewarmNodeMaterials(child, rt);
         }
 
-        private void OpenRenderSettings()
+        private void OpenSettings(SettingsPage page, bool toggle = true)
         {
-            if (_renderSettingsDialog == null)
+            bool created = false;
+            if (_settingsWindow == null)
             {
-                _renderSettingsDialog = new IRenderSettingsDialog();
-                _renderSettingsDialog.Position = new Vector2(Window.ClientSize.X / 2 - 235, Window.ClientSize.Y / 2 - 250);
-                UI.AddControl(_renderSettingsDialog);
+                _settingsWindow = new ISettingsWindow();
+                _settingsWindow.Position = new Vector2(Window.ClientSize.X / 2f - 430f, Window.ClientSize.Y / 2f - 280f);
+                UI.AddControl(_settingsWindow);
+                created = true;
             }
-            else
+            if (!created && toggle && _settingsWindow.IsVisible && _settingsWindow.ActivePage == page)
             {
-                _renderSettingsDialog.IsVisible = !_renderSettingsDialog.IsVisible;
-                _renderSettingsDialog.IsEnabled = _renderSettingsDialog.IsVisible;
-            }
-        }
-
-        private void OpenGlobalSettings()
-        {
-            if (_globalSettingsDialog == null)
-            {
-                _globalSettingsDialog = new IGlobalSettingsDialog();
-                _globalSettingsDialog.Position = new Vector2(Window.ClientSize.X / 2 - 320, Window.ClientSize.Y / 2 - 210);
-                UI.AddControl(_globalSettingsDialog);
-            }
-            else
-            {
-                _globalSettingsDialog.IsVisible = !_globalSettingsDialog.IsVisible;
-                _globalSettingsDialog.IsEnabled = _globalSettingsDialog.IsVisible;
-            }
-        }
-
-        private void OpenPostProcesses()
-        {
-            if (_postProcessEditor == null)
-            {
-                _postProcessEditor = new IPostProcessEditor();
-                _postProcessEditor.Position = new Vector2(Window.ClientSize.X / 2f - 260f, Window.ClientSize.Y / 2f - 210f);
-                UI.AddControl(_postProcessEditor);
-            }
-            else
-            {
-                _postProcessEditor.IsVisible = !_postProcessEditor.IsVisible;
-                _postProcessEditor.IsEnabled = _postProcessEditor.IsVisible;
-            }
-        }
-
-        private void OpenGuiSettings()
-        {
-            if (EditorGlobals.CurrentGraph == null)
+                _settingsWindow.IsVisible = false;
+                _settingsWindow.IsEnabled = false;
                 return;
-
-            _guiSettingsSheet.Bind(EditorGlobals.CurrentGraph);
-            EditorGlobals.PropertyTargetPinned = true;
-            EditorGlobals.PropertyTarget = _guiSettingsSheet;
-            ShowWindow(_propertiesWindow);
+            }
+            _settingsWindow.Show(page);
         }
+
+        private void OpenRenderSettings() => OpenSettings(SettingsPage.Render);
 
         private void StartArrayModifier()
         {
@@ -3735,50 +3911,6 @@ namespace VirtualEditor.States
             }
         }
 
-        private void OpenEngineSettings()
-        {
-            if (EngineSettings.HasPersistedSettings())
-                EngineSettings.Load();
-            else
-            {
-                EngineSettings.CaptureFromRuntime();
-                EngineSettings.Save();
-            }
-
-            EditorGlobals.PropertyTargetPinned = true;
-            EditorGlobals.PropertyTarget = EngineSettings.Current;
-            ShowWindow(_propertiesWindow);
-        }
-
-        private void OpenEditorSettings()
-        {
-            EditorSettings.Load();
-            EditorSettings.Save();
-
-            EditorGlobals.PropertyTargetPinned = true;
-            EditorGlobals.PropertyTarget = EditorSettings.Current;
-            ShowWindow(_propertiesWindow);
-        }
-
-        private void OpenProjectSettings()
-        {
-            ProjectSettings.Load();
-            ProjectSettings.Save();
-
-            EditorGlobals.PropertyTargetPinned = true;
-            EditorGlobals.PropertyTarget = ProjectSettings.Current;
-            ShowWindow(_propertiesWindow);
-        }
-
-        private void OpenSceneSettings()
-        {
-            if (EditorGlobals.CurrentGraph == null)
-                return;
-
-            EditorGlobals.PropertyTargetPinned = true;
-            EditorGlobals.PropertyTarget = EditorGlobals.CurrentGraph;
-            ShowWindow(_propertiesWindow);
-        }
 
         private void OpenNavigation()
         {
@@ -3951,6 +4083,7 @@ namespace VirtualEditor.States
             }
 
             UpdateToolbarHighlights();
+            ConfigureBottomAutoHide();
         }
 
         private void EnsureTerrainToolsWindow()
@@ -4217,13 +4350,10 @@ namespace VirtualEditor.States
                 if (bottom != null)
                 {
                     if (!bottom.Windows.Contains(_cinematicEditor))
-                        bottom.AddWindow(_cinematicEditor);
-                    else
-                        bottom.ActiveTabIndex = bottom.Windows.IndexOf(_cinematicEditor);
-
+                        bottom.AddWindow(_cinematicEditor, activate: false);
                     _cinematicEditor.IsVisible = true;
                     _cinematicEditor.IsEnabled = true;
-                    _dockManager?.FlagLayoutDirty();
+                    PeekBottomTab(_cinematicEditor);
                     return;
                 }
 

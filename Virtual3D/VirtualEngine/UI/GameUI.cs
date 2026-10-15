@@ -298,7 +298,7 @@ namespace Virtual3D.UI
         }
         public static Font? CurrentFont { get; set; }
         public static Font? NarrationFont { get; set; }
-        public static UITheme CurrentTheme { get; set; } = new ThemeDark();
+        public static UITheme CurrentTheme { get; set; } = new ThemeModernDark();
 
         /// <summary>Optional play-mode theme from scene GUI settings (does not replace editor chrome).</summary>
         public static UITheme? PlayTheme { get; set; }
@@ -1260,6 +1260,9 @@ namespace Virtual3D.UI
             {
                 DrawTooltip(renderer, _tooltipControl);
             }
+
+            if (ReferenceEquals(this, GameManager.PlayOrCurrentUI) || UseGameChrome || RenderDragVisual)
+                PointerReadout.Draw(renderer, uiFont);
 
             if (includePlayOverlays)
                 RenderPlayOverlays(renderer);

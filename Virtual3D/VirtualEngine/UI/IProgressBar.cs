@@ -77,25 +77,36 @@ namespace Virtual3D.UI
             // because the renderer already has our world transform pushed.
 
             float display = MathHelper.Clamp(_visualProgress, 0f, 1f);
-
-            // Draw background
-            renderer.DrawRect(Vector2.Zero, Size, BackgroundColor, null, BlendMode.Solid);
-
-            // Draw progress fill
-            if (display > 0)
+            var theme = GameUI.CurrentTheme;
+            if (theme.FlatChrome)
             {
-                float fillWidth = Size.X * display;
-                renderer.DrawRect(Vector2.Zero, new Vector2(fillWidth, Size.Y), FillColor, null, BlendMode.Alpha);
-                
-                // Subtle highlight at the leading edge
-                if (fillWidth > 2)
+                float radius = Size.Y * 0.5f;
+                Vector4 track = BackgroundColor.W > 0.01f ? BackgroundColor : theme.SliderTrackBgTopColor;
+                Vector4 fill = FillColor.W > 0.01f ? FillColor : theme.ButtonSelectedBorderColor;
+                renderer.DrawRoundedRect(Vector2.Zero, Size, track, radius, BlendMode.Solid);
+                if (display > 0)
                 {
-                    renderer.DrawRect(new Vector2(fillWidth - 2, 0), new Vector2(2, Size.Y), new Vector4(1, 1, 1, 0.3f), null);
+                    float fillWidth = Size.X * display;
+                    float fillRadius = Math.Min(radius, fillWidth * 0.5f);
+                    renderer.DrawRoundedRect(Vector2.Zero, new Vector2(fillWidth, Size.Y), fill, fillRadius, BlendMode.Alpha);
                 }
+                renderer.DrawRoundedRectOutline(Vector2.Zero, Size, BorderColor, radius, 1.0f);
             }
+            else
+            {
+                renderer.DrawRect(Vector2.Zero, Size, BackgroundColor, null, BlendMode.Solid);
 
-            // Draw border
-            renderer.DrawRectOutline(Vector2.Zero, Size, BorderColor, 1.0f);
+                if (display > 0)
+                {
+                    float fillWidth = Size.X * display;
+                    renderer.DrawRect(Vector2.Zero, new Vector2(fillWidth, Size.Y), FillColor, null, BlendMode.Alpha);
+
+                    if (fillWidth > 2)
+                        renderer.DrawRect(new Vector2(fillWidth - 2, 0), new Vector2(2, Size.Y), new Vector4(1, 1, 1, 0.3f), null);
+                }
+
+                renderer.DrawRectOutline(Vector2.Zero, Size, BorderColor, 1.0f);
+            }
 
             // Draw percentage text — same value as fill (not the unsmoothed target).
             // Prefer play/game font when UseGameChrome (GamePlayer has no editor CurrentFont).

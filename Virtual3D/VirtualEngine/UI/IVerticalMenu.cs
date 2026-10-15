@@ -115,6 +115,7 @@ namespace Virtual3D.UI
 
             IsVisible = true;
             IsEnabled = true;
+            _openT = UIAnim.Enabled ? 0f : 1f;
             // Submenus must not steal ActiveContextMenu from the root: outside-click dismiss
             // would close only the submenu and orphan the root (root hit-test covers submenus).
             if (Parent is not IVerticalMenu)
@@ -203,19 +204,38 @@ namespace Virtual3D.UI
         {
             if (!IsVisible) return;
 
-            // Draw modern flat rounded background
             float radius = VisualCornerRadius;
+            bool flat = GameUI.CurrentTheme.FlatChrome;
+            bool revealing = flat && _openT < 0.999f;
+            if (revealing)
+            {
+                float e = 1f - MathF.Pow(1f - _openT, 3f);
+                renderer.PushScissor(new Vector2(-12f, -2f), new Vector2(Size.X + 24f, Math.Max(1f, Size.Y * e) + 14f));
+            }
+
+            if (flat)
+            {
+                renderer.DrawRoundedRect(new Vector2(0f, 4f), Size + new Vector2(0f, 2f), new Vector4(0f, 0f, 0f, GameUI.CurrentTheme.IsLight ? 0.10f : 0.35f), radius + 2f);
+            }
+
+            // Draw modern flat rounded background
             renderer.DrawRoundedRect(Vector2.Zero, Size, BackgroundColor, radius);
             
             // Draw Border
             renderer.DrawRoundedRectOutline(Vector2.Zero, Size, BorderColor, radius, 1.0f);
 
             base.OnRender(renderer, font);
+
+            if (revealing)
+                renderer.PopScissor();
         }
+
+        private float _openT = 1f;
 
         public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
         {
             if (!IsVisible) return;
+            _openT = UIAnim.Approach(_openT, 1f, (float)args.Time, UIAnim.Medium);
             base.OnUpdate(args);
         }
 

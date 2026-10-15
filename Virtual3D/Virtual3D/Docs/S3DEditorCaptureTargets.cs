@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Virtual3D.UI;
 
@@ -9,11 +9,11 @@ namespace VirtualEditor.Docs
     {
         public IMainMenu? MainMenu { get; set; }
         public IToolBar? ToolBar { get; set; }
-        public ControlGroup? TransformGroup { get; set; }
-        public ControlGroup? ModeGroup { get; set; }
-        public ControlGroup? SnapGroup { get; set; }
-        public ControlGroup? CameraGroup { get; set; }
-        public ControlGroup? PlaybackGroup { get; set; }
+        public ToolCluster? TransformGroup { get; set; }
+        public ToolCluster? ModeGroup { get; set; }
+        public ToolCluster? SnapGroup { get; set; }
+        public ToolCluster? CameraGroup { get; set; }
+        public ToolCluster? PlaybackGroup { get; set; }
         public IWindow? SceneView { get; set; }
         public IWindow? SceneGraph { get; set; }
         public IWindow? Properties { get; set; }

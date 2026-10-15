@@ -253,8 +253,8 @@ namespace Virtual3D.Draw
             string physicalPath = ResourceManager.GetPath(normalized);
             string diskCachePath = physicalPath + ".lfm";
 
-            // 1. Local cooked cache (.lfm beside source on disk)
-            if (File.Exists(diskCachePath))
+            // 1. Local cooked cache (.lfm beside source on disk) — skip if source is newer
+            if (NativeModelCache.IsUsableCacheForSource(diskCachePath, physicalPath))
             {
                 var cached = NativeModelCache.Load(diskCachePath, null);
                 if (TryPickAnimationClip(cached, animationIndex, preferredClipName, out var cachedClip, out var cachedBinds))
@@ -465,14 +465,26 @@ namespace Virtual3D.Draw
                 Console.Out.Flush();
             }
 
-            // 1. Try to load from high-speed native cache
+            // 1. Try to load from high-speed native cache (version + source mtime)
             Stage($"checking native cache ({cachePath})...");
-            var cachedModel = NativeModelCache.Load(cachePath, shaderBound);
-            if (cachedModel != null)
+            if (NativeModelCache.IsUsableCacheForSource(cachePath, filePath))
             {
-                sw.Stop();
-                Console.WriteLine($"[ModelImporter] Finished loading {fileName} in {sw.Elapsed.TotalMilliseconds:F2}ms (Native Cache Method)");
-                return cachedModel;
+                var cachedModel = NativeModelCache.Load(cachePath, shaderBound);
+                if (cachedModel != null)
+                {
+                    sw.Stop();
+                    Console.WriteLine($"[ModelImporter] Finished loading {fileName} in {sw.Elapsed.TotalMilliseconds:F2}ms (Native Cache Method)");
+                    return cachedModel;
+                }
+            }
+            else if (File.Exists(cachePath))
+            {
+                Stage("cache stale/outdated — deleting before recook...");
+                try { File.Delete(cachePath); }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[ModelImporter] Warning: could not delete stale cache: {ex.Message}");
+                }
             }
 
             // 2. Fallback to slow Assimp parse if cache is missing or outdated
@@ -858,21 +870,37 @@ namespace Virtual3D.Draw
             mat.EmissiveMap = null;
             mat.HeightMap = null;
 
-            // Expand once before heuristics so sibling maps can be found anywhere in the project.
-            if (!string.IsNullOrWhiteSpace(projectPath))
-                TextureImporter.AppendAllProjectSubdirectories(searchDirs, projectPath);
+            // Only rediscover sibling maps when Assimp (or a packed RM tip) authored at least one
+            // path. Untextured FBX materials must stay lit-only — never invent maps from Content/.
+            bool hadAssimpMapTip =
+                !string.IsNullOrWhiteSpace(albedoPath)
+                || !string.IsNullOrWhiteSpace(normalPath)
+                || !string.IsNullOrWhiteSpace(metallicPath)
+                || !string.IsNullOrWhiteSpace(roughnessPath)
+                || !string.IsNullOrWhiteSpace(packedMetalRoughPath)
+                || mat.AlbedoMap != null
+                || mat.NormalMap != null
+                || mat.MetallicMap != null
+                || mat.RoughnessMap != null;
 
-            // 2. Heuristic / folder scan — dedicated metallic/roughness first, packed RM only for leftovers.
-            string? baseMap = albedoPath ?? normalPath ?? packedMetalRoughPath ?? metallicPath ?? mat.AlbedoMap?.Path;
-            TextureImporter.ApplyMissingPBRMaps(
-                mat,
-                baseMap,
-                searchDirs,
-                "ModelImporter",
-                meshStem: meshStem);
+            if (hadAssimpMapTip)
+            {
+                // Expand once before heuristics so sibling maps can be found anywhere in the project.
+                if (!string.IsNullOrWhiteSpace(projectPath))
+                    TextureImporter.AppendAllProjectSubdirectories(searchDirs, projectPath);
 
-            if (packedMetalRoughPath != null)
-                TextureImporter.ApplyPackedMetallicRoughnessMaps(mat, packedMetalRoughPath, searchDirs, "ModelImporter");
+                // Heuristic / folder scan — dedicated metallic/roughness first, packed RM leftovers.
+                string? baseMap = albedoPath ?? normalPath ?? packedMetalRoughPath ?? metallicPath ?? mat.AlbedoMap?.Path;
+                TextureImporter.ApplyMissingPBRMaps(
+                    mat,
+                    baseMap,
+                    searchDirs,
+                    "ModelImporter",
+                    meshStem: meshStem);
+
+                if (packedMetalRoughPath != null)
+                    TextureImporter.ApplyPackedMetallicRoughnessMaps(mat, packedMetalRoughPath, searchDirs, "ModelImporter");
+            }
 
             TrackPBRMapTextures(mat, model);
 

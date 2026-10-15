@@ -1060,9 +1060,10 @@ namespace Virtual3D.IO
             {
                 string cachePath = file + ".lfm";
                 bool cacheExists = File.Exists(cachePath);
+                bool cacheUsable = cacheExists && NativeModelCache.IsUsableCacheForSource(cachePath, file);
+                bool recookNeeded = !cacheUsable;
                 bool cacheCurrent = cacheExists && NativeModelCache.IsCurrentCache(cachePath);
-                bool sourceNewerThanCache = cacheExists && File.GetLastWriteTimeUtc(file) > File.GetLastWriteTimeUtc(cachePath);
-                bool recookNeeded = !cacheExists || !cacheCurrent || sourceNewerThanCache;
+                bool sourceNewerThanCache = cacheExists && NativeModelCache.SourceContentStampUtc(file) > File.GetLastWriteTimeUtc(cachePath);
                 if (recookNeeded)
                 {
                     string reason = !cacheExists

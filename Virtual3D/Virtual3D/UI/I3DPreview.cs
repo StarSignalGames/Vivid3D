@@ -871,7 +871,7 @@ namespace VirtualEditor.UI
                 _gizmoDragPausedOutside = false;
             }
 
-            Vector2 delta = new Vector2(GameInput.MouseDeltaX, GameInput.MouseDeltaY);
+            Vector2 delta = GameInput.TrueMouseDelta;
             gizmo.OnMouseMove(localMouse, delta, Camera, viewportSize);
             return gizmo.IsDragging;
         }

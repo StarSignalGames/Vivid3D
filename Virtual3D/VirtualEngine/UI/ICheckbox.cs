@@ -1,4 +1,5 @@
 using OpenTK.Mathematics;
+using OpenTK.Windowing.Common;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using Virtual3D.Draw;
 using System;
@@ -19,6 +20,17 @@ namespace Virtual3D.UI
         [Browsable(false)]
         public Action<bool>? OnValueChanged { get; set; }
 
+        private float _checkT;
+        private float _hoverT;
+
+        public override void OnUpdate(FrameEventArgs args)
+        {
+            base.OnUpdate(args);
+            float dt = Math.Max(0.0001f, (float)args.Time);
+            _checkT = UIAnim.Approach(_checkT, IsChecked ? 1f : 0f, dt, UIAnim.Fast);
+            _hoverT = UIAnim.Approach(_hoverT, _isHovered ? 1f : 0f, dt, UIAnim.Fast);
+        }
+
         public override void OnMouseDown(MouseButton button)
         {
             base.OnMouseDown(button);
@@ -34,43 +46,58 @@ namespace Virtual3D.UI
             var theme = GameUI.CurrentTheme;
 
             float boxSize = Math.Min(Size.Y, 16);
-            float radius = 3.5f;
+            float radius = theme.FlatChrome ? 4f : 3.5f;
             Vector2 boxPos = new Vector2(4, (Size.Y - boxSize) * 0.5f);
             Vector2 boxSizeVec = new Vector2(boxSize, boxSize);
+            Vector4 accent = theme.TabActiveHeaderLineColor;
 
-            Vector4 border = _isHovered || IsChecked
-                ? Vector4.Lerp(theme.CheckboxBorderColor, theme.CheckboxHoverBorderColor, _isHovered ? 1f : 0.65f)
-                : theme.CheckboxBorderColor;
-
-            if (IsChecked)
+            if (theme.FlatChrome)
             {
-                Vector4 accent = theme.TabActiveHeaderLineColor;
-                Vector4 checkedTop = Vector4.Lerp(theme.CheckboxCheckedTopColor, accent * new Vector4(0.72f, 0.72f, 0.72f, 1f) + new Vector4(0.08f, 0.08f, 0.10f, 0f), 0.75f);
-                Vector4 checkedBottom = Vector4.Lerp(theme.CheckboxCheckedBottomColor, accent * new Vector4(0.52f, 0.52f, 0.52f, 1f) + new Vector4(0.04f, 0.04f, 0.06f, 0f), 0.75f);
-                renderer.DrawRoundedRectGradientVertical(
-                    boxPos,
-                    boxSizeVec,
-                    checkedTop,
-                    checkedBottom,
-                    radius,
-                    BlendMode.Solid);
+                Vector4 fill = Vector4.Lerp(theme.CheckboxBgTopColor, accent, _checkT);
+                renderer.DrawRoundedRect(boxPos, boxSizeVec, fill, radius, BlendMode.Solid);
+                Vector4 border = Vector4.Lerp(theme.CheckboxBorderColor, accent, Math.Max(_hoverT, _checkT));
+                renderer.DrawRoundedRectOutline(boxPos, boxSizeVec, border, radius, 1.0f, BlendMode.Solid);
+                if (_checkT > 0.02f)
+                {
+                    Vector4 check = theme.CheckboxCheckColor;
+                    DrawCheckmark(renderer, boxPos, boxSize, new Vector4(check.X, check.Y, check.Z, check.W * _checkT));
+                }
             }
             else
             {
-                renderer.DrawRoundedRectGradientVertical(
-                    boxPos,
-                    boxSizeVec,
-                    theme.CheckboxBgTopColor,
-                    theme.CheckboxBgBottomColor,
-                    radius,
-                    BlendMode.Solid);
+                Vector4 border = _isHovered || IsChecked
+                    ? Vector4.Lerp(theme.CheckboxBorderColor, theme.CheckboxHoverBorderColor, _isHovered ? 1f : 0.65f)
+                    : theme.CheckboxBorderColor;
+
+                if (IsChecked)
+                {
+                    Vector4 checkedTop = Vector4.Lerp(theme.CheckboxCheckedTopColor, accent * new Vector4(0.72f, 0.72f, 0.72f, 1f) + new Vector4(0.08f, 0.08f, 0.10f, 0f), 0.75f);
+                    Vector4 checkedBottom = Vector4.Lerp(theme.CheckboxCheckedBottomColor, accent * new Vector4(0.52f, 0.52f, 0.52f, 1f) + new Vector4(0.04f, 0.04f, 0.06f, 0f), 0.75f);
+                    renderer.DrawRoundedRectGradientVertical(
+                        boxPos,
+                        boxSizeVec,
+                        checkedTop,
+                        checkedBottom,
+                        radius,
+                        BlendMode.Solid);
+                }
+                else
+                {
+                    renderer.DrawRoundedRectGradientVertical(
+                        boxPos,
+                        boxSizeVec,
+                        theme.CheckboxBgTopColor,
+                        theme.CheckboxBgBottomColor,
+                        radius,
+                        BlendMode.Solid);
+                }
+
+                renderer.DrawRoundedRectOutline(boxPos, boxSizeVec, border, radius, 1.0f, BlendMode.Solid);
+                renderer.DrawRect(boxPos + new Vector2(1, 1), new Vector2(boxSize - 2, 1), new Vector4(1f, 1f, 1f, IsChecked ? 0.10f : 0.06f), null, BlendMode.Alpha);
+
+                if (IsChecked)
+                    DrawCheckmark(renderer, boxPos, boxSize, theme.CheckboxCheckColor);
             }
-
-            renderer.DrawRoundedRectOutline(boxPos, boxSizeVec, border, radius, 1.0f, BlendMode.Solid);
-            renderer.DrawRect(boxPos + new Vector2(1, 1), new Vector2(boxSize - 2, 1), new Vector4(1f, 1f, 1f, IsChecked ? 0.10f : 0.06f), null, BlendMode.Alpha);
-
-            if (IsChecked)
-                DrawCheckmark(renderer, boxPos, boxSize, theme.CheckboxCheckColor);
 
             Font? drawFont = theme?.Font ?? font;
             if (drawFont != null && !string.IsNullOrEmpty(Text))

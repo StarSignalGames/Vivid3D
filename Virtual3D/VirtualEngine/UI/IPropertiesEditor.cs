@@ -54,6 +54,34 @@ namespace Virtual3D.UI
                 return Regex.Replace(n, "([a-z])([A-Z])", "$1 $2").ToLowerInvariant();
             });
 
+        /// <summary>When set, properties are drawn under this upper header and their categories become sub-headers.</summary>
+        public string? GroupTitle { get; set; }
+
+        /// <summary>When set, only this category's properties are listed under <see cref="GroupTitle"/>.</summary>
+        public string? CategoryFilter { get; set; }
+
+        /// <summary>Category names the properties editor would show for this object, in discovery order.</summary>
+        public static List<string> DiscoverCategories(object target)
+        {
+            var names = new List<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var props = SelectMostDerivedProperties(target.GetType());
+            bool typeHasShowInEditor = props.Any(p => Attribute.IsDefined(p, typeof(ShowInEditorAttribute)));
+            foreach (var prop in props)
+            {
+                if (!prop.CanRead) continue;
+                if (typeHasShowInEditor && !Attribute.IsDefined(prop, typeof(ShowInEditorAttribute)) && !Attribute.IsDefined(prop, typeof(UserPropertyAttribute)))
+                    continue;
+                var browsableAttr = prop.GetCustomAttribute<BrowsableAttribute>();
+                if (browsableAttr != null && !browsableAttr.Browsable) continue;
+                if (Attribute.IsDefined(prop, typeof(HideInEditorAttribute))) continue;
+                string cat = InferRootCategory(prop, target);
+                if (seen.Add(cat))
+                    names.Add(cat);
+            }
+            return names;
+        }
+
         private class PropertyData
         {
             public string Name { get; set; } = "";
@@ -257,7 +285,8 @@ namespace Virtual3D.UI
         private string _searchFilter = "";
         private float _padding = 10f;
         private const float SearchBarHeight = 40f;
-        private const float TargetBannerHeight = 28f;
+        private const float TargetBannerHeight = 36f;
+        private float _labelColumn = PropertyDefaultLabelColumn;
         private const float ModifierActionsHeight = 36f;
         private List<PropertyBinder> _binders = new List<PropertyBinder>();
         private Dictionary<string, bool> _categoryExpanded = new Dictionary<string, bool>();
@@ -275,6 +304,15 @@ namespace Virtual3D.UI
         /// <see cref="ManualProperties"/> (e.g. particle FX) and <see cref="TargetObject"/> is null.
         /// </summary>
         public object? BannerSource { get; set; }
+
+        /// <summary>Editor shell: true while the inspected object stays put when selection changes.</summary>
+        public Func<bool>? IsSubjectLocked { get; set; }
+        /// <summary>Editor shell: toggle that pin. The banner refreshes after this returns.</summary>
+        public Action? ToggleSubjectLock { get; set; }
+        /// <summary>Parent name for the breadcrumb. Null hides it.</summary>
+        public Func<string?>? SubjectParentName { get; set; }
+        /// <summary>Open the parent named by <see cref="SubjectParentName"/>.</summary>
+        public Action? OpenSubjectParent { get; set; }
 
         /// <summary>Localized caption when nothing is selected.</summary>
         public string EmptyTargetCaption { get; set; } = "No selection";
@@ -797,15 +835,12 @@ namespace Virtual3D.UI
                 var visibleProps = GetInteractionEditorProperties(interaction).ToList();
                 foreach (var prop in visibleProps)
                 {
-                    string formattedName = FormatDisplayNameLower(prop.Name);
-                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLowerInvariant().Contains(_searchFilter))
-                        continue;
-
-                    // Base Interaction-category fields (e.g. Collider For Player) sit with GraphNode's Interaction section.
                     var catAttr = prop.GetCustomAttribute<System.ComponentModel.CategoryAttribute>();
                     string destCategory = catAttr != null && catAttr.Category == "Interaction"
                         ? "Interaction"
                         : headerName;
+                    if (!MatchesSearch(prop.Name, destCategory, headerName, SearchCategoryOf(prop), interaction.GetType().Name, interaction.Name))
+                        continue;
 
                     if (!categories.ContainsKey(destCategory))
                         categories[destCategory] = new List<PropertyData>();
@@ -986,6 +1021,24 @@ namespace Virtual3D.UI
             OwnerUI.AddOverlay(popup);
         }
         
+        private int CountModified(List<PropertyData> props)
+        {
+            int count = 0;
+            for (int i = 0; i < props.Count; i++)
+            {
+                PropertyData prop = props[i];
+                var display = GetDisplayValue(prop);
+                if (display.IsMixed || display.Value == null)
+                    continue;
+                object? targetObj = prop.TargetObject ?? _target;
+                if (targetObj != null
+                    && _defaultValues.TryGetValue((targetObj, prop.Name), out var def)
+                    && !Equals(display.Value, def))
+                    count++;
+            }
+            return count;
+        }
+
         private void ResetValue(PropertyData prop)
         {
             var targetObj = prop.TargetObject ?? _target;
@@ -1016,10 +1069,20 @@ namespace Virtual3D.UI
 
             // Search Bar Area
             var searchArea = new IHBox { Size = new Vector2(250, SearchBarHeight), Padding = new Vector4(10, 5, 10, 5), Interval = 5, AutoSizeChildren = false };
-            _searchBar = new TextInput { Placeholder = "Search Properties...", Size = new Vector2(230, 26), TextScale = 0.8f };
+            _searchBar = new TextInput { Placeholder = "Search Properties...", Size = new Vector2(230, 28), TextScale = 0.72f };
             _searchBar.OnTextChanged = (text) => {
                 _searchFilter = text.ToLower();
                 RebuildUI();
+            };
+            _searchBar.Tooltip = GameUI.L("Filter by property or category · Esc clears");
+            _searchBar.OnUpdateAction = (_) =>
+            {
+                if (_searchBar.IsFocused && GameInput.IsKeyPressed(Keys.Escape) && !string.IsNullOrEmpty(_searchBar.Text))
+                {
+                    _searchBar.Text = "";
+                    _searchFilter = "";
+                    RebuildUI();
+                }
             };
             searchArea.AddChild(_searchBar);
             _rootContainer.AddChild(searchArea);
@@ -1027,9 +1090,15 @@ namespace Virtual3D.UI
             _targetBanner = new TargetIdentityBanner
             {
                 Size = new Vector2(250, TargetBannerHeight),
-                CanFocus = false,
-                IsEnabled = false
+                CanFocus = false
             };
+            _targetBanner.OnToggleLock = () =>
+            {
+                ToggleSubjectLock?.Invoke();
+                _bannerCaptionCached = null;
+                RefreshTargetBanner();
+            };
+            _targetBanner.OnOpenParent = () => OpenSubjectParent?.Invoke();
             _rootContainer.AddChild(_targetBanner);
 
             _modifierActions = new IHBox
@@ -1317,6 +1386,12 @@ namespace Virtual3D.UI
                     else if (val is Vector3 v3) newVal = (binder.VectorIndex == 0 ? v3.X : binder.VectorIndex == 1 ? v3.Y : v3.Z).ToString(culture);
                     else if (val is Vector4 v4) newVal = (binder.VectorIndex == 0 ? v4.X : binder.VectorIndex == 1 ? v4.Y : binder.VectorIndex == 2 ? v4.Z : v4.W).ToString(culture);
 
+                    if (!input.IsFocused && newVal.IndexOfAny(new[] { '/', '\\' }) >= 0)
+                    {
+                        string file = System.IO.Path.GetFileName(newVal);
+                        if (!string.IsNullOrEmpty(file))
+                            newVal = file;
+                    }
                     if (input.Text != newVal) input.Text = newVal;
                 }
                 else if (binder.Control is ITextEditor textEditor)
@@ -1563,9 +1638,7 @@ namespace Virtual3D.UI
                     if (browsableAttr != null && !browsableAttr.Browsable) continue;
                     if (_target is IDynamicProperties dp && !dp.IsPropertyVisible(prop.Name)) continue;
                     if (Attribute.IsDefined(prop, typeof(HideInEditorAttribute))) continue;
-
-                    string formattedName = FormatDisplayNameLower(prop.Name);
-                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLowerInvariant().Contains(_searchFilter)) continue;
+                    if (!MatchesSearch(prop.Name, InferRootCategory(prop), SearchCategoryOf(prop))) continue;
 
                     keys.Add(GetPropertyVisibilityKey(_target, prop.Name));
                 }
@@ -1591,9 +1664,7 @@ namespace Virtual3D.UI
                             if (prop.DeclaringType == typeof(NodeComponent) && !Attribute.IsDefined(prop, typeof(ShowInEditorAttribute))) continue;
                             if (compTypeHasShowInEditor && !Attribute.IsDefined(prop, typeof(ShowInEditorAttribute)) && !Attribute.IsDefined(prop, typeof(UserPropertyAttribute))) continue;
                             if (comp is IDynamicProperties compDynamic && !compDynamic.IsPropertyVisible(prop.Name)) continue;
-
-                            string formattedName = FormatDisplayNameLower(prop.Name);
-                            if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLowerInvariant().Contains(_searchFilter)) continue;
+                            if (!MatchesSearch(prop.Name, SearchCategoryOf(prop), compType.Name, comp.Name)) continue;
 
                             keys.Add(GetPropertyVisibilityKey(comp, prop.Name));
                         }
@@ -1607,8 +1678,7 @@ namespace Virtual3D.UI
                     {
                         foreach (var prop in GetInteractionEditorProperties(interaction))
                         {
-                            string formattedName = FormatDisplayNameLower(prop.Name);
-                            if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLowerInvariant().Contains(_searchFilter)) continue;
+                            if (!MatchesSearch(prop.Name, SearchCategoryOf(prop), interaction.GetType().Name, interaction.Name)) continue;
                             keys.Add(GetPropertyVisibilityKey(interaction, prop.Name));
                         }
                     }
@@ -1618,8 +1688,7 @@ namespace Virtual3D.UI
             {
                 foreach (var prop in _manualProperties)
                 {
-                    string formattedSearch = FormatDisplayNameLower(prop.Name);
-                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedSearch.Contains(_searchFilter) && !prop.Name.ToLowerInvariant().Contains(_searchFilter)) continue;
+                    if (!MatchesSearch(prop.Name, SearchCategoryOf(prop))) continue;
                     keys.Add($"manual:{prop.Name}");
                 }
             }
@@ -1716,27 +1785,10 @@ namespace Virtual3D.UI
                     if (_target is IDynamicProperties dp && !dp.IsPropertyVisible(prop.Name)) continue;
                     if (Attribute.IsDefined(prop, typeof(HideInEditorAttribute))) continue;
 
-                    // Search Filter
-                    string formattedName = FormatDisplayNameLower(prop.Name);
-                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLowerInvariant().Contains(_searchFilter)) continue;
+                    string catName = InferRootCategory(prop, _target);
+                    if (!MatchesSearch(prop.Name, catName, SearchCategoryOf(prop))) continue;
 
-                    var data = new PropertyData { Name = prop.Name, Info = prop, PropertyType = prop.PropertyType };
-                    
-                    // Category resolution
-                    string catName = "General";
-                    var catAttr = prop.GetCustomAttribute<System.ComponentModel.CategoryAttribute>();
-                    if (catAttr != null) catName = catAttr.Category;
-                    else if (_target is GameObject go && go.Category != "General") catName = go.Category;
-                    else
-                    {
-                        string nameLower = prop.Name.ToLower();
-                        if (nameLower.Contains("position") || nameLower.Contains("rotation") || nameLower.Contains("scale") || nameLower.Contains("pivot") || nameLower.Contains("anchor"))
-                            catName = "Transform";
-                        else if (nameLower.Contains("color") || nameLower.Contains("tint") || nameLower.Contains("texture") || nameLower.Contains("opacity") || nameLower.Contains("visible"))
-                            catName = "Appearance";
-                        else if (nameLower.Contains("click") || nameLower.Contains("hover") || nameLower.Contains("enabled") || nameLower.Contains("drag"))
-                            catName = "Interaction";
-                    }
+                    var data = new PropertyData { Name = prop.Name, Info = prop, PropertyType = prop.PropertyType, Category = catName };
 
                     if (!categories.ContainsKey(catName)) categories[catName] = new List<PropertyData>();
                     categories[catName].Add(data);
@@ -1772,9 +1824,11 @@ namespace Virtual3D.UI
                             if (compTypeHasShowInEditor && !Attribute.IsDefined(prop, typeof(ShowInEditorAttribute)) && !Attribute.IsDefined(prop, typeof(UserPropertyAttribute))) continue;
                             if (comp is IDynamicProperties compDynamic && !compDynamic.IsPropertyVisible(prop.Name)) continue;
 
-                            // Search Filter
-                            string formattedName = FormatDisplayNameLower(prop.Name);
-                            if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLowerInvariant().Contains(_searchFilter)) continue;
+                            string catName = compHeaderName;
+                            var catAttr = prop.GetCustomAttribute<System.ComponentModel.CategoryAttribute>();
+                            if (catAttr != null && !string.IsNullOrEmpty(catAttr.Category))
+                                catName = $"{compHeaderName} — {catAttr.Category}";
+                            if (!MatchesSearch(prop.Name, catName, SearchCategoryOf(prop), compType.Name, comp.Name, compHeaderName)) continue;
 
                             var data = new PropertyData 
                             { 
@@ -1784,10 +1838,6 @@ namespace Virtual3D.UI
                                 TargetObject = comp,
                             };
 
-                            string catName = compHeaderName;
-                            var catAttr = prop.GetCustomAttribute<System.ComponentModel.CategoryAttribute>();
-                            if (catAttr != null && !string.IsNullOrEmpty(catAttr.Category))
-                                catName = $"{compHeaderName} — {catAttr.Category}";
                             data.Category = catName;
 
                             if (!categories.ContainsKey(catName)) categories[catName] = new List<PropertyData>();
@@ -1814,9 +1864,7 @@ namespace Virtual3D.UI
             {
                 foreach (var prop in _manualProperties)
                 {
-                    // Search Filter
-                    string formattedSearch = FormatDisplayNameLower(prop.Name);
-                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedSearch.Contains(_searchFilter) && !prop.Name.ToLowerInvariant().Contains(_searchFilter)) continue;
+                    if (!MatchesSearch(prop.Name, SearchCategoryOf(prop))) continue;
 
                     var data = new PropertyData 
                     { 
@@ -1854,13 +1902,34 @@ namespace Virtual3D.UI
                 return a.CompareTo(b);
             });
 
+            // Pinned (favourites) card on top; rows also stay in their home category.
+            var pinnedProps = categories.Values.SelectMany(l => l).Where(PropertyIsPinned).ToList();
+            if (pinnedProps.Count > 0)
+            {
+                categories[PinnedCategoryName] = pinnedProps;
+                sortedCategoryNames.Insert(0, PinnedCategoryName);
+                if (!_categoryExpanded.ContainsKey(PinnedCategoryName))
+                    _categoryExpanded[PinnedCategoryName] = true;
+            }
+
+            string? groupTitle = GroupTitle;
+            if (string.IsNullOrWhiteSpace(groupTitle) && _target is PostProcess postGroup)
+                groupTitle = postGroup.Name;
+            bool grouped = !string.IsNullOrWhiteSpace(groupTitle);
+            bool groupEmitted = false;
+            ComputeSharedLabelColumn(categories, sortedCategoryNames);
+
             foreach (var catName in sortedCategoryNames)
             {
+                if (!string.IsNullOrEmpty(CategoryFilter)
+                    && !string.Equals(catName, CategoryFilter, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
                 var propsInCat = categories[catName];
                 float w = _propertiesContainer.Size.X - 10;
                 if (newChildren.Count > 0)
                 {
-                    newChildren.Add(new UIControl { Size = new Vector2(w, 5), CanFocus = false, IsEnabled = false });
+                    newChildren.Add(new UIControl { Size = new Vector2(w, GameUI.CurrentTheme.FlatChrome ? 10 : 5), CanFocus = false, IsEnabled = false });
                 }
 
                 if (!_categoryExpanded.ContainsKey(catName))
@@ -1876,11 +1945,26 @@ namespace Virtual3D.UI
                     _categoryExpanded[catName] = keepOpen;
                 }
 
+                if (grouped && !groupEmitted)
+                {
+                    newChildren.Add(new PropertyGroupHeader
+                    {
+                        Title = GameUI.L(groupTitle!),
+                        Size = new Vector2(w, 32f)
+                    });
+                    groupEmitted = true;
+                }
+
                 var section = new PropertyCategorySection(
                     GameUI.L(catName),
                     w,
                     _categoryExpanded[catName],
                     expanded => _categoryExpanded[catName] = expanded);
+                if (grouped)
+                    section.Header.LabelIndent = 14f;
+                section.Header.PropertyCount = propsInCat.Count;
+                section.Header.ModifiedCount = CountModified(propsInCat);
+                section.Header.OnSetAll = SetAllCategoriesExpanded;
                 newChildren.Add(section);
 
                 foreach (var prop in propsInCat)
@@ -1957,6 +2041,10 @@ namespace Virtual3D.UI
         private int _bannerCaptionExtras = int.MinValue;
         private string? _bannerCaptionInstanceName;
         private string? _bannerCaptionCached;
+        private string? _bannerParentName;
+        private bool _bannerLocked;
+        private string? _bannerGroup;
+        private string? _bannerFilter;
 
         private void RefreshTargetBanner()
         {
@@ -1966,20 +2054,53 @@ namespace Virtual3D.UI
             object? source = _target ?? BannerSource;
             int extras = _extraTargets.Count;
             string? instanceName = source != null ? TryGetInstanceName(source) : null;
+            string? parentName = SubjectParentName?.Invoke();
+            bool locked = IsSubjectLocked?.Invoke() ?? false;
+            bool grouped = !string.IsNullOrWhiteSpace(GroupTitle);
+            string? shownParent = grouped
+                ? (string.IsNullOrWhiteSpace(CategoryFilter) ? null : GroupTitle)
+                : parentName;
+            bool shownLocked = grouped ? false : locked;
             if (ReferenceEquals(source, _bannerCaptionSource)
                 && extras == _bannerCaptionExtras
                 && string.Equals(instanceName, _bannerCaptionInstanceName, StringComparison.Ordinal)
+                && string.Equals(shownParent, _bannerParentName, StringComparison.Ordinal)
+                && string.Equals(GroupTitle, _bannerGroup, StringComparison.Ordinal)
+                && string.Equals(CategoryFilter, _bannerFilter, StringComparison.Ordinal)
+                && shownLocked == _bannerLocked
                 && _bannerCaptionCached != null)
             {
-                return; // SetCaption already applied; caption unchanged
+                return;
             }
 
-            string caption = FormatTargetCaption(source, extras, instanceName);
+            _bannerGroup = GroupTitle;
+            _bannerFilter = CategoryFilter;
+            if (!string.IsNullOrWhiteSpace(GroupTitle))
+            {
+                string page = string.IsNullOrWhiteSpace(CategoryFilter) ? GroupTitle : CategoryFilter;
+                string? eyebrow = string.IsNullOrWhiteSpace(CategoryFilter) ? null : GroupTitle;
+                _bannerCaptionSource = source;
+                _bannerCaptionExtras = extras;
+                _bannerCaptionInstanceName = instanceName;
+                _bannerParentName = eyebrow;
+                _bannerLocked = false;
+                _bannerCaptionCached = page;
+                _targetBanner.SetIdentity(page, eyebrow, null, false);
+                return;
+            }
+
+            string typeName = source == null ? EmptyTargetCaption : GetFriendlyTypeName(source.GetType());
+            string title = !string.IsNullOrWhiteSpace(instanceName) ? instanceName : typeName;
+            string? typeEyebrow = !string.IsNullOrWhiteSpace(instanceName) ? typeName : null;
+            if (extras > 0)
+                title = string.Concat(title, string.Format(MultiSelectSuffixFormat, extras));
             _bannerCaptionSource = source;
             _bannerCaptionExtras = extras;
             _bannerCaptionInstanceName = instanceName;
-            _bannerCaptionCached = caption;
-            _targetBanner.SetCaption(caption);
+            _bannerParentName = parentName;
+            _bannerLocked = locked;
+            _bannerCaptionCached = title;
+            _targetBanner.SetIdentity(title, typeEyebrow, parentName, locked);
         }
 
         private string FormatTargetCaption(object? source, int extraCount, string? instanceName = null)
@@ -2042,6 +2163,13 @@ namespace Virtual3D.UI
         private sealed class TargetIdentityBanner : UIControl
         {
             private readonly TextLabel _label;
+            private string _title = "";
+            private string? _eyebrow;
+            private string? _parentName;
+            private bool _locked;
+            private float _parentWidth;
+            public Action? OnToggleLock { get; set; }
+            public Action? OnOpenParent { get; set; }
 
             public TargetIdentityBanner()
             {
@@ -2058,23 +2186,116 @@ namespace Virtual3D.UI
                 AddChild(_label);
             }
 
-            public void SetCaption(string caption)
+            public void SetIdentity(string title, string? eyebrow, string? parentName, bool locked)
             {
-                if (_label.Text != caption)
-                    _label.Text = caption ?? "";
+                _title = title ?? "";
+                _eyebrow = string.IsNullOrWhiteSpace(eyebrow) ? null : eyebrow;
+                _parentName = string.IsNullOrWhiteSpace(parentName) ? null : parentName;
+                _locked = locked;
+                if (_label.Text != _title)
+                    _label.Text = _title;
+            }
+
+            public override void OnMouseDown(MouseButton button)
+            {
+                base.OnMouseDown(button);
+                if (button != MouseButton.Left)
+                    return;
+                float x = LocalMouseHit.X;
+                if (x >= Size.X - 28f)
+                {
+                    OnToggleLock?.Invoke();
+                    return;
+                }
+                if (_parentName != null && x <= 28f + _parentWidth + 8f)
+                    OnOpenParent?.Invoke();
             }
 
             public override void OnRender(Draw2D renderer, Font? font)
             {
                 var theme = GameUI.CurrentTheme;
+                if (theme.FlatChrome)
+                {
+                    Vector4 a = theme.ButtonSelectedBorderColor;
+                    renderer.DrawRoundedRect(new Vector2(5f, 2f), new Vector2(Size.X - 10f, Size.Y - 4f), theme.PropHeaderNormalColor, 6f);
+                    Font? drawFont = font ?? theme.Font ?? GameUI.CurrentFont;
+                    float textX = 12f;
+                    bool hasMeta = _parentName != null || _eyebrow != null;
+                    if (drawFont != null && hasMeta)
+                    {
+                        float metaScale = 0.52f;
+                        float metaY = 5f + drawFont.Ascent * metaScale;
+                        Vector4 meta = theme.PropListHeaderTextColor;
+                        if (_parentName != null)
+                        {
+                            _parentWidth = drawFont.MeasureString(_parentName, metaScale).X;
+                            drawFont.DrawString(renderer, _parentName, new Vector2(textX, metaY), metaScale, meta);
+                            textX += _parentWidth;
+                            drawFont.DrawString(renderer, "  ›  ", new Vector2(textX, metaY), metaScale, meta);
+                            textX += drawFont.MeasureString("  ›  ", metaScale).X;
+                        }
+                        else
+                            _parentWidth = 0f;
+                        if (_eyebrow != null)
+                            drawFont.DrawString(renderer, _eyebrow, new Vector2(textX, metaY), metaScale, meta);
+                    }
+                    _label.TextColor = theme.PropHeaderTextColor;
+                    _label.TextScale = 0.72f;
+                    float titleY = hasMeta ? 16f : Math.Max(2f, (Size.Y - 16f) * 0.5f);
+                    _label.Position = new Vector2(12f, titleY);
+                    _label.Size = new Vector2(Math.Max(40f, Size.X - 48f), 16f);
+                    DrawLock(renderer, a);
+                    base.OnRender(renderer, font);
+                    return;
+                }
                 renderer.DrawRect(Vector2.Zero, Size, theme.PropRowLabelBgColor, null);
                 renderer.DrawRect(new Vector2(0, Size.Y - 1f), new Vector2(Size.X, 1f), theme.PropHeaderNormalColor, null);
 
                 _label.TextColor = theme.PropListHeaderTextColor;
                 _label.Position = new Vector2(10f, Math.Max(2f, (Size.Y - 16f) * 0.5f));
-                _label.Size = new Vector2(Math.Max(40f, Size.X - 20f), 18f);
+                _label.Size = new Vector2(Math.Max(40f, Size.X - 40f), 18f);
+                DrawLock(renderer, theme.ButtonSelectedBorderColor);
 
                 base.OnRender(renderer, font);
+            }
+
+            private void DrawLock(Draw2D renderer, Vector4 accent)
+            {
+                float cx = Size.X - 16f;
+                float cy = Size.Y * 0.5f;
+                Vector4 col = _locked
+                    ? accent
+                    : new Vector4(accent.X, accent.Y, accent.Z, 0.35f);
+                renderer.DrawRoundedRect(new Vector2(cx - 5f, cy - 2f), new Vector2(10f, 8f), col, 2f);
+                renderer.DrawRoundedRectOutline(new Vector2(cx - 3.5f, cy - 7f), new Vector2(7f, 6f), col, 3f, 1.3f);
+                if (_locked)
+                    renderer.DrawRect(new Vector2(cx - 0.6f, cy - 1f), new Vector2(1.2f, 4f), new Vector4(0.05f, 0.06f, 0.08f, 1f), null);
+            }
+        }
+
+        private class PropertyGroupHeader : UIControl
+        {
+            public string Title { get; set; } = "";
+
+            public PropertyGroupHeader()
+            {
+                CanFocus = false;
+            }
+
+            public override void OnRender(Draw2D renderer, Font? font)
+            {
+                var theme = GameUI.CurrentTheme;
+                Font? drawFont = font ?? theme.Font ?? GameUI.CurrentFont;
+                if (drawFont == null)
+                    return;
+                float scale = theme.FlatChrome ? 0.62f : 0.78f;
+                float textY = (Size.Y - drawFont.Height * scale) * 0.5f + drawFont.Ascent * scale;
+                string title = theme.FlatChrome ? Title.ToUpperInvariant() : Title;
+                Vector4 color = theme.FlatChrome ? theme.PropListHeaderTextColor : theme.PropHeaderTextColor;
+                float x = theme.FlatChrome ? 16f : 22f;
+                if (!theme.FlatChrome)
+                    renderer.DrawRect(new Vector2(10f, 8f), new Vector2(3f, Size.Y - 16f), theme.HubAccentColor, null);
+                drawFont.DrawString(renderer, title, new Vector2(x, textY), scale, color);
             }
         }
 
@@ -2101,7 +2322,7 @@ namespace Virtual3D.UI
                 Header = new PropertyCategoryHeader
                 {
                     Title = name,
-                    Size = new Vector2(width, name.StartsWith("[Component]", StringComparison.Ordinal) ? 26 : 28),
+                    Size = new Vector2(width, GameUI.CurrentTheme.FlatChrome ? 30 : (name.StartsWith("[Component]", StringComparison.Ordinal) ? 26 : 28)),
                     IsExpanded = expanded
                 };
                 Header.OnToggle = Toggle;
@@ -2112,7 +2333,8 @@ namespace Virtual3D.UI
                     Interval = 0,
                     AutoSizeChildren = false,
                     ClipsContent = true,
-                    CanFocus = false
+                    CanFocus = false,
+                    Padding = GameUI.CurrentTheme.FlatChrome ? new Vector4(4, 2, 4, 8) : Vector4.Zero
                 };
                 AddChild(Content);
             }
@@ -2166,6 +2388,13 @@ namespace Virtual3D.UI
                 ApplyLayout(Size.X > 0 ? Size.X : Header.Size.X);
             }
 
+            public override void OnRender(Draw2D renderer, Font? font)
+            {
+                if (GameUI.CurrentTheme.FlatChrome)
+                    Header.ContentOpen = _currentContentHeight > 1f;
+                base.OnRender(renderer, font);
+            }
+
             private void ApplyLayout(float width)
             {
                 float headerH = Header.Size.Y;
@@ -2188,6 +2417,19 @@ namespace Virtual3D.UI
             public string Title { get; set; } = "";
             public bool IsExpanded { get; set; } = true;
             public Action? OnToggle { get; set; }
+            public Action<bool>? OnSetAll { get; set; }
+            public int PropertyCount { get; set; }
+            public int ModifiedCount { get; set; }
+            public float LabelIndent { get; set; }
+            internal bool ContentOpen { get; set; } = true;
+
+            private float _hoverT;
+            private float _chevT = -1f;
+            private float _fillT = -1f;
+            private float _pressT;
+            private float _frameDt = 1f / 60f;
+
+            private enum HeaderKind { Category, Component, Interaction, Pinned }
 
             public PropertyCategoryHeader()
             {
@@ -2198,12 +2440,194 @@ namespace Virtual3D.UI
             {
                 base.OnMouseDown(button);
                 if (button == MouseButton.Left)
-                    OnToggle?.Invoke();
+                {
+                    // Alt+click toggles every category (Unity foldout convention).
+                    bool alt = GameInput.IsKeyDown(Keys.LeftAlt) || GameInput.IsKeyDown(Keys.RightAlt);
+                    if (alt && OnSetAll != null) OnSetAll(!IsExpanded);
+                    else OnToggle?.Invoke();
+                }
+                else if (button == MouseButton.Right && OnSetAll != null && OwnerUI != null && GameUI.CurrentTheme.FlatChrome)
+                {
+                    if (GameUI.ActiveContextMenu != null && GameUI.ActiveContextMenu.IsVisible)
+                        GameUI.ActiveContextMenu.Close();
+                    var ctx = new IVerticalMenu();
+                    ctx.AddItem(new IMenuItem(GameUI.L("Expand All"), () => OnSetAll(true)));
+                    ctx.AddItem(new IMenuItem(GameUI.L("Collapse All"), () => OnSetAll(false)));
+                    OwnerUI.AddOverlay(ctx);
+                    ctx.Open(OwnerUI.LocalMousePosition);
+                }
+            }
+
+            public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+            {
+                base.OnUpdate(args);
+                _frameDt = Math.Clamp((float)args.Time, 0.0001f, 0.1f);
+                if (GameUI.CurrentTheme.FlatChrome)
+                {
+                    CursorKind = UICursorKind.Hand;
+                    if (_isHovered)
+                        Tooltip = GameUI.L("Click to fold · Alt+click folds all · Right-click for more");
+                }
+            }
+
+            private void RenderFlat(Draw2D renderer, Font? font)
+            {
+                var theme = GameUI.CurrentTheme;
+                HeaderKind kind = DetectKind(Title);
+                Vector4 kindCol = KindColor(kind, theme);
+                Vector4 textCol = theme.PropHeaderTextColor;
+                Vector4 mutedCol = theme.PropListHeaderTextColor;
+
+                _hoverT = UIAnim.Approach(_hoverT, _isHovered ? 1f : 0f, _frameDt, UIAnim.Fast);
+                _pressT = UIAnim.Approach(_pressT, _isPressed ? 1f : 0f, _frameDt, UIAnim.Fast);
+                float chevTarget = IsExpanded ? 1f : 0f;
+                _chevT = _chevT < 0f ? chevTarget : UIAnim.Approach(_chevT, chevTarget, _frameDt, UIAnim.Medium);
+                _fillT = _fillT < 0f ? chevTarget : UIAnim.Approach(_fillT, chevTarget, _frameDt, UIAnim.Medium);
+
+                // Hover is a soft inset pill — no group-box plate.
+                if (_hoverT > 0.01f)
+                {
+                    Vector4 wash = theme.PropHeaderHoverColor;
+                    renderer.DrawRoundedRect(new Vector2(2f, 2f), new Vector2(Size.X - 4f, Size.Y - 4f),
+                        new Vector4(wash.X, wash.Y, wash.Z, wash.W * 0.85f * _hoverT), 8f);
+                }
+
+                Font? drawFont = font ?? theme.Font ?? GameUI.CurrentFont;
+                if (drawFont == null)
+                    return;
+
+                float dim = (!IsExpanded && _hoverT < 0.35f) ? 0.6f : 1f;
+                textCol = kind == HeaderKind.Category ? mutedCol : textCol;
+                textCol.W *= dim;
+                mutedCol.W *= dim;
+                float textScale = kind == HeaderKind.Category ? 0.58f : 0.70f;
+                float textY = (Size.Y - drawFont.Height * textScale) * 0.5f + drawFont.Ascent * textScale;
+                float x = 14f + LabelIndent;
+                if (!TrySplitTaggedTitle(Title, out string primary, out string secondary))
+                    primary = Regex.Replace(Title, "([a-z])([A-Z])", "$1 $2");
+                if (kind == HeaderKind.Category)
+                    primary = primary.ToUpperInvariant();
+
+                drawFont.DrawString(renderer, primary, new Vector2(x, textY), textScale, textCol);
+                x += drawFont.MeasureString(primary, textScale).X + 8f;
+
+                if (!string.IsNullOrEmpty(secondary))
+                {
+                    float ss = textScale * 0.90f;
+                    drawFont.DrawString(renderer, secondary, new Vector2(x, textY), ss, mutedCol);
+                    x += drawFont.MeasureString(secondary, ss).X + 8f;
+                }
+
+                const float markPad = 16f;
+                float right = Size.X - markPad - 10f;
+                if (PropertyCount > 0)
+                {
+                    string count = PropertyCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    float cs = 0.58f;
+                    Vector2 csz = drawFont.MeasureString(count, cs);
+                    right -= csz.X;
+                    if (right > x)
+                        drawFont.DrawString(renderer, count, new Vector2(right, textY), cs, mutedCol);
+                    right -= 10f;
+                }
+
+                if (ModifiedCount > 0)
+                {
+                    string changed = ModifiedCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    float cs = 0.58f;
+                    Vector2 csz = drawFont.MeasureString(changed, cs);
+                    right -= csz.X;
+                    Vector4 accent = theme.ButtonSelectedBorderColor;
+                    if (right > x)
+                    {
+                        renderer.DrawRoundedRect(new Vector2(right - 10f, Size.Y * 0.5f - 3f), new Vector2(6f, 6f), accent, 3f);
+                        drawFont.DrawString(renderer, changed, new Vector2(right, textY), cs, accent);
+                    }
+                }
+
+                Vector4 markCol = kind == HeaderKind.Category ? mutedCol : Vector4.Lerp(kindCol, textCol, 0.25f);
+                markCol.W = (0.55f + 0.45f * Math.Max(_hoverT, _fillT)) * dim;
+                Vector2 markC = new Vector2(Size.X - markPad, Size.Y * 0.5f);
+                if (_hoverT > 0.02f)
+                    renderer.DrawRoundedRect(markC - new Vector2(8f, 8f), new Vector2(16f, 16f),
+                        new Vector4(kindCol.X, kindCol.Y, kindCol.Z, 0.14f * _hoverT), 5f);
+                DrawPlusMinus(renderer, markC, _chevT, markCol, 1f - 0.08f * _pressT);
+            }
+
+            private static HeaderKind DetectKind(string title)
+            {
+                if (title.StartsWith("[Component]", StringComparison.Ordinal)) return HeaderKind.Component;
+                if (title.StartsWith("[Interaction]", StringComparison.Ordinal)) return HeaderKind.Interaction;
+                if (title.Equals("Pinned", StringComparison.OrdinalIgnoreCase)
+                    || title.StartsWith("Pinned", StringComparison.OrdinalIgnoreCase))
+                    return HeaderKind.Pinned;
+                return HeaderKind.Category;
+            }
+
+            private static Vector4 KindColor(HeaderKind kind, UITheme theme)
+            {
+                Vector4 accent = theme.ButtonSelectedBorderColor;
+                bool light = theme.IsLight;
+                return kind switch
+                {
+                    HeaderKind.Component => light
+                        ? new Vector4(0.05f, 0.52f, 0.50f, 1f)
+                        : new Vector4(0.36f, 0.86f, 0.80f, 1f),
+                    HeaderKind.Interaction => light
+                        ? new Vector4(0.80f, 0.42f, 0.06f, 1f)
+                        : new Vector4(0.98f, 0.72f, 0.34f, 1f),
+                    HeaderKind.Pinned => accent,
+                    _ => accent
+                };
+            }
+
+            private static bool TrySplitTaggedTitle(string raw, out string primary, out string secondary)
+            {
+                if (TrySplitComponentTitle(raw, out primary, out secondary))
+                    return true;
+                primary = "";
+                secondary = "";
+                const string tag = "[Interaction]";
+                if (!raw.StartsWith(tag, StringComparison.Ordinal))
+                    return false;
+                string rest = raw.Substring(tag.Length).Trim();
+                int sep = rest.IndexOf(" — ", StringComparison.Ordinal);
+                if (sep < 0)
+                {
+                    int paren = rest.IndexOf(" (", StringComparison.Ordinal);
+                    if (paren > 0 && rest.EndsWith(")", StringComparison.Ordinal))
+                    {
+                        primary = rest.Substring(0, paren).Trim();
+                        secondary = rest.Substring(paren + 2, rest.Length - paren - 3).Trim();
+                        return true;
+                    }
+                    primary = rest;
+                    return true;
+                }
+                primary = rest.Substring(0, sep).Trim();
+                secondary = rest.Substring(sep + 3).Trim();
+                return true;
+            }
+
+            /// <summary>t=0 plus (folded), t=1 minus (open). No enclosing disc.</summary>
+            private static void DrawPlusMinus(Draw2D renderer, Vector2 c, float t, Vector4 color, float scale = 1f)
+            {
+                float s = 4.6f * scale;
+                float thick = 1.55f;
+                renderer.DrawLine(c + new Vector2(-s, 0f), c + new Vector2(s, 0f), color, thick);
+                float v = s * (1f - Math.Clamp(t, 0f, 1f));
+                if (v > 0.25f)
+                    renderer.DrawLine(c + new Vector2(0f, -v), c + new Vector2(0f, v), color, thick);
             }
 
             public override void OnRender(Draw2D renderer, Font? font)
             {
                 var theme = GameUI.CurrentTheme;
+                if (theme.FlatChrome)
+                {
+                    RenderFlat(renderer, font);
+                    return;
+                }
                 bool isComponent = Title.StartsWith("[Component]", StringComparison.Ordinal);
 
                 Vector4 bgTop = theme.PropHeaderNormalColor;
@@ -2272,6 +2696,13 @@ namespace Virtual3D.UI
                 int sep = rest.IndexOf(" — ", StringComparison.Ordinal);
                 if (sep < 0)
                 {
+                    int paren = rest.IndexOf(" (", StringComparison.Ordinal);
+                    if (paren > 0 && rest.EndsWith(")", StringComparison.Ordinal))
+                    {
+                        primary = TrimComponentSuffix(rest.Substring(0, paren).Trim());
+                        secondary = rest.Substring(paren + 2, rest.Length - paren - 3).Trim();
+                        return true;
+                    }
                     primary = TrimComponentSuffix(rest);
                     return true;
                 }
@@ -2332,6 +2763,25 @@ namespace Virtual3D.UI
             {
                 var theme = GameUI.CurrentTheme;
 
+                if (theme.FlatChrome)
+                {
+                    Font? f = font ?? theme.Font ?? GameUI.CurrentFont;
+                    if (f != null)
+                    {
+                        string display = Regex.Replace(Title, "([a-z])([A-Z])", "$1 $2");
+                        float ts = 0.62f;
+                        float ty = (Size.Y - f.Height * ts) * 0.5f + f.Ascent * ts;
+                        f.DrawString(renderer, display, new Vector2(12f, ty), ts, theme.PropListHeaderTextColor);
+                    }
+                    _addButton.Position = new Vector2(Size.X - 28, (Size.Y - _addButton.Size.Y) * 0.5f);
+                    _addButton.NormalColor = theme.PropHeaderNormalColor;
+                    _addButton.HoverColor = theme.ButtonSelectedBorderColor;
+                    _addButton.TextColor = _addButton.IsHovered ? theme.CheckboxCheckColor : theme.PropHeaderTextColor;
+                    _addButton.Tooltip = GameUI.L("Add element");
+                    base.OnRender(renderer, font);
+                    return;
+                }
+
                 Vector4 bgTop = theme.PropHeaderNormalColor;
                 Vector4 bgBottom = new Vector4(bgTop.X * 0.82f, bgTop.Y * 0.82f, bgTop.Z * 0.88f, bgTop.W);
                 renderer.DrawRectGradientVertical(Vector2.Zero, Size, bgTop, bgBottom, null, BlendMode.Solid);
@@ -2357,11 +2807,13 @@ namespace Virtual3D.UI
             }
         }
 
-        private NumberInput CreateVectorInput(UIControl container, float value, float width, Vector4 color, Action<string> onChanged, PropertyData prop, bool showMixed = false)
+        private NumberInput CreateVectorInput(UIControl container, float value, float width, Vector4 color, Action<string> onChanged, PropertyData prop, bool showMixed = false, char axis = ' ')
         {
             var box = new IHBox { Size = new Vector2(width, 24), Interval = 0, AutoSizeChildren = false };
-            var accent = new VectorAccentControl { Size = new Vector2(4, 24), Color = color };
-            var input = new NumberInput { Value = value, Size = new Vector2(width - 4, 24), TextScale = 0.65f, CanFocus = true };
+            bool flat = GameUI.CurrentTheme.FlatChrome;
+            float accentW = flat && axis != ' ' ? 14f : 4f;
+            var accent = new VectorAccentControl { Size = new Vector2(accentW, 24), Color = color, Axis = axis };
+            var input = new NumberInput { Value = value, Size = new Vector2(Math.Max(20f, width - accentW), 24), TextScale = 0.65f, CanFocus = true };
             if (showMixed)
                 input.Text = MixedValueLabel;
 
@@ -2408,6 +2860,28 @@ namespace Virtual3D.UI
             input.OnFocusLost = commit;
             input.OnEnter = commit;
 
+            if (prop.CanWrite && axis != ' ')
+            {
+                float scrubValue = value;
+                accent.OnScrubStart = () =>
+                {
+                    originalVal = prop.GetValue(_target);
+                    CaptureMultiEditBaselines(prop);
+                    visibilityBeforeEdit = UsesDynamicPropertyVisibility() ? GetVisiblePropertyKeys() : null;
+                    scrubValue = (float)input.Value;
+                };
+                accent.OnScrub = (dx) =>
+                {
+                    scrubValue += dx * 0.01f;
+                    string text = scrubValue.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+                    PointerReadout.Set(axis + "  " + text);
+                    onChanged(text);
+                    input.SetValue(scrubValue, notify: false);
+                };
+                accent.OnScrubEnd = () => commit(input.Text);
+                accent.Tooltip = GameUI.L("Drag to change " + axis);
+            }
+
             box.AddChild(accent);
             box.AddChild(input);
             container.AddChild(box);
@@ -2417,8 +2891,82 @@ namespace Virtual3D.UI
         private class VectorAccentControl : UIControl
         {
             public Vector4 Color { get; set; }
+            public char Axis { get; set; }
+            public Action? OnScrubStart { get; set; }
+            public Action<float>? OnScrub { get; set; }
+            public Action? OnScrubEnd { get; set; }
+
+            private bool _armed;
+            private bool _scrubbing;
+            private float _pressX;
+            private float _lastX;
+
+            public override void OnMouseDown(MouseButton button)
+            {
+                base.OnMouseDown(button);
+                if (button != MouseButton.Left || OnScrub == null)
+                    return;
+                _armed = true;
+                _pressX = GameInput.MousePosition.X;
+                _lastX = _pressX;
+                GameUI.MouseLockedControl = this;
+            }
+
+            public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+            {
+                base.OnUpdate(args);
+                if (OnScrub != null)
+                    CursorKind = (_isHovered || _scrubbing) ? UICursorKind.SizeWestEast : null;
+                if (!_armed)
+                    return;
+
+                if (GameInput.IsButtonDown((int)MouseButton.Left))
+                {
+                    float x = GameInput.MousePosition.X;
+                    if (!_scrubbing && Math.Abs(x - _pressX) > 3f)
+                    {
+                        _scrubbing = true;
+                        OnScrubStart?.Invoke();
+                    }
+                    if (_scrubbing && x != _lastX)
+                    {
+                        float mul = 1f;
+                        if (GameInput.IsKeyDown(Keys.LeftShift) || GameInput.IsKeyDown(Keys.RightShift)) mul = 0.1f;
+                        else if (GameInput.IsKeyDown(Keys.LeftControl) || GameInput.IsKeyDown(Keys.RightControl)) mul = 10f;
+                        OnScrub?.Invoke((x - _lastX) * mul);
+                    }
+                    _lastX = x;
+                    return;
+                }
+
+                if (_scrubbing)
+                    OnScrubEnd?.Invoke();
+                _armed = false;
+                _scrubbing = false;
+                if (GameUI.MouseLockedControl == this)
+                    GameUI.MouseLockedControl = null;
+            }
+
             public override void OnRender(Draw2D renderer, Font? font)
             {
+                var theme = GameUI.CurrentTheme;
+                if (theme.FlatChrome)
+                {
+                    Vector4 fill = Color;
+                    fill.W = _scrubbing ? 1f : (_isHovered ? 0.95f : 0.82f);
+                    renderer.DrawRoundedRect(new Vector2(1f, 4f), new Vector2(Size.X - 2f, Size.Y - 8f), fill, 3f);
+                    Font? drawFont = font ?? theme.Font ?? GameUI.CurrentFont;
+                    if (drawFont != null && Axis != ' ')
+                    {
+                        string letter = Axis.ToString();
+                        float ts = 0.58f;
+                        Vector2 m = drawFont.MeasureString(letter, ts);
+                        float tx = (Size.X - m.X) * 0.5f;
+                        float ty = (Size.Y - drawFont.Height * ts) * 0.5f + drawFont.Ascent * ts;
+                        drawFont.DrawString(renderer, letter, new Vector2(tx, ty), ts, theme.CheckboxCheckColor);
+                    }
+                    return;
+                }
                 renderer.DrawRect(Vector2.Zero, Size, Color, null);
             }
         }
@@ -2428,12 +2976,88 @@ namespace Virtual3D.UI
             public string HighlightText { get; set; } = "";
             public Vector4 HighlightColor { get; set; } = new Vector4(1, 1, 0, 0.3f);
 
+            /// <summary>
+            /// Label drag-to-scrub (Unity / Unreal numeric labels). Delta is in pixels, already
+            /// scaled: Shift = fine (×0.1), Ctrl = coarse (×10).
+            /// </summary>
+            public Action? OnScrubStart { get; set; }
+            public Action<float>? OnScrub { get; set; }
+            public Action? OnScrubEnd { get; set; }
+            public bool IsScrubbing => _scrubbing;
+
+            private bool _armed;
+            private bool _scrubbing;
+            private float _pressX;
+            private float _lastX;
+
+            public override void OnMouseDown(MouseButton button)
+            {
+                base.OnMouseDown(button);
+                if (button != MouseButton.Left || OnScrub == null)
+                    return;
+                _armed = true;
+                _pressX = GameInput.MousePosition.X;
+                _lastX = _pressX;
+                GameUI.MouseLockedControl = this;
+            }
+
+            public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+            {
+                base.OnUpdate(args);
+                if (OnScrub != null)
+                    CursorKind = (_isHovered || _scrubbing) ? UICursorKind.SizeWestEast : null;
+                if (!_armed)
+                    return;
+
+                if (GameInput.IsButtonDown((int)MouseButton.Left))
+                {
+                    float x = GameInput.MousePosition.X;
+                    if (!_scrubbing && Math.Abs(x - _pressX) > 3f)
+                    {
+                        _scrubbing = true;
+                        OnScrubStart?.Invoke();
+                    }
+                    if (_scrubbing && x != _lastX)
+                    {
+                        float mul = 1f;
+                        if (GameInput.IsKeyDown(Keys.LeftShift) || GameInput.IsKeyDown(Keys.RightShift)) mul = 0.1f;
+                        else if (GameInput.IsKeyDown(Keys.LeftControl) || GameInput.IsKeyDown(Keys.RightControl)) mul = 10f;
+                        OnScrub?.Invoke((x - _lastX) * mul);
+                    }
+                    _lastX = x;
+                    return;
+                }
+
+                if (_scrubbing)
+                    OnScrubEnd?.Invoke();
+                _armed = false;
+                _scrubbing = false;
+                if (GameUI.MouseLockedControl == this)
+                    GameUI.MouseLockedControl = null;
+            }
+
             public override void OnRender(Draw2D renderer, Font? font)
             {
+                Vector4 restColor = TextColor;
+                if (_scrubbing && GameUI.CurrentTheme.FlatChrome)
+                    TextColor = GameUI.CurrentTheme.ButtonSelectedBorderColor;
+                try { RenderLabel(renderer, font); }
+                finally { TextColor = restColor; }
+            }
+
+            private void RenderLabel(Draw2D renderer, Font? font)
+            {
+
                 if (string.IsNullOrEmpty(HighlightText) || string.IsNullOrEmpty(Text) || font == null)
                 {
                     base.OnRender(renderer, font);
                     return;
+                }
+
+                if (GameUI.CurrentTheme.FlatChrome)
+                {
+                    Vector4 a = GameUI.CurrentTheme.ButtonSelectedBorderColor;
+                    HighlightColor = new Vector4(a.X, a.Y, a.Z, 0.30f);
                 }
 
                 string lowerText = Text.ToLower();
@@ -2447,8 +3071,14 @@ namespace Virtual3D.UI
                     string match = Text.Substring(index, HighlightText.Length);
                     Vector2 beforeSize = font.MeasureString(before, TextScale);
                     Vector2 matchSize = font.MeasureString(match, TextScale);
+                    float x0 = 0f;
+                    if (HorizontalAlignment == UIAlignment.Right)
+                        x0 = Math.Max(0f, Size.X - font.MeasureString(Text, TextScale).X);
                     
-                    renderer.DrawRect(new Vector2(beforeSize.X, 0), new Vector2(matchSize.X, Size.Y), HighlightColor, null);
+                    if (GameUI.CurrentTheme.FlatChrome)
+                        renderer.DrawRoundedRect(new Vector2(x0 + beforeSize.X - 1f, 1f), new Vector2(matchSize.X + 2f, Size.Y - 2f), HighlightColor, 3f);
+                    else
+                        renderer.DrawRect(new Vector2(x0 + beforeSize.X, 0), new Vector2(matchSize.X, Size.Y), HighlightColor, null);
                 }
 
                 base.OnRender(renderer, font);
@@ -2468,6 +3098,21 @@ namespace Virtual3D.UI
 
             public override void OnRender(Draw2D renderer, Font? font)
             {
+                var theme = GameUI.CurrentTheme;
+                if (theme.FlatChrome)
+                {
+                    // Left half opaque; right half over a checker so alpha stays readable.
+                    float half = Size.X * 0.5f;
+                    float q = Size.Y * 0.5f;
+                    Vector2 rPos = new Vector2(half, 1f);
+                    Vector2 rSize = new Vector2(Size.X - half - 1f, Size.Y - 2f);
+                    renderer.DrawRoundedRect(Vector2.Zero, Size, new Vector4(Color.X, Color.Y, Color.Z, 1f), 3f);
+                    renderer.DrawRect(rPos, rSize, new Vector4(0.86f, 0.86f, 0.86f, 1f), null);
+                    renderer.DrawRect(rPos, new Vector2(rSize.X, q - 1f), new Vector4(0.56f, 0.56f, 0.56f, 1f), null);
+                    renderer.DrawRect(rPos, rSize, Color, null);
+                    renderer.DrawRoundedRectOutline(Vector2.Zero, Size, _isHovered ? theme.ButtonSelectedBorderColor : theme.InputBorderColor, 3f, 1f);
+                    return;
+                }
                 renderer.DrawRect(Vector2.Zero, Size, Color, null);
                 renderer.DrawRectOutline(Vector2.Zero, Size, new Vector4(1, 1, 1, 0.5f), 1.0f);
             }
@@ -2519,6 +3164,7 @@ namespace Virtual3D.UI
         }
 
         private const float PropertyLabelLeftPadding = 15f;
+        private const float PropertyPinGutter = 22f;
         private const float PropertyLabelValueGap = 5f;
         private const float PropertyMinValueWidth = 72f;
         private const float PropertyDefaultLabelColumn = 160f;
@@ -2535,10 +3181,31 @@ namespace Virtual3D.UI
             if (font != null && !string.IsNullOrEmpty(labelText))
                 measured = font.MeasureString(labelText, PropertyLabelTextScale).X;
 
-            float required = PropertyLabelLeftPadding + measured + PropertyLabelValueGap;
-            float labelColumn = Math.Max(PropertyDefaultLabelColumn, required);
-            float maxColumn = Math.Max(PropertyDefaultLabelColumn, rowWidth - PropertyMinValueWidth);
-            return Math.Min(labelColumn, maxColumn);
+            bool flat = GameUI.CurrentTheme.FlatChrome;
+            float pad = flat
+                ? PropertyLabelLeftPadding + PropertyPinGutter
+                : PropertyLabelLeftPadding;
+            float required = pad + measured + (flat ? 12f : PropertyLabelValueGap);
+            float labelColumn = flat ? required : Math.Max(PropertyDefaultLabelColumn, required);
+            float maxColumn = Math.Max(flat ? 96f : PropertyDefaultLabelColumn, rowWidth - (flat ? 48f : PropertyMinValueWidth));
+            return Math.Min(Math.Max(labelColumn, flat ? 96f : 0f), maxColumn);
+        }
+
+        private void ComputeSharedLabelColumn(Dictionary<string, List<PropertyData>> categories, List<string> names)
+        {
+            float rowW = Math.Max(200f, _propertiesContainer.Size.X - 20f);
+            float col = PropertyDefaultLabelColumn;
+            foreach (var catName in names)
+            {
+                if (!string.IsNullOrEmpty(CategoryFilter)
+                    && !string.Equals(catName, CategoryFilter, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!categories.TryGetValue(catName, out var list))
+                    continue;
+                foreach (var prop in list)
+                    col = Math.Max(col, ComputePropertyLabelColumnWidth(GetPropertyDisplayName(prop), rowW));
+            }
+            _labelColumn = col;
         }
 
         private static void MarkMeshMaterialOverride(object targetObj, Virtual3D.Draw.Material? material, string propertyName)
@@ -2619,6 +3286,15 @@ namespace Virtual3D.UI
 
             public override bool ProcessInput(bool inputConsumed = false)
             {
+                UpdateLocalMouseHit();
+                if (!inputConsumed && Bg != null && Bg.OnPinClick != null
+                    && Virtual3D.Input.GameInput.IsButtonPressed((int)MouseButton.Left)
+                    && Bg.IsPinHit(LocalMouseHit))
+                {
+                    Bg.OnPinClick.Invoke();
+                    return true;
+                }
+
                 // Claim sticky drop target before children run so release on label/preview
                 // still completes against this row instead of a no-op chrome control.
                 void ClaimStickyIfAccepting()
@@ -2663,6 +3339,8 @@ namespace Virtual3D.UI
             public bool IsModified { get; set; }
 
             public Action? OnResetClick { get; set; }
+            public bool IsPinned { get; set; }
+            public Action? OnPinClick { get; set; }
 
             public Action<object>? OnDragEnterAction { get; set; }
             public Action<object>? OnDragLeaveAction { get; set; }
@@ -2699,6 +3377,7 @@ namespace Virtual3D.UI
             public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
             {
                 base.OnUpdate(args);
+                _frameDt = Math.Clamp((float)args.Time, 0.0001f, 0.1f);
                 if (IsDragOver && GameUI.DragData == null)
                     IsDragOver = false;
             }
@@ -2708,19 +3387,151 @@ namespace Virtual3D.UI
                 base.OnMouseDown(button);
                 if (button == MouseButton.Right) OnRightClick?.Invoke();
                 
-                // Reset on clicking the blue indicator
-                if (button == MouseButton.Left && IsModified)
+                if (button == MouseButton.Left)
                 {
                     Vector2 mousePos = LocalMouseHit;
-                    if (mousePos.X >= 0 && mousePos.X <= 8)
+                    if (OnPinClick != null && IsPinHit(mousePos))
                     {
-                        OnResetClick?.Invoke();
+                        OnPinClick.Invoke();
+                        return;
+                    }
+                    if (IsModified)
+                    {
+                        float hitW = GameUI.CurrentTheme.FlatChrome ? 14f : 8f;
+                        if (mousePos.X >= 0 && mousePos.X <= hitW)
+                            OnResetClick?.Invoke();
                     }
                 }
             }
 
+            private float _frameDt = 1f / 60f;
+            private float _hoverT;
+            private float _focusT;
+            private float _resetHoverT;
+
+            private bool HasFocusedChild()
+            {
+                UIControl? focused = GameUI.FocusedControl;
+                while (focused != null && focused != this)
+                {
+                    if (focused.Parent == this || focused.Parent?.Parent == this) return true;
+                    focused = focused.Parent;
+                }
+                return false;
+            }
+
+            private bool RowHovered()
+            {
+                if (IsHovered) return true;
+                return Parent is PropertyRow row && row.IsMouseWithinBounds();
+            }
+
+            private void RenderFlat(Draw2D renderer)
+            {
+                var theme = GameUI.CurrentTheme;
+                float dt = _frameDt;
+                bool hovered = RowHovered() && !IsDragOver;
+                bool focused = HasFocusedChild();
+                bool resetHot = IsModified && IsHovered && LocalMouseHit.X >= 0 && LocalMouseHit.X <= 14f;
+                _hoverT = UIAnim.Approach(_hoverT, hovered ? 1f : 0f, dt, UIAnim.Fast);
+                _focusT = UIAnim.Approach(_focusT, focused ? 1f : 0f, dt, UIAnim.Fast);
+                _resetHoverT = UIAnim.Approach(_resetHoverT, resetHot ? 1f : 0f, dt, UIAnim.Fast);
+                bool pinHot = hovered && IsPinHit(LocalMouseHit);
+                if (resetHot || pinHot) CursorKind = UICursorKind.Hand;
+                else if (CursorKind == UICursorKind.Hand) CursorKind = null;
+
+                Vector4 accent = theme.ButtonSelectedBorderColor;
+                Vector4 wash = theme.PropHeaderHoverColor;
+                Vector2 inset = new Vector2(4f, 1f);
+                Vector2 pillSize = new Vector2(Size.X - 8f, Size.Y - 2f);
+
+                if (_hoverT > 0.01f)
+                    renderer.DrawRoundedRect(inset, pillSize, new Vector4(wash.X, wash.Y, wash.Z, wash.W * 0.55f * _hoverT), 5f);
+                if (_focusT > 0.01f)
+                {
+                    renderer.DrawRoundedRect(inset, pillSize, new Vector4(accent.X, accent.Y, accent.Z, (theme.IsLight ? 0.07f : 0.10f) * _focusT), 5f);
+                    renderer.DrawRoundedRect(new Vector2(4f, 4f), new Vector2(2f, Size.Y - 8f), new Vector4(accent.X, accent.Y, accent.Z, _focusT), 1f);
+                }
+
+                if (IsModified)
+                {
+                    // Persistent dot, plus a reset arrow while the pointer is on the row.
+                    float cy = Size.Y * 0.5f;
+                    renderer.DrawRoundedRect(new Vector2(3f, cy - 3f), new Vector2(6f, 6f), accent, 3f);
+                    if (_resetHoverT > 0.01f)
+                        renderer.DrawRoundedRect(new Vector2(1f, cy - 7f), new Vector2(13f, 14f), new Vector4(accent.X, accent.Y, accent.Z, 0.22f * _resetHoverT), 4f);
+                    if (_hoverT > 0.05f || _resetHoverT > 0.05f)
+                    {
+                        float glyphA = 0.35f + 0.65f * Math.Max(_hoverT, _resetHoverT);
+                        DrawResetGlyph(renderer, new Vector2(7.5f, cy), new Vector4(accent.X, accent.Y, accent.Z, glyphA));
+                    }
+                }
+
+                if (IsDragOver)
+                {
+                    renderer.DrawRoundedRect(inset, pillSize, new Vector4(accent.X, accent.Y, accent.Z, 0.18f), 5f);
+                    renderer.DrawRoundedRectOutline(inset, pillSize, accent, 5f, 1.5f);
+                }
+
+                float pinA = IsPinned ? 0.95f : (0.28f + 0.55f * _hoverT);
+                Vector4 pinCol = IsPinned
+                    ? new Vector4(accent.X, accent.Y, accent.Z, pinA)
+                    : new Vector4(theme.PropListHeaderTextColor.X, theme.PropListHeaderTextColor.Y, theme.PropListHeaderTextColor.Z, pinA);
+                Vector2 pinC = PinCenter();
+                if (pinHot)
+                    renderer.DrawRoundedRect(pinC - new Vector2(8f, 8f), new Vector2(16f, 16f),
+                        new Vector4(accent.X, accent.Y, accent.Z, 0.16f), 4f);
+                DrawPinStar(renderer, pinC, 4.4f, pinCol);
+            }
+
+            internal bool IsPinHit(Vector2 p)
+            {
+                Vector2 c = PinCenter();
+                return p.X >= c.X - 10f && p.X <= c.X + 10f && p.Y >= 0f && p.Y <= Size.Y;
+            }
+
+            private Vector2 PinCenter()
+            {
+                float x = GameUI.CurrentTheme.FlatChrome ? 26f : LabelWidth - 9f;
+                return new Vector2(x, Size.Y * 0.5f);
+            }
+
+            private static void DrawPinStar(Draw2D renderer, Vector2 c, float r, Vector4 color)
+            {
+                Vector2 Pt(int i)
+                {
+                    float a = -MathF.PI * 0.5f + i * (MathF.PI * 2f / 5f);
+                    return c + new Vector2(MathF.Cos(a), MathF.Sin(a)) * r;
+                }
+                for (int i = 0; i < 5; i++)
+                    renderer.DrawLine(Pt(i), Pt((i + 2) % 5), color, 1.25f);
+            }
+
+            private static void DrawResetGlyph(Draw2D renderer, Vector2 c, Vector4 color)
+            {
+                // Counter-clockwise arc with an arrow head (Unreal-style "reset to default").
+                const float r = 3.6f;
+                Vector2 prev = c + new Vector2(r, 0f);
+                for (int i = 1; i <= 7; i++)
+                {
+                    float a = -i / 7f * MathF.PI * 1.45f;
+                    Vector2 p = c + new Vector2(MathF.Cos(a) * r, MathF.Sin(a) * r);
+                    renderer.DrawLine(prev, p, color, 1.3f);
+                    prev = p;
+                }
+                Vector2 tip = c + new Vector2(r, 0f);
+                renderer.DrawLine(tip, tip + new Vector2(-2.2f, -1.6f), color, 1.3f);
+                renderer.DrawLine(tip, tip + new Vector2(1.6f, -2.2f), color, 1.3f);
+            }
+
             public override void OnRender(Draw2D renderer, Font? font)
             {
+                if (GameUI.CurrentTheme.FlatChrome)
+                {
+                    RenderFlat(renderer);
+                    return;
+                }
+
                 // Label area (Dark integrated grey)
                 renderer.DrawRect(Vector2.Zero, new Vector2(LabelWidth, Size.Y), GameUI.CurrentTheme.PropRowLabelBgColor, null);
                 
@@ -3050,13 +3861,17 @@ namespace Virtual3D.UI
                 || prop.Name.EndsWith("QuestPath", StringComparison.OrdinalIgnoreCase)
                 || prop.Category == "Materials"
                 || typeof(Virtual3D.Draw.Material).IsAssignableFrom(propType);
+            bool compactPath = GameUI.CurrentTheme.FlatChrome
+                && isAssetPath
+                && !typeof(Virtual3D.Draw.Material).IsAssignableFrom(propType);
+            bool largePreview = !compactPath && (isAssetPath || isClassRef || isReferenceProp || propType == typeof(Tex2D));
             float rowHeight = isMultiline
                 ? multiEditorH + 4f
-                : ((isAssetPath || isClassRef || isReferenceProp || propType == typeof(Tex2D)) ? 74 : 24);
+                : (largePreview ? 74 : (GameUI.CurrentTheme.FlatChrome ? 26 : 24));
             var row = new PropertyRow { Size = new Vector2(w, rowHeight) };
 
             string formattedName = GetPropertyDisplayName(prop);
-            float labelWidth = ComputePropertyLabelColumnWidth(formattedName, w);
+            float labelWidth = _labelColumn > 1f ? _labelColumn : ComputePropertyLabelColumnWidth(formattedName, w);
 
             // Background
             var display = GetDisplayValue(prop);
@@ -3070,6 +3885,8 @@ namespace Virtual3D.UI
             row.Bg = bg;
             bg.OnRightClick = () => ShowContextMenu(prop, bg);
             bg.OnResetClick = () => ResetValue(prop);
+            bg.IsPinned = PropertyIsPinned(prop);
+            bg.OnPinClick = () => TogglePinned(prop);
             bg.Tooltip = prop.Description;
 
             if (isReferenceProp)
@@ -3157,18 +3974,20 @@ namespace Virtual3D.UI
             
 
             // Label column — width follows measured text + gap before value controls
-            float labelY = (isAssetPath || isClassRef || isReferenceProp || propType == typeof(Tex2D) || isMultiline)
-                ? (rowHeight - 18) / 2f
-                : 3;
+            float labelY = (rowHeight - 18) / 2f;
             var description = prop.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()?.Description;
-            float labelTextWidth = Math.Max(20f, labelWidth - PropertyLabelLeftPadding - PropertyLabelValueGap);
+            float labelPad = GameUI.CurrentTheme.FlatChrome
+                ? PropertyLabelLeftPadding + PropertyPinGutter
+                : PropertyLabelLeftPadding;
+            float labelTextWidth = Math.Max(20f, labelWidth - labelPad - PropertyLabelValueGap);
             var label = new HighlightedTextLabel { 
                 Text = formattedName, 
                 HighlightText = _searchFilter,
-                Position = new Vector2(PropertyLabelLeftPadding, labelY), 
+                Position = new Vector2(labelPad, labelY), 
                 Size = new Vector2(labelTextWidth, 18), 
-                TextScale = PropertyLabelTextScale, 
-                TextColor = GameUI.CurrentTheme.TextColor,
+                TextScale = PropertyLabelTextScale,
+                HorizontalAlignment = GameUI.CurrentTheme.FlatChrome ? UIAlignment.Right : UIAlignment.Left,
+                TextColor = GameUI.CurrentTheme.FlatChrome ? GameUI.CurrentTheme.PropListHeaderTextColor : GameUI.CurrentTheme.TextColor,
                 Tooltip = string.IsNullOrEmpty(description) ? null : GameUI.L(description),
                 ClipsContent = true
             };
@@ -3187,15 +4006,18 @@ namespace Virtual3D.UI
             float valX = labelWidth;
             if (isAssetPath && !typeof(Virtual3D.Draw.Material).IsAssignableFrom(propType))
             {
-                var preview = new AssetPreviewControl { Position = new Vector2(labelWidth + 5, 5), Size = new Vector2(64, 64) };
-                preview.AssetPath = val?.ToString() ?? "";
-                preview.AcceptedExtensions = GetAcceptedExtensionsForProperty(prop);
-                preview.OnPathDropped = (path) => {
-                    ApplyStringPropertyDrop(prop, path);
-                };
-                row.AddChild(preview);
-                binders.Add(new PropertyBinder { Property = prop, Control = preview, TypeOverride = typeof(string), Background = bg });
-                valX += 64 + 5;
+                if (!compactPath)
+                {
+                    var preview = new AssetPreviewControl { Position = new Vector2(labelWidth + 5, 5), Size = new Vector2(64, 64) };
+                    preview.AssetPath = val?.ToString() ?? "";
+                    preview.AcceptedExtensions = GetAcceptedExtensionsForProperty(prop);
+                    preview.OnPathDropped = (path) => {
+                        ApplyStringPropertyDrop(prop, path);
+                    };
+                    row.AddChild(preview);
+                    binders.Add(new PropertyBinder { Property = prop, Control = preview, TypeOverride = typeof(string), Background = bg });
+                    valX += 64 + 5;
+                }
 
                 // Entire row (label / preview / path) accepts the same asset drop.
                 WireRowDrop(bg, data => TryAcceptAssetPathDrop(prop, data, out _), data =>
@@ -3364,63 +4186,51 @@ namespace Virtual3D.UI
                 valArea.AddChild(clearBtn);
             }
 
-            // Sync background and value area size if row is resized by IVBox
+            // Keep every editor on the shared value edge and fill the space to the right of it.
             row.OnUpdateAction = (args) => {
-                if (bg.Size.X != row.Size.X)
-                {
+                if (bg.Size.X != row.Size.X || bg.Size.Y != row.Size.Y)
                     bg.Size = new Vector2(row.Size.X, row.Size.Y);
-                    
-                    // Update value area width
-                    float currentValWidth = row.Size.X - valX;
-                    valArea.Size = new Vector2(currentValWidth, valArea.Size.Y);
-                    float internalW = currentValWidth - 10;
 
-                    // Update children of value area
-                    foreach (var child in valArea.Children)
+                float currentValWidth = Math.Max(48f, row.Size.X - valX);
+                valArea.Size = new Vector2(currentValWidth, valArea.Size.Y);
+                valArea.Position = new Vector2(valX, valArea.Position.Y);
+
+                float reserved = 0f;
+                foreach (var child in valArea.Children)
+                {
+                    if (child is IToggleSwitch or AssetPreviewControl)
+                        reserved += child.Size.X + valArea.Interval;
+                }
+                float fillW = Math.Max(32f, currentValWidth - valArea.Padding.X - valArea.Padding.Z - reserved);
+
+                foreach (var child in valArea.Children)
+                {
+                    if (child is IToggleSwitch or AssetPreviewControl)
+                        continue;
+                    if (child is INodeReferenceField or TextInput or ITextEditor or EnumSelector)
                     {
-                        if (child is INodeReferenceField nodeRef)
+                        if (child is TextInput ti && ti.GetType().Name.Contains("Number"))
+                            continue;
+                        child.Size = new Vector2(fillW, child.Size.Y);
+                    }
+                    else if (child is IHBox vrow && !vrow.AutoSizeChildren)
+                    {
+                        vrow.Size = new Vector2(fillW, vrow.Size.Y);
+                        float spacing = (vrow.Children.Count - 1) * vrow.Interval;
+                        bool isSliderRow = vrow.Children.Count == 2 && vrow.Children[0] is NumberInput && vrow.Children[1] is ISlider;
+                        if (isSliderRow)
                         {
-                            nodeRef.Size = new Vector2(internalW, nodeRef.Size.Y);
+                            vrow.Children[0].Size = new Vector2(55, vrow.Children[0].Size.Y);
+                            vrow.Children[1].Size = new Vector2(Math.Max(24f, fillW - 60), vrow.Children[1].Size.Y);
                         }
-                        else if (child is TextInput ti && !ti.GetType().Name.Contains("Number"))
+                        else
                         {
-                            ti.Size = new Vector2(internalW, ti.Size.Y);
-                        }
-                        else if (child is ITextEditor multiEditor)
-                        {
-                            multiEditor.Size = new Vector2(internalW, multiEditor.Size.Y);
-                        }
-                        else if (child is EnumSelector sel)
-                        {
-                            sel.Size = new Vector2(internalW, sel.Size.Y);
-                            sel.Position = new Vector2(0, sel.Position.Y);
-                        }
-                        else if (child is IHBox vrow && !vrow.AutoSizeChildren)
-                        {
-                            vrow.Size = new Vector2(currentValWidth, vrow.Size.Y);
-                            // Vector items or Slider Row need a share of the space
-                            float spacing = (vrow.Children.Count - 1) * vrow.Interval;
-                            
-                            // Special case: Slider Row [NumberInput, Slider]
-                            bool isSliderRow = vrow.Children.Count == 2 && vrow.Children[0] is NumberInput && vrow.Children[1] is ISlider;
-                            
-                            if (isSliderRow)
+                            float itemW = (fillW - spacing) / Math.Max(1, vrow.Children.Count);
+                            foreach (var vitem in vrow.Children)
                             {
-                                vrow.Children[0].Size = new Vector2(55, vrow.Children[0].Size.Y);
-                                vrow.Children[1].Size = new Vector2(internalW - 60, vrow.Children[1].Size.Y);
-                            }
-                            else
-                            {
-                                float itemW = (internalW - spacing) / Math.Max(1, vrow.Children.Count);
-                                foreach (var vitem in vrow.Children)
-                                {
-                                    vitem.Size = new Vector2(itemW, vitem.Size.Y);
-                                    // Vector inputs are IHBoxes with a color accent + NumberInput
-                                    if (vitem is IHBox box && box.Children.Count >= 2)
-                                    {
-                                        box.Children[1].Size = new Vector2(itemW - box.Children[0].Size.X, box.Children[1].Size.Y);
-                                    }
-                                }
+                                vitem.Size = new Vector2(itemW, vitem.Size.Y);
+                                if (vitem is IHBox box && box.Children.Count >= 2)
+                                    box.Children[1].Size = new Vector2(Math.Max(16f, itemW - box.Children[0].Size.X), box.Children[1].Size.Y);
                             }
                         }
                     }
@@ -3640,12 +4450,31 @@ namespace Virtual3D.UI
             }
             else if (propType == typeof(string))
             {
-                var input = new TextInput { Text = isMixed ? MixedValueLabel : (val?.ToString() ?? ""), Size = new Vector2(valWidth, 24), TextScale = 0.75f, CanFocus = true };
+                string pathText = compactPath ? (val?.ToString() ?? "") : "";
+                if (compactPath)
+                {
+                    var glyph = new AssetPreviewControl
+                    {
+                        Size = new Vector2(16, 16),
+                        Compact = true,
+                        AssetPath = pathText,
+                        AcceptedExtensions = GetAcceptedExtensionsForProperty(prop),
+                        OnPathDropped = path => ApplyStringPropertyDrop(prop, path)
+                    };
+                    valArea.AddChild(glyph);
+                    valArea.StretchLastChild = true;
+                }
+                var input = new TextInput { Text = isMixed ? MixedValueLabel : (val?.ToString() ?? ""), Size = new Vector2(valWidth, 22), TextScale = 0.75f, CanFocus = true };
+                if (!string.IsNullOrEmpty(pathText))
+                    input.Tooltip = pathText;
                 object? originalVal = null;
                 input.OnFocusGained = (t) =>
                 {
                     originalVal = prop.GetValue(_target);
                     CaptureMultiEditBaselines(prop);
+                    string full = originalVal?.ToString() ?? "";
+                    if (full.IndexOfAny(new[] { '/', '\\' }) >= 0 && input.Text != full)
+                        input.Text = full;
                 };
                 input.OnTextChanged = (text) => {
                     WritePropertyToAllTargets(prop, text);
@@ -3777,6 +4606,30 @@ namespace Virtual3D.UI
                 };
                 input.OnFocusLost = commit;
                 input.OnEnter = commit;
+
+                if (prop.CanWrite)
+                {
+                    float scrubValue = 0f;
+                    float scrubStep = max > min && max - min < 1e6f ? (max - min) / 300f : 0.01f;
+                    if (propType == typeof(int)) scrubStep = Math.Max(scrubStep, 0.1f);
+                    label.OnScrubStart = () =>
+                    {
+                        originalVal = prop.GetValue(_target);
+                        CaptureMultiEditBaselines(prop);
+                        scrubValue = Convert.ToSingle(originalVal ?? 0f, System.Globalization.CultureInfo.InvariantCulture);
+                    };
+                    label.OnScrub = (dx) =>
+                    {
+                        scrubValue += dx * scrubStep;
+                        if (max > min) scrubValue = Math.Clamp(scrubValue, min, max);
+                        object finalVal = propType == typeof(int) ? (object)(int)MathF.Round(scrubValue) : scrubValue;
+                        WritePropertyToAllTargets(prop, finalVal);
+                        double d = Convert.ToDouble(finalVal, System.Globalization.CultureInfo.InvariantCulture);
+                        input.SetValue(d, notify: false);
+                        if (slider != null && max > min) slider.Value = Math.Clamp(((float)d - min) / (max - min), 0, 1);
+                    };
+                    label.OnScrubEnd = () => commit(input.Text);
+                }
                 binders.Add(new PropertyBinder { Property = prop, Control = input, Slider = slider, Background = bg });
                 valContainer.AddChild(input);
                 if (slider != null) valContainer.AddChild(slider);
@@ -3784,7 +4637,7 @@ namespace Virtual3D.UI
             }
             else if (propType == typeof(bool))
             {
-                var toggle = new IToggleSwitch { Size = new Vector2(92, 24) };
+                var toggle = new IToggleSwitch { Size = new Vector2(92, 22) };
                 if (isMixed)
                     toggle.StateTextOverride = MixedValueLabel;
                 else
@@ -3815,6 +4668,7 @@ namespace Virtual3D.UI
                 binders.Add(new PropertyBinder { Property = prop, Control = toggle, Background = bg });
                 
                 valArea.AutoSizeChildren = false;
+                valArea.HorizontalAlignment = HAlignment.Right;
                 valArea.AddChild(toggle);
             }
             else if (propType.IsEnum)
@@ -3862,14 +4716,14 @@ namespace Virtual3D.UI
                         var final = new Vector2(x, val2.Y);
                         WritePropertyToAllTargets(prop, final);
                     }
-                }, prop, mixX);
+                }, prop, mixX, 'X');
                 var yIn = CreateVectorInput(vrow, v.Y, itemW, new Vector4(0.2f, 0.8f, 0.2f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) {
                         var val2 = (Vector2)prop.GetValue(_target)!;
                         var final = new Vector2(val2.X, y);
                         WritePropertyToAllTargets(prop, final);
                     }
-                }, prop, mixY);
+                }, prop, mixY, 'Y');
                 
                 binders.Add(new PropertyBinder { Property = prop, Control = xIn, VectorIndex = 0, Background = bg });
                 binders.Add(new PropertyBinder { Property = prop, Control = yIn, VectorIndex = 1, Background = bg });
@@ -3882,13 +4736,13 @@ namespace Virtual3D.UI
                 var vrow = new IHBox { Size = new Vector2(valWidth, 24), Interval = 5, AutoSizeChildren = false };
                 var xIn = CreateVectorInput(vrow, v.X, itemW, new Vector4(0.8f, 0.2f, 0.2f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float x)) { var curVal = (Vector3)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector3(x, curVal.Y, curVal.Z)); }
-                }, prop, isMixed || IsVectorComponentMixed(prop, 0));
+                }, prop, isMixed || IsVectorComponentMixed(prop, 0), 'X');
                 var yIn = CreateVectorInput(vrow, v.Y, itemW, new Vector4(0.2f, 0.8f, 0.2f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) { var curVal = (Vector3)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector3(curVal.X, y, curVal.Z)); }
-                }, prop, isMixed || IsVectorComponentMixed(prop, 1));
+                }, prop, isMixed || IsVectorComponentMixed(prop, 1), 'Y');
                 var zIn = CreateVectorInput(vrow, v.Z, itemW, new Vector4(0.2f, 0.2f, 0.8f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float z)) { var curVal = (Vector3)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector3(curVal.X, curVal.Y, z)); }
-                }, prop, isMixed || IsVectorComponentMixed(prop, 2));
+                }, prop, isMixed || IsVectorComponentMixed(prop, 2), 'Z');
                 
                 binders.Add(new PropertyBinder { Property = prop, Control = xIn, VectorIndex = 0, Background = bg });
                 binders.Add(new PropertyBinder { Property = prop, Control = yIn, VectorIndex = 1, Background = bg });
@@ -3902,16 +4756,16 @@ namespace Virtual3D.UI
                 var vrow = new IHBox { Size = new Vector2(valWidth, 24), Interval = 5, AutoSizeChildren = false };
                 var xIn = CreateVectorInput(vrow, v.X, itemW, new Vector4(0.8f, 0.2f, 0.2f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float x)) { var curVal = (Vector4)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector4(x, curVal.Y, curVal.Z, curVal.W)); }
-                }, prop, isMixed || IsVectorComponentMixed(prop, 0));
+                }, prop, isMixed || IsVectorComponentMixed(prop, 0), 'X');
                 var yIn = CreateVectorInput(vrow, v.Y, itemW, new Vector4(0.2f, 0.8f, 0.2f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) { var curVal = (Vector4)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector4(curVal.X, y, curVal.Z, curVal.W)); }
-                }, prop, isMixed || IsVectorComponentMixed(prop, 1));
+                }, prop, isMixed || IsVectorComponentMixed(prop, 1), 'Y');
                 var zIn = CreateVectorInput(vrow, v.Z, itemW, new Vector4(0.2f, 0.2f, 0.8f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float z)) { var curVal = (Vector4)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector4(curVal.X, curVal.Y, z, curVal.W)); }
-                }, prop, isMixed || IsVectorComponentMixed(prop, 2));
+                }, prop, isMixed || IsVectorComponentMixed(prop, 2), 'Z');
                 var wIn = CreateVectorInput(vrow, v.W, itemW, new Vector4(0.8f, 0.8f, 0.8f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float w)) { var curVal = (Vector4)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector4(curVal.X, curVal.Y, curVal.Z, w)); }
-                }, prop, isMixed || IsVectorComponentMixed(prop, 3));
+                }, prop, isMixed || IsVectorComponentMixed(prop, 3), 'W');
                 
                 binders.Add(new PropertyBinder { Property = prop, Control = xIn, VectorIndex = 0, Background = bg });
                 binders.Add(new PropertyBinder { Property = prop, Control = yIn, VectorIndex = 1, Background = bg });
@@ -4066,6 +4920,27 @@ namespace Virtual3D.UI
 
         private void ShowContextMenu(PropertyData prop, UIControl anchor)
         {
+            if (GameUI.CurrentTheme.FlatChrome && OwnerUI != null)
+            {
+                if (GameUI.ActiveContextMenu != null && GameUI.ActiveContextMenu.IsVisible)
+                    GameUI.ActiveContextMenu.Close();
+                bool canPaste = prop.CanWrite && _propertyClipboard != null && _propertyClipboard.GetType() == prop.PropertyType;
+                var ctx = new IVerticalMenu();
+                ctx.AddItem(new IMenuItem(GameUI.L("Reset to Default"), () => ResetValue(prop)) { IsEnabled = prop.CanWrite });
+                ctx.AddSeparator();
+                ctx.AddItem(new IMenuItem(GameUI.L("Copy Value"), () => _propertyClipboard = prop.GetValue(_target)));
+                ctx.AddItem(new IMenuItem(GameUI.L("Paste Value"), () => PasteValue(prop)) { IsEnabled = canPaste });
+                ctx.AddItem(new IMenuItem(GameUI.L("Copy Property Name"), () => GameInput.ClipboardString = prop.Name));
+                ctx.AddSeparator();
+                ctx.AddItem(new IMenuItem(GameUI.L(PropertyIsPinned(prop) ? "Unpin" : "Pin to Top"), () => TogglePinned(prop)));
+                ctx.AddSeparator();
+                ctx.AddItem(new IMenuItem(GameUI.L("Expand All"), () => SetAllCategoriesExpanded(true)));
+                ctx.AddItem(new IMenuItem(GameUI.L("Collapse All"), () => SetAllCategoriesExpanded(false)));
+                OwnerUI.AddOverlay(ctx);
+                ctx.Open(OwnerUI.LocalMousePosition);
+                return;
+            }
+
             var menu = new IVBox { Size = new Vector2(140, 72), Padding = new Vector4(2), BackgroundColor = new Vector4(0.15f, 0.15f, 0.18f, 1.0f) };
             menu.Position = anchor.GetAbsolutePosition() + new Vector2(20, 10);
             
@@ -4083,15 +4958,7 @@ namespace Virtual3D.UI
 
             var pasteBtn = new TextButton { Text = "Paste Value", Size = new Vector2(136, 22), TextScale = 0.65f, IsEnabled = _propertyClipboard != null && _propertyClipboard.GetType() == prop.PropertyType };
             pasteBtn.OnClick = () => {
-                CaptureMultiEditBaselines(prop);
-                object? oldVal = prop.GetValue(_target);
-                WritePropertyToAllTargets(prop, _propertyClipboard);
-                var targetObjLocal = prop.TargetObject ?? _target;
-                if (prop.Info != null && ShouldCommitPropertyChange(prop, oldVal, _propertyClipboard))
-                    PushPropertyChange(prop, targetObjLocal, oldVal, _propertyClipboard);
-                else
-                    ClearMultiEditBaselines();
-                RebuildUI();
+                PasteValue(prop);
                 OwnerUI?.Roots.Remove(menu);
             };
 
@@ -4107,6 +4974,107 @@ namespace Virtual3D.UI
                 if (GameInput.IsButtonPressed((int)MouseButton.Left) && !menu.IsMouseWithinBounds())
                     OwnerUI?.Roots.Remove(menu);
             };
+        }
+
+        private void PasteValue(PropertyData prop)
+        {
+            CaptureMultiEditBaselines(prop);
+            object? oldVal = prop.GetValue(_target);
+            WritePropertyToAllTargets(prop, _propertyClipboard);
+            var targetObjLocal = prop.TargetObject ?? _target;
+            if (prop.Info != null && ShouldCommitPropertyChange(prop, oldVal, _propertyClipboard))
+                PushPropertyChange(prop, targetObjLocal, oldVal, _propertyClipboard);
+            else
+                ClearMultiEditBaselines();
+            RebuildUI();
+        }
+
+        private const string PinnedCategoryName = "Pinned";
+        private static HashSet<string>? _pinnedKeys;
+
+        private static string PinsFilePath =>
+            System.IO.Path.Combine(AppContext.BaseDirectory, "propertypins.info");
+
+        private static HashSet<string> PinnedKeys
+        {
+            get
+            {
+                if (_pinnedKeys != null) return _pinnedKeys;
+                _pinnedKeys = new HashSet<string>(StringComparer.Ordinal);
+                try
+                {
+                    if (System.IO.File.Exists(PinsFilePath))
+                        foreach (var line in System.IO.File.ReadAllLines(PinsFilePath))
+                            if (!string.IsNullOrWhiteSpace(line)) _pinnedKeys.Add(line.Trim());
+                }
+                catch { }
+                return _pinnedKeys;
+            }
+        }
+
+        private string PinKeyOf(PropertyData prop)
+        {
+            var owner = prop.TargetObject ?? _target;
+            return (owner?.GetType().FullName ?? "manual") + "." + prop.Name;
+        }
+
+        private bool PropertyIsPinned(PropertyData prop) => PinnedKeys.Contains(PinKeyOf(prop));
+
+        private void TogglePinned(PropertyData prop)
+        {
+            string key = PinKeyOf(prop);
+            if (!PinnedKeys.Remove(key))
+                PinnedKeys.Add(key);
+            try { System.IO.File.WriteAllLines(PinsFilePath, PinnedKeys.OrderBy(k => k, StringComparer.Ordinal)); }
+            catch { }
+            RebuildUI();
+        }
+
+        private string InferRootCategory(PropertyInfo prop) => InferRootCategory(prop, _target);
+
+        private static string InferRootCategory(PropertyInfo prop, object? target)
+        {
+            var catAttr = prop.GetCustomAttribute<System.ComponentModel.CategoryAttribute>();
+            if (catAttr != null) return catAttr.Category;
+            if (target is GameObject go && go.Category != "General") return go.Category;
+            string nameLower = prop.Name.ToLowerInvariant();
+            if (nameLower.Contains("position") || nameLower.Contains("rotation") || nameLower.Contains("scale") || nameLower.Contains("pivot") || nameLower.Contains("anchor"))
+                return "Transform";
+            if (nameLower.Contains("color") || nameLower.Contains("tint") || nameLower.Contains("texture") || nameLower.Contains("opacity") || nameLower.Contains("visible"))
+                return "Appearance";
+            if (nameLower.Contains("click") || nameLower.Contains("hover") || nameLower.Contains("enabled") || nameLower.Contains("drag"))
+                return "Interaction";
+            return "General";
+        }
+
+        private bool MatchesSearch(string name, params string?[] extras)
+        {
+            if (string.IsNullOrEmpty(_searchFilter)) return true;
+            if (HaystackMatches(_searchFilter, name)) return true;
+            foreach (var extra in extras)
+            {
+                if (HaystackMatches(_searchFilter, extra)) return true;
+            }
+            return false;
+        }
+
+        private static bool HaystackMatches(string filter, string? text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            if (text.ToLowerInvariant().Contains(filter)) return true;
+            return FormatDisplayNameLower(text).Contains(filter);
+        }
+
+        private static string? SearchCategoryOf(PropertyInfo prop) =>
+            prop.GetCustomAttribute<System.ComponentModel.CategoryAttribute>()?.Category;
+
+        private static string? SearchCategoryOf(CustomProperty prop) => prop.Category;
+
+        private void SetAllCategoriesExpanded(bool expanded)
+        {
+            foreach (var key in _categoryExpanded.Keys.ToList())
+                _categoryExpanded[key] = expanded;
+            RebuildUI();
         }
 
         private class AssetPreviewControl : UIControl
@@ -4144,6 +5112,8 @@ namespace Virtual3D.UI
 
             /// <summary>False = muted empty-state icon; true = full opacity assigned state.</summary>
             public bool TypeIconAssigned { get; set; }
+            /// <summary>Draw a 16px glyph with no plate. Used inside a path field.</summary>
+            public bool Compact { get; set; }
 
             public Action<string>? OnPathDropped { get; set; }
             public int IgnoreSyncFrames { get; set; }
@@ -4260,6 +5230,22 @@ namespace Virtual3D.UI
 
             public override void OnRender(Draw2D renderer, Font? font)
             {
+                if (Compact)
+                {
+                    string? ext = string.IsNullOrEmpty(AssetPath)
+                        ? ResolveDisplayExtension()
+                        : System.IO.Path.GetExtension(AssetPath);
+                    Tex2D? icon = TypeIconOverride ?? ResolveTypeIcon(ext);
+                    if (icon != null)
+                    {
+                        Vector4 tint = string.IsNullOrEmpty(AssetPath)
+                            ? new Vector4(1f, 1f, 1f, 0.4f)
+                            : GameUI.CurrentTheme.TextColor;
+                        renderer.DrawRect(Vector2.Zero, Size, tint, icon);
+                    }
+                    return;
+                }
+
                 renderer.DrawRect(Vector2.Zero, Size, new Vector4(0, 0, 0, 0.2f), null);
                 renderer.DrawRectOutline(Vector2.Zero, Size, new Vector4(1, 1, 1, 0.3f), 1f);
 

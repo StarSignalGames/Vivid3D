@@ -374,6 +374,12 @@ namespace Virtual3D.UI
             Vector4 border = theme.ControlGroupBorderColor;
             float radius = Math.Max(3f, theme.ButtonCornerRadius - 1f);
 
+            if (theme.FlatChrome)
+            {
+                renderer.DrawRoundedRect(Vector2.Zero, Size, top, radius + 1f, BlendMode.Alpha);
+                return;
+            }
+
             // Solid fill so the vertical gradient isn't washed out by the toolbar behind it.
             renderer.DrawRoundedRect(new Vector2(0f, 1f), Size, new Vector4(0f, 0f, 0f, 0.22f), radius, BlendMode.Alpha);
             renderer.DrawRoundedRectGradientVertical(Vector2.Zero, Size, top, bottom, radius, BlendMode.Solid);
@@ -393,6 +399,19 @@ namespace Virtual3D.UI
             float inset = 1f;
             Vector2 gripPos = new Vector2(inset, inset);
             Vector2 gripSize = new Vector2(GripWidth - inset * 2f, Size.Y - inset * 2f);
+
+            if (theme.FlatChrome)
+            {
+                if (_gripHovered)
+                    renderer.DrawRoundedRect(gripPos, gripSize, _gripPressed ? theme.ButtonPressedTopColor : theme.ButtonHoverTopColor, 4f, BlendMode.Alpha);
+                Vector4 flatDot = _gripHovered ? theme.TextColor : theme.HintTextColor;
+                float fx = GripWidth * 0.5f;
+                float fy = Size.Y * 0.5f;
+                for (int c = -1; c <= 0; c++)
+                    for (int r = -1; r <= 1; r++)
+                        renderer.DrawRect(new Vector2(fx + c * 3f - 0.5f, fy + r * 4f - 0.75f), new Vector2(1.5f, 1.5f), flatDot, null);
+                return;
+            }
 
             Vector4 bg = _gripPressed && _gripHovered
                 ? theme.ButtonPressedTopColor

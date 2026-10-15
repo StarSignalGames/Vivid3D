@@ -1419,8 +1419,10 @@ namespace Virtual3D.Core
         /// <summary>
         /// Loads settings from the project folder, then VFS (<c>engineSettings.json</c>).
         /// Missing file keeps defaults. Does not raise <see cref="Changed"/>.
+        /// <paramref name="apply"/> pushes AA, upscaling, and post effects onto the live renderer.
+        /// Settings UI passes false so opening the window does not enable Bloom and the other tiers.
         /// </summary>
-        public static void Load(string? projectPath = null)
+        public static void Load(string? projectPath = null, bool apply = true)
         {
             _suppressNotify = true;
             try
@@ -1476,9 +1478,12 @@ namespace Virtual3D.Core
                     && !Current.MatchesGraphicsPreset(Current._graphicsPreset))
                     Current._graphicsPreset = GraphicsPreset.Custom;
                 ClampUnsupportedToGpu();
-                ApplyAntiAliasing();
-                ApplyUpscaling();
-                ApplyPostProcessing();
+                if (apply)
+                {
+                    ApplyAntiAliasing();
+                    ApplyUpscaling();
+                    ApplyPostProcessing();
+                }
                 Console.WriteLine(
                     $"[EngineSettings] Loaded Preset={Current._graphicsPreset}, TextureQuality={Current._textureQuality}, ShaderQuality={Current._shaderQuality}, " +
                     $"ShadowQuality={Current._shadowQuality}, AI={Current._aiScaling}, Scale={Current._renderScale:0.##}, " +
@@ -1506,9 +1511,12 @@ namespace Virtual3D.Core
                 Current._multiThreadedGraphUpdate = false;
                 Current._multiThreadedRender = false;
                 ClampUnsupportedToGpu();
-                ApplyAntiAliasing();
-                ApplyUpscaling();
-                ApplyPostProcessing();
+                if (apply)
+                {
+                    ApplyAntiAliasing();
+                    ApplyUpscaling();
+                    ApplyPostProcessing();
+                }
             }
             finally
             {

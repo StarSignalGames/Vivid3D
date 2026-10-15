@@ -20,11 +20,42 @@ namespace Virtual3D.UI
             ThemeKind.DarkPro => new ThemeDarkPro(),
             ThemeKind.Metal => new ThemeMetal(),
             ThemeKind.Solid => new ThemeSolid(),
+            ThemeKind.ModernLight => new ThemeModernLight(),
+            ThemeKind.ModernDark => new ThemeModernDark(),
             _ => new ThemeDark()
         };
 
+        public static UITheme CreateEditor(EditorThemeKind kind) => kind == EditorThemeKind.ModernLight
+            ? new ThemeModernLight()
+            : new ThemeModernDark();
+
+        /// <summary>Maps a saved editor theme name (current or retired) to a Modern editor theme.</summary>
+        public static EditorThemeKind ParseEditorTheme(string? saved)
+        {
+            string s = saved?.Trim() ?? "";
+            if (System.Enum.TryParse(s, ignoreCase: true, out EditorThemeKind editor))
+                return editor;
+            if (System.Enum.TryParse(s, ignoreCase: true, out ThemeKind legacy))
+                return IsLightKind(legacy) ? EditorThemeKind.ModernLight : EditorThemeKind.ModernDark;
+            return EditorThemeKind.ModernDark;
+        }
+
+        public static EditorThemeKind EditorKindOf(UITheme? theme) =>
+            theme is ThemeModernLight || (theme is not ThemeModern && IsLightTheme(theme))
+                ? EditorThemeKind.ModernLight
+                : EditorThemeKind.ModernDark;
+
+        public static bool IsLightKind(ThemeKind kind) =>
+            kind is ThemeKind.Light or ThemeKind.LightFlat or ThemeKind.Sky or ThemeKind.One
+                or ThemeKind.Metal or ThemeKind.ModernLight;
+
+        public static bool IsLightTheme(UITheme? theme) =>
+            theme != null && (theme.IsLight || IsLightKind(KindOf(theme)));
+
         public static ThemeKind KindOf(UITheme? theme) => theme switch
         {
+            ThemeModernLight => ThemeKind.ModernLight,
+            ThemeModernDark => ThemeKind.ModernDark,
             ThemeArcade => ThemeKind.Arcade,
             ThemeSky => ThemeKind.Sky,
             ThemeLightFlat => ThemeKind.LightFlat,

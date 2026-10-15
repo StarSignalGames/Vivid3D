@@ -1,3 +1,11 @@
+15/10/2026 - Tools → Settings: first open no longer hides the window or turns Bloom (and the other engine post tiers) on
+15/10/2026 - Game Cam list: FPSController keeps one FPS Camera head (look-angle load was adding a copy each save)
+15/10/2026 - Scene View RMB look / MMB pan: OS GetCursorPos true delta every update (OpenTK MouseState.Delta skipped motion at uncapped rates)
+15/10/2026 - Properties pin star: dedicated left gutter so the label/swatch no longer steal clicks; star stays visible
+15/10/2026 - Bottom peek drawer: collapse clips at the overlay bottom (just above the status bar) instead of overdrawing it
+14/10/2026 - .lfm mesh dedupe: require full vert/index equality (sampled hash merged inner/outer room cubes → empty on reload); cache v35
+14/10/2026 - .lfm / FBX materials: empty texture paths stay empty on cook + cache reload (no project-wide *_albedo suffix scan inventing maps)
+14/10/2026 - Editor mesh pick: always refresh WorldMatrix before cast; keep GPU BLAS across clicks; CPU MeshBVH fallback (Depot primitives were unselectable)
 14/10/2026 - Space panel-solo: ignored while a TextInput/ITextEditor has focus (was toggling fullscreen mid-typing)
 14/10/2026 - ChangeMap event action: loads .scene via GameState.SetScene / CurrentScene.Open (was stub; fade-only then stuck)
 14/10/2026 - New Scene: clears Tools → Scene Settings (StartEvent/HUD/load UI/folders) so they no longer carry over

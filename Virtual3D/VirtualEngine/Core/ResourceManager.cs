@@ -1683,7 +1683,11 @@ namespace Virtual3D.Core
                 string diskCachePath = physicalPath + ".lfm";
 
                 // 1. Primary Priority: Local Disk Cache (Ideal for development/iteration)
-                if (File.Exists(diskCachePath))
+                // Skip when source FBX/OBJ is newer than the .lfm (forces Assimp recook below).
+                bool diskSourceExists = File.Exists(physicalPath);
+                bool diskCacheUsable = File.Exists(diskCachePath)
+                    && NativeModelCache.IsUsableCacheForSource(diskCachePath, diskSourceExists ? physicalPath : null);
+                if (diskCacheUsable)
                 {
                     model = NativeModelCache.Load(diskCachePath, shaderBound);
                     if (model != null)
@@ -1692,8 +1696,21 @@ namespace Virtual3D.Core
                         Console.WriteLine($"[ResourceManager] Loaded from local disk cache: {normalizedPath} - {sw.Elapsed.TotalMilliseconds:F2}ms");
                     }
                 }
+                else if (File.Exists(diskCachePath) && diskSourceExists)
+                {
+                    Console.WriteLine($"[ResourceManager] Stale .lfm for {normalizedPath} — will recook from source.");
+                }
 
-                // 2. Secondary Priority: VFS/Content Package (Production path)
+                // 2. Local disk source when cache missing/stale (before VFS so an edited FBX
+                // is not shadowed by an older packed .lfm in engine.content).
+                if (model == null && diskSourceExists && !diskCacheUsable)
+                {
+                    model = ModelImporter.Load(physicalPath, shaderBound);
+                    if (model != null)
+                        Console.WriteLine($"[ResourceManager] Successfully loaded disk model: {normalizedPath} (First-Time Cook / Recook)");
+                }
+
+                // 3. VFS/Content Package (Production / no local source)
                 if (model == null && data != null && FileExistsInVFS(normalizedPath))
                 {
                     using (var ms = new MemoryStream(data))
@@ -1721,12 +1738,12 @@ namespace Virtual3D.Core
                     Console.WriteLine($"[ResourceManager] VFS Lookup Missed for {normalizedPath}. Resource not found in content package.");
                 }
 
-                // 3. Tertiary Priority: Local Disk Source (First-time cook fallback)
-                if (model == null && File.Exists(physicalPath))
+                // 4. Local disk when cache was usable but Load failed, or no VFS hit
+                if (model == null && diskSourceExists)
                 {
                     model = ModelImporter.Load(physicalPath, shaderBound);
                     if (model != null)
-                        Console.WriteLine($"[ResourceManager] Successfully loaded disk model: {normalizedPath} (First-Time Cook)");
+                        Console.WriteLine($"[ResourceManager] Successfully loaded disk model: {normalizedPath} (Disk Fallback)");
                 }
 
                 if (model == null)

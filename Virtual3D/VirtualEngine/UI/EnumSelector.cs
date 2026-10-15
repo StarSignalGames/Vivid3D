@@ -1,4 +1,5 @@
 using OpenTK.Mathematics;
+using OpenTK.Windowing.Common;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using Virtual3D.Draw;
 using Virtual3D.Input;
@@ -17,9 +18,34 @@ namespace Virtual3D.UI
         public string? ValueDisplayOverride { get; set; }
         public Action<object> OnValueChanged { get; set; }
         public bool ShowTypePrefix { get; set; } = true;
+        /// <summary>Icon shown when <see cref="Compact"/> replaces the text field with a single button.</summary>
+        public Tex2D? Icon { get; set; }
+        private bool _compact;
+        private Vector2 _fullSize;
+        /// <summary>Draw as one icon. Click still opens the value list.</summary>
+        public bool Compact
+        {
+            get => _compact;
+            set
+            {
+                if (_compact == value)
+                    return;
+                _compact = value;
+                if (value)
+                {
+                    if (_fullSize.X < 1f)
+                        _fullSize = Size;
+                    Size = new Vector2(28f, 26f);
+                }
+                else if (_fullSize.X > 1f)
+                    Size = _fullSize;
+            }
+        }
         /// <summary>When true, dropdown entries are ordered A–Z by their display label.</summary>
         public bool SortAlphabetically { get; set; }
         private Dropdown? _activeDropdown;
+        private float _hoverT;
+        private float _openT;
 
         public EnumSelector(Type enumType)
         {
@@ -70,6 +96,8 @@ namespace Virtual3D.UI
 
         public override Vector2 GetPreferredSize()
         {
+            if (Compact)
+                return new Vector2(28f, 26f);
             var font = GameUI.CurrentFont;
             if (font == null) return new Vector2(100, 30);
 
@@ -114,15 +142,21 @@ namespace Virtual3D.UI
                 }
 
                 float dropdownHeight = Math.Min(240, dropdownItems.Count * itemHeight + 2);
-                float dropdownWidth = Math.Max(Size.X, maxLabelWidth + 36f);
+                float dropdownWidth = Math.Max(Compact ? 160f : Size.X, maxLabelWidth + 36f);
 
-                Vector2 dropdownPos = new Vector2(0, Size.Y);
-                if (OwnerUI != null)
+                Vector2 dropdownPos;
+                if (Compact)
+                    dropdownPos = FlyoutOrigin(dropdownWidth, dropdownHeight);
+                else
                 {
-                    Vector2 anchorAbs = GetAbsolutePosition();
-                    float screenH = OwnerUI.Size.Y;
-                    if (anchorAbs.Y + Size.Y + dropdownHeight > screenH - 8f)
-                        dropdownPos = new Vector2(0, -dropdownHeight);
+                    dropdownPos = new Vector2(0, Size.Y);
+                    if (OwnerUI != null)
+                    {
+                        Vector2 anchorAbs = GetAbsolutePosition();
+                        float screenH = OwnerUI.Size.Y;
+                        if (anchorAbs.Y + Size.Y + dropdownHeight > screenH - 8f)
+                            dropdownPos = new Vector2(0, -dropdownHeight);
+                    }
                 }
 
                 _activeDropdown = new Dropdown
@@ -147,6 +181,7 @@ namespace Virtual3D.UI
                 _activeDropdown.SelectedIndex = selectedIdx;
                 _activeDropdown.ScrollToIndex(selectedIdx);
 
+                _activeDropdown.OnClosed = () => { _activeDropdown = null; };
                 _activeDropdown.OnItemSelected = (index) =>
                 {
                     if (index >= 0 && index < entries.Count)
@@ -173,8 +208,68 @@ namespace Virtual3D.UI
             }
         }
 
+        public override void OnUpdate(FrameEventArgs args)
+        {
+            base.OnUpdate(args);
+            if (_activeDropdown != null && !_activeDropdown.IsVisible)
+                _activeDropdown = null;
+            float dt = Math.Max(0.0001f, (float)args.Time);
+            _hoverT = UIAnim.Approach(_hoverT, IsHovered ? 1f : 0f, dt, UIAnim.Fast);
+            _openT = UIAnim.Approach(_openT, _activeDropdown != null ? 1f : 0f, dt, UIAnim.Fast);
+            if (Compact && SelectedValue != null)
+                Tooltip = ShowTypePrefix ? GetTypeLabel() + ": " + GetEnumLabel(SelectedValue) : GetEnumLabel(SelectedValue);
+        }
+
+        private Vector2 FlyoutOrigin(float dropW, float dropH)
+        {
+            if (OwnerUI == null)
+                return new Vector2(Size.X + 4f, 0f);
+            Vector2 abs = GetAbsolutePosition();
+            bool openLeft = abs.X + Size.X + dropW + 8f > OwnerUI.Size.X;
+            float x = openLeft ? -dropW - 4f : Size.X + 4f;
+            float y = 0f;
+            if (abs.Y + dropH > OwnerUI.Size.Y - 8f)
+                y = Math.Min(0f, OwnerUI.Size.Y - 8f - dropH - abs.Y);
+            return new Vector2(x, y);
+        }
+
         public override void OnRender(Draw2D renderer, Font? font)
         {
+            var theme = GameUI.CurrentTheme;
+            if (Compact)
+            {
+                DrawCompact(renderer, theme);
+                return;
+            }
+            if (theme.FlatChrome)
+            {
+                float radius = Math.Min(6f, Size.Y * 0.5f);
+                Vector4 bg = Vector4.Lerp(theme.EnumBgColorTop, theme.InputFocusedBgColor, Math.Max(_hoverT, _openT) * 0.7f);
+                Vector4 border = Vector4.Lerp(theme.EnumBorderColor, theme.EnumBorderHoverColor, Math.Max(_hoverT, _openT));
+                if (_openT > 0.01f)
+                    border = Vector4.Lerp(border, theme.ButtonSelectedBorderColor, _openT);
+                renderer.DrawRoundedRect(Vector2.Zero, Size, bg, radius);
+                renderer.DrawRoundedRectOutline(Vector2.Zero, Size, border, radius, 1f);
+
+                if (font != null && (SelectedValue != null || !string.IsNullOrEmpty(ValueDisplayOverride)))
+                {
+                    float textY = (Size.Y - font.Height * TextScale) * 0.5f + font.Ascent * TextScale;
+                    float currentX = 8;
+                    if (ShowTypePrefix && string.IsNullOrEmpty(ValueDisplayOverride))
+                    {
+                        string prefix = GetTypeLabel() + ": ";
+                        font.DrawString(renderer, prefix, new Vector2(currentX, textY), TextScale, theme.TextColor * new Vector4(1, 1, 1, 0.55f));
+                        currentX += font.MeasureString(prefix, TextScale).X;
+                    }
+                    string valueName = !string.IsNullOrEmpty(ValueDisplayOverride)
+                        ? ValueDisplayOverride
+                        : GetEnumLabel(SelectedValue);
+                    font.DrawString(renderer, valueName, new Vector2(currentX, textY), TextScale, theme.TextColor);
+                    ChromeGlyphs.DrawChevron(renderer, new Vector2(Size.X - 14f, Size.Y * 0.5f), _openT, theme.TextColor * 0.65f);
+                }
+                return;
+            }
+
             // Draw Background Gradient
             Vector4 topColor = GameUI.CurrentTheme.EnumBgColorTop;
             Vector4 bottomColor = GameUI.CurrentTheme.EnumBgColorBottom;
@@ -218,6 +313,31 @@ namespace Virtual3D.UI
                 // Simple triangle arrow
                 renderer.DrawLine(new Vector2(arrowX - 4, arrowY - 2), new Vector2(arrowX, arrowY + 2), GameUI.CurrentTheme.TextColor * 0.7f, 1.5f);
                 renderer.DrawLine(new Vector2(arrowX, arrowY + 2), new Vector2(arrowX + 4, arrowY - 2), GameUI.CurrentTheme.TextColor * 0.7f, 1.5f);
+            }
+        }
+
+        private void DrawCompact(Draw2D renderer, UITheme theme)
+        {
+            float radius = 6f;
+            float hot = Math.Max(_hoverT, _openT);
+            Vector4 bg = Vector4.Lerp(theme.EnumBgColorTop, theme.InputFocusedBgColor, hot * 0.85f);
+            Vector4 border = Vector4.Lerp(theme.EnumBorderColor, theme.ButtonSelectedBorderColor, hot);
+            renderer.DrawRoundedRect(Vector2.Zero, Size, bg, radius);
+            renderer.DrawRoundedRectOutline(Vector2.Zero, Size, border, radius, 1f);
+            if (Icon != null)
+            {
+                float side = Math.Min(Size.X, Size.Y) * 0.62f;
+                renderer.DrawRect(new Vector2((Size.X - side) * 0.5f, (Size.Y - side) * 0.5f), new Vector2(side, side), theme.TextColor, Icon);
+            }
+            else if (GameUI.CurrentFont != null && SelectedValue != null)
+            {
+                string letter = GetEnumLabel(SelectedValue);
+                if (letter.Length > 1)
+                    letter = letter.Substring(0, 1);
+                var font = GameUI.CurrentFont;
+                float scale = 0.7f;
+                Vector2 sz = font.MeasureString(letter, scale);
+                font.DrawString(renderer, letter, new Vector2((Size.X - sz.X) * 0.5f, (Size.Y - font.Height * scale) * 0.5f + font.Ascent * scale), scale, theme.TextColor);
             }
         }
     }

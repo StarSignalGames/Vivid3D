@@ -23,6 +23,24 @@ namespace Virtual3D.UI
 
         public float MinChildSize { get; set; } = 80f;
 
+        /// <summary>
+        /// When set, Control2 is locked to this pixel height (tab-strip auto-hide) and the
+        /// grip is hidden. Null restores normal SplitPoint layout.
+        /// </summary>
+        public float? Control2FixedHeight
+        {
+            get => _control2FixedHeight;
+            set
+            {
+                if (_control2FixedHeight == value) return;
+                _control2FixedHeight = value;
+                RecalculateLayout();
+            }
+        }
+        private float? _control2FixedHeight;
+
+        private float PaneThickness => _control2FixedHeight.HasValue ? 0f : _paneSize;
+
         private UIControl? _control1;
         private UIControl? _control2;
         private float _splitPoint = 0.5f;
@@ -168,20 +186,40 @@ namespace Virtual3D.UI
         {
             float minSplit = MinChildSize;
             float totalSize = (Orientation == SplitterOrientation.Horizontal) ? Size.X : Size.Y;
+            float pane = PaneThickness;
             float absoluteSplit = _splitPoint * totalSize;
+
+            if (Orientation == SplitterOrientation.Vertical && _control2FixedHeight is float fixedH)
+            {
+                float h2 = Math.Clamp(fixedH, 0f, Math.Max(0f, Size.Y));
+                float h1 = Math.Max(0f, Size.Y - h2);
+                if (_control1 != null)
+                {
+                    _control1.Position = Vector2.Zero;
+                    _control1.Size = new Vector2(Size.X, h1);
+                    _control1.IsVisible = h1 > 0.5f;
+                }
+                if (_control2 != null)
+                {
+                    _control2.Position = new Vector2(0f, h1);
+                    _control2.Size = new Vector2(Size.X, h2);
+                    _control2.IsVisible = h2 > 0.5f;
+                }
+                return;
+            }
 
             if (Orientation == SplitterOrientation.Horizontal)
             {
                 // Only clamp if we have enough size to enforce constraints comfortably
-                if (Size.X > minSplit + _paneSize + minSplit)
+                if (Size.X > minSplit + pane + minSplit)
                 {
-                    float maxSplit = Math.Max(minSplit, Size.X - minSplit - _paneSize);
+                    float maxSplit = Math.Max(minSplit, Size.X - minSplit - pane);
                     absoluteSplit = MathHelper.Clamp(absoluteSplit, minSplit, maxSplit);
                 }
 
                 // Support collapsing (splitpoint at 0 or 1)
                 if (_splitPoint < 0.01f) absoluteSplit = 0;
-                else if (_splitPoint > 0.99f) absoluteSplit = Size.X - _paneSize;
+                else if (_splitPoint > 0.99f) absoluteSplit = Size.X - pane;
 
                 if (_control1 != null)
                 {
@@ -191,23 +229,23 @@ namespace Virtual3D.UI
                 }
                 if (_control2 != null)
                 {
-                    _control2.Position = new Vector2(absoluteSplit + _paneSize, 0);
-                    _control2.Size = new Vector2(Size.X - absoluteSplit - _paneSize, Size.Y);
-                    _control2.IsVisible = (Size.X - absoluteSplit - _paneSize) > 0;
+                    _control2.Position = new Vector2(absoluteSplit + pane, 0);
+                    _control2.Size = new Vector2(Size.X - absoluteSplit - pane, Size.Y);
+                    _control2.IsVisible = (Size.X - absoluteSplit - pane) > 0;
                 }
             }
             else
             {
                 // Only clamp if we have enough size to enforce constraints comfortably
-                if (Size.Y > minSplit + _paneSize + minSplit)
+                if (Size.Y > minSplit + pane + minSplit)
                 {
-                    float maxSplit = Math.Max(minSplit, Size.Y - minSplit - _paneSize);
+                    float maxSplit = Math.Max(minSplit, Size.Y - minSplit - pane);
                     absoluteSplit = MathHelper.Clamp(absoluteSplit, minSplit, maxSplit);
                 }
 
                 // Support collapsing (splitpoint at 0 or 1)
                 if (_splitPoint < 0.01f) absoluteSplit = 0;
-                else if (_splitPoint > 0.99f) absoluteSplit = Size.Y - _paneSize;
+                else if (_splitPoint > 0.99f) absoluteSplit = Size.Y - pane;
 
                 if (_control1 != null)
                 {
@@ -217,15 +255,21 @@ namespace Virtual3D.UI
                 }
                 if (_control2 != null)
                 {
-                    _control2.Position = new Vector2(0, absoluteSplit + _paneSize);
-                    _control2.Size = new Vector2(Size.X, Size.Y - absoluteSplit - _paneSize);
-                    _control2.IsVisible = (Size.Y - absoluteSplit - _paneSize) > 0;
+                    _control2.Position = new Vector2(0, absoluteSplit + pane);
+                    _control2.Size = new Vector2(Size.X, Size.Y - absoluteSplit - pane);
+                    _control2.IsVisible = (Size.Y - absoluteSplit - pane) > 0;
                 }
             }
         }
 
         public override void OnRender(Draw2D renderer, Font? font)
         {
+            if (_control2FixedHeight.HasValue)
+            {
+                base.OnRender(renderer, font);
+                return;
+            }
+
             // Draw Pane
             Vector2 panePos;
             Vector2 paneSize;
@@ -260,6 +304,22 @@ namespace Virtual3D.UI
             }
 
             bool isPaneHovered = _isPaneHovered;
+            if (GameUI.CurrentTheme.FlatChrome)
+            {
+                renderer.DrawRect(panePos, paneSize, PaneColor, null);
+                if (isPaneHovered || _isDragging)
+                {
+                    Vector2 linePos = Orientation == SplitterOrientation.Horizontal
+                        ? new Vector2(panePos.X + paneSize.X * 0.5f - 1f, panePos.Y)
+                        : new Vector2(panePos.X, panePos.Y + paneSize.Y * 0.5f - 1f);
+                    Vector2 lineSize = Orientation == SplitterOrientation.Horizontal
+                        ? new Vector2(2f, paneSize.Y)
+                        : new Vector2(paneSize.X, 2f);
+                    renderer.DrawRect(linePos, lineSize, PaneHoverColor, null);
+                }
+                base.OnRender(renderer, font);
+                return;
+            }
             renderer.DrawRect(panePos, paneSize, (isPaneHovered || _isDragging) ? PaneHoverColor : PaneColor, null);
 
             // Draw Grip Dots
@@ -318,6 +378,12 @@ namespace Virtual3D.UI
 
         public override void OnMouseDown(MouseButton button)
         {
+            if (_control2FixedHeight.HasValue)
+            {
+                base.OnMouseDown(button);
+                return;
+            }
+
             if (button == MouseButton.Left && IsMouseOverPane())
             {
                 if (Input.GameInput.IsDoubleClicked((int)MouseButton.Left))
@@ -411,6 +477,9 @@ namespace Virtual3D.UI
 
             // Update local hit testing with current frame data
             bool isInside = UpdateLocalMouseHit();
+
+            if (_control2FixedHeight.HasValue)
+                return base.ProcessInput(inputConsumed);
 
             // If already dragging, handle it immediately
             if (_isDragging)

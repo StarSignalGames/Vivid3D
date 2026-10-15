@@ -157,8 +157,10 @@ namespace VirtualEditor.States
             try
             {
                 string savedThemeStr = File.ReadAllText(themeInfoPath).Trim();
-                if (Enum.TryParse<ThemeKind>(savedThemeStr, out ThemeKind savedKind))
-                    ApplyThemeKind(savedKind);
+                EditorThemeKind savedKind = ThemeFactory.ParseEditorTheme(savedThemeStr);
+                ApplyThemeKind(savedKind);
+                if (savedThemeStr != savedKind.ToString())
+                    File.WriteAllText(themeInfoPath, savedKind.ToString());
             }
             catch (Exception ex)
             {
@@ -187,16 +189,16 @@ namespace VirtualEditor.States
         {
             string themeInfoPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "currenttheme.info");
 
-            var themeSelector = new EnumSelector(typeof(ThemeKind))
+            var themeSelector = new EnumSelector(typeof(EditorThemeKind))
             {
                 TextScale = 0.7f
             };
 
-            themeSelector.SelectedValue = ThemeFactory.KindOf(GameUI.CurrentTheme);
+            themeSelector.SelectedValue = ThemeFactory.EditorKindOf(GameUI.CurrentTheme);
 
             themeSelector.OnValueChanged = val =>
             {
-                if (val is not ThemeKind kind)
+                if (val is not EditorThemeKind kind)
                     return;
 
                 ApplyThemeKind(kind);
@@ -238,9 +240,9 @@ namespace VirtualEditor.States
             return languageSelector;
         }
 
-        private static void ApplyThemeKind(ThemeKind kind)
+        private static void ApplyThemeKind(EditorThemeKind kind)
         {
-            GameUI.CurrentTheme = ThemeFactory.Create(kind);
+            GameUI.CurrentTheme = ThemeFactory.CreateEditor(kind);
         }
 
         private void SelectProjectPath()
