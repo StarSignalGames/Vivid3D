@@ -1,3 +1,4 @@
+using System;
 using System.ComponentModel;
 using OpenTK.Mathematics;
 using Virtual3D.Core;
@@ -233,6 +234,23 @@ namespace VirtualEditor.UI
 
         [ShowInEditor, Category("Ray Tracing"), DisplayName("Ray-Traced Water")]
         public bool RtWater { get => RtSettings.EnableRtWater; set { RtSettings.EnableRtWater = value; TouchRt(); } }
+
+        [ShowInEditor, Category("Ray Tracing"), DisplayName("RT Water Hybrid SSR")]
+        public bool RtWaterHybridSsr { get => RtSettings.EnableRtWaterHybridSsr; set { RtSettings.EnableRtWaterHybridSsr = value; TouchRt(); } }
+
+        /// <summary>1.0 = raster/FSR render size; 0.5 = half. Shared with Performance.</summary>
+        [ShowInEditor, Category("Ray Tracing"), DisplayName("RT Trace Scale"), Range(0.25f, 1f)]
+        public float RtTraceScale
+        {
+            get => RtSettings.TraceResolutionScale;
+            set
+            {
+                RtSettings.TraceResolutionScale = value;
+                RtSettings.Clamp();
+                RtSettings.NotifyManualEdit();
+                TouchRt();
+            }
+        }
 
         [ShowInEditor, Category("Environment"), DisplayName("Environment")]
         public EnvironmentType Environment
@@ -511,7 +529,21 @@ namespace VirtualEditor.UI
         public int GtaoQuality { get => GameRenderer.GtaoQuality; set { GameRenderer.GtaoQuality = Math.Clamp(value, 0, 2); Touch(); } }
 
         [ShowInEditor, Category("Post Processing"), DisplayName("Emissive Bloom")]
-        public bool EmissiveBloom { get => GameRenderer.EnableEmissiveBloom; set { GameRenderer.EnableEmissiveBloom = value; Touch(); } }
+        public bool EmissiveBloom
+        {
+            get => GameRenderer.EnableEmissiveBloom;
+            set
+            {
+                GameRenderer.EnableEmissiveBloom = value;
+                // Keep EngineSettings.BloomQuality in sync — otherwise NotifyChanged/Load would
+                // re-apply Mid tiers and turn bloom back on after unrelated Performance edits.
+                if (!value)
+                    EngineSettings.Current.BloomQuality = PostEffectQuality.Off;
+                else if (EngineSettings.Current.BloomQuality == PostEffectQuality.Off)
+                    EngineSettings.Current.BloomQuality = PostEffectQuality.Mid;
+                Touch();
+            }
+        }
 
         [ShowInEditor, Category("Post Processing"), DisplayName("Bloom Intensity")]
         public float BloomIntensity { get => GameRenderer.EmissiveBloomIntensity; set { GameRenderer.EmissiveBloomIntensity = value; Touch(); } }
@@ -548,6 +580,20 @@ namespace VirtualEditor.UI
 
         [ShowInEditor, Category("Volumetrics"), DisplayName("Temporal Blend")]
         public float VolTemporalBlend { get => GameRenderer.VolumetricTemporalBlend; set { GameRenderer.VolumetricTemporalBlend = value; Touch(); } }
+
+        /// <summary>Same backing field as Ray Tracing → RT Trace Scale.</summary>
+        [ShowInEditor, Category("Performance"), DisplayName("RT Trace Scale"), Range(0.25f, 1f)]
+        public float PerfRtTraceScale
+        {
+            get => RtSettings.TraceResolutionScale;
+            set
+            {
+                RtSettings.TraceResolutionScale = value;
+                RtSettings.Clamp();
+                RtSettings.NotifyManualEdit();
+                TouchRt();
+            }
+        }
 
         [ShowInEditor, Category("Performance"), DisplayName("Scene MSAA")]
         public GameRenderer.MsaaQuality SceneMsaa
@@ -605,28 +651,56 @@ namespace VirtualEditor.UI
         [ShowInEditor, Category("Performance"), DisplayName("Upscaler")]
         public GameRenderer.UpScalingType Upscaler
         {
-            get => GameRenderer.Current?.Upscaling ?? GameRenderer.UpScalingType.None;
+            get
+            {
+                if (GameRenderer.Current == null)
+                    return GameRenderer.UpScalingType.None;
+                // Show FSR3 while idle native init is pending so the dropdown does not snap back.
+                if (GameRenderer.Current.FsrNativeInitPending)
+                    return GameRenderer.UpScalingType.FSR3;
+                return GameRenderer.Current.Upscaling;
+            }
             set
             {
                 if (GameRenderer.Current != null)
                 {
-                    GameRenderer.Current.Upscaling = value;
-                    EngineSettings.Current.AiScaling = EngineSettings.FromUpscaling(value);
+                    if (value == GameRenderer.UpScalingType.FSR3)
+                    {
+                        GameRenderer.Current.EnableFsr3Quality();
+                        EngineSettings.Current.AiScaling = AiScalingMode.FSR3;
+                    }
+                    else
+                    {
+                        if (value == GameRenderer.UpScalingType.None && GameRenderer.Current.RenderScale < 0.999f)
+                        {
+                            GameRenderer.Current.RenderScale = 1f;
+                            EngineSettings.Current.RenderScale = 1f;
+                        }
+                        GameRenderer.Current.Upscaling = value;
+                        EngineSettings.Current.AiScaling = EngineSettings.FromUpscaling(value);
+                        if (value == GameRenderer.UpScalingType.None)
+                            GameRenderer.Current.CancelFsrLifecycle();
+                    }
                 }
                 Touch();
             }
         }
 
         [ShowInEditor, Category("Performance"), DisplayName("Internal Render Scale")]
+        [Range(0.25f, 2f)]
         public float RenderScale
         {
             get => GameRenderer.Current?.RenderScale ?? 1f;
             set
             {
+                float scale = Math.Clamp(value, 0.25f, 2f);
                 if (GameRenderer.Current != null)
                 {
-                    GameRenderer.Current.RenderScale = value;
-                    EngineSettings.Current.RenderScale = value;
+                    if (Math.Abs(GameRenderer.Current.RenderScale - scale) < 0.0001f &&
+                        Math.Abs(EngineSettings.Current.RenderScale - scale) < 0.0001f)
+                        return;
+                    GameRenderer.Current.RenderScale = scale;
+                    EngineSettings.Current.RenderScale = scale;
                 }
                 Touch();
             }

@@ -570,6 +570,7 @@ namespace Virtual3D.Core
                     return;
                 _bloomQuality = value;
                 NotifyChanged();
+                ApplyPostProcessing();
             }
         }
 
@@ -586,6 +587,7 @@ namespace Virtual3D.Core
                     return;
                 _lensFlareQuality = value;
                 NotifyChanged();
+                ApplyPostProcessing();
             }
         }
 
@@ -602,6 +604,7 @@ namespace Virtual3D.Core
                     return;
                 _volumetricLighting = value;
                 NotifyChanged();
+                ApplyPostProcessing();
             }
         }
 
@@ -873,9 +876,39 @@ namespace Virtual3D.Core
             {
                 if (renderer == null)
                     return;
-                renderer.Upscaling = mode;
+
+                // Resizing: keep Upscaling=None until Ready — but if the user left FSR
+                // (AiScaling≠FSR3), cancel immediately. Early-return without cancel left
+                // Halton+DrainGpu stuck forever (white outlines + ~100fps cliff with FSR "off").
+                if (renderer.FsrNativeInitPending
+                    || renderer.FsrLifecycle == Draw.FsrLifecycleState.Resizing)
+                {
+                    if (mode != GameRenderer.UpScalingType.FSR3)
+                    {
+                        renderer.CancelFsrLifecycle();
+                        // Fall through to apply None/TSR + native scale.
+                    }
+                    else
+                    {
+                        float pendingScale = Math.Clamp(Current._renderScale, 0.25f, 2f);
+                        if (Math.Abs(renderer.RenderScale - pendingScale) > 0.0001f)
+                            renderer.RenderScale = pendingScale;
+                        if (renderer.Upscaling == GameRenderer.UpScalingType.FSR3)
+                            renderer.Upscaling = GameRenderer.UpScalingType.None;
+                        return;
+                    }
+                }
+
+                // Scale first when leaving FSR so Resize lands at native before Upscaling clears.
                 if (Math.Abs(renderer.RenderScale - scale) > 0.0001f)
                     renderer.RenderScale = scale;
+                renderer.Upscaling = mode;
+
+                if (mode == GameRenderer.UpScalingType.None)
+                    renderer.CancelFsrLifecycle();
+
+                // Do not auto-enable Half-Res TraceRays on FSR — it changed RT resolution under
+                // FSR and contributed to enable hangs; leave Half-RT as a manual RT option.
             }
 
             Apply(GameRenderer.Current);
@@ -1096,6 +1129,31 @@ namespace Virtual3D.Core
                 }
 
                 Current._volumetricLighting = GameRenderer.EnableVolumetricFog;
+
+                // Keep quality enums aligned with live enable flags so a later ApplyPostProcessing
+                // (Load / preset) does not turn Bloom/Flare back on after the user disabled them.
+                if (!GameRenderer.EnableEmissiveBloom)
+                    Current._bloomQuality = PostEffectQuality.Off;
+                else if (Current._bloomQuality == PostEffectQuality.Off)
+                    Current._bloomQuality = PostEffectQuality.Mid;
+
+                bool flareOn = false;
+                var pps = GameRenderer.Current?.InstancePostProcesses;
+                if (pps != null)
+                {
+                    for (int i = 0; i < pps.Count; i++)
+                    {
+                        if (pps[i] is LensFlarePostProcess flare && flare.Enabled)
+                        {
+                            flareOn = true;
+                            break;
+                        }
+                    }
+                }
+                if (!flareOn)
+                    Current._lensFlareQuality = PostEffectQuality.Off;
+                else if (Current._lensFlareQuality == PostEffectQuality.Off)
+                    Current._lensFlareQuality = PostEffectQuality.Mid;
 
                 if (GameManager.StateHost is LightWindow window)
                 {
@@ -1380,7 +1438,10 @@ namespace Virtual3D.Core
             Save();
             ApplyAntiAliasing();
             ApplyUpscaling();
-            ApplyPostProcessing();
+            // Do not ApplyPostProcessing here — every RenderScale / AiScaling / AA / MT toggle
+            // used to re-run Bloom/LensFlare tiers and force Enabled=true (Mid default) even when
+            // the user had turned those PP off. Post FX apply only from Bloom/LensFlare/Vol
+            // setters, Load, ApplyGraphicsPreset, and ApplyForPlaySession seed.
             TryApplyResolution();
             Changed?.Invoke();
         }

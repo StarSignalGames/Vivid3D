@@ -265,15 +265,15 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// True when this frame will rebuild HybridHdr (and possibly RT water) after the raster CB.
-        /// Bloom composite is deferred to that path so ComposeHybrid / deferred water do not wipe it.
+        /// True when HybridHdr is the present source (Full-RT and/or RT water). Full-RT has no
+        /// raster underlay, so any Raytraced node requires the hybrid present path.
         /// </summary>
         private bool ShouldDeferBloomCompositeToHybrid()
         {
             var gr = GameRenderer.Current;
             if (gr == null || gr.SkipRaytracePass || _rt.HybridHdrImage.Handle == 0)
                 return false;
-            return gr.HasAnyRTNodes || WantsRtWater;
+            return gr.HasAnyRTNodes || WantsRtWater || _rt.HasRtPresentFailure;
         }
 
         /// <summary>

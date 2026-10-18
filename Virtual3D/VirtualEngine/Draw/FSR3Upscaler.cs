@@ -1,12 +1,18 @@
 using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using Silk.NET.Vulkan;
 using Virtual3D.Vulkan;
 using Virtual3D.Core;
 using OpenTK.Mathematics;
-using OpenTK.Graphics.OpenGL4;
 
 namespace Virtual3D.Draw
 {
+    /// <summary>
+    /// FSR3 upscale-only plug-in stage. Same graphics queue after PostComplete; signals PresentReady.
+    /// Native (lifecycle Off) never constructs or waits on this path.
+    /// </summary>
     public class FSR3Upscaler : IUpscaler, IDisposable
     {
         private int _width;
@@ -14,197 +20,303 @@ namespace Virtual3D.Draw
         private int _renderWidth;
         private int _renderHeight;
         private bool _initialized;
+        /// <summary>
+        /// Remaining FSR dispatches that pass reset=1. Mid-session enable needs several frames
+        /// so history is not seeded from pre-jitter PrevViewProj / camera motion.
+        /// </summary>
+        private int _resetFramesRemaining;
+        private const int HistoryResetFrames = 16;
+        /// <summary>One settle frame after Init before first dispatch (FFX context warm-up).</summary>
+        private bool _deferFirstDispatch;
+        /// <summary>Per-worker ping-pong slot (overlapped Task.Run must not share instance fields).</summary>
+        [ThreadStatic] private static int t_dispatchSlot;
 
         private CommandPool _commandPool;
         private CommandBuffer[] _commandBuffers = new CommandBuffer[2];
         private Fence[] _fences = new Fence[2];
-        
+
         public string Name => "FSR 3.1";
+        public bool IsNativeReady => _initialized;
+
+        public void SetDispatchSlot(int frameIdx) => t_dispatchSlot = frameIdx & 1;
 
         public FSR3Upscaler() { }
 
         public FSR3Upscaler(int width, int height)
         {
-            this._width = width;
-            this._height = height;
+            _width = width;
+            _height = height;
+            _renderWidth = width;
+            _renderHeight = height;
         }
 
         public void Initialize(int width, int height)
         {
-            this._width = width;
-            this._height = height;
-            
-            var mgr = VulkanRTManager.Current;
-            if (mgr == null)
-            {
-                Console.WriteLine("[FSR3] Deferred initialization until VulkanRTManager is available.");
-                return;
-            }
-
-            Initialize(mgr.Context);
+            _width = width;
+            _height = height;
+            if (_renderWidth <= 0) _renderWidth = width;
+            if (_renderHeight <= 0) _renderHeight = height;
         }
 
         public unsafe void Initialize(VulkanRTContext ctxVk)
         {
             if (_initialized) return;
 
-            var poolInfo = new CommandPoolCreateInfo { SType = StructureType.CommandPoolCreateInfo, QueueFamilyIndex = ctxVk.QueueFamilyIndex, Flags = CommandPoolCreateFlags.ResetCommandBufferBit };
+            var rt = VulkanRTManager.Current;
+            if (rt != null)
+            {
+                if (rt.Width > 0) _width = rt.Width;
+                if (rt.Height > 0) _height = rt.Height;
+                if (rt.RenderWidth > 0) _renderWidth = rt.RenderWidth;
+                if (rt.RenderHeight > 0) _renderHeight = rt.RenderHeight;
+            }
+
+            var poolInfo = new CommandPoolCreateInfo
+            {
+                SType = StructureType.CommandPoolCreateInfo,
+                QueueFamilyIndex = ctxVk.QueueFamilyIndex,
+                Flags = CommandPoolCreateFlags.ResetCommandBufferBit
+            };
             ctxVk.Vk.CreateCommandPool(ctxVk.Device, &poolInfo, null, out _commandPool);
 
-            var allocInfoCB = new CommandBufferAllocateInfo { SType = StructureType.CommandBufferAllocateInfo, CommandPool = _commandPool, Level = CommandBufferLevel.Primary, CommandBufferCount = 2 };
-            fixed (CommandBuffer* pCB = _commandBuffers) ctxVk.Vk.AllocateCommandBuffers(ctxVk.Device, &allocInfoCB, pCB);
+            var allocInfoCB = new CommandBufferAllocateInfo
+            {
+                SType = StructureType.CommandBufferAllocateInfo,
+                CommandPool = _commandPool,
+                Level = CommandBufferLevel.Primary,
+                CommandBufferCount = 2
+            };
+            fixed (CommandBuffer* pCB = _commandBuffers)
+                ctxVk.Vk.AllocateCommandBuffers(ctxVk.Device, &allocInfoCB, pCB);
 
             var fenceInfo = new FenceCreateInfo { SType = StructureType.FenceCreateInfo, Flags = FenceCreateFlags.SignaledBit };
             ctxVk.Vk.CreateFence(ctxVk.Device, &fenceInfo, null, out _fences[0]);
             ctxVk.Vk.CreateFence(ctxVk.Device, &fenceInfo, null, out _fences[1]);
 
             IntPtr procAddr = ctxVk.Vk.Context.GetProcAddress("vkGetDeviceProcAddr");
+            int rw = _renderWidth > 0 ? _renderWidth : _width;
+            int rh = _renderHeight > 0 ? _renderHeight : _height;
 
-            Console.WriteLine($"[FSR3] Initializing at {_width}x{_height}. ProcAddr: {procAddr}");
+            EngineDiagnostics.PrintEditor(
+                $"[FSR3] Initializing SDR render {rw}x{rh} -> display {_width}x{_height}. ProcAddr: {procAddr}");
 
             int ret = FSR3Native.FSR_Init(
                 (IntPtr)ctxVk.Instance.Handle,
-                (IntPtr)ctxVk.Device.Handle, 
-                (IntPtr)ctxVk.PhysicalDevice.Handle, 
-                procAddr, 
+                (IntPtr)ctxVk.Device.Handle,
+                (IntPtr)ctxVk.PhysicalDevice.Handle,
+                procAddr,
+                rw, rh,
                 _width, _height);
 
             if (ret == 0)
             {
                 _initialized = true;
-                Console.WriteLine("[FSR3] Native Init Success");
+                RequestHistoryReset(HistoryResetFrames);
+                _deferFirstDispatch = true;
+                EngineDiagnostics.PrintEditor("[FSR3] Native Init Success (dispatch next frame)");
+                LogNativeDllHashes();
             }
             else
             {
-                Console.WriteLine($"[FSR3] Native Init Failed with code: 0x{ret:X}");
+                EngineDiagnostics.PrintEditor($"[FSR3] Native Init Failed with code: 0x{ret:X}");
+                DestroyGpuObjects(ctxVk);
             }
+        }
+
+        private static void LogNativeDllHashes()
+        {
+            try
+            {
+                string dir = AppContext.BaseDirectory;
+                string lfc = Sha16(Path.Combine(dir, "LFCAccelerator.dll"));
+                string ffx = Sha16(Path.Combine(dir, "amd_fidelityfx_vk.dll"));
+                Console.WriteLine($"[FSR3] Native DLLs dir={dir}");
+                Console.WriteLine($"[FSR3] Native DLLs LFCAccelerator={lfc} amd_fidelityfx_vk={ffx}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[FSR3] Native DLL hash log failed: {ex.Message}");
+            }
+        }
+
+        private static string Sha16(string path)
+        {
+            if (!File.Exists(path))
+                return "MISSING";
+            using var fs = File.OpenRead(path);
+            byte[] hash = SHA256.HashData(fs);
+            return Convert.ToHexString(hash.AsSpan(0, 8));
         }
 
         public bool Upscale(RenderTarget2D input, RenderTarget2D velocity, RenderTarget2D depth, RenderTarget2D output, Vector2 jitter)
         {
-            Console.WriteLine("[ECS] Pass: FSR3 Upscale");
-            unsafe 
+            unsafe
             {
+                var mgr = VulkanRTManager.Current;
+                if (mgr == null)
+                    return false;
+
                 if (!_initialized)
                 {
-                    var currentMgr = VulkanRTManager.Current;
-                    if (currentMgr != null) 
-                    {
-                        Initialize(currentMgr.Context);
-                    }
-                    
-                    if (!_initialized) return false;
+                    mgr.UpscalePresentWritten = false;
+                    return false;
                 }
 
-                var mgr = VulkanRTManager.Current;
-                if (mgr == null) return false;
+                if (_deferFirstDispatch)
+                {
+                    _deferFirstDispatch = false;
+                    mgr.UpscalePresentWritten = false;
+                    EngineDiagnostics.PrintEditor("[FSR3] First dispatch deferred one frame after Init");
+                    return false;
+                }
+
+                if (mgr.MainSdrColorImage.Handle == 0 || mgr.MainUpscaleOutputImage.Handle == 0)
+                {
+                    mgr.UpscalePresentWritten = false;
+                    return false;
+                }
+
+                if (mgr.MainVelocityImage.Handle == 0 || mgr.MainDepthImage.Handle == 0)
+                {
+                    Console.WriteLine("[FSR3] Missing velocity/device-depth — skip dispatch");
+                    mgr.UpscalePresentWritten = false;
+                    return false;
+                }
 
                 float camNear = GameRenderer.NearPlane;
                 float camFar = GameRenderer.FarPlane;
                 float camFov = GameRenderer.CurrentFOV * (float)Math.PI / 180.0f;
-
                 float deltaMS = (float)GameManager.DeltaTime * 1000.0f;
-                
-                var cmd = _commandBuffers[GameRenderer.FrameIndex];
-                fixed (Fence* pFence = &_fences[GameRenderer.FrameIndex])
+                if (deltaMS < 1e-3f)
+                    deltaMS = 16.0f;
+
+                var sync = mgr.Context.FrameSync;
+                int fIdx = t_dispatchSlot & 1;
+                ulong ppValue = sync.PpComplete(fIdx);
+                ulong rasterValue = sync.RasterComplete(fIdx);
+                ulong waitValue = ppValue > rasterValue ? ppValue : rasterValue;
+
+                if (waitValue == 0 || GameManager.CineExportInProgress)
                 {
-                    mgr.Context.Vk.WaitForFences(mgr.Context.Device, 1, pFence, true, ulong.MaxValue);
-                    mgr.Context.Vk.ResetFences(mgr.Context.Device, 1, pFence);
+                    mgr.UpscalePresentWritten = false;
+                    return false;
                 }
 
-                var beginInfo = new CommandBufferBeginInfo { SType = StructureType.CommandBufferBeginInfo, Flags = CommandBufferUsageFlags.OneTimeSubmitBit };
+                var cmd = _commandBuffers[fIdx];
+                var fence = _fences[fIdx];
+                var waitRes = mgr.Context.Vk.WaitForFences(mgr.Context.Device, 1, &fence, true, 2_000_000_000UL);
+                if (waitRes != Result.Success)
+                {
+                    Console.WriteLine($"[FSR3] Fence wait failed ({waitRes}) — skipping upscale");
+                    mgr.UpscalePresentWritten = false;
+                    return false;
+                }
+
+                mgr.Context.Vk.ResetCommandBuffer(cmd, CommandBufferResetFlags.None);
+                var beginInfo = new CommandBufferBeginInfo
+                {
+                    SType = StructureType.CommandBufferBeginInfo,
+                    Flags = CommandBufferUsageFlags.OneTimeSubmitBit
+                };
                 mgr.Context.Vk.BeginCommandBuffer(cmd, &beginInfo);
-                Console.WriteLine($"[FSR3] Dispatching upscale. CB: 0x{cmd.Handle:X}, Color: 0x{mgr.MainOutputImage.Handle:X}");
 
-                // 2. Synchronization for FSR3 (Maintain General Layout)
-                ImageMemoryBarrier[] barriers = new ImageMemoryBarrier[4];
-                barriers[0] = CreateBarrier(mgr.MainOutputImage, ImageLayout.General, ImageLayout.General, AccessFlags.ShaderReadBit);
-                barriers[1] = CreateBarrier(mgr.MainVelocityImage, ImageLayout.General, ImageLayout.General, AccessFlags.ShaderReadBit);
-                barriers[2] = CreateBarrier(mgr.MainLinearDepthImage, ImageLayout.General, ImageLayout.General, AccessFlags.ShaderReadBit);
-                barriers[3] = CreateBarrier(mgr.MainUpscaleOutputImage, ImageLayout.General, ImageLayout.General, AccessFlags.ShaderWriteBit);
+                // Color / velocity / output stay GENERAL (ColorBit).
+                BarrierColorResources(mgr.Context.Vk, cmd,
+                    mgr.MainSdrColorImage, mgr.MainVelocityImage, mgr.MainUpscaleOutputImage);
 
-                fixed (ImageMemoryBarrier* pBarriers = barriers)
-                {
-                    VulkanSync.SubmitBarriers(mgr.Context.Vk, cmd, 0, 0, null, 0, null, 4, pBarriers);
-                }
-          
-                // 3. Dispatch FSR 3
+                // Device depth: raster often leaves DepthStencil* — move to GENERAL for FFX.
+                var raster = GameRenderer.Current?.RasterManager;
+                ImageLayout depthOld = raster?.MainDepthLayout ?? ImageLayout.DepthStencilAttachmentOptimal;
+                if (depthOld == ImageLayout.Undefined)
+                    depthOld = ImageLayout.DepthStencilAttachmentOptimal;
+                BarrierDeviceDepth(mgr.Context.Vk, cmd, mgr.MainDepthImage, depthOld, ImageLayout.General);
+                raster?.SetMainDepthLayout(ImageLayout.General);
+
+                float reset = _resetFramesRemaining > 0 ? 1.0f : 0.0f;
+
                 int ret = FSR3Native.FSR_Upscale(
                     (IntPtr)cmd.Handle,
-                    (IntPtr)mgr.MainOutputImage.Handle,
+                    (IntPtr)mgr.MainSdrColorImage.Handle,
                     (IntPtr)mgr.MainVelocityImage.Handle,
-                    (IntPtr)mgr.MainLinearDepthImage.Handle,
+                    (IntPtr)mgr.MainDepthImage.Handle,
                     (IntPtr)mgr.MainUpscaleOutputImage.Handle,
+                    IntPtr.Zero, // no reactive / transparency mask
                     mgr.RenderWidth, mgr.RenderHeight,
-                    jitter.X * (float)mgr.RenderWidth, -jitter.Y * (float)mgr.RenderHeight,
-                    0.0f, // Reset
-                    1.0f, // Exposure
+                    // Cauldron: jitterOffset = (−jx, −jy) when proj NDC used (−2jx/W, +2jy/H).
+                    -jitter.X, -jitter.Y,
+                    reset,
+                    1.0f,
                     deltaMS,
                     camNear,
                     camFar,
-                    camFov
-                );
-             
+                    camFov);
 
-                // 4. Post-Dispatch Synchronization
-                ImageMemoryBarrier[] postBarriers = new ImageMemoryBarrier[6];
-                // Transition MainUpscaleOutputImage back for general reading (e.g. UI)
-                postBarriers[0] = CreateBarrier(mgr.MainUpscaleOutputImage, ImageLayout.General, ImageLayout.General, AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit);
-                postBarriers[1] = CreateBarrier(mgr.MainOutputImage, ImageLayout.General, ImageLayout.General, AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit);
-                postBarriers[2] = CreateBarrier(mgr.MainVelocityImage, ImageLayout.General, ImageLayout.General, AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit);
-                postBarriers[3] = CreateBarrier(mgr.MainLinearDepthImage, ImageLayout.General, ImageLayout.General, AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit);
-                postBarriers[4] = CreateBarrier(mgr.MainDepthImage, ImageLayout.General, ImageLayout.General, AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit);
-                postBarriers[5] = CreateBarrier(mgr.MainNormalImage, ImageLayout.General, ImageLayout.General, AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit);
-
-                fixed (ImageMemoryBarrier* pPostBarriers = postBarriers)
-                {
-                    VulkanSync.SubmitBarriers(mgr.Context.Vk, cmd, 0, 0, null, 0, null, 6, pPostBarriers);
-                }
+                BarrierColorResources(mgr.Context.Vk, cmd,
+                    mgr.MainSdrColorImage, mgr.MainVelocityImage, mgr.MainUpscaleOutputImage);
+                BarrierDeviceDepth(mgr.Context.Vk, cmd, mgr.MainDepthImage, ImageLayout.General, ImageLayout.General);
 
                 mgr.Context.Vk.EndCommandBuffer(cmd);
 
-                var sync = mgr.Context.FrameSync;
-                var timeline = sync.TimelineSemaphore;
-                int fIdx = GameRenderer.FrameIndex;
-                ulong ppValue = sync.PpComplete(fIdx);
-
-                if (ppValue == 0 || GameManager.CineExportInProgress)
-                {
-                    mgr.Context.SafeSubmit(
-                        cmd,
-                        _fences[fIdx],
-                        ReadOnlySpan<SemaphoreSubmitInfo>.Empty,
-                        ReadOnlySpan<SemaphoreSubmitInfo>.Empty);
-                }
-                else
-                {
-                    ReadOnlySpan<SemaphoreSubmitInfo> waitInfos = stackalloc SemaphoreSubmitInfo[]
-                    {
-                        VulkanFrameSync.TimelineWait(
-                            timeline,
-                            ppValue,
-                            PipelineStageFlags2.ComputeShaderBit | PipelineStageFlags2.ColorAttachmentOutputBit),
-                    };
-
-                    ulong presentationSignal = sync.AllocateSignalValue();
-                    sync.SetPresentationReady(fIdx, presentationSignal);
-                    ReadOnlySpan<SemaphoreSubmitInfo> signalInfos = stackalloc SemaphoreSubmitInfo[]
-                    {
-                        VulkanFrameSync.TimelineSignal(timeline, presentationSignal),
-                    };
-                    mgr.Context.SafeSubmit(cmd, _fences[fIdx], waitInfos, signalInfos);
-                }
-
                 if (ret != 0)
                 {
-                    if (GameRenderer.FrameCount % 60 == 0)
-                        Console.WriteLine($"[FSR3] Upscale Failed with error code: 0x{ret:X}.");
+                    Console.WriteLine($"[FSR3] Upscale record failed: 0x{ret:X} — not submitting");
+                    mgr.UpscalePresentWritten = false;
+                    return false;
                 }
+
+                if (_resetFramesRemaining > 0)
+                    _resetFramesRemaining--;
+
+                var timeline = sync.TimelineSemaphore;
+                ulong presentationSignal = sync.AllocateSignalValue();
+                sync.SetPresentationReadyFromFsr(fIdx, presentationSignal);
+
+                ReadOnlySpan<SemaphoreSubmitInfo> waitInfos = ReadOnlySpan<SemaphoreSubmitInfo>.Empty;
+                ReadOnlySpan<SemaphoreSubmitInfo> signalInfos = stackalloc SemaphoreSubmitInfo[]
+                {
+                    VulkanFrameSync.TimelineSignal(timeline, presentationSignal),
+                };
+
+                if (GameRenderer.FrameCount < 8 || GameRenderer.FrameCount % 300 == 0)
+                {
+                    Console.WriteLine(
+                        $"[FSR3] Submitting SDR+deviceDepth dispatch fIdx={fIdx} {mgr.RenderWidth}x{mgr.RenderHeight}->{mgr.Width}x{mgr.Height} " +
+                        $"waitTimeline=0 (pp={ppValue} raster={rasterValue}) presentSig={presentationSignal} reset={reset}");
+                }
+
+                mgr.Context.Vk.ResetFences(mgr.Context.Device, 1, &fence);
+                try
+                {
+                    mgr.Context.SafeSubmit(cmd, fence, waitInfos, signalInfos);
+                }
+                catch
+                {
+                    sync.HostSignal(presentationSignal);
+                    throw;
+                }
+
+                mgr.UpscalePresentWritten = false;
+                return true;
             }
-            return true;
+        }
+
+        public unsafe bool IsGpuComplete(int frameIdx)
+        {
+            if (!_initialized || frameIdx < 0 || frameIdx >= _fences.Length)
+                return true;
+            var mgr = VulkanRTManager.Current;
+            if (mgr == null)
+                return true;
+            var fence = _fences[frameIdx];
+            if (fence.Handle == 0)
+                return true;
+            return mgr.Context.Vk.GetFenceStatus(mgr.Context.Device, fence) == Result.Success;
         }
 
         public unsafe void WaitForGpuComplete(int frameIdx)
+            => WaitForGpuComplete(frameIdx, 2_000_000_000UL);
+
+        public unsafe void WaitForGpuComplete(int frameIdx, ulong timeoutNs)
         {
             if (!_initialized || frameIdx < 0 || frameIdx >= _fences.Length)
                 return;
@@ -214,66 +326,146 @@ namespace Virtual3D.Draw
                 return;
 
             var fence = _fences[frameIdx];
-            if (fence.Handle != 0)
-                mgr.Context.Vk.WaitForFences(mgr.Context.Device, 1, &fence, true, ulong.MaxValue);
+            if (fence.Handle == 0)
+                return;
+            var waitRes = mgr.Context.Vk.WaitForFences(mgr.Context.Device, 1, &fence, true, timeoutNs);
+            if (waitRes != Result.Success)
+                Console.WriteLine($"[FSR3] WaitForGpuComplete frame {frameIdx} → {waitRes}");
         }
 
-        private ImageMemoryBarrier CreateBarrier(Image image, ImageLayout oldLayout, ImageLayout newLayout, AccessFlags dstAccess)
+        private static void BarrierColorResources(Vk vk, CommandBuffer cmd, Image color, Image velocity, Image output)
         {
-            var barrier = new ImageMemoryBarrier
+            var range = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1);
+            Span<ImageMemoryBarrier2> barriers = stackalloc ImageMemoryBarrier2[3];
+            barriers[0] = GenBarrier(color, range);
+            barriers[1] = GenBarrier(velocity, range);
+            barriers[2] = GenBarrier(output, range);
+            VulkanSync.PipelineBarrier2(vk, cmd, 0, ReadOnlySpan<MemoryBarrier2>.Empty,
+                ReadOnlySpan<BufferMemoryBarrier2>.Empty, barriers);
+        }
+
+        private static void BarrierDeviceDepth(Vk vk, CommandBuffer cmd, Image depth, ImageLayout oldLayout, ImageLayout newLayout)
+        {
+            var range = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1);
+            Span<ImageMemoryBarrier2> barriers = stackalloc ImageMemoryBarrier2[1];
+            barriers[0] = new ImageMemoryBarrier2
             {
-                SType = StructureType.ImageMemoryBarrier,
+                SType = StructureType.ImageMemoryBarrier2,
+                SrcStageMask = PipelineStageFlags2.AllCommandsBit,
+                DstStageMask = PipelineStageFlags2.ComputeShaderBit,
+                SrcAccessMask = AccessFlags2.MemoryReadBit | AccessFlags2.MemoryWriteBit
+                    | AccessFlags2.DepthStencilAttachmentWriteBit | AccessFlags2.DepthStencilAttachmentReadBit,
+                DstAccessMask = AccessFlags2.ShaderReadBit,
                 OldLayout = oldLayout,
                 NewLayout = newLayout,
-                Image = image,
-                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1),
-                SrcAccessMask = AccessFlags.None,
-                DstAccessMask = dstAccess,
                 SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
-                DstQueueFamilyIndex = Vk.QueueFamilyIgnored
+                DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                Image = depth,
+                SubresourceRange = range
             };
-
-            if (oldLayout == ImageLayout.General) barrier.SrcAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit;
-            else if (oldLayout == ImageLayout.ShaderReadOnlyOptimal) barrier.SrcAccessMask = AccessFlags.ShaderReadBit;
-
-            if (newLayout == ImageLayout.General) barrier.DstAccessMask |= AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit;
-
-            return barrier;
+            VulkanSync.PipelineBarrier2(vk, cmd, 0, ReadOnlySpan<MemoryBarrier2>.Empty,
+                ReadOnlySpan<BufferMemoryBarrier2>.Empty, barriers);
         }
+
+        private static ImageMemoryBarrier2 GenBarrier(Image image, ImageSubresourceRange range) => new()
+        {
+            SType = StructureType.ImageMemoryBarrier2,
+            SrcStageMask = PipelineStageFlags2.AllCommandsBit,
+            DstStageMask = PipelineStageFlags2.ComputeShaderBit,
+            SrcAccessMask = AccessFlags2.MemoryReadBit | AccessFlags2.MemoryWriteBit,
+            DstAccessMask = AccessFlags2.ShaderReadBit | AccessFlags2.ShaderWriteBit,
+            OldLayout = ImageLayout.General,
+            NewLayout = ImageLayout.General,
+            SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+            DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+            Image = image,
+            SubresourceRange = range
+        };
 
         public void Resize(int width, int height, int renderW = 0, int renderH = 0)
         {
             if (renderW == 0) renderW = width;
             if (renderH == 0) renderH = height;
 
-            if (this._width == width && this._height == height && this._renderWidth == renderW && this._renderHeight == renderH) return;
-            
-            this._width = width;
-            this._height = height;
-            this._renderWidth = renderW;
-            this._renderHeight = renderH;
-            
-            Dispose();
+            bool displayChanged = _width != width || _height != height;
+            bool renderChanged = _renderWidth != renderW || _renderHeight != renderH;
+            if (!displayChanged && !renderChanged)
+                return;
+
+            _width = width;
+            _height = height;
+            _renderWidth = renderW;
+            _renderHeight = renderH;
+            RequestHistoryReset(HistoryResetFrames);
+
+            if (!_initialized || !displayChanged)
+                return;
+
+            ShutdownNative();
             var mgr = VulkanRTManager.Current;
-            if (mgr != null) Initialize(mgr.Context);
+            if (mgr != null)
+                Initialize(mgr.Context);
+        }
+
+        /// <summary>Destroy native FFX context + GPU objects; safe when already Off.</summary>
+        public void ShutdownNative()
+        {
+            if (!_initialized && _commandPool.Handle == 0)
+                return;
+            Dispose();
+        }
+
+        private unsafe void DestroyGpuObjects(VulkanRTContext ctxVk)
+        {
+            if (_fences[0].Handle != 0) ctxVk.Vk.DestroyFence(ctxVk.Device, _fences[0], null);
+            if (_fences[1].Handle != 0) ctxVk.Vk.DestroyFence(ctxVk.Device, _fences[1], null);
+            if (_commandPool.Handle != 0)
+            {
+                fixed (CommandBuffer* pCB = _commandBuffers)
+                    ctxVk.Vk.FreeCommandBuffers(ctxVk.Device, _commandPool, 2, pCB);
+                ctxVk.Vk.DestroyCommandPool(ctxVk.Device, _commandPool, null);
+            }
+            _fences[0] = default;
+            _fences[1] = default;
+            _commandPool = default;
+            _commandBuffers[0] = default;
+            _commandBuffers[1] = default;
         }
 
         public unsafe void Dispose()
         {
+            var mgr = VulkanRTManager.Current;
+            if (mgr != null && _initialized)
+            {
+                WaitForGpuComplete(0);
+                WaitForGpuComplete(1);
+                try { mgr.Context.SafeWaitIdle(); }
+                catch { /* best-effort */ }
+            }
+
             if (_initialized)
             {
-                var mgr = VulkanRTManager.Current;
-                if (mgr != null)
-                {
-                    mgr.Context.SafeDeviceWaitIdle();
-                    if (_fences[0].Handle != 0) mgr.Context.Vk.DestroyFence(mgr.Context.Device, _fences[0], null);
-                    if (_fences[1].Handle != 0) mgr.Context.Vk.DestroyFence(mgr.Context.Device, _fences[1], null);
-                    fixed (CommandBuffer* pCB = _commandBuffers) mgr.Context.Vk.FreeCommandBuffers(mgr.Context.Device, _commandPool, 2, pCB);
-                    if (_commandPool.Handle != 0) mgr.Context.Vk.DestroyCommandPool(mgr.Context.Device, _commandPool, null);
-                }
                 FSR3Native.FSR_Destroy();
                 _initialized = false;
             }
+
+            if (mgr != null)
+                DestroyGpuObjects(mgr.Context);
+
+            _deferFirstDispatch = false;
+            _resetFramesRemaining = 0;
+        }
+
+        /// <summary>
+        /// Force FFX history discard for the next <paramref name="frames"/> successful dispatches.
+        /// Mid-session enable must clear more than one frame (camera/PrevViewProj were unjittered).
+        /// </summary>
+        public void RequestHistoryReset(int frames = HistoryResetFrames)
+        {
+            if (frames < 1)
+                frames = 1;
+            if (frames > _resetFramesRemaining)
+                _resetFramesRemaining = frames;
         }
     }
 }

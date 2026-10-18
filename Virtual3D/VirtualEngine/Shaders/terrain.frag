@@ -100,8 +100,7 @@ void main() {
     vec2 res = frame.uJitter.zw;
     vec2 currUv = gl_FragCoord.xy / max(res, vec2(1.0));
     vec2 prevUv = (vPrevClip.xy / max(vPrevClip.w, 1e-5)) * vec2(0.5, -0.5) + 0.5;
-    vec2 vel = currUv - prevUv;
-    vel -= vec2(frame.uJitter.x * 0.5, -frame.uJitter.y * 0.5);
+    vec2 vel = prevUv - currUv; // FSR/AMD: prevUV = currUV + MV
 
     float linearDepth = length(vViewPos);
 

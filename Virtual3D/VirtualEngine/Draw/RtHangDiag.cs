@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Text;
 using System.Threading;
+using Virtual3D.Core;
 
 namespace Virtual3D.Draw
 {
@@ -125,7 +126,7 @@ namespace Virtual3D.Draw
             }
 
             sb.AppendLine("======== end RtHangDiag ========");
-            Console.WriteLine(sb.ToString());
+            EngineDiagnostics.PrintEditorError(sb.ToString());
         }
 
         public static void OnRasterTimeout(int frameIdx)

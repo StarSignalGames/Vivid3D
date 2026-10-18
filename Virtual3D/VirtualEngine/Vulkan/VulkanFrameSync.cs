@@ -18,6 +18,8 @@ namespace Virtual3D.Vulkan
         private readonly ulong[] _rtComplete = new ulong[2];
         private readonly ulong[] _ppComplete = new ulong[2];
         private readonly ulong[] _presentationReady = new ulong[2];
+        /// <summary>True when <see cref="ReservePresentationReady"/> owns the slot (FSR must signal it).</summary>
+        private readonly bool[] _presentationReserved = new bool[2];
 
         public Silk.NET.Vulkan.Semaphore TimelineSemaphore { get; private set; }
 
@@ -57,6 +59,59 @@ namespace Virtual3D.Vulkan
         public ulong RtComplete(int frameIdx) => _rtComplete[frameIdx];
         public ulong PpComplete(int frameIdx) => _ppComplete[frameIdx];
         public ulong PresentationReady(int frameIdx) => _presentationReady[frameIdx];
+        public bool IsPresentationReserved(int frameIdx) => _presentationReserved[frameIdx];
+
+        /// <summary>
+        /// Pre-allocate <see cref="PresentationReady"/> for this slot so the other ping-pong
+        /// slot can timeline-wait before FSR submits (closes the PP→FSR defer gap hang).
+        /// </summary>
+        public ulong ReservePresentationReady(int frameIdx)
+        {
+            ulong value = AllocateSignalValue();
+            _presentationReady[frameIdx] = value;
+            _presentationReserved[frameIdx] = true;
+            return value;
+        }
+
+        /// <summary>
+        /// FSR-owned present signal (not PP-aliased). Other-slot raster must wait this value.
+        /// </summary>
+        public void SetPresentationReadyFromFsr(int frameIdx, ulong value)
+        {
+            _presentationReady[frameIdx] = value;
+            _presentationReserved[frameIdx] = true;
+        }
+
+        /// <summary>Host-signal a timeline value (e.g. FSR skipped after a present reserve).</summary>
+        public void HostSignal(ulong value)
+        {
+            if (value == 0 || TimelineSemaphore.Handle == 0)
+                return;
+            // Never re-signal a value the GPU/host already reached — that wedges AMD queues
+            // (delete-RT / exception paths used to HostSignal after FSR already signaled).
+            ulong current = 0;
+            if (_vk.GetSemaphoreCounterValue(_device, TimelineSemaphore, &current) == Result.Success
+                && value <= current)
+                return;
+            var info = new SemaphoreSignalInfo
+            {
+                SType = StructureType.SemaphoreSignalInfo,
+                Semaphore = TimelineSemaphore,
+                Value = value,
+            };
+            _vk.SignalSemaphore(_device, &info);
+        }
+
+        /// <summary>
+        /// Set presentation ready only when the slot has no pre-reserved FSR value.
+        /// PP must not overwrite <see cref="ReservePresentationReady"/> or FSR/other-slot waits diverge.
+        /// </summary>
+        public void SetPresentationReadyIfUnreserved(int frameIdx, ulong value)
+        {
+            if (_presentationReserved[frameIdx])
+                return;
+            _presentationReady[frameIdx] = value;
+        }
 
         /// <summary>Clears per-slot bookkeeping before a new frame records into <paramref name="frameIdx"/>.</summary>
         public void BeginFrameSlot(int frameIdx)
@@ -66,6 +121,7 @@ namespace Virtual3D.Vulkan
             _rtComplete[frameIdx] = 0;
             _ppComplete[frameIdx] = 0;
             _presentationReady[frameIdx] = 0;
+            _presentationReserved[frameIdx] = false;
         }
 
         /// <summary>
@@ -82,6 +138,7 @@ namespace Virtual3D.Vulkan
                 _rtComplete[i] = 0;
                 _ppComplete[i] = 0;
                 _presentationReady[i] = 0;
+                _presentationReserved[i] = false;
             }
         }
 

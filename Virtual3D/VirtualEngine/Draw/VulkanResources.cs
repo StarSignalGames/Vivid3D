@@ -233,6 +233,8 @@ namespace Virtual3D.Draw
         public AccelerationStructureKHR Blas;
         public VulkanBuffer? IndexBuffer;
         public uint IndexCount;
+        /// <summary>Local-space bounds of this chunk (for TLAS frustum / distance cull).</summary>
+        public Virtual3D.Core.BoundingBox LocalAABB;
     }
 
     public class VulkanMeshResource : IDisposable

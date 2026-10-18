@@ -1,3 +1,91 @@
+18/10/2026 - Play after opening cine: ActivateObject resolves FPS Controller→NPFpsController, restores play camera/mouse; CineGameEvent fires during FinishPlayback commit
+18/10/2026 - Compile: restore GameGraph.CollectPickCandidates, MeshPickUtility.AllowCpuMeshPick, FolderBrowserOptions.AutoCreateMissingProjectInfo (editor + engine)
+17/10/2026 - Play Full-RT city DeviceLost: EnsureRtScaleImages no longer Destroy/Create + one-time submit mid-RecordRtPass (Performance Trace Scale 0.5); rebuild in Resize/EnsureResources only
+17/10/2026 - Settings: RT Trace Scale on Render→Ray Tracing / Performance sheets; property category height measure so scroll reaches last rows
+17/10/2026 - White mesh outlines + ~100fps cliff with FSR off: Scene MSAA was 8× in engineSettings (Ultra AA); deferred/sky path fringes every silhouette — set Scene AA Off
+17/10/2026 - White mesh outlines + FPS cliff with FSR off: vis_resolve kMaxDuv=0.25 forced fine mips on every silhouette; rely on GetUV barycentric clamp only
+17/10/2026 - FSR3 disable during Resizing: ApplyUpscaling early-out skipped Cancel — Halton without resolve (white outlines) + DrainGpu FPS cliff; cancel clears mip/jitter
+17/10/2026 - FSR3 mid-session enable shimmer: saved FSR set Upscaling without Init (looked perfect); enable now warms Halton during Resizing + 16-frame history reset
+17/10/2026 - FSR3 distant edge shimmer: stop subtracting Halton from motion vectors (fake sub-pixel MV every frame); soften reactive mask
+17/10/2026 - FSR3 black holes + far shimmer: MV sign was curr−prev; FSR needs prev−curr (prevUV=currUV+MV); disable reactive; restore AMD default MinDisocclusion
+17/10/2026 - FSR3 far-edge shimmer: stop subtracting Halton from motion vectors (fake subpixel MV); match Cauldron jitter signs (−2jx/W,+2jy/H → FSR −jx,−jy)
+17/10/2026 - FSR3 distant shimmer: feed device depth (MainDepth D32) instead of view-linear depth; thin-edge R8 reactive mask; retune MinDisocclusionAccumulation=0.15
+17/10/2026 - FSR3 hang on RMB/settings close: wait prev + other-slot FSR fences before rewriting shared MainSdr/velocity/depth (single-buffered; overlap raced FSR samples)
+17/10/2026 - FSR3 enable dark+hang: revert HDR→UNORM (use tonemapped SDR+NON_LINEAR); drop same-queue timeline wait; pin dispatch slot per worker; stop auto Half-RT on FSR
+17/10/2026 - FSR3 enable crash / native tax: FsrFrameGraph lifecycle replaces skip/unsynced/present-arm pile; Off never waits FSR fences; upscale output freed when disabled
+17/10/2026 - Fullscreen Play View ~12 FPS (UI hundreds): Play uses deferred after-present 3D like edit — sync OnRender could not ApplyPendingResize while Draw2D recording, so resize throttle stuck at ~80ms
+17/10/2026 - FSR3 enable FPS cliff: stop forcing Half-Res TraceRays on Quality enable (sticky after disable); snapshot/restore half-RT; restore overlapped GPU waits (dual-slot drain made enable ~30fps slower than native)
+17/10/2026 - FSR3 disable FPS cliff (~300→210 native): restore Half-Res TraceRays when leaving FSR; stop baking FSR mipLODBias into texture samplers (stuck after disable); AiScaling=None before scale restore
+17/10/2026 - FSR3 Release hang after unsynced settle: drain both GPU slots (incl. FSR fences) while FSR3 on; FSR submit never timeline-waits (same-queue after PP); drop Raster Present waits that deadlocked Release (Debug OK)
+17/10/2026 - FSR3 hang after ~8 unsynced enable frames: always mark Present FSR-owned at submit so other-slot Raster waits (unsynced skipped FromFsr → input overwrite race); UpscalePresentWritten only after FSR fence
+17/10/2026 - FSR3 hang on 2nd dispatch: BeginFrameSlot ReservePresentationReady allocated present before Raster/PP (presentSig < pp) — timeline non-monotonic signal wedged AMD; allocate Present only at FSR submit
+17/10/2026 - FSR3 enable hang: first 8 dispatches submit with no timeline waits (same-queue after PP); arm UpscalePresent/Defer only after first fence retires (UI sampling unwritten upscale wedged AMD)
+17/10/2026 - FSR3 enable hang after Scale chain: raster/FSR only wait IsPresentationReserved presents (not PP aliases); first unsynced submits skip cross-slot present wait; FSR marks its signal FSR-owned
+17/10/2026 - FSR3 enable hang after first Scale chain: first armed dispatch re-signaled PP's PresentationReady timeline value; only reuse IsPresentationReserved present signals
+17/10/2026 - Delete last Raytraced node froze 3D (UI icons still moved): sticky HadHybrid/failure kept NeedsSeparatePostProcessPass on without RT submit — raster skipped tonemap, PP early-out left MainSdr stale; NotifyNoFullRtPassThisFrame + PP present fallback
+17/10/2026 - FSR3 present reserve: unblock in render-task finally; reserve only when _fsrPresentArmed; PP must not overwrite reserve; HostSignal skips already-reached timeline values
+17/10/2026 - FSR3 hang: pre-reserve PresentationReady at BeginFrameSlot so overlapped raster waits through PP→FSR gap; HostSignal reserve on skip; FSR signals reserved value (intermittent WaitForGpuComplete Timeout)
+17/10/2026 - FSR3 perf: drop per-dispatch CPU waits on other slot + other-slot FSR fence wait (serialized ~180→160 at Quality 0.7); keep GPU PresentationReady sync; throttle submit logs
+17/10/2026 - FSR3 perf: restore overlapped GPU waits (FSR fences only); AMD Halton pixel jitter + phase count; auto Half-Res TraceRays on Quality enable; mipLODBias=log2(scale)-1; log scale chain
+17/10/2026 - FSR3 Release hang: serialize GPU slots while FSR on; raster waits other-slot PresentationReady; FSR waits other-slot raster/PP (overlapped race on shared SDR/velocity/depth)
+17/10/2026 - FSR3 Release hang: ColorOutputTex only uses upscale image after UpscalePresentWritten; no jitter until FSR armed (UI sampled unwritten MainUpscaleOutput during skip → AMD queue hang)
+17/10/2026 - FSR3 Release hang: wait max(Pp,Raster) before dispatch; skip=5 + fence drain when Upscaling armed; log LFC/FFX SHA at Init; V3D_VK_VALIDATION=1 enables layers in Release
+17/10/2026 - FSR3 Vulkan: rebuild amd_fidelityfx_vk with rw_luma_history rgba8→rgba16f (FidelityFX-SDK#161; Debug validation UB hung AMD Release after first dispatch)
+17/10/2026 - FSR3 Release enable: viewSpaceToMetersFactor=1 + non-linear SDR flags in FSR_Upscale; ResetFences only on submit (first dispatch wedged AMD queue → Raster/PresentSrc/FSR timeouts)
+17/10/2026 - FSR3 Release enable: Init drain uses bounded fence waits (no QueueWaitIdle); delay Upscaling=FSR3 one kick; PP owns present until first successful FSR dispatch (froze after first lower-res frame)
+17/10/2026 - FSR3 Release enable: ApplyUpscaling no longer forces Upscaling=FSR3 while native Init pending; EnableFsr3Quality marks pending before RenderScale notify; drop FrameSync reset after Init idle (Debug OK / Release freeze)
+17/10/2026 - EngineSettings: NotifyChanged no longer ApplyPostProcessing (RenderScale/Upscaler/AA were re-enabling Bloom+LensFlare Mid tiers); sync EmissiveBloom off → BloomQuality Off
+17/10/2026 - FSR3 enable: UiStable always display-sized (blit from render when needed); wait Draw2D fences before DestroyImageView (PresentWidth flip destroyed view still in UI descriptor set)
+17/10/2026 - FSR3 render-scale change: defer RT rebuild while Draw2D recording; keep UiStable across scale-only resize; RenderScale slider/scrub commits on release (Debug ImageView-destroyed CB crash)
+17/10/2026 - FSR3: FFX resources use GENERIC_READ (GENERAL layout); never unsynced dispatch (raced PP → GPU hang after defer)
+17/10/2026 - FSR3: native Init only on idle GPU after scale settle (mid-frame FSR_Init caused raster fence timeout on enable)
+17/10/2026 - FSR3: when init/defer skips dispatch, alias PresentationReady to PP (was hanging Present after "First dispatch deferred")
+17/10/2026 - FSR3: after Init defer first dispatch; unsynced submits + clear FrameSync on RT resize (freeze right after Native Init Success)
+17/10/2026 - FSR3 enable: apply 0.67 scale first, defer FSR_Init until RT resize settles (same-frame Init+MSAA froze Release)
+17/10/2026 - FSR: Resize drains upscaler fences + queue-idle before freeing RT images; skip FSR 2 frames after scale change (0.25→0.5 freeze)
+17/10/2026 - Properties editor: float/int fields no longer WriteProperty while typing (RenderSettingsSheet scale 0→0.25→0.5 froze Release with FSR)
+17/10/2026 - FSR3: render scale applies on Enter/blur only (not per keystroke); scale-only Resize no longer Destroy/Init FFX (Release freeze typing 0.5)
+17/10/2026 - FSR3: Init/Dispose no longer SafeDeviceWaitIdle (FrameSync reset raced PP → Release freeze on toggle); wait PP or RasterComplete before dispatch
+16/10/2026 - FSR3: transition color/velocity/depth GENERAL→SHADER_READ_ONLY before FFX (and back after); matches FidelityFX descriptor layouts
+16/10/2026 - VSM: post-DrawPages barrier dropped SHADER_READ from LATE_FRAGMENT_TESTS srcAccess (Debug validation crash)
+16/10/2026 - VSM: second static Cull no longer UpdateDescriptorSets the same set mid-CB (invalidated recording state / Debug crash on scene load)
+16/10/2026 - FSR3: LFCAccelerator.dll OutDir was net10 while editor runs net11 — stale Sept DLL + new 8-arg Init ABI caused driver TDR; build to net11 Release; idle wait + first-frame reset on Init
+16/10/2026 - FSR3: present path wired (UpscalePresentWritten), SDR input, render≠display sizes, Halton jitter, enabled in editor; warn if RenderScale=100%
+16/10/2026 - Editor console: larger buffer + restate SER status at RT hold release (texture spam was trimming early SER lines)
+16/10/2026 - SER: EXT feature sType was NV's 1000490000 (correct EXT is 1000581000) so invocation-reorder never enabled; log raygen SER on/off
+16/10/2026 - RT: post-reload hold release no longer false-fails with "TLAS was not rebuilt this frame" (release before TLAS; grace after clear)
+16/10/2026 - RT #2: dense city spatial BLAS chunks + batch build; TraceRays with finished chunks while more BLAS build; TLAS cull 4500m (NYBridgeRT1)
+16/10/2026 - RT half-res TraceRays: dedicated descriptor sets so mid-record full-res rebind no longer blanks the city after nearest blit
+16/10/2026 - RenderKind: no deferred underlay for Raytraced (TraceRays-only); flip uses soft pool rebuild (no UI wait / no StructureDirty freeze); TLAS instance transform packed explicitly from OpenTK
+16/10/2026 - RenderKind flip no longer sets StructureDirty (full ECS clear + RebuildBVH) — that froze the editor on merged005 (~40MB) when switching Raytraced ↔ Rasterizer
+16/10/2026 - RT: fence-timeout suspend no longer leaves Full-RT invisible forever without a banner — auto-resume + recovering overlay; EnsureMeshBlas imports before enqueue; StructureDirty refreshes ECS WorldMatrix for TLAS
+16/10/2026 - RT: removed every-frame "missing pool entity" scan (froze editor when switching merged city to Rasterizer)
+16/10/2026 - RT: RenderKind flips mark StructureDirty + dirty-bake so deferred pool / Full-RT BLAS rebuild once
+16/10/2026 - RT: Raytraced has no deferred underlay — TraceRays-only shade; Rasterizer nodes stay deferred (mixed scenes); RT miss = invisible not raster copy
+16/10/2026 - RT: bloom/PP/particles no longer flip on HasAnyRTNodes alone; compose prefers non-occluded ray hits (merged Full-RT was stuck on raster underlay)
+16/10/2026 - RT: far TLAS distance-cull no longer wipes HybridHdr as a present failure (merged005 ~2km + cull 800m broke near Rasterizer lighting)
+16/10/2026 - RT: Raytraced underlay restored; compose only swaps RT when hitT matches raster depth (fixes vanished merged RT + RT bleeding onto Rasterizer bridge)
+16/10/2026 - RT: hybrid compose keeps nearer Rasterizer surfaces over far Raytraced hits (rays pass through raster meshes); Raytraced stays out of the G-buffer
+16/10/2026 - RT: Raytraced nodes are excluded from the deferred raster G-buffer (shadows still cast) so Full-RT is not drawn over a raster copy
+16/10/2026 - RT: post-reload hold no longer blocks BLAS enqueue / hold release — Raytraced nodes were stuck looking like Rasterizer
+16/10/2026 - RT: Full-RT no longer looks like Rasterizer — hybrid compose always uses ray hits; half-res blit uses nearest; pending BLAS shows amber not silent raster
+16/10/2026 - RT: dense merged cities stay one BLAS (no forced multi-chunk quarantine) so Full-RT works again after scene reload
+16/10/2026 - Merge Selected Nodes: NYBridgeRT1 merged003 ModelPaths use merged/*.lfm; ResourceManager loads cooked .lfm (editor must pick up new Virtual3D.dll)
+16/10/2026 - Merge Selected Nodes: scene reload resolves cooked merged/*.lfm ModelPaths (extensionless paths never found the sidecar)
+16/10/2026 - Ray tracing: reverted far-hit skip / 450m clamp / shadow-on-camera-only / TLAS content-hash skip (restored full reflections and shadows)
+16/10/2026 - Directional clipmaps: moving Dynamic casters in play mode rebuild all dirty pages in one frame (2-page scroll budget no longer freezes their shadows)
+16/10/2026 - Directional clipmaps: lighting uses the baked page basis until redraw finishes; orientation snaps ~1.25° so rotating the light no longer flickers against stale depths
+16/10/2026 - Directional clipmaps: removed receiver-self fallthrough (it treated open road like the pier hole and pulled coarse blocky shadows); kept one-page caster cull margin
+16/10/2026 - Directional clipmaps: pier lit triangle — fine pages that only hold the receiver fall through to coarser; caster cull uses a one-page margin
+16/10/2026 - Directional clipmaps: reverted page-UV clamp on depth writes (it smeared casters into whole tiles) and lit→coarse fallthrough that made blocky shadows
+16/10/2026 - Directional clipmaps: shadow sample offsets along the light (not the normal) and lit fine pages fall through to coarser, fixing the lit triangle under the bridge
+16/10/2026 - Directional clipmaps: rotating the light force-rebuilds pages (stale depths no longer reuse matching indices); empty fine pages fall back to coarser so pier holes fill in
+16/10/2026 - Directional Ultra: Soft penumbra stays level-0 world size (no thicken on coarser clipmaps); outer levels keep Mid coverage so far shadows do not vanish
+16/10/2026 - Directional soft shadows: Vogel PCF samples neighboring clipmap pages instead of clamping at atlas tiles, so High Smooth no longer seams
+16/10/2026 - Editor WASD no longer sleeps the main loop to 120 Hz; that was the 350→110 FPS drop with lights off
+16/10/2026 - Editor WASD/look no longer sync-waits the GPU every frame; navigation uses the same deferred kick as idle (~350 FPS)
+16/10/2026 - Camera move/rotate with a still scene no longer re-uploads every instance; that was the 350→120 FPS drop with lights off
+16/10/2026 - Camera move/rotate no longer waits on the other frame slot before uploading instance data, so FPS stays near idle while looking around
 15/10/2026 - Lights: reverted bake-from-IsActive-only; scene-graph visibility again controls which lights contribute
 15/10/2026 - Point shadows: refill both cubes when play starts, fullscreen resizes, or the cinematic ends, and ignore a zero-depth cube so the light stays visible
 15/10/2026 - Deferred light shader: split point shadows read _padRadius0, matching the RTLight struct

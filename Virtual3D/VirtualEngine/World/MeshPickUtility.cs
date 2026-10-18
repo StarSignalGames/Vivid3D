@@ -220,6 +220,12 @@ namespace Virtual3D.World
         }
 
         /// <summary>
+        /// When false (default), <see cref="IntersectComponent"/> returns miss so scene
+        /// picking stays on OpenCL / ScenePickSystem. Interaction / gizmo callers opt in.
+        /// </summary>
+        public static bool AllowCpuMeshPick { get; set; }
+
+        /// <summary>
         /// CPU triangle intersect for mesh-edit tools only. Scene / play / gizmo picks
         /// must use <see cref="ScenePickSystem"/> via <see cref="GameGraph.RayCast"/>.
         /// </summary>
@@ -230,6 +236,8 @@ namespace Virtual3D.World
             float maxDist)
         {
             var miss = new RayCastHit { Hit = false, Distance = float.MaxValue };
+            if (!AllowCpuMeshPick)
+                return miss;
             if (comp.Owner == null)
                 return miss;
 

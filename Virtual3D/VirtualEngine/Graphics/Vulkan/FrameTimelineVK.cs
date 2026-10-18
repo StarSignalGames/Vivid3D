@@ -40,6 +40,8 @@ namespace Virtual3D.Graphics.Vulkan
         public override void SetRtComplete(int frameIdx, ulong value) => _sync.SetRtComplete(frameIdx, value);
         public override void SetPpComplete(int frameIdx, ulong value) => _sync.SetPpComplete(frameIdx, value);
         public override void SetPresentationReady(int frameIdx, ulong value) => _sync.SetPresentationReady(frameIdx, value);
+        public override void SetPresentationReadyIfUnreserved(int frameIdx, ulong value)
+            => _sync.SetPresentationReadyIfUnreserved(frameIdx, value);
         public override ulong ComputeComplete(int frameIdx) => _sync.ComputeComplete(frameIdx);
         public override ulong RasterComplete(int frameIdx) => _sync.RasterComplete(frameIdx);
         public override ulong RtComplete(int frameIdx) => _sync.RtComplete(frameIdx);

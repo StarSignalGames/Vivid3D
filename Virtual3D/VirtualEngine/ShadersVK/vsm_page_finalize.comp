@@ -1,0 +1,44 @@
+#version 450
+
+struct VSMPage {
+    uint physical;
+    uint state;
+    int worldX;
+    int worldY;
+};
+
+layout(std430, set = 0, binding = 0) buffer Pages { VSMPage pages[]; };
+layout(std430, set = 0, binding = 1) readonly buffer StaticPages { uint staticPages[]; };
+layout(std430, set = 0, binding = 2) readonly buffer DynamicPages { uint dynamicPages[]; };
+layout(std430, set = 0, binding = 3) readonly buffer Counters {
+    uint staticPageCount;
+    uint dynamicPageCount;
+    uint staticCmdCount;
+    uint dynamicCmdCount;
+    uint overlapCount[256];
+    uint drawnCount[256];
+};
+
+layout(local_size_x = 256) in;
+
+void main() {
+    uint i = gl_LocalInvocationID.x;
+    if (i < staticPageCount) {
+        uint pageIndex = staticPages[i];
+        if (pages[pageIndex].state == 0u)
+            pages[pageIndex].state = 1u;
+    }
+    if (i < dynamicPageCount) {
+        uint pageIndex = dynamicPages[i];
+        if (pages[pageIndex].state == 2u)
+            pages[pageIndex].state = 1u;
+    }
+    barrier();
+    if (i < staticPageCount) {
+        uint pageIndex = staticPages[i];
+        // Finer pages that lost casters stay unfinished so the next update redraws them
+        // and sampling uses the coarser level instead of a permanent lit gap.
+        if (pageIndex < 192u && overlapCount[pageIndex] > drawnCount[pageIndex])
+            pages[pageIndex].state = 0u;
+    }
+}

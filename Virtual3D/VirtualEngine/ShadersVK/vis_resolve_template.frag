@@ -333,22 +333,19 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
     vec2 uv_dy = GetUV(pixelPos + vec2(0.0, derivScale), res, resData.uInverseProjection, v0vs, v1vs, v2vs, N_plane, area, v0.uv, v1.uv, v2.uv, d_plane);
     vec2 duv_dx = uv_dx - uv;
     vec2 duv_dy = uv_dy - uv;
-    // Cap so a bad offset sample cannot force the coarsest mip across the bridge.
-    const float kMaxDuv = 0.25;
-    duv_dx = clamp(duv_dx, vec2(-kMaxDuv), vec2(kMaxDuv));
-    duv_dy = clamp(duv_dy, vec2(-kMaxDuv), vec2(kMaxDuv));
+    // GetUV already clamps barycentrics. Extra duv clamp caused white silhouette
+    // fringes + FPS loss (fine mips on every edge) even with FSR off.
     linearDepth = abs(P.z);
 
     vec3 PprevWorld = (prevModelMat * vec4(v0.pos * b0 + v1.pos * b1 + v2.pos * b2, 1.0)).xyz;
     vec4 prevClip = resData.uPrevViewProj * vec4(PprevWorld, 1.0);
 
-    // Fragment UV as current (not analytic currClip) so Halton does not leak into velocity.
+    // FSR/AMD: MV = prevUV − currUV (prevUV = currUV + MV). No Halton subtract.
     vec2 vel = vec2(0.0);
     if (prevClip.w > 0.0001) {
         vec2 currUv = pixelPos / res;
         vec2 prevUv = (prevClip.xy / prevClip.w) * vec2(0.5, -0.5) + 0.5;
-        vel = currUv - prevUv;
-        vel -= vec2(push.uJitter.x * 0.5, -push.uJitter.y * 0.5);
+        vel = prevUv - currUv;
     }
 
     if ((push.uEnableTileSkip & 4u) != 0u) {

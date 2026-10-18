@@ -1405,11 +1405,19 @@ namespace Virtual3D.World
         private bool TrySetObjectActive(string objectPath, bool active)
         {
             var node = FindSceneNode(objectPath);
+            // Legacy events still say "FPS Controller" while NP scenes use NPFpsController.
+            if (node == null && LooksLikeFpsControllerPath(objectPath))
+                node = FindFpsControllerNode(_graph ?? CurrentScene.Graph);
+
             if (node != null)
             {
                 if (node.IsActive != active)
                     node.IsActive = active;
-                Console.WriteLine($"[EventRunner] {(active ? "Activate" : "Deactivate")}Object: GraphNode '{objectPath}' IsActive={active}.");
+
+                if (active && node is FPSController fps)
+                    EnsureFpsGameplayReady(fps);
+
+                Console.WriteLine($"[EventRunner] {(active ? "Activate" : "Deactivate")}Object: GraphNode '{objectPath}' → '{node.Name}' IsActive={active}.");
                 return true;
             }
 
@@ -1425,6 +1433,79 @@ namespace Virtual3D.World
             }
 
             return false;
+        }
+
+        private static bool LooksLikeFpsControllerPath(string objectPath)
+        {
+            if (string.IsNullOrWhiteSpace(objectPath))
+                return false;
+            string n = objectPath.Trim();
+            return n.Equals("FPS Controller", StringComparison.OrdinalIgnoreCase)
+                || n.Equals("FPSController", StringComparison.OrdinalIgnoreCase)
+                || n.Equals("NPFpsController", StringComparison.OrdinalIgnoreCase)
+                || n.StartsWith("FPS Controller ", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static GraphNode? FindFpsControllerNode(GameGraph? graph)
+        {
+            if (graph == null)
+                return null;
+
+            GraphNode? inactive = null;
+            foreach (GraphNode root in graph.Roots)
+            {
+                GraphNode? found = FindFpsControllerRecursive(root, ref inactive);
+                if (found != null)
+                    return found;
+            }
+            return inactive;
+        }
+
+        private static GraphNode? FindFpsControllerRecursive(GraphNode node, ref GraphNode? inactive)
+        {
+            if (node is FPSController)
+            {
+                if (node.IsActive)
+                    return node;
+                inactive ??= node;
+            }
+
+            foreach (var child in node.Children)
+            {
+                if (child is not GraphNode gn)
+                    continue;
+                GraphNode? found = FindFpsControllerRecursive(gn, ref inactive);
+                if (found != null)
+                    return found;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// After ActivateObject on an FPS: restore play camera + mouse look so BeginGameplay
+        /// still works if the opening cine left a stale override or GUI cursor mode.
+        /// </summary>
+        private static void EnsureFpsGameplayReady(FPSController fps)
+        {
+            if (!fps.IsVisible)
+                fps.IsVisible = true;
+            if (!fps.UpdateEnabled)
+                fps.UpdateEnabled = true;
+
+            CameraComponent? cam = fps.GetCamera();
+            if (cam != null)
+            {
+                CurrentScene.SetActiveCamera(cam);
+                CinePlaybackContext.HostSetActiveCamera3D?.Invoke(cam);
+            }
+
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing
+                && Virtual3D.Input.GameInput.MouseMode != Virtual3D.Input.MouseMode.Game)
+            {
+                Virtual3D.Input.GameInput.SetMouseMode(
+                    Virtual3D.Input.MouseMode.Game,
+                    GameManager.StateHost);
+            }
         }
 
         private void SpawnPrefabAction(GameAction action)

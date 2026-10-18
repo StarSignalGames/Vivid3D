@@ -55,6 +55,8 @@ namespace Virtual3D.ECS
         public float InnerAngle;
         public float OuterAngle;
         public int ShadowResolution;
+        public bool SoftShadows;
+        public SoftShadowsQuality SoftShadowsQuality;
         public LightMobility Mobility;
         public Matrix4 ShadowView;
         public Matrix4 ShadowProj;
@@ -122,6 +124,8 @@ namespace Virtual3D.ECS
             Lights[entity].InnerAngle = 30.0f;
             Lights[entity].OuterAngle = 45.0f;
             Lights[entity].ShadowResolution = LightShadowQualityUtil.MidPixels;
+            Lights[entity].SoftShadows = false;
+            Lights[entity].SoftShadowsQuality = SoftShadowsQuality.Mid;
             Lights[entity].CastShadows = true;
             Lights[entity].ShadowView = Matrix4.Identity;
             Lights[entity].ShadowProj = Matrix4.Identity;

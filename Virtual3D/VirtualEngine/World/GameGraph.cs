@@ -2019,6 +2019,163 @@ namespace Virtual3D.World
     // NOTE: Legacy OpenCL scene pick removed — Vulkan compute batch (scene_pick_batch.comp)
     // is the multi-ray path. MapAccelerator still uses OpenCL for 2D tile maps only.
 
+    /// <summary>
+    /// Broad-phase pick list. Static meshes use the scene BVH unless
+    /// <paramref name="collectAllStaticMeshes"/> is set. Interaction aim also
+    /// injects meshes under nearby Interaction nodes (dedicated pick channel).
+    /// </summary>
+    internal void CollectPickCandidates(
+        Vector3 start,
+        Vector3 dir,
+        float maxDist,
+        List<NodeComponent> candidates,
+        IReadOnlyCollection<GraphNode>? ignoreNodes = null,
+        bool ignoreSubtrees = true,
+        bool includeSkeletalMeshes = true,
+        bool collectAllStaticMeshes = false,
+        bool injectInteractableMeshes = false)
+    {
+        candidates.Clear();
+        int bvhCount = 0;
+        int skeletalInjected = 0;
+        int interactableInjected = 0;
+
+        if (collectAllStaticMeshes)
+        {
+            foreach (var comp in SnapshotAllRenderables())
+            {
+                if (comp is not StaticMeshComponent || !MeshPickUtility.IsPickable(comp))
+                    continue;
+                candidates.Add(comp);
+            }
+        }
+        else
+        {
+            // Structure rebuild only when dirty — never EnsureStaticPickBounds every frame.
+            if (_bvhNeedsRebuild)
+                RebuildBVH();
+
+            BVH.GetRayCandidates(start, dir, maxDist, candidates);
+            bvhCount = candidates.Count;
+
+            if (includeSkeletalMeshes)
+            {
+                var seenSk = new HashSet<NodeComponent>(candidates);
+                foreach (var comp in SnapshotAllRenderables())
+                {
+                    if (comp is not SkeletalMeshComponent || !MeshPickUtility.IsPickable(comp))
+                        continue;
+
+                    if (seenSk.Add(comp))
+                    {
+                        candidates.Add(comp);
+                        skeletalInjected++;
+                    }
+                }
+            }
+            else
+            {
+                candidates.RemoveAll(c => c is SkeletalMeshComponent);
+            }
+        }
+
+        if (injectInteractableMeshes)
+        {
+            var seen = new HashSet<NodeComponent>(candidates);
+            foreach (var root in Roots)
+            {
+                if (root == null) continue;
+                interactableInjected += InjectInteractablePickMeshes(root, start, maxDist, candidates, seen);
+            }
+        }
+
+        if (ignoreNodes != null && ignoreNodes.Count > 0)
+        {
+            candidates.RemoveAll(c => IsIgnoredComponent(c, ignoreNodes, ignoreSubtrees));
+        }
+
+        int skeletal = 0, statik = 0;
+        foreach (var c in candidates)
+        {
+            if (c is SkeletalMeshComponent) skeletal++;
+            else if (c is StaticMeshComponent) statik++;
+        }
+
+        MeshPickDebug.Line(
+            $"CollectPickCandidates: allStatic={collectAllStaticMeshes} injectIx={injectInteractableMeshes} " +
+            $"BVH={bvhCount} skeletalInjected={skeletalInjected} ixInjected={interactableInjected} " +
+            $"total={candidates.Count} (skeletal={skeletal} static={statik}) ignore={ignoreNodes?.Count ?? 0}");
+        foreach (var c in candidates)
+        {
+            string owner = c.Owner?.Name ?? "?";
+            string type = c is SkeletalMeshComponent ? "Skeletal"
+                : c is StaticMeshComponent ? "Static" : c.GetType().Name;
+            bool aabbHit = GameMaths.RayAABBIntersect(start, dir, c.WorldAABB, out float tAabb);
+            MeshPickDebug.Line(
+                $"  candidate [{type}] owner='{owner}' aabbHit={aabbHit} tAabb={tAabb:F3} " +
+                $"aabbMin=({c.WorldAABB.Min.X:F2},{c.WorldAABB.Min.Y:F2},{c.WorldAABB.Min.Z:F2}) " +
+                $"aabbMax=({c.WorldAABB.Max.X:F2},{c.WorldAABB.Max.Y:F2},{c.WorldAABB.Max.Z:F2})");
+        }
+    }
+
+    /// <summary>
+    /// Force-include static meshes under Interaction nodes near the ray origin so the
+    /// OpenCL interaction channel cannot miss a Use target the BVH dropped.
+    /// </summary>
+    private static int InjectInteractablePickMeshes(
+        GraphNode node,
+        Vector3 start,
+        float maxDist,
+        List<NodeComponent> candidates,
+        HashSet<NodeComponent> seen)
+    {
+        int injected = 0;
+        if (node.IsActive && node.Interaction)
+        {
+            float range = node.InteractionRange > 0f ? node.InteractionRange : 3f;
+            float reach = maxDist + range + 2f;
+            float distSq = (node.WorldPosition - start).LengthSquared;
+            if (distSq <= reach * reach)
+                injected += CollectSubtreeStaticPickMeshes(node, candidates, seen);
+        }
+
+        foreach (var child in node.Children)
+        {
+            if (child is GraphNode gn)
+                injected += InjectInteractablePickMeshes(gn, start, maxDist, candidates, seen);
+        }
+
+        return injected;
+    }
+
+    private static int CollectSubtreeStaticPickMeshes(
+        GraphNode node,
+        List<NodeComponent> candidates,
+        HashSet<NodeComponent> seen)
+    {
+        int injected = 0;
+        foreach (var c in node.Components)
+        {
+            if (c is not StaticMeshComponent sm || !MeshPickUtility.IsPickable(sm))
+                continue;
+
+            sm.WorldAABB = MeshPickUtility.ComputeStaticWorldBounds(sm);
+            if (seen.Add(sm))
+            {
+                candidates.Add(sm);
+                injected++;
+            }
+        }
+
+        foreach (var child in node.Children)
+        {
+            if (child is GraphNode gn)
+                injected += CollectSubtreeStaticPickMeshes(gn, candidates, seen);
+        }
+
+        return injected;
+    }
+
     internal static bool IsIgnoredComponent(
         NodeComponent comp,
         IReadOnlyCollection<GraphNode>? ignoreNodes,
@@ -2297,6 +2454,8 @@ namespace Virtual3D.World
                 for (int ri = 0; ri < _rootsSnapshot.Count; ri++)
                     UpdatePhysicsTransformsRecursive(_rootsSnapshot[ri]);
 
+                FrameDefer.Run(FramePhase.AfterPhysics);
+
                 for (int ci = 0; ci < _pendingContactsScratch.Count; ci++)
                 {
                     var (id1, id2, contact) = _pendingContactsScratch[ci];
@@ -2394,6 +2553,8 @@ namespace Virtual3D.World
             // Listener AFTER cinematics (EventRunner) so distance matches the camera you see this frame.
             if (ReferenceEquals(CurrentScene.Graph, this))
                 Virtual3D.Audio.GameAudio.SyncListenerForFrame(dt);
+
+            FrameDefer.Run(FramePhase.AfterGraphUpdate);
         }
 
         private static void TickInteractionsRecursive(GraphNode node, float dt)
@@ -2683,6 +2844,7 @@ namespace Virtual3D.World
             finally
             {
                 _animationMatricesInProgress = false;
+                FrameDefer.Run(FramePhase.AfterAnimationMatrices);
             }
         }
 
@@ -2974,6 +3136,23 @@ namespace Virtual3D.World
             }
         }
 
+        /// <summary>True when any visible renderable owner is Full-RT or RasterizerRT.</summary>
+        public bool HasRaytracedOrRasterizerRtNodes()
+        {
+            lock (_allRenderablesLock)
+            {
+                for (int i = 0; i < AllRenderables.Count; i++)
+                {
+                    var c = AllRenderables[i];
+                    if (c?.Owner is not GraphNode gn || !GraphNode.IsEffectivelyVisible(gn))
+                        continue;
+                    if (gn.RenderKind == RenderKind.Raytraced || gn.RenderKind == RenderKind.RasterizerRT)
+                        return true;
+                }
+            }
+            return false;
+        }
+
         public void BakeToECS(ECSRegistry ecs)
         {
             BakeToECSCore(ecs);
@@ -3132,13 +3311,16 @@ namespace Virtual3D.World
                 if (!smc.Owner.HasMoved && !structureDirty)
                     return;
 
-                if (smc.Owner.HasMoved)
+                // StructureDirty must refresh WorldMatrix too — TLAS used a stale transform
+                // while WorldAABB was updated from Owner, so Full-RT missed beside the city.
+                if (smc.Owner.HasMoved || structureDirty)
                 {
                     ref var transform = ref ecs.Transforms[component.EntityID];
-                    transform.PrevMatrix = transform.WorldMatrix;
+                    if (smc.Owner.HasMoved)
+                        transform.PrevMatrix = transform.WorldMatrix;
                     transform.WorldMatrix = smc.Owner.WorldMatrix;
                     transform.IsDirty = true;
-                    if (r.CastShadows)
+                    if (r.CastShadows && smc.Owner.HasMoved)
                         NotifyShadowPoseChanged();
                 }
                 if (smc.Mesh != null && (smc.Owner.HasMoved || structureDirty))
@@ -3225,6 +3407,8 @@ namespace Virtual3D.World
                     ecs.Lights[light.EntityID].InnerAngle = light.InnerAngle;
                     ecs.Lights[light.EntityID].OuterAngle = light.OuterAngle;
                     ecs.Lights[light.EntityID].ShadowResolution = light.ShadowResolution;
+                    ecs.Lights[light.EntityID].SoftShadows = light.Smooth;
+                    ecs.Lights[light.EntityID].SoftShadowsQuality = light.SoftShadowsQuality;
                     ecs.Lights[light.EntityID].Mobility = light.Mobility;
                     ecs.Lights[light.EntityID].SourceRadius = light.SourceRadius;
 

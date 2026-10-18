@@ -1,3 +1,9 @@
+10/2026 - FsrFrameGraph: native-max-efficiency frame owner (Off/Resizing/Ready/Dispatching); FSR upscale-only plugs in without taxing Off; HDR input + lazy upscale VRAM
+10/2026 - engineNotes.txt: agent-scanned guide for FrameDefer and other global helpers; phases include AfterPhysics, AfterAnimationMatrices, BeforePresent
+10/2026 - FrameDefer: schedule Once/Always lambdas at BeforeUpdate, AfterGraphUpdate, Before/After UI update & present, Before/After render, AfterPresent
+10/2026 - RT FPS #4: SER in rt_gen (hitObject + reorderThread) via VK_EXT_ray_tracing_invocation_reorder; Render Settings toggle
+10/2026 - Editor console: Copy button pastes the full filtered log buffer to the clipboard
+10/2026 - Merge Selected Nodes: combines alike static meshes into one node, writes project merged/mergedNNN.lfm + .node for the scene
 10/2026 - Scene View: View menu and eye overlay can show/hide the FPS / VRAM plate (saved in editor_config)
 10/2026 - Content Browser: hover a sound (.wav/.mp3) for 1.5s to show a play button; playback stops when the pointer leaves that tile
 10/2026 - S3DEditor bottom tabs: click to peek a drawer, double-click to dock that tab (double-click again returns it to the strip)

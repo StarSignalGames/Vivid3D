@@ -114,20 +114,36 @@ namespace Virtual3D.Core
 
         /// <summary>Info line (white) to System.Console + editor console.</summary>
         public static void Print(string message)
-            => Mirror(ConsoleMessageKind.Info, message);
+            => Mirror(ConsoleMessageKind.Info, message, toSystemConsole: true);
 
         /// <summary>Error line (red) to System.Console + editor console.</summary>
         public static void PrintError(string message)
-            => Mirror(ConsoleMessageKind.Error, message);
+            => Mirror(ConsoleMessageKind.Error, message, toSystemConsole: true);
 
         /// <summary>Warning line (blue) to System.Console + editor console.</summary>
         public static void PrintWarning(string message)
-            => Mirror(ConsoleMessageKind.Warning, message);
+            => Mirror(ConsoleMessageKind.Warning, message, toSystemConsole: true);
 
-        private static void Mirror(ConsoleMessageKind kind, string message)
+        /// <summary>
+        /// Editor Console Output panel only (no Windows/System.Console).
+        /// Buffers until <see cref="EditorConsole"/> is registered.
+        /// </summary>
+        public static void PrintEditor(string message)
+            => Mirror(ConsoleMessageKind.Info, message, toSystemConsole: false);
+
+        /// <summary>Editor console warning only (no System.Console).</summary>
+        public static void PrintEditorWarning(string message)
+            => Mirror(ConsoleMessageKind.Warning, message, toSystemConsole: false);
+
+        /// <summary>Editor console error only (no System.Console).</summary>
+        public static void PrintEditorError(string message)
+            => Mirror(ConsoleMessageKind.Error, message, toSystemConsole: false);
+
+        private static void Mirror(ConsoleMessageKind kind, string message, bool toSystemConsole)
         {
             message ??= "";
-            System.Console.WriteLine(message);
+            if (toSystemConsole)
+                System.Console.WriteLine(message);
 
             var sink = _editorConsole;
             if (sink != null)

@@ -126,6 +126,14 @@ namespace VirtualEditor.UI
                     EditorNodeCommands.DeleteNode(target);
                     CloseMenu();
                 }) { ShortcutText = "Del" });
+                menu.AddItem(new IMenuItem(Loc.T("Merge Selected Nodes"), () =>
+                {
+                    EditorNodeCommands.MergeSelectedNodes();
+                    CloseMenu();
+                })
+                {
+                    IsEnabled = EditorNodeCommands.CanMergeSelectedNodes()
+                });
                 menu.AddSeparator();
 
                 menu.AddItem(new IMenuItem(Loc.T("Transform"), null) { SubMenu = BuildTransformMenu(target!, sceneView) });
@@ -141,6 +149,14 @@ namespace VirtualEditor.UI
                     sceneView.FrameOnNode(EditorGlobals.SelectedNode!);
                     CloseMenu();
                 }));
+                if (EditorNodeCommands.CanMergeSelectedNodes())
+                {
+                    menu.AddItem(new IMenuItem(Loc.T("Merge Selected Nodes"), () =>
+                    {
+                        EditorNodeCommands.MergeSelectedNodes();
+                        CloseMenu();
+                    }));
+                }
                 menu.AddSeparator();
             }
 

@@ -125,10 +125,11 @@ void main()
 
     // A point on the mirror plane occupies the same screen pixel in the real and
     // reflected cameras. The same wave offset distorts the planar image.
-    // RT: wider 3x3 + higher LOD to denoise 1-spp TraceRay sparkle at glancing angles.
+    // RT: wider 3x3 + higher LOD to denoise 1-spp TraceRay sparkle and half-res upsample.
     vec2 reflectUV = clamp(screenUV + waveOffset, vec2(0.002), vec2(0.998));
     vec2 reflectTexel = 1.0 / vec2(textureSize(uReflectionMap, 0));
-    float reflectLod = isRtWater ? 0.85 : 0.25;
+    // Half-res maps already make each texel larger in screen space; soft LOD hides stairs.
+    float reflectLod = isRtWater ? 1.1 : 0.25;
     vec4 planarSample;
     if (isRtWater)
     {

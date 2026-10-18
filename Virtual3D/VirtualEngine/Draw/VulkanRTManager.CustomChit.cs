@@ -313,13 +313,19 @@ namespace Virtual3D.Draw
                 _ctx.Vk.UpdateDescriptorSets(_ctx.Device, (uint)writeCount, writes, 0, null);
         }
 
-        private void BindRtTraceDescriptorSets(CommandBuffer cmd, int frameIdx)
+        private void BindRtTraceDescriptorSets(CommandBuffer cmd, int frameIdx, bool scaledTrace = false)
         {
+            var rtSet = _rtDescriptorSets[frameIdx];
+            if (scaledTrace
+                && _rtHalfTraceDescriptorSets[frameIdx].Handle != 0
+                && _rtScaleLitView.Handle != 0)
+                rtSet = _rtHalfTraceDescriptorSets[frameIdx];
+
             if (_rtPipelineUsesCustomMaterialSet && _customMaterialDescriptorSets[frameIdx].Handle != 0)
             {
                 var dsArr = stackalloc DescriptorSet[3]
                 {
-                    _rtDescriptorSets[frameIdx],
+                    rtSet,
                     _textureDescriptorSet,
                     _customMaterialDescriptorSets[frameIdx]
                 };
@@ -329,7 +335,7 @@ namespace Virtual3D.Draw
             {
                 var dsArr = stackalloc DescriptorSet[2]
                 {
-                    _rtDescriptorSets[frameIdx],
+                    rtSet,
                     _textureDescriptorSet
                 };
                 _ctx.Vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.RayTracingKhr, _pipelineLayout, 0, 2, dsArr, 0, null);

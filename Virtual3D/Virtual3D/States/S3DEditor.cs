@@ -1148,6 +1148,11 @@ namespace VirtualEditor.States
             editMenu.AddItem(new IMenuItem { Text = Loc.T("Copy"), OnClick = () => EditorNodeCommands.CopySelectedNode(), ShortcutText = "Ctrl+C" });
             editMenu.AddItem(new IMenuItem { Text = Loc.T("Paste"), OnClick = () => EditorNodeCommands.PasteNode(), ShortcutText = "Ctrl+V" });
             editMenu.AddItem(new IMenuItem { Text = Loc.T("Duplicate"), OnClick = () => EditorNodeCommands.DuplicateSelectedNode(), ShortcutText = "Ctrl+D" });
+            editMenu.AddItem(new IMenuItem
+            {
+                Text = Loc.T("Merge Selected Nodes"),
+                OnClick = () => EditorNodeCommands.MergeSelectedNodes()
+            });
             editMenu.AddItem(new IMenuItem { IsSeparator = true });
             editMenu.AddItem(new IMenuItem { Text = Loc.T("Delete"), OnClick = () => EditorNodeCommands.DeleteSelectedNode(), ShortcutText = "Del" });
             editMenu.AddItem(new IMenuItem { IsSeparator = true });

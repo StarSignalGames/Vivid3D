@@ -152,8 +152,12 @@ namespace Virtual3D.World
                     }
                     if (Graph != null)
                     {
+                        // Do NOT set StructureDirty (full ECS clear + RebuildBVH) and do NOT
+                        // InvalidateAllCaches (waits on the in-flight RT task — freezes the UI
+                        // when TraceRays/fence is slow). Bake syncs RenderKind; soft pool
+                        // rebuild runs on the next render frame without a UI-thread join.
                         Graph.IsDirty = true;
-                        GameRenderer.InvalidateAllCaches();
+                        GameRenderer.NotifyRenderKindChanged();
                     }
                 }
             }

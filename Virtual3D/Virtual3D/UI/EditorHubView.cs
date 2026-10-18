@@ -28,7 +28,7 @@ namespace VirtualEditor.UI
 
     /// <summary>
     /// Workspace launcher: nav rail, searchable list, and a detail pane.
-    /// Open lives on the selected workspace (double-click the row or the Open button).
+    /// Open lives on the hovered row Run button, double-click, or the detail Open button.
     /// </summary>
     public sealed class EditorHubView : UIControl
     {
@@ -748,6 +748,13 @@ namespace VirtualEditor.UI
 
     internal sealed class EditorHubListRow : UIControl
     {
+        private const float RunButtonWidth = 72f;
+        private const float RunButtonHeight = 28f;
+        private const float RunButtonPad = 12f;
+
+        private readonly TextButton _runButton;
+        private float _runReveal;
+
         public string WorkspaceId { get; set; } = "";
         public string Title { get; set; } = "";
         public string Description { get; set; } = "";
@@ -759,7 +766,49 @@ namespace VirtualEditor.UI
 
         public EditorHubListRow()
         {
+            AcceptsChildren = true;
             CanBeEdited = true;
+
+            _runButton = new TextButton
+            {
+                Text = Loc.T("Run"),
+                Size = new Vector2(RunButtonWidth, RunButtonHeight),
+                TextScale = 0.72f,
+                ShowBody = true,
+                HorizontalAlignment = UIAlignment.Center,
+                IsInternal = true,
+                IsVisible = false
+            };
+            _runButton.OnClick = () => OnOpen?.Invoke();
+            AddChild(_runButton);
+        }
+
+        public override void OnUpdate(FrameEventArgs args)
+        {
+            base.OnUpdate(args);
+            float dt = MathHelper.Clamp((float)args.Time, 0f, 0.05f);
+            bool showRun = _isHovered || _runButton.IsHovered;
+            float target = showRun ? 1f : 0f;
+            _runReveal += (target - _runReveal) * MathHelper.Clamp(14f * dt, 0f, 1f);
+            LayoutRunButton();
+        }
+
+        protected override void OnResize(Vector2 oldSize, Vector2 newSize)
+        {
+            base.OnResize(oldSize, newSize);
+            LayoutRunButton();
+        }
+
+        private void LayoutRunButton()
+        {
+            bool show = _runReveal > 0.02f;
+            _runButton.IsVisible = show;
+            _runButton.IsEnabled = show;
+            _runButton.Text = Loc.T("Run");
+            _runButton.Size = new Vector2(RunButtonWidth, RunButtonHeight);
+            _runButton.Position = new Vector2(
+                Size.X - RunButtonPad - RunButtonWidth,
+                (Size.Y - RunButtonHeight) * 0.5f);
         }
 
         public override void OnDoubleClick(MouseButton button)
@@ -778,7 +827,7 @@ namespace VirtualEditor.UI
                 renderer.DrawRoundedRect(Vector2.Zero, Size, fill, radius, BlendMode.Alpha);
                 renderer.DrawRect(new Vector2(0f, 8f), new Vector2(3f, Size.Y - 16f), Accent.W > 0.01f ? Accent : (theme?.HubAccentColor ?? Vector4.One), null, BlendMode.Alpha);
             }
-            else if (_isHovered)
+            else if (_isHovered || _runButton.IsHovered)
             {
                 renderer.DrawRoundedRect(Vector2.Zero, Size, theme?.HubSidebarHoverBgColor ?? new Vector4(1f, 1f, 1f, 0.05f), radius, BlendMode.Alpha);
             }
@@ -791,7 +840,10 @@ namespace VirtualEditor.UI
                 renderer.DrawRect(iconPos, new Vector2(icon, icon), iconTint, Icon, BlendMode.Alpha);
 
             if (drawFont == null)
+            {
+                base.OnRender(renderer, font);
                 return;
+            }
 
             string title = Loc.T(Title);
             string desc = Loc.T(Description);
@@ -801,7 +853,8 @@ namespace VirtualEditor.UI
             float titleY = 12f + drawFont.Ascent * titleScale;
             drawFont.DrawString(renderer, title, new Vector2(textX, titleY), titleScale, theme?.HubCardTitleTextColor ?? Vector4.One);
 
-            float maxW = Math.Max(20f, Size.X - textX - (IsPinned ? 28f : 12f));
+            float rightReserve = RunButtonPad + (_runReveal > 0.02f ? RunButtonWidth + 8f : 0f) + (IsPinned ? 16f : 0f);
+            float maxW = Math.Max(20f, Size.X - textX - rightReserve);
             string clipped = Clip(drawFont, desc, descScale, maxW);
             float descY = titleY + drawFont.Height * titleScale * 0.15f + drawFont.Ascent * descScale;
             drawFont.DrawString(renderer, clipped, new Vector2(textX, descY), descScale, theme?.HubCardDescTextColor ?? new Vector4(0.7f, 0.72f, 0.76f, 1f));
@@ -809,8 +862,11 @@ namespace VirtualEditor.UI
             if (IsPinned)
             {
                 Vector4 pin = theme?.HubAccentColor ?? Accent;
-                renderer.DrawRect(new Vector2(Size.X - 16f, (Size.Y - 6f) * 0.5f), new Vector2(6f, 6f), pin, null, BlendMode.Alpha);
+                float pinX = Size.X - RunButtonPad - (_runReveal > 0.02f ? RunButtonWidth + 10f : 0f) - 6f;
+                renderer.DrawRect(new Vector2(pinX, (Size.Y - 6f) * 0.5f), new Vector2(6f, 6f), pin, null, BlendMode.Alpha);
             }
+
+            base.OnRender(renderer, font);
         }
 
         private static string Clip(Font font, string text, float scale, float maxW)

@@ -59,7 +59,9 @@ namespace Virtual3D.World
             // Seek/scrub resets and re-Applies past keyframes — never spawn runners then.
             if (GameCine.SuppressOneShotEvents)
                 return;
-            if (!GameCine.IsAnyPlaying)
+            // FinishPlayback applies end keys while still counted as playing; also allow
+            // CommittingFinalState so BeginGameplay cannot be dropped if count already hit 0.
+            if (!GameCine.IsAnyPlaying && !GameCine.CommittingFinalState)
                 return;
             if (string.IsNullOrWhiteSpace(path))
                 return;

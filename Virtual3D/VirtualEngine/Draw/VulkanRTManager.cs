@@ -136,8 +136,20 @@ namespace Virtual3D.Draw
         
         private PipelineLayout _pipelineLayout;
         private Pipeline _rtPipeline;
+        /// <summary>True when the live RT pipeline was built with rt_gen_ser (hitObject SER).</summary>
+        private bool _rtPipelineUsesSer;
         private DescriptorSetLayout _rtDescriptorLayout;
         private DescriptorSet[] _rtDescriptorSets = new DescriptorSet[2];
+        /// <summary>
+        /// TraceRays scaled outputs (lit / normal / albedo at <see cref="RtSettings.TraceResolutionScale"/>).
+        /// Separate from <see cref="_rtDescriptorSets"/> so we never UpdateDescriptorSets on the
+        /// bound set mid-record (GPU would see full-res bindings by execute time → empty city after blit).
+        /// </summary>
+        private DescriptorSet[] _rtHalfTraceDescriptorSets = new DescriptorSet[2];
+        private Image _rtScaleLitImage, _rtScaleNormalImage, _rtScaleAlbedoImage;
+        private DeviceMemory _rtScaleLitMemory, _rtScaleNormalMemory, _rtScaleAlbedoMemory;
+        private ImageView _rtScaleLitView, _rtScaleNormalView, _rtScaleAlbedoView;
+        private int _rtScaleW, _rtScaleH;
         public DescriptorSetLayout TextureDescriptorSetLayout => _textureDescriptorLayout;
         public DescriptorSet TextureDescriptorSet => _textureDescriptorSet;
         private DescriptorSetLayout _textureDescriptorLayout; // Shared texture array (Set 1)
@@ -405,6 +417,26 @@ namespace Virtual3D.Draw
         public int RenderHeight => _renderHeight;
         public int HalfRenderWidth => Math.Max(1, _renderWidth / 2);
         public int HalfRenderHeight => Math.Max(1, _renderHeight / 2);
+
+        /// <summary>Current TraceRays launch width (raster render × TraceResolutionScale).</summary>
+        public int TraceRenderWidth
+        {
+            get
+            {
+                RtSettings.GetTraceExtent(_renderWidth, _renderHeight, out int w, out _);
+                return w;
+            }
+        }
+
+        /// <summary>Current TraceRays launch height (raster render × TraceResolutionScale).</summary>
+        public int TraceRenderHeight
+        {
+            get
+            {
+                RtSettings.GetTraceExtent(_renderWidth, _renderHeight, out _, out int h);
+                return h;
+            }
+        }
         
         private VulkanBuffer? _sbtBuffer;
         private StridedDeviceAddressRegionKHR _raygenRegion;
@@ -419,6 +451,12 @@ namespace Virtual3D.Draw
         private readonly bool[] _rtFenceSubmitted = new bool[2];
         /// <summary>After a TraceRays GPU hang, skip further TraceRays until mesh cache clear / remount.</summary>
         private bool _rtTraceSuspended;
+        /// <summary>
+        /// Set with <see cref="_rtTraceSuspended"/> on RT fence timeout. Unlike StopPlay suspend,
+        /// BLAS may still pump and TraceRays auto-resumes once fences are idle — otherwise Full-RT
+        /// stays invisible forever with no failure banner.
+        /// </summary>
+        private bool _rtSuspendedByFenceTimeout;
         /// <summary>Geometry buffer entries this frame. Pushed so chit can reject a bad InstanceCustomIndex.</summary>
         private int _rtGeometryCount;
         private bool _rtSubmitEver;
@@ -492,6 +530,26 @@ namespace Virtual3D.Draw
         private int _rtQualitySettleFrames;
         private bool _hadRtGeometryLastRecord;
         /// <summary>
+        /// Previous RT record produced TraceRays and/or RT water (HybridHdr path). Used so
+        /// bloom/PP do not flip solely because a Raytraced node exists (far underlay / cull).
+        /// </summary>
+        public bool HadHybridWorkLastFrame => _hadRtGeometryLastRecord;
+
+        /// <summary>
+        /// Call when this frame will not run Full-RT / RT-water. Sticky hybrid/failure flags are
+        /// only cleared inside <see cref="RenderECS"/>; after deleting the last Raytraced node
+        /// that path never runs and PP stays forced while raster skips tonemap → frozen SDR.
+        /// </summary>
+        public void NotifyNoFullRtPassThisFrame()
+        {
+            _hadRtGeometryLastRecord = false;
+            LastOutputIsHybrid = false;
+            RtFailureMessage = null;
+            RtFailureIsBuilding = false;
+            _rtFullRtWaitFrames = 0;
+            _rtFailureLogged = null;
+        }
+        /// <summary>
         /// After StopPlay / ClearMeshCache: keep TraceRays off until BLAS queue/quarantine
         /// stays idle for several frames. BLAS pumping still runs so this can clear.
         /// </summary>
@@ -502,6 +560,7 @@ namespace Virtual3D.Draw
         private const int PostReloadHoldMinAgeFrames = 20;
         private const int PostReloadHoldIdleStreakRequired = 10;
         public const int DefaultRtQualitySettleFrames = 16;
+        private readonly Frustum _rtTlasFrustum = new();
 
         /// <summary>
         /// Keep the editor rendering until RT history / BLAS / imports catch up.
@@ -773,12 +832,28 @@ namespace Virtual3D.Draw
         private bool _lastUsesHybridOutput = false;
         /// <summary>Set each frame by <see cref="GameRenderer"/> to indicate whether the UI should sample hybrid HDR or raster color.</summary>
         public bool LastOutputIsHybrid { get; set; }
+
+        /// <summary>
+        /// When Full-RT nodes are present but TraceRays is not producing the frame,
+        /// the viewport shows this instead of silently falling back to raster.
+        /// </summary>
+        public string? RtFailureMessage { get; private set; }
+
+        /// <summary>True while message is a temporary BLAS/hold wait (amber), not a hard fail (red).</summary>
+        public bool RtFailureIsBuilding { get; private set; }
+
+        public bool HasRtPresentFailure => !string.IsNullOrEmpty(RtFailureMessage);
+
+        private string? _rtFailureLogged;
+        private int _rtFullRtWaitFrames;
+        private const int RtBuildingBannerFrames = 1;
+        private const int RtBlasStallFailFrames = 360;
         public Tex2D ColorOutputTex
         {
             get
             {
-                var curMethod = GameRenderer.Current != null ? GameRenderer.Current.Upscaling : GameRenderer.UpScalingType.None;
                 bool useHybrid = LastOutputIsHybrid && _hybridHdrImage.Handle != 0;
+                bool useUpscaled = UpscalePresentActive;
 
                 // Prefer the hybrid composition result when RT or skeletal content was composed into HDR.
                 // Otherwise, bypass the compositor and use the rasterizer output directly.
@@ -788,9 +863,10 @@ namespace Virtual3D.Draw
                 // HDR targets live at render resolution; the upscale output is display sized.
                 int texW = _renderWidth, texH = _renderHeight;
 
-                // If FSR3 or TSR is enabled, GameRenderer will typically use UpscaleOutputTex directly,
-                // but we keep this as a robust fallback for the UI.
-                if (_mainUpscaleOutputImage.Handle != 0 && (curMethod == GameRenderer.UpScalingType.FSR3 || curMethod == GameRenderer.UpScalingType.TSR3))
+                // Only sample the upscale target after a successful dispatch wrote it.
+                // Keying off Upscaling=FSR3 alone pointed UI at an unwritten MainUpscaleOutput
+                // during skip/settle frames and wedged the AMD queue in Release.
+                if (useUpscaled)
                 {
                     img = _mainUpscaleOutputImage;
                     view = _mainUpscaleOutputView;
@@ -798,6 +874,9 @@ namespace Virtual3D.Draw
                     texW = _width; texH = _height;
                 }
 
+                var curMethod = useUpscaled
+                    ? (GameRenderer.Current?.Upscaling ?? GameRenderer.UpScalingType.None)
+                    : GameRenderer.UpScalingType.None;
                 if (_colorOutputTex == null || _colorOutputTex.Width != texW || _colorOutputTex.Height != texH || _lastUpscaleMethod != curMethod || _lastUsesHybridOutput != useHybrid)
                 {
                     _colorOutputTex?.Dispose();
@@ -996,13 +1075,22 @@ namespace Virtual3D.Draw
                 if (srcImage.Handle == 0)
                     return;
 
+                // UiStable is always display-sized. PresentImage is render-sized until FSR writes
+                // the upscale target — matching PresentWidth used to recreate UiStable on every
+                // UpscalePresentWritten flip and DestroyImageView while Draw2D still sampled it.
+                uint dstW = (uint)Math.Max(1, _width);
+                uint dstH = (uint)Math.Max(1, _height);
                 uint srcW = (uint)Math.Max(1, PresentWidth);
                 uint srcH = (uint)Math.Max(1, PresentHeight);
-                EnsureUiStableSdrImage(srcW, srcH, PresentImageFormat);
+                Format uiFmt = _mainSdrPresentFormat != default
+                    ? _mainSdrPresentFormat
+                    : HdrDisplay.PresentColorFormat;
+                EnsureUiStableSdrImage(dstW, dstH, uiFmt);
                 if (_uiStableSdrImage.Handle == 0)
                     return;
 
                 var dstImage = _uiStableSdrImage;
+                bool sameSize = srcW == dstW && srcH == dstH;
                 ExecuteOneTimeCommands(cmd =>
                 {
                     var range = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1);
@@ -1032,14 +1120,37 @@ namespace Virtual3D.Draw
                     };
                     VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
 
-                    var region = new ImageCopy
+                    if (sameSize)
                     {
-                        SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
-                        DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
-                        Extent = new Extent3D(srcW, srcH, 1)
-                    };
-                    _ctx.Vk.CmdCopyImage(cmd, srcImage, ImageLayout.General,
-                        dstImage, ImageLayout.General, 1, &region);
+                        var region = new ImageCopy
+                        {
+                            SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                            DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                            Extent = new Extent3D(srcW, srcH, 1)
+                        };
+                        _ctx.Vk.CmdCopyImage(cmd, srcImage, ImageLayout.General,
+                            dstImage, ImageLayout.General, 1, &region);
+                    }
+                    else
+                    {
+                        var blit = new ImageBlit
+                        {
+                            SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                            DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                            SrcOffsets = new ImageBlit.SrcOffsetsBuffer
+                            {
+                                Element0 = new Offset3D(0, 0, 0),
+                                Element1 = new Offset3D((int)srcW, (int)srcH, 1)
+                            },
+                            DstOffsets = new ImageBlit.DstOffsetsBuffer
+                            {
+                                Element0 = new Offset3D(0, 0, 0),
+                                Element1 = new Offset3D((int)dstW, (int)dstH, 1)
+                            }
+                        };
+                        _ctx.Vk.CmdBlitImage(cmd, srcImage, ImageLayout.General,
+                            dstImage, ImageLayout.General, 1, &blit, Filter.Linear);
+                    }
 
                     barriers[0] = new ImageMemoryBarrier
                     {
@@ -1085,6 +1196,9 @@ namespace Virtual3D.Draw
                 && _uiStableSdrFormat == fmt)
                 return;
 
+            // Draw2D may still be sampling the previous UiStable (descriptor set on an in-flight
+            // or just-submitted UI CB). Drain UI slots before DestroyImageView.
+            Draw2D.WaitAllSlotsIdle();
             DestroyUiStableSdrUnlocked();
             _uiStableCopyValid = false;
             _uiStableSdrFormat = fmt;
@@ -1129,6 +1243,11 @@ namespace Virtual3D.Draw
         private Format _uiStableSdrFormat;
         private bool _uiStableCopyValid;
 
+        // Defer RT rebuild when editor Draw2D is mid-record (scale change used to DestroyImageView
+        // while SceneView's UiStable was still bound → vkCmdPushConstants invalid CB crash).
+        private bool _hasPendingResize;
+        private int _pendingResizeW, _pendingResizeH, _pendingResizeRW, _pendingResizeRH;
+
         public int DenoiserDebugMode { get; set; } = 0;
 
         public VulkanRTManager(int width, int height) : this(new VulkanRTContext(), width, height, ownsContext: true) { }
@@ -1162,10 +1281,11 @@ namespace Virtual3D.Draw
             CreateMainAlbedoImage();
             CreateMainVelocityImage();
             CreateGtaoImage();
-            CreateMainUpscaleOutputImage();
+            // Upscale output: EnsureUpscaleOutput() only while FSR/TSR enabled.
             CreateMainVisImage();
             CreateSceneMsaaImages();
             CreateHalfResImages();
+            EnsureRtScaleImages(gpuAlreadyIdle: true);
             CreateVRSImage();
             CreateDenoiseImage();
             CreateHistoryImage();
@@ -1175,16 +1295,15 @@ namespace Virtual3D.Draw
             CreateRayResultImage();
             CreateHybridHdrImage();
             CreateBloomImages();
-
-            Console.WriteLine($"[VulkanRTManager] Main Color: {_renderColorImage.Handle:X}");
-            Console.WriteLine($"[VulkanRTManager] Main Normal: {_renderNormalImage.Handle:X}");
-            Console.WriteLine($"[VulkanRTManager] Main Albedo: {_renderAlbedoImage.Handle:X}");
-            Console.WriteLine($"[VulkanRTManager] Main Ray Result: {_rayResultImage.Handle:X}");
-            Console.WriteLine($"[VulkanRTManager] Main Hybrid HDR: {_hybridHdrImage.Handle:X}");
-            Console.WriteLine($"[VulkanRTManager] Main SDR Color: {_mainSdrColorImage.Handle:X}");
-            Console.WriteLine($"[VulkanRTManager] Main Velocity: {_renderVelocityImage.Handle:X}");
-            Console.WriteLine($"[VulkanRTManager] Main Linear Depth: {_renderLinearDepthImage.Handle:X}");
-            Console.WriteLine($"[VulkanRTManager] Main Output: {_mainUpscaleOutputImage.Handle:X}");
+            
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] Main Color: {_renderColorImage.Handle:X}");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] Main Normal: {_renderNormalImage.Handle:X}");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] Main Albedo: {_renderAlbedoImage.Handle:X}");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] Main Ray Result: {_rayResultImage.Handle:X}");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] Main Hybrid HDR: {_hybridHdrImage.Handle:X}");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] Main SDR Color: {_mainSdrColorImage.Handle:X}");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] Main Velocity: {_renderVelocityImage.Handle:X}");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] Main Linear Depth: {_renderLinearDepthImage.Handle:X}");
             
             InitSampler();
             
@@ -1226,10 +1345,26 @@ namespace Virtual3D.Draw
         /// </summary>
         public void ResizeDisplay(int width, int height, float renderScale = 1.0f)
         {
-            if (width == _width && height == _height && _renderColorImage.Handle != 0)
-                return;
             float s = Math.Clamp(renderScale, 0.25f, 2.0f);
-            Resize(width, height, Math.Max(1, (int)(width * s)), Math.Max(1, (int)(height * s)));
+            int rw = Math.Max(1, (int)(width * s));
+            int rh = Math.Max(1, (int)(height * s));
+            // Include render scale — display-only early-out used to skip FSR native-res changes.
+            if (width == _width && height == _height && rw == _renderWidth && rh == _renderHeight
+                && _renderColorImage.Handle != 0)
+                return;
+            Resize(width, height, rw, rh);
+        }
+
+        /// <summary>
+        /// Apply a Resize that was deferred because editor Draw2D was recording.
+        /// Safe to call from AfterPresent / EnsureResources (UI not recording).
+        /// </summary>
+        public void ApplyPendingResize()
+        {
+            if (!_hasPendingResize)
+                return;
+            _hasPendingResize = false;
+            Resize(_pendingResizeW, _pendingResizeH, _pendingResizeRW, _pendingResizeRH);
         }
 
         public void Resize(int width, int height, int renderW = 0, int renderH = 0)
@@ -1242,14 +1377,34 @@ namespace Virtual3D.Draw
             bool sameH  = height   == _height;
             bool sameRW = renderW  == _renderWidth;
             bool sameRH = renderH  == _renderHeight;
-            if (sameW && sameH && sameRW && sameRH && _renderColorImage.Handle != 0) return;
+            if (sameW && sameH && sameRW && sameRH && _renderColorImage.Handle != 0)
+            {
+                _hasPendingResize = false;
+                return;
+            }
+
+            // Never DestroyImageView while the editor UI CB still has SceneView SDR bound.
+            if (Draw2D.Current != null && Draw2D.Current.IsRecording)
+            {
+                _pendingResizeW = width;
+                _pendingResizeH = height;
+                _pendingResizeRW = renderW;
+                _pendingResizeRH = renderH;
+                _hasPendingResize = true;
+                EngineDiagnostics.PrintEditor(
+                    $"[VulkanRTManager.Resize] Deferred while Draw2D recording — {width}x{height} render {renderW}x{renderH}");
+                return;
+            }
+
             if (EngineDiagnostics.EnableVerboseConsole)
             {
-                Console.WriteLine($"[VulkanRTManager.Resize] REBUILD — sameW:{sameW}({_width}->{width}) sameH:{sameH}({_height}->{height}) sameRW:{sameRW}({_renderWidth}->{renderW}) sameRH:{sameRH}({_renderHeight}->{renderH}) colorOk:{_renderColorImage.Handle != 0} toolPreview:{_toolPreview}");
-                Console.WriteLine($"  CALLER: {new System.Diagnostics.StackTrace(true).GetFrame(1)}");
-                Console.WriteLine($"  CALLER2: {new System.Diagnostics.StackTrace(true).GetFrame(2)}");
-                Console.WriteLine($"  CALLER3: {new System.Diagnostics.StackTrace(true).GetFrame(3)}");
+                EngineDiagnostics.PrintEditor($"[VulkanRTManager.Resize] REBUILD — sameW:{sameW}({_width}->{width}) sameH:{sameH}({_height}->{height}) sameRW:{sameRW}({_renderWidth}->{renderW}) sameRH:{sameRH}({_renderHeight}->{renderH}) colorOk:{_renderColorImage.Handle != 0} toolPreview:{_toolPreview}");
+                EngineDiagnostics.PrintEditor($"  CALLER: {new System.Diagnostics.StackTrace(true).GetFrame(1)}");
+                EngineDiagnostics.PrintEditor($"  CALLER2: {new System.Diagnostics.StackTrace(true).GetFrame(2)}");
+                EngineDiagnostics.PrintEditor($"  CALLER3: {new System.Diagnostics.StackTrace(true).GetFrame(3)}");
             }
+
+            bool displayChanged = !sameW || !sameH;
 
             // Always wait THIS RT's raster fences before destroying images — tool previews used
             // to skip this and could free SDR/HDR targets while a SubmitECS was still in flight,
@@ -1260,6 +1415,8 @@ namespace Virtual3D.Draw
             // UI thread while Task.Run is mid-RenderECS. Destroying images then invalidates the
             // recording command buffer (VUID-vkCmdPipelineBarrier2-commandBuffer-recording).
             GameRenderer.WaitForRenderTasksUsingRt(this);
+            // Upscalers (FSR) submit after PP on their own fences — must drain before DisposeMainResources.
+            GameRenderer.WaitForUpscalersUsingRt(this);
             try
             {
                 var rm = VulkanRasterManager.FindForRt(this);
@@ -1272,6 +1429,16 @@ namespace Virtual3D.Draw
                 }
             }
             catch { /* fences may not exist yet on first resize */ }
+            // Editor used to skip all idle waits; FSR in-flight then raced image free (scale change freeze).
+            // Queue idle, then clear FrameSync slots — resize can abandon PP/raster signals that
+            // FSR would wait on forever (freeze right after Native Init Success).
+            if (!_toolPreview)
+            {
+                try { _ctx.SafeWaitIdle(); }
+                catch { /* best-effort */ }
+                try { _ctx.FrameSync.ResetSlotBookkeeping(); }
+                catch { /* best-effort */ }
+            }
             if (!_toolPreview && ProjectInfo.Mode != EngineMode.Editor)
                 _ctx.SafeDeviceWaitIdle();
             // WaitForRenderTasksUsingRt above already drained UiStable ContinueWith.
@@ -1281,8 +1448,12 @@ namespace Virtual3D.Draw
             {
                 _width = width; _height = height;
                 _renderWidth = renderW; _renderHeight = renderH;
-                DisposeMainResources();
+                // Keep editor UiStable across render-scale-only rebuilds so an in-flight Draw2D
+                // bind (or the next blit) never samples a destroyed ImageView.
+                DisposeMainResources(preserveUiStable: !displayChanged && !_toolPreview
+                    && ProjectInfo.Mode == EngineMode.Editor);
             }
+            _hasPendingResize = false;
             CreateMainImage();
             CreateFroxelImage();
             CreateMainDepthImage();
@@ -1292,10 +1463,13 @@ namespace Virtual3D.Draw
             CreateMainSdrColorImage();
             CreateMainVelocityImage();
             CreateGtaoImage();
-            CreateMainUpscaleOutputImage();
+            if (_mainUpscaleOutputImage.Handle != 0)
+                CreateMainUpscaleOutputImage();
             CreateMainVisImage();
             CreateSceneMsaaImages();
             CreateHalfResImages();
+            // Scale images were freed with half-res; rebuild after Resize GPU drain (never mid-RecordRtPass).
+            EnsureRtScaleImages(gpuAlreadyIdle: true);
             CreateVRSImage();
             CreateDenoiseImage();
             CreateHistoryImage();
@@ -1308,12 +1482,12 @@ namespace Virtual3D.Draw
             _descriptorsDirty[0] = true;
             _descriptorsDirty[1] = true;
             RenderTargetEpoch++;
-            Console.WriteLine($"[VulkanRTManager] Render targets recreated (epoch {RenderTargetEpoch}).");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] Render targets recreated (epoch {RenderTargetEpoch}).");
             EnsureDeferredGBufferSynced();
             VulkanRasterManager.NotifyRenderTargetsRecreated(this);
         }
 
-        private void DisposeMainResources()
+        private void DisposeMainResources(bool preserveUiStable = false)
         {
             if (_mainSdrColorView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _mainSdrColorView, null);
             if (_mainSdrColorImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _mainSdrColorImage, null);
@@ -1354,11 +1528,7 @@ namespace Virtual3D.Draw
             if (_renderVelocityMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderVelocityMemory, null);
             _renderVelocityView = default; _renderVelocityImage = default; _renderVelocityMemory = default;
 
-            if (_mainUpscaleOutputView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _mainUpscaleOutputView, null);
-            if (_mainUpscaleOutputImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _mainUpscaleOutputImage, null);
-            if (_mainUpscaleOutputMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _mainUpscaleOutputMemory, null);
-            _mainUpscaleOutputView = default; _mainUpscaleOutputImage = default; _mainUpscaleOutputMemory = default;
-            UpscalePresentWritten = false;
+            DestroyUpscaleOutputImages();
 
             if (_renderLinearDepthView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderLinearDepthView, null);
             if (_renderLinearDepthFullView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderLinearDepthFullView, null);
@@ -1448,7 +1618,16 @@ namespace Virtual3D.Draw
             _velocityOutputTex?.Dispose(); _velocityOutputTex = null;
             _upscaleOutputTex?.Dispose(); _upscaleOutputTex = null;
             _sdrOutputTex?.Dispose(); _sdrOutputTex = null;
-            DestroyUiStableSdr();
+            if (preserveUiStable)
+            {
+                // Keep last blitable frame; next CopySdrToUiStable refreshes at same display size.
+                _uiStableCopyValid = _uiStableSdrImage.Handle != 0 && _uiStableSdrTex != null;
+            }
+            else
+            {
+                Draw2D.WaitAllSlotsIdle();
+                DestroyUiStableSdr();
+            }
 
             if (_vrsView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _vrsView, null);
             if (_vrsImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _vrsImage, null);
@@ -1456,8 +1635,21 @@ namespace Virtual3D.Draw
             _vrsView = default; _vrsImage = default; _vrsMemory = default;
         }
 
-        private void InitSampler()
+        private float _samplerMipLodBias;
+
+        /// <summary>
+        /// Recreate the bindless material sampler with AMD FSR mip bias (log2(scale)−1 while
+        /// FSR is below native; 0 when Off). Call when Upscaling enters/leaves FSR3.
+        /// </summary>
+        public void ApplyFsrMipLodBias()
         {
+            if (_ctx.Device.Handle == 0)
+                return;
+            float bias = GameRenderer.FsrRecommendedMipLodBias;
+            if (Math.Abs(bias - _samplerMipLodBias) < 1e-4f && _sampler.Handle != 0)
+                return;
+
+            var old = _sampler;
             var samplerInfo = new SamplerCreateInfo
             {
                 SType = StructureType.SamplerCreateInfo,
@@ -1471,6 +1663,41 @@ namespace Virtual3D.Draw
                 MaxAnisotropy = 16.0f,
                 BorderColor = BorderColor.IntOpaqueBlack,
                 UnnormalizedCoordinates = false,
+                MipLodBias = bias,
+                MinLod = 0.0f,
+                MaxLod = 16.0f
+            };
+            _ctx.Vk.CreateSampler(_ctx.Device, &samplerInfo, null, out _sampler);
+            _samplerMipLodBias = bias;
+            // Point bindless descriptors at the new sampler before destroying the old handle.
+            UpdateTextureDescriptors();
+            if (old.Handle != 0)
+                _ctx.Vk.DestroySampler(_ctx.Device, old, null);
+
+            // Raster materials sample via per-texture samplers — refresh those + rewrite descriptors.
+            Virtual3D.Core.ResourceManager.RefreshCachedTextureFsrMipBias();
+            GameRenderer.Current?.RefreshMaterialSamplersForFsrBias();
+
+            Console.WriteLine($"[FSR3] Bindless sampler MipLodBias={bias:F3}");
+        }
+
+        private void InitSampler()
+        {
+            _samplerMipLodBias = 0f;
+            var samplerInfo = new SamplerCreateInfo
+            {
+                SType = StructureType.SamplerCreateInfo,
+                MagFilter = Filter.Linear,
+                MinFilter = Filter.Linear,
+                MipmapMode = SamplerMipmapMode.Linear,
+                AddressModeU = SamplerAddressMode.Repeat,
+                AddressModeV = SamplerAddressMode.Repeat,
+                AddressModeW = SamplerAddressMode.Repeat,
+                AnisotropyEnable = true,
+                MaxAnisotropy = 16.0f,
+                BorderColor = BorderColor.IntOpaqueBlack,
+                UnnormalizedCoordinates = false,
+                MipLodBias = 0.0f,
                 MinLod = 0.0f,
                 MaxLod = 16.0f
             };
@@ -1613,7 +1840,8 @@ namespace Virtual3D.Draw
             };
             _ctx.Vk.CreatePipelineLayout(_ctx.Device, &pipelineLayoutInfo, null, out _pipelineLayout);
 
-            var rGenCode = VulkanShaderCompiler.LoadShaderBytes("rt_gen.rgen.spv");
+            bool useSer = TryDescribeSerRaygen(out string serReason);
+            var rGenCode = VulkanShaderCompiler.LoadShaderBytes(useSer ? "rt_gen_ser.rgen.spv" : "rt_gen.rgen.spv");
             var rMissCode = VulkanShaderCompiler.LoadShaderBytes("rt_miss.rmiss.spv");
             var shadowMissCode = VulkanShaderCompiler.LoadShaderBytes("rt_shadow.rmiss.spv");
             var rChitCode = VulkanShaderCompiler.LoadShaderBytes("rt_chit.rchit.spv");
@@ -1670,12 +1898,15 @@ namespace Virtual3D.Draw
             
             foreach (var s in stages) SilkMarshal.Free((IntPtr)s.PName);
             _rtShaderGroupCount = (uint)groups.Length;
+            _rtPipelineUsesSer = useSer;
+            LogSerRaygenChoice(useSer, serReason);
             if (!_toolPreview)
                 BuildSBT();
 
             var poolSizes = new DescriptorPoolSize[] { 
                 // One AS descriptor per RT frame slot. Count 1 made the second slot's TLAS binding invalid and TraceRays hung.
-                new DescriptorPoolSize { Type = DescriptorType.AccelerationStructureKhr, DescriptorCount = 16 }, 
+                // Full RT ×2 frames + half-trace ×2 + water / extras.
+                new DescriptorPoolSize { Type = DescriptorType.AccelerationStructureKhr, DescriptorCount = 24 }, 
                 // Bloom/MBlur/compose allocate many storage images from this pool; 128 was too tight
                 // once Bloom was on and LensFlare also tried to allocate (ErrorOutOfPoolMemory spam).
                 new DescriptorPoolSize { Type = DescriptorType.StorageImage, DescriptorCount = 512 }, 
@@ -1702,6 +1933,7 @@ namespace Virtual3D.Draw
             for (int i = 0; i < 2; i++)
             {
                 _rtDescriptorSets[i] = AllocateSet(_rtDescriptorLayout);
+                _rtHalfTraceDescriptorSets[i] = AllocateSet(_rtDescriptorLayout);
                 _denoiseDescriptorSets[i] = AllocateSet(_denoiseDescriptorLayout);
                 _temporalDescriptorSets[i] = AllocateSet(_temporalDescriptorLayout);
             }
@@ -1823,7 +2055,7 @@ namespace Virtual3D.Draw
 
             if (_composeUsePushDescriptors)
             {
-                Console.WriteLine("[Vulkan] Compose pass: using VK_KHR_push_descriptor.");
+                EngineDiagnostics.PrintEditor("[Vulkan] Compose pass: using VK_KHR_push_descriptor.");
             }
             else
             {
@@ -1881,7 +2113,7 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// Pushes the four compose bindings inline into the command buffer (no pool alloc).
+        /// Pushes compose bindings inline into the command buffer (no pool alloc).
         /// Requires <c>VK_KHR_push_descriptor</c> and a layout created with the push flag.
         /// </summary>
         private void PushComposeDescriptors(CommandBuffer cmd)
@@ -1940,7 +2172,7 @@ namespace Virtual3D.Draw
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[VulkanRTManager] EnsureRtPipelineReady failed (toolPreview={_toolPreview}): {ex.Message}");
+                    EngineDiagnostics.PrintEditor($"[VulkanRTManager] EnsureRtPipelineReady failed (toolPreview={_toolPreview}): {ex.Message}");
                     if (!_toolPreview)
                         throw;
                 }
@@ -1957,7 +2189,7 @@ namespace Virtual3D.Draw
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[VulkanRTManager] RecreateRTPipeline failed (toolPreview={_toolPreview}): {ex.Message}");
+                    EngineDiagnostics.PrintEditor($"[VulkanRTManager] RecreateRTPipeline failed (toolPreview={_toolPreview}): {ex.Message}");
                     if (!_toolPreview)
                         throw;
                 }
@@ -1986,7 +2218,7 @@ namespace Virtual3D.Draw
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[VulkanRTManager] WaitForToolPreviewRtIdle: {ex.Message}");
+                EngineDiagnostics.PrintEditor($"[VulkanRTManager] WaitForToolPreviewRtIdle: {ex.Message}");
             }
         }
 
@@ -2003,6 +2235,56 @@ namespace Virtual3D.Draw
             return BitConverter.ToUInt32(code, 0) == 0x07230203u;
         }
 
+        private bool WantSerRaygen()
+        {
+            return TryDescribeSerRaygen(out _);
+        }
+
+        /// <summary>Whether SER raygen should be used; <paramref name="reason"/> always filled for logging.</summary>
+        private bool TryDescribeSerRaygen(out string reason)
+        {
+            if (!RtSettings.UseSer)
+            {
+                reason = "disabled in RtSettings";
+                return false;
+            }
+            if (!_ctx.SupportsInvocationReorder)
+            {
+                reason = "GPU/driver has no invocation-reorder feature";
+                return false;
+            }
+            if (!IsSerSpirvAvailable())
+            {
+                reason = "rt_gen_ser.rgen.spv not found";
+                return false;
+            }
+            reason = _ctx.SupportsInvocationReorderNv ? "NV extension" : "EXT extension";
+            return true;
+        }
+
+        private static bool IsSerSpirvAvailable()
+        {
+            try
+            {
+                string path = VulkanShaderCompiler.GetShaderPath("rt_gen_ser.rgen.spv");
+                if (File.Exists(path))
+                    return true;
+                return ResourceManager.EngineFileExists("ShadersVK/rt_gen_ser.rgen.spv");
+            }
+            catch
+            {
+                return ResourceManager.EngineFileExists("ShadersVK/rt_gen_ser.rgen.spv");
+            }
+        }
+
+        private void LogSerRaygenChoice(bool useSer, string reason)
+        {
+            if (useSer)
+                EngineDiagnostics.PrintEditor($"[VulkanRTManager] RT pipeline raygen: SER ({reason})");
+            else
+                EngineDiagnostics.PrintEditor($"[VulkanRTManager] RT pipeline raygen: baseline ({reason})");
+        }
+
         private void RecreateRTPipelineCore()
         {
             if (_toolPreview)
@@ -2015,7 +2297,8 @@ namespace Virtual3D.Draw
             ComputeCustomMaterialLayoutRequirements(out int customTextureBindings, out bool customHasUniform);
             RebuildRtPipelineLayout(customTextureBindings, customHasUniform);
 
-            var rGenCode = VulkanShaderCompiler.LoadShaderBytes("rt_gen.rgen.spv");
+            bool useSer = TryDescribeSerRaygen(out string serReason);
+            var rGenCode = VulkanShaderCompiler.LoadShaderBytes(useSer ? "rt_gen_ser.rgen.spv" : "rt_gen.rgen.spv");
             var rMissCode = VulkanShaderCompiler.LoadShaderBytes("rt_miss.rmiss.spv");
             var shadowMissCode = VulkanShaderCompiler.LoadShaderBytes("rt_shadow.rmiss.spv");
             var rChitCode = VulkanShaderCompiler.LoadShaderBytes("rt_chit.rchit.spv");
@@ -2056,7 +2339,7 @@ namespace Virtual3D.Draw
                 string path = ResourceManager.GetPath(_customChitShaders[i]);
                 if (!TryLoadSpirvBytes(path, out var code))
                 {
-                    Console.WriteLine($"[VulkanRTManager] Skipping invalid custom chit SPIR-V: {path}");
+                    EngineDiagnostics.PrintEditor($"[VulkanRTManager] Skipping invalid custom chit SPIR-V: {path}");
                     continue;
                 }
 
@@ -2115,6 +2398,8 @@ namespace Virtual3D.Draw
             }
 
             foreach (var s in stages) SilkMarshal.Free((IntPtr)s.PName);
+            _rtPipelineUsesSer = useSer;
+            LogSerRaygenChoice(useSer, serReason);
             BuildSBT();
         }
 
@@ -2188,17 +2473,31 @@ namespace Virtual3D.Draw
 
         public void UpdateRTDescriptors(int fIdx)
         {
-            var ds = _rtDescriptorSets[fIdx];
+            UpdateRTDescriptorsForSet(fIdx, _rtDescriptorSets[fIdx], scaledTraceOutputs: false);
+            // Keep scaled TraceRays set in sync (same TLAS / env / history; scaled storage outs).
+            if (_rtScaleLitView.Handle != 0 && _rtScaleNormalView.Handle != 0 && _rtScaleAlbedoView.Handle != 0)
+                UpdateRTDescriptorsForSet(fIdx, _rtHalfTraceDescriptorSets[fIdx], scaledTraceOutputs: true);
+        }
+
+        private void UpdateRTDescriptorsForSet(int fIdx, DescriptorSet ds, bool scaledTraceOutputs)
+        {
             if (ds.Handle == 0) return;
             if (_rayResultView.Handle == 0) return; // Safety check
+
+            ImageView resultView = scaledTraceOutputs ? _rtScaleLitView : _rayResultView;
+            ImageView normalView = scaledTraceOutputs ? _rtScaleNormalView : _renderNormalView;
+            ImageView albedoView = scaledTraceOutputs ? _rtScaleAlbedoView : _renderAlbedoView;
+            if (resultView.Handle == 0 || normalView.Handle == 0 || albedoView.Handle == 0)
+                return;
+
             var tlas = _asManager.GetTLAS(fIdx);
 
-            var storageImageInfo = new DescriptorImageInfo { ImageView = _rayResultView, ImageLayout = ImageLayout.General };
+            var storageImageInfo = new DescriptorImageInfo { ImageView = resultView, ImageLayout = ImageLayout.General };
             // Binding 2 is an unused sampler2D. A depth view here faults some drivers at TraceRays with no validation error.
             var depthInfo = new DescriptorImageInfo { Sampler = _sampler, ImageView = _dummy2DView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
-            var normalStorageInfo = new DescriptorImageInfo { ImageView = _renderNormalView, ImageLayout = ImageLayout.General };
+            var normalStorageInfo = new DescriptorImageInfo { ImageView = normalView, ImageLayout = ImageLayout.General };
             var denoiseInfo = new DescriptorImageInfo { ImageView = _denoiseImageView, ImageLayout = ImageLayout.General };
-            var albedoInfo = new DescriptorImageInfo { ImageView = _renderAlbedoView, ImageLayout = ImageLayout.General };
+            var albedoInfo = new DescriptorImageInfo { ImageView = albedoView, ImageLayout = ImageLayout.General };
             var historyInfo = new DescriptorImageInfo { ImageView = _historyImageView, ImageLayout = ImageLayout.General };
             var historyNormalInfo = new DescriptorImageInfo { ImageView = _historyNormalView, ImageLayout = ImageLayout.General };
             var historyVarInfo = new DescriptorImageInfo { ImageLayout = ImageLayout.General, ImageView = _historyVarianceView };
@@ -2696,7 +2995,7 @@ namespace Virtual3D.Draw
             ExecuteOneTimeCommands(cmd => { TransitionImageLayout(cmd, _froxelHistoryImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.ShaderReadOnlyOptimal); });
 
             _froxelsFullSize = fullSize;
-            Console.WriteLine(fullSize
+            EngineDiagnostics.PrintEditor(fullSize
                 ? $"[VulkanRTManager] FroxelImages {w}x{h}x{d} (volumetric on)"
                 : "[VulkanRTManager] FroxelImages 1x1x1 placeholders (volumetric off)");
             // Always keep blue noise — DisposeMainResources frees it on every resize, and
@@ -2784,7 +3083,7 @@ namespace Virtual3D.Draw
         private void CreateMainImage()
         {
             (_renderColorImage, _renderColorMemory, _renderColorSize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
-            Console.WriteLine($"[VulkanRTManager] MainColorImage handle: 0x{_renderColorImage.Handle:x}");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] MainColorImage handle: 0x{_renderColorImage.Handle:x}");
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderColorImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16B16A16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _renderColorView);
             ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _renderColorImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
@@ -2793,7 +3092,7 @@ namespace Virtual3D.Draw
         private void CreateMainNormalImage()
         {
             (_renderNormalImage, _renderNormalMemory, _renderNormalSize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit);
-            Console.WriteLine($"[VulkanRTManager] MainNormalImage handle: 0x{_renderNormalImage.Handle:x}");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] MainNormalImage handle: 0x{_renderNormalImage.Handle:x}");
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderNormalImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16B16A16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _renderNormalView);
             ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _renderNormalImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
@@ -2802,7 +3101,7 @@ namespace Virtual3D.Draw
         private void CreateMainAlbedoImage()
         {
             (_renderAlbedoImage, _renderAlbedoMemory, _renderAlbedoSize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
-            Console.WriteLine($"[VulkanRTManager] MainAlbedoImage handle: 0x{_renderAlbedoImage.Handle:x}");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] MainAlbedoImage handle: 0x{_renderAlbedoImage.Handle:x}");
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderAlbedoImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16B16A16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _renderAlbedoView);
             ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _renderAlbedoImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
@@ -2826,8 +3125,117 @@ namespace Virtual3D.Draw
             });
         }
 
+        private void DestroyRtScaleImages()
+        {
+            void Kill(ref Image img, ref DeviceMemory mem, ref ImageView view)
+            {
+                if (view.Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, view, null); view = default; }
+                if (img.Handle != 0) { _ctx.Vk.DestroyImage(_ctx.Device, img, null); img = default; }
+                if (mem.Handle != 0) { _ctx.Vk.FreeMemory(_ctx.Device, mem, null); mem = default; }
+            }
+            Kill(ref _rtScaleLitImage, ref _rtScaleLitMemory, ref _rtScaleLitView);
+            Kill(ref _rtScaleNormalImage, ref _rtScaleNormalMemory, ref _rtScaleNormalView);
+            Kill(ref _rtScaleAlbedoImage, ref _rtScaleAlbedoMemory, ref _rtScaleAlbedoView);
+            _rtScaleW = 0;
+            _rtScaleH = 0;
+        }
+
+        /// <summary>
+        /// True when TraceRays scale outputs need allocate / destroy / resize.
+        /// </summary>
+        private bool RtScaleImagesNeedRebuild()
+        {
+            if (!RtSettings.UseScaledTracing)
+                return _rtScaleLitView.Handle != 0;
+            RtSettings.GetTraceExtent(_renderWidth, _renderHeight, out int tw, out int th);
+            return _rtScaleLitView.Handle == 0 || tw != _rtScaleW || th != _rtScaleH;
+        }
+
+        /// <summary>
+        /// Drain GPU work that may still sample TraceRays scale images before destroy/recreate.
+        /// Call only outside an open RecordRtPass command buffer.
+        /// </summary>
+        private void WaitGpuBeforeRtScaleRebuild()
+        {
+            GameRenderer.WaitForRenderTasksUsingRt(this);
+            try
+            {
+                var rm = VulkanRasterManager.FindForRt(this);
+                rm?.WaitForFrameGpuComplete(0);
+                rm?.WaitForFrameGpuComplete(1);
+                if (!_toolPreview)
+                {
+                    WaitForPostProcessGpuComplete(0);
+                    WaitForPostProcessGpuComplete(1);
+                }
+            }
+            catch { /* fences may not exist yet */ }
+        }
+
+        /// <summary>
+        /// Allocates TraceRays output images at TraceResolutionScale × render size.
+        /// Separate from deferred half-res G-buffer (always W/2).
+        /// Must not run mid-<see cref="RecordRtPass"/> — destroy/create + one-time submit
+        /// during an open CB caused play DeviceLost (Performance / Trace Scale &lt; 1).
+        /// Safe from Resize / EnsureResources (after GPU drain).
+        /// </summary>
+        public void EnsureRtScaleImages(bool gpuAlreadyIdle = false)
+        {
+            if (!RtScaleImagesNeedRebuild())
+                return;
+
+            if (!gpuAlreadyIdle && (_rtScaleLitView.Handle != 0 || RtSettings.UseScaledTracing))
+                WaitGpuBeforeRtScaleRebuild();
+
+            if (!RtSettings.UseScaledTracing)
+            {
+                DestroyRtScaleImages();
+                return;
+            }
+
+            RtSettings.GetTraceExtent(_renderWidth, _renderHeight, out int tw, out int th);
+            DestroyRtScaleImages();
+            uint w = (uint)tw, h = (uint)th;
+            var usage = ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit
+                | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit;
+            (_rtScaleLitImage, _rtScaleLitMemory, _) = CreateInternalImage(w, h, Format.R16G16B16A16Sfloat, usage);
+            _rtScaleLitView = CreateView(_rtScaleLitImage, Format.R16G16B16A16Sfloat);
+            (_rtScaleNormalImage, _rtScaleNormalMemory, _) = CreateInternalImage(w, h, Format.R16G16B16A16Sfloat, usage);
+            _rtScaleNormalView = CreateView(_rtScaleNormalImage, Format.R16G16B16A16Sfloat);
+            (_rtScaleAlbedoImage, _rtScaleAlbedoMemory, _) = CreateInternalImage(w, h, Format.R16G16B16A16Sfloat, usage);
+            _rtScaleAlbedoView = CreateView(_rtScaleAlbedoImage, Format.R16G16B16A16Sfloat);
+            _rtScaleW = tw;
+            _rtScaleH = th;
+
+            ExecuteOneTimeCommands(cmd =>
+            {
+                var images = stackalloc Image[3] { _rtScaleLitImage, _rtScaleNormalImage, _rtScaleAlbedoImage };
+                for (int i = 0; i < 3; i++)
+                {
+                    var barrier = new ImageMemoryBarrier
+                    {
+                        SType = StructureType.ImageMemoryBarrier,
+                        OldLayout = ImageLayout.Undefined,
+                        NewLayout = ImageLayout.General,
+                        Image = images[i],
+                        SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1),
+                        DstAccessMask = AccessFlags.ShaderWriteBit
+                    };
+                    VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier);
+                }
+            });
+
+            // Refresh scaled TraceRays descriptor sets with new views.
+            for (int i = 0; i < _rtHalfTraceDescriptorSets.Length; i++)
+            {
+                if (_rtHalfTraceDescriptorSets[i].Handle != 0)
+                    UpdateRTDescriptorsForSet(i, _rtHalfTraceDescriptorSets[i], scaledTraceOutputs: true);
+            }
+        }
+
         private void DestroyHalfResImages()
         {
+            DestroyRtScaleImages();
             if (_halfLitView.Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, _halfLitView, null); _halfLitView = default; }
             if (_halfLitImage.Handle != 0) { _ctx.Vk.DestroyImage(_ctx.Device, _halfLitImage, null); _halfLitImage = default; }
             if (_halfLitMemory.Handle != 0) { _ctx.Vk.FreeMemory(_ctx.Device, _halfLitMemory, null); _halfLitMemory = default; }
@@ -2897,7 +3305,7 @@ namespace Virtual3D.Draw
         private void CreateMainVisImage()
         {
             (_renderVisImage, _renderVisMemory, _renderVisSize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.R32G32Uint, ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.StorageBit);
-            Console.WriteLine($"[VulkanRTManager] MainVisImage handle: 0x{_renderVisImage.Handle:x}");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] MainVisImage handle: 0x{_renderVisImage.Handle:x}");
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderVisImage, ViewType = ImageViewType.Type2D, Format = Format.R32G32Uint, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _renderVisView);
             ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _renderVisImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
@@ -2977,7 +3385,7 @@ namespace Virtual3D.Draw
             _ctx.Vk.CreateImageView(_ctx.Device, &depthViewInfo, null, out _renderDepthMsaaView);
 
             _sceneMsaaSamples = samples;
-            Console.WriteLine($"[VulkanRTManager] Scene MSAA {samples}× vis/depth allocated ({_renderWidth}x{_renderHeight}).");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] Scene MSAA {samples}× vis/depth allocated ({_renderWidth}x{_renderHeight}).");
         }
 
         private void CreateHybridHdrImage()
@@ -2995,7 +3403,7 @@ namespace Virtual3D.Draw
         private void CreateMainDepthImage()
         {
             (_renderDepthImage, _renderDepthMemory, _renderDepthSize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.D32Sfloat, ImageUsageFlags.DepthStencilAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit);
-            Console.WriteLine($"[VulkanRTManager] MainDepthImage handle: 0x{_renderDepthImage.Handle:x}");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] MainDepthImage handle: 0x{_renderDepthImage.Handle:x}");
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderDepthImage, ViewType = ImageViewType.Type2D, Format = Format.D32Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _renderDepthView);
             ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.ShaderReadOnlyOptimal, Image = _renderDepthImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderReadBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
@@ -3028,7 +3436,7 @@ namespace Virtual3D.Draw
 
             _renderLinearDepthMipLevels = (uint)Math.Floor(Math.Log2(Math.Max(_renderWidth, _renderHeight))) + 1;
             (_renderLinearDepthImage, _renderLinearDepthMemory, _renderLinearDepthSize) = CreateInternalMipImage((uint)_renderWidth, (uint)_renderHeight, _renderLinearDepthMipLevels, Format.R32Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.ColorAttachmentBit);
-            Console.WriteLine($"[VulkanRTManager] MainLinearDepthImage handle: 0x{_renderLinearDepthImage.Handle:x} (Mips: {_renderLinearDepthMipLevels})");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] MainLinearDepthImage handle: 0x{_renderLinearDepthImage.Handle:x} (Mips: {_renderLinearDepthMipLevels})");
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderLinearDepthImage, ViewType = ImageViewType.Type2D, Format = Format.R32Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _renderLinearDepthView);
 
@@ -3052,7 +3460,7 @@ namespace Virtual3D.Draw
             if (_renderVelocityMemory.Handle != 0) { _ctx.Vk.FreeMemory(_ctx.Device, _renderVelocityMemory, null); _renderVelocityMemory = default; }
 
             (_renderVelocityImage, _renderVelocityMemory, _renderVelocitySize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
-            Console.WriteLine($"[VulkanRTManager] MainVelocityImage handle: 0x{_renderVelocityImage.Handle:x}");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] MainVelocityImage handle: 0x{_renderVelocityImage.Handle:x}");
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderVelocityImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16B16A16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _renderVelocityView);
             ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _renderVelocityImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
@@ -3067,7 +3475,7 @@ namespace Virtual3D.Draw
             uint vrsHeight = ((uint)_renderHeight + texelSize - 1) / texelSize;
 
             (_vrsImage, _vrsMemory, _) = CreateInternalImage(vrsWidth, vrsHeight, Format.R8Uint, ImageUsageFlags.StorageBit | ImageUsageFlags.FragmentShadingRateAttachmentBitKhr);
-            Console.WriteLine($"[VulkanRTManager] VRSImage handle: 0x{_vrsImage.Handle:x} ({vrsWidth}x{vrsHeight})");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] VRSImage handle: 0x{_vrsImage.Handle:x} ({vrsWidth}x{vrsHeight})");
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _vrsImage, ViewType = ImageViewType.Type2D, Format = Format.R8Uint, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _vrsView);
             ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _vrsImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit | AccessFlags.ShaderReadBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
@@ -3075,11 +3483,47 @@ namespace Virtual3D.Draw
 
         private void CreateMainUpscaleOutputImage()
         {
+            DestroyUpscaleOutputImages();
             (_mainUpscaleOutputImage, _mainUpscaleOutputMemory, _mainUpscaleOutputSize) = CreateInternalImage((uint)_width, (uint)_height, Format.R8G8B8A8Unorm, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
-            Console.WriteLine($"[VulkanRTManager] MainUpscaleOutputImage handle: 0x{_mainUpscaleOutputImage.Handle:x}");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] MainUpscaleOutputImage handle: 0x{_mainUpscaleOutputImage.Handle:x}");
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _mainUpscaleOutputImage, ViewType = ImageViewType.Type2D, Format = Format.R8G8B8A8Unorm, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _mainUpscaleOutputView);
             ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _mainUpscaleOutputImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
+            _upscaleOutputTex?.Dispose();
+            _upscaleOutputTex = null;
+        }
+
+        /// <summary>Allocate display-sized FSR/TSR output. No-op if already present.</summary>
+        public void EnsureUpscaleOutput()
+        {
+            if (_width <= 0 || _height <= 0)
+                return;
+            if (_mainUpscaleOutputImage.Handle == 0)
+                CreateMainUpscaleOutputImage();
+        }
+
+        /// <summary>Free upscale target when leaving FSR/TSR (native VRAM path).</summary>
+        public void ReleaseUpscaleOutputIfUnused()
+        {
+            if (_mainUpscaleOutputImage.Handle == 0)
+                return;
+            DestroyUpscaleOutputImages();
+            EngineDiagnostics.PrintEditor("[VulkanRTManager] Released upscale output (native path)");
+        }
+
+        private void DestroyUpscaleOutputImages()
+        {
+            _upscaleOutputTex?.Dispose();
+            _upscaleOutputTex = null;
+            _colorOutputTex?.Dispose();
+            _colorOutputTex = null;
+            if (_mainUpscaleOutputView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _mainUpscaleOutputView, null);
+            if (_mainUpscaleOutputImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _mainUpscaleOutputImage, null);
+            if (_mainUpscaleOutputMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _mainUpscaleOutputMemory, null);
+            _mainUpscaleOutputView = default;
+            _mainUpscaleOutputImage = default;
+            _mainUpscaleOutputMemory = default;
+            UpscalePresentWritten = false;
         }
 
         private void CreateMainSdrColorImage()
@@ -3088,7 +3532,7 @@ namespace Virtual3D.Draw
             // Render resolution, not display: tone map, selection outline, grid and gizmos all
             // draw here with the render-res viewport. An upscaler lifts it to display size.
             (_mainSdrColorImage, _mainSdrColorMemory, _mainSdrColorSize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, presentFormat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
-            Console.WriteLine($"[VulkanRTManager] MainSdrColorImage handle: 0x{_mainSdrColorImage.Handle:x} format={presentFormat} {_renderWidth}x{_renderHeight}");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] MainSdrColorImage handle: 0x{_mainSdrColorImage.Handle:x} format={presentFormat} {_renderWidth}x{_renderHeight}");
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _mainSdrColorImage, ViewType = ImageViewType.Type2D, Format = presentFormat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _mainSdrColorView);
             _mainSdrPresentFormat = presentFormat;
@@ -3108,10 +3552,10 @@ namespace Virtual3D.Draw
         {
             if (_renderColorView.Handle == 0 || _hybridHdrView.Handle == 0) 
             {
-                Console.WriteLine($"[VulkanRT] ComposeHybrid SKIPPED: ColorView={_renderColorView.Handle:X}, HdrView={_hybridHdrView.Handle:X}");
+                EngineDiagnostics.PrintEditor($"[VulkanRT] ComposeHybrid SKIPPED: ColorView={_renderColorView.Handle:X}, HdrView={_hybridHdrView.Handle:X}");
                 return;
             }
-           //Console.WriteLine($"[VulkanRT] Composing Hybrid: {near} to {far}");
+           //EngineDiagnostics.PrintEditor($"[VulkanRT] Composing Hybrid: {near} to {far}");
             if (frameIdx < 0)
                 frameIdx = GameRenderer.FrameIndex;
 
@@ -3276,7 +3720,8 @@ namespace Virtual3D.Draw
             CreateRenderVarianceImage();
             CreateMainSdrColorImage();
             CreateMainVelocityImage();
-            CreateMainUpscaleOutputImage();
+            if (_mainUpscaleOutputImage.Handle != 0)
+                CreateMainUpscaleOutputImage();
 
             for (int i = 0; i < 2; i++)
             {
@@ -3379,7 +3824,7 @@ namespace Virtual3D.Draw
                 Flags = ImageCreateFlags.CreateCubeCompatibleBit
             };
             _ctx.Vk.CreateImage(_ctx.Device, &imgInfo, null, out _dummyImage);
-            Console.WriteLine($"[VulkanRTManager] DummyImage handle: 0x{_dummyImage.Handle:x}");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] DummyImage handle: 0x{_dummyImage.Handle:x}");
             MemoryRequirements reqs; _ctx.Vk.GetImageMemoryRequirements(_ctx.Device, _dummyImage, out reqs);
             var allocInfo = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = reqs.Size, MemoryTypeIndex = FindMemoryType(reqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
             _ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out _dummyMemory);
@@ -3436,7 +3881,7 @@ namespace Virtual3D.Draw
 
             var view2DInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _dummy2DImage, ViewType = ImageViewType.Type2D, Format = Format.R8G8B8A8Unorm, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &view2DInfo, null, out _dummy2DView);
-            Console.WriteLine($"[VulkanRTManager] Dummy2DView handle: 0x{_dummy2DView.Handle:x}");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] Dummy2DView handle: 0x{_dummy2DView.Handle:x}");
 
             using (var staging2D = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, 4, BufferUsageFlags.TransferSrcBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit))
             {
@@ -3499,21 +3944,50 @@ namespace Virtual3D.Draw
         /// </summary>
         private void PumpPendingBlas()
         {
-            // Full StopPlay suspend blocks BLAS too (AS teardown race). Post-reload hold must
-            // still pump BLAS or TraceRays stays off forever.
-            if (_rtTraceSuspended && !_rtPostReloadHold)
+            // Full StopPlay suspend blocks BLAS too (AS teardown race). Post-reload hold and
+            // fence-timeout recover must still pump BLAS or TraceRays stays off forever.
+            if (_rtTraceSuspended && !_rtPostReloadHold && !_rtSuspendedByFenceTimeout)
                 return;
             lock (_meshLock)
             {
-                if (_asManager.TryTakeCompletedBlas(out var completed, out var owner))
+                if (_asManager.TryTakeCompletedBlasBatch(out var completedBatch, out var owner))
                 {
                     if (owner != null && _meshCache.TryGetValue((owner, false), out var ownedRes)
                         && ownedRes.BLAS.Handle == 0)
                     {
-                        if (ownedRes.InFlightChunk >= 0 && ownedRes.Chunks != null
+                        // -2 = batch of every unfinished chunk (spatial city split).
+                        if (ownedRes.InFlightChunk == -2 && ownedRes.Chunks != null)
+                        {
+                            int bi = 0;
+                            for (int c = 0; c < ownedRes.Chunks.Length && bi < completedBatch.Length; c++)
+                            {
+                                if (ownedRes.Chunks[c].Blas.Handle != 0)
+                                    continue;
+                                ownedRes.Chunks[c].Blas = completedBatch[bi++];
+                            }
+                            for (; bi < completedBatch.Length; bi++)
+                            {
+                                if (completedBatch[bi].Handle != 0)
+                                    _asManager.DestroyBLAS(completedBatch[bi]);
+                            }
+                            ownedRes.InFlightChunk = -1;
+                            if (FinishChunksIfReady(ownedRes))
+                            {
+                                _blasPending.Remove(owner);
+                                _blasPriority.Remove(owner);
+                            }
+                            else if (!_blasPending.Contains(owner))
+                                _blasPending.Insert(0, owner);
+                        }
+                        else if (ownedRes.InFlightChunk >= 0 && ownedRes.Chunks != null
                             && ownedRes.InFlightChunk < ownedRes.Chunks.Length)
                         {
-                            ownedRes.Chunks[ownedRes.InFlightChunk].Blas = completed;
+                            ownedRes.Chunks[ownedRes.InFlightChunk].Blas = completedBatch[0];
+                            for (int bi = 1; bi < completedBatch.Length; bi++)
+                            {
+                                if (completedBatch[bi].Handle != 0)
+                                    _asManager.DestroyBLAS(completedBatch[bi]);
+                            }
                             ownedRes.InFlightChunk = -1;
                             if (FinishChunksIfReady(ownedRes))
                             {
@@ -3525,17 +3999,26 @@ namespace Virtual3D.Draw
                         }
                         else
                         {
-                            ownedRes.BLAS = completed;
+                            ownedRes.BLAS = completedBatch[0];
+                            for (int bi = 1; bi < completedBatch.Length; bi++)
+                            {
+                                if (completedBatch[bi].Handle != 0)
+                                    _asManager.DestroyBLAS(completedBatch[bi]);
+                            }
                             _blasPending.Remove(owner);
                             _blasPriority.Remove(owner);
                         }
                         _meshCache[(owner, false)] = ownedRes;
-                        RtHangDiag.NoteBlas($"TakeCompleted ownerMeshId={owner.MeshId} pending={_blasPending.Count}");
+                        RtHangDiag.NoteBlas($"TakeCompleted ownerMeshId={owner.MeshId} batch={completedBatch.Length} pending={_blasPending.Count}");
                     }
                     else
                     {
-                        RtHangDiag.NoteBlas($"TakeCompleted orphan destroy handle=0x{completed.Handle:X}");
-                        _asManager.DestroyBLAS(completed);
+                        for (int bi = 0; bi < completedBatch.Length; bi++)
+                        {
+                            RtHangDiag.NoteBlas($"TakeCompleted orphan destroy handle=0x{completedBatch[bi].Handle:X}");
+                            if (completedBatch[bi].Handle != 0)
+                                _asManager.DestroyBLAS(completedBatch[bi]);
+                        }
                     }
                 }
 
@@ -3591,8 +4074,9 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// One static BLAS, or the next sparse chunk. Quarantined builds leave
-        /// <see cref="VulkanMeshResource.InFlightChunk"/> set and return false.
+        /// One static BLAS, or all unfinished spatial chunks in one batch submit.
+        /// Quarantined builds leave <see cref="VulkanMeshResource.InFlightChunk"/> set
+        /// (-2 = batch) and return false.
         /// </summary>
         private bool StartNextBlas(Mesh mesh, VulkanMeshResource res)
         {
@@ -3611,9 +4095,29 @@ namespace Virtual3D.Draw
                 return res.BLAS.Handle != 0;
             }
 
-            if (res.InFlightChunk >= 0)
+            if (res.InFlightChunk >= 0 || res.InFlightChunk == -2)
                 return false;
 
+            var pending = new List<(ulong, ulong, uint, uint)>();
+            for (int i = 0; i < res.Chunks.Length; i++)
+            {
+                if (res.Chunks[i].Blas.Handle != 0)
+                    continue;
+                pending.Add((
+                    res.VertexBuffer.GetDeviceAddress(),
+                    res.Chunks[i].IndexBuffer!.GetDeviceAddress(),
+                    (uint)mesh.Vertices.Length,
+                    res.Chunks[i].IndexCount));
+            }
+            if (pending.Count == 0)
+                return FinishChunksIfReady(res);
+
+            res.InFlightChunk = -2;
+            if (_asManager.TryEnqueueBlasBuilds(mesh, pending.ToArray(), allowUpdate: false))
+                return false;
+
+            res.InFlightChunk = -1;
+            // Fence busy — fall back to single-chunk enqueue next pump.
             int next = -1;
             for (int i = 0; i < res.Chunks.Length; i++)
             {
@@ -3672,10 +4176,12 @@ namespace Virtual3D.Draw
                 chunks[i] = new MeshBlasChunk
                 {
                     IndexBuffer = CreateChunkIndexBuffer(parts[i]),
-                    IndexCount = (uint)parts[i].Length
+                    IndexCount = (uint)parts[i].Length,
+                    LocalAABB = MeshBlasSplitter.ComputeIndexAabb(mesh, parts[i])
                 };
             }
             res.Chunks = chunks;
+            EngineDiagnostics.PrintEditor($"[VulkanRT] BLAS split '{mesh.MeshId}': {parts.Length} spatial chunk(s), tris={mesh.TriangleCount}");
         }
 
         private static void AddStaticBlasInstances(
@@ -3686,17 +4192,168 @@ namespace Virtual3D.Draw
             uint sbtOffset,
             uint mask)
         {
-            if (mesh.Chunks is { Length: > 1 } chunks && mesh.BLAS.Handle != 0)
+            // Emit any finished chunks even before the full set is ready — waiting for every
+            // quarantined chunk left dense merges with no TLAS instances (raster-only look).
+            if (mesh.Chunks is { Length: > 1 } chunks)
             {
+                int added = 0;
                 for (int c = 0; c < chunks.Length; c++)
                 {
+                    if (chunks[c].Blas.Handle == 0)
+                        continue;
                     renderables.Add((entity, chunks[c].Blas, sbtOffset, mask, null));
                     chunkIds.Add(c);
+                    added++;
+                }
+                if (added > 0)
+                    return;
+            }
+            if (mesh.BLAS.Handle != 0)
+            {
+                renderables.Add((entity, mesh.BLAS, sbtOffset, mask, null));
+                chunkIds.Add(-1);
+            }
+        }
+
+        /// <summary>Squared distance from point to closest point on AABB (0 if inside).</summary>
+        private static float DistanceSqPointAabb(Vector3 p, BoundingBox b)
+        {
+            float dx = p.X < b.Min.X ? b.Min.X - p.X : (p.X > b.Max.X ? p.X - b.Max.X : 0f);
+            float dy = p.Y < b.Min.Y ? b.Min.Y - p.Y : (p.Y > b.Max.Y ? p.Y - b.Max.Y : 0f);
+            float dz = p.Z < b.Min.Z ? b.Min.Z - p.Z : (p.Z > b.Max.Z ? p.Z - b.Max.Z : 0f);
+            return dx * dx + dy * dy + dz * dz;
+        }
+
+        private static bool RegistryWantsFullRt(ECSRegistry registry, out bool missingMesh)
+        {
+            missingMesh = false;
+            bool wants = false;
+            for (int i = 0; i < registry.EntityCount; i++)
+            {
+                if (!registry.EntityActive[i] || (registry.ComponentMask[i] & ECSRegistry.MaskRenderable) == 0)
+                    continue;
+                if (registry.Renderables[i].RenderKind != RenderKind.Raytraced)
+                    continue;
+                wants = true;
+                if (registry.Renderables[i].Mesh == null)
+                    missingMesh = true;
+            }
+            return wants;
+        }
+
+        private void UpdateRtFailureState(
+            ECSRegistry registry,
+            bool hasRtGeometry,
+            bool hasPrimaryRtInstances,
+            int instCount,
+            bool tlasBuiltThisFrame,
+            bool blasQuarantined,
+            ulong rtPipelineHandle,
+            bool primaryOnlyDistanceCulled = false)
+        {
+            bool wantedFullRt = RegistryWantsFullRt(registry, out bool missingMesh);
+            if (!wantedFullRt || hasRtGeometry)
+            {
+                RtFailureMessage = null;
+                RtFailureIsBuilding = false;
+                _rtFullRtWaitFrames = 0;
+                return;
+            }
+
+            // Far TLAS cull dropped every Full-RT instance (e.g. merged005 at ~2km with
+            // cull 800m). That is an intentional skip — keep raster underlay / normal present.
+            // Treating it as failure wiped HybridHdr and made near Rasterizer lighting look wrong.
+            if (primaryOnlyDistanceCulled)
+            {
+                RtFailureMessage = null;
+                RtFailureIsBuilding = false;
+                _rtFullRtWaitFrames = 0;
+                return;
+            }
+
+            // Fence-timeout suspend used to clear the banner and never resume — city stayed
+            // invisible with no amber/red overlay. Show status while recovering.
+            if (_rtSuspendedByFenceTimeout)
+            {
+                RtFailureIsBuilding = true;
+                RtFailureMessage =
+                    "Ray tracing stalled (GPU timeout) — not falling back to raster. Recovering…";
+                if (!string.Equals(_rtFailureLogged, RtFailureMessage, StringComparison.Ordinal))
+                {
+                    _rtFailureLogged = RtFailureMessage;
+                    EngineDiagnostics.PrintEditorWarning("[VulkanRT] " + RtFailureMessage);
                 }
                 return;
             }
-            renderables.Add((entity, mesh.BLAS, sbtOffset, mask, null));
-            chunkIds.Add(-1);
+
+            // StopPlay / reload drain (not fence-timeout) — not a present error.
+            if (_rtTraceSuspended && !_rtPostReloadHold)
+            {
+                RtFailureMessage = null;
+                RtFailureIsBuilding = false;
+                _rtFullRtWaitFrames = 0;
+                return;
+            }
+
+            _rtFullRtWaitFrames++;
+            bool pending = _rtPostReloadHold
+                || blasQuarantined
+                || _blasPending.Count > 0
+                || !(_asManager?.IsBlasFenceIdle() ?? true);
+
+            // Never silently show raster while Full-RT is requested but TraceRays is not running.
+            if (pending && _rtFullRtWaitFrames < RtBlasStallFailFrames)
+            {
+                RtFailureIsBuilding = true;
+                if (_rtFullRtWaitFrames >= RtBuildingBannerFrames)
+                {
+                    RtFailureMessage = _rtPostReloadHold
+                        ? "Building ray-tracing (post-reload hold)… not showing raster fallback."
+                        : $"Building ray-tracing BLAS… ({_blasPending.Count} mesh(es) queued).";
+                }
+                else
+                    RtFailureMessage = null;
+                return;
+            }
+
+            RtFailureIsBuilding = false;
+            string detail;
+            if (pending)
+                detail = "BLAS build stalled for Raytraced meshes (queued forever / GPU AS busy).";
+            else if (missingMesh)
+                detail = "A Raytraced node has no mesh (ModelPath failed to load).";
+            else if (rtPipelineHandle == 0)
+                detail = "RT pipeline is not ready.";
+            else if (_raygenRegion.DeviceAddress == 0)
+                detail = "RT shader binding table is missing.";
+            else if (_rayResultView.Handle == 0)
+                detail = "RT output image is missing.";
+            else if (instCount == 0)
+                detail = "No finished BLAS for Raytraced meshes (check merged .lfm / ModelPath).";
+            else if (!hasPrimaryRtInstances)
+                detail = "Full-RT instances never entered the TLAS.";
+            else if (!tlasBuiltThisFrame)
+            {
+                // One-frame gap after suspend/hold clear — keep building, do not hard-fail.
+                if (_rtFullRtWaitFrames < 8)
+                {
+                    RtFailureIsBuilding = true;
+                    RtFailureMessage = _rtFullRtWaitFrames >= RtBuildingBannerFrames
+                        ? "Building ray-tracing TLAS…"
+                        : null;
+                    return;
+                }
+                detail = "TLAS was not rebuilt this frame.";
+            }
+            else
+                detail = "TraceRays did not run for Full-RT nodes.";
+
+            RtFailureMessage = "Ray tracing failed — not falling back to raster. " + detail;
+            if (!string.Equals(_rtFailureLogged, RtFailureMessage, StringComparison.Ordinal))
+            {
+                _rtFailureLogged = RtFailureMessage;
+                EngineDiagnostics.PrintEditorError("[VulkanRT] " + RtFailureMessage);
+            }
         }
 
         private VulkanBuffer CreateChunkIndexBuffer(uint[] indices)
@@ -3719,14 +4376,24 @@ namespace Virtual3D.Draw
         /// </param>
         public void EnsureMeshBlas(Mesh mesh, bool highPriority = false)
         {
-            if (mesh == null || _rtTraceSuspended || mesh.ExcludeFromShadows)
+            // StopPlay suspend blocks BLAS. Post-reload hold / fence-timeout recover must
+            // still enqueue builds — otherwise TraceRays stays off forever.
+            if (mesh == null || mesh.ExcludeFromShadows)
+                return;
+            if (_rtTraceSuspended && !_rtPostReloadHold && !_rtSuspendedByFenceTimeout)
                 return;
             if (mesh.Vertices == null || mesh.Indices == null || mesh.Indices.Length < 3)
                 return;
 
+            // Render-thread GetOrImportMesh can return the empty stub without caching —
+            // import on the main thread first so we actually enqueue BLAS.
+            GetOrImportMesh(mesh);
+
             lock (_meshLock)
             {
                 if (!_meshCache.TryGetValue((mesh, false), out var res) || res.BLAS.Handle != 0)
+                    return;
+                if (res.IndexCount < 3)
                     return;
 
                 if (highPriority)
@@ -3775,7 +4442,7 @@ namespace Virtual3D.Draw
                                 GetOrImportMesh(captured);
                         }
                     });
-                    Console.WriteLine($"[VulkanRTManager] Deferred mesh import to main thread: id={mesh.MeshId}");
+                    EngineDiagnostics.PrintEditor($"[VulkanRTManager] Deferred mesh import to main thread: id={mesh.MeshId}");
                     return _emptyMeshResource!;
                 }
 
@@ -3792,7 +4459,7 @@ namespace Virtual3D.Draw
                         indices = (uint[])mesh.Indices.Clone();
                         for (int j = 0; j < indices.Length; j++)
                             if (indices[j] > vmax) indices[j] = vmax;
-                        Console.WriteLine($"[VulkanRT] Clamped out-of-range indices on mesh id={mesh.MeshId} ({rtVerts.Length} verts).");
+                        EngineDiagnostics.PrintEditor($"[VulkanRT] Clamped out-of-range indices on mesh id={mesh.MeshId} ({rtVerts.Length} verts).");
                         break;
                     }
                 }
@@ -3886,7 +4553,7 @@ namespace Virtual3D.Draw
             if (_skeletalInstanceCache.TryGetValue(sk, out var inst)) return inst;
             if (System.Threading.Thread.CurrentThread.ManagedThreadId != _mainThreadId)
             {
-                Console.WriteLine($"[VulkanRT] Skeletal mesh (id={sk.Mesh?.MeshId}) was not prewarmed on the main thread — skipping render-thread GPU allocation.");
+                EngineDiagnostics.PrintEditor($"[VulkanRT] Skeletal mesh (id={sk.Mesh?.MeshId}) was not prewarmed on the main thread — skipping render-thread GPU allocation.");
                 return null;
             }
             var mesh = sk.Mesh!; var res = GetOrImportMesh(mesh);
@@ -3988,9 +4655,10 @@ namespace Virtual3D.Draw
             {
                 // Leave the submit flagged. The next frame polls instead of waiting another 2s
                 // and does not reset this fence while the GPU still owns the command buffer.
-                Console.WriteLine($"[VulkanRT] RT fence wait failed ({result}, frame {frameIdx}) — TraceRays still running.");
+                EngineDiagnostics.PrintEditor($"[VulkanRT] RT fence wait failed ({result}, frame {frameIdx}) — TraceRays still running.");
                 RtHangDiag.Dump($"RT fence timeout frame={frameIdx} result={result}");
                 _rtTraceSuspended = true;
+                _rtSuspendedByFenceTimeout = true;
                 LastOutputIsHybrid = false;
                 return false;
             }
@@ -4075,7 +4743,7 @@ namespace Virtual3D.Draw
         {
             if (!_loggedSkinnedSeedBuild)
             {
-                Console.WriteLine("[VulkanRT] Skeletal seed build 2026-06-27-transfer-dst");
+                EngineDiagnostics.PrintEditor("[VulkanRT] Skeletal seed build 2026-06-27-transfer-dst");
                 _loggedSkinnedSeedBuild = true;
             }
             ExecuteOneTimeCommands(cmd =>
@@ -4457,8 +5125,7 @@ namespace Virtual3D.Draw
                 else materials.Add(new RTMaterialData { AlbedoColor = Vector4.One, Metallic = 0.0f, Roughness = 0.5f, AO = 1, AlbedoMapIdx = -1, NormalMapIdx = -1, MetallicMapIdx = -1, RoughnessMapIdx = -1, AOMapIdx = -1, EmissiveMapIdx = -1 });
                 VulkanMeshResource imported = GetOrImportMesh(mesh);
                 bool split = comp is not SkeletalMeshComponent
-                    && imported.Chunks is { Length: > 1 }
-                    && imported.BLAS.Handle != 0;
+                    && imported.Chunks is { Length: > 1 };
                 if (!split)
                 {
                     int geoIdx = geometryInfos.Count;
@@ -4468,11 +5135,19 @@ namespace Virtual3D.Draw
                 else
                 {
                     uint mask = isFullRt ? 0x01u : 0x02u;
+                    bool wroteChunk = false;
                     for (int c = 0; c < imported.Chunks!.Length; c++)
                     {
-                        if (c > 0)
-                            renderables.Add((comp, imported.Chunks[c].Blas, sbtOffset, mask, null));
                         MeshBlasChunk chunk = imported.Chunks[c];
+                        if (chunk.Blas.Handle == 0)
+                            continue;
+                        if (!wroteChunk)
+                        {
+                            renderables[^1] = (comp, chunk.Blas, sbtOffset, mask, null);
+                            wroteChunk = true;
+                        }
+                        else
+                            renderables.Add((comp, chunk.Blas, sbtOffset, mask, null));
                         int geoIdx = geometryInfos.Count;
                         geometryInfos.Add(new RTGeometryInfo
                         {
@@ -4483,6 +5158,12 @@ namespace Virtual3D.Draw
                             IndexCount = (int)chunk.IndexCount,
                             VertexCount = mesh.Vertices?.Length ?? 0
                         });
+                        geoIndices.Add(geoIdx);
+                    }
+                    if (!wroteChunk)
+                    {
+                        int geoIdx = geometryInfos.Count;
+                        geometryInfos.Add(new RTGeometryInfo { VertexAddress = vertexAddress, IndexAddress = imported.IndexBuffer.GetDeviceAddress(), MaterialIdx = matIdx, BoneOffset = boneOffset, IndexCount = (int)mesh.Indices.Length, VertexCount = mesh.Vertices?.Length ?? 0 });
                         geoIndices.Add(geoIdx);
                     }
                 }
@@ -4709,17 +5390,16 @@ namespace Virtual3D.Draw
                     if (type == Light3DType.Point)
                         return 1;
                     if (type == Light3DType.Directional && GameRenderer.EnableDirectionalCSM)
-                        return 2;
+                        return 3;
                     return 0;
                 }
-                // Full VSM: keep directional on CSM when enabled (celestial sun needs it).
                 if (type == Light3DType.Directional && GameRenderer.EnableDirectionalCSM)
-                    return 2;
+                    return 3;
                 return 1;
             }
 
             if (type == Light3DType.Directional && GameRenderer.EnableDirectionalCSM)
-                return 2;
+                return 3;
             return 0;
         }
 
@@ -4827,6 +5507,8 @@ namespace Virtual3D.Draw
                     pipelineNeedsRecreate = true;
                 }
             }
+            if (WantSerRaygen() != _rtPipelineUsesSer)
+                pipelineNeedsRecreate = true;
             if (pipelineNeedsRecreate)
             {
                 RecreateRTPipeline();
@@ -4870,7 +5552,7 @@ namespace Virtual3D.Draw
 
                     if (_skinningSetIndex >= SkinningSetsPerFrame)
                     {
-                        Console.WriteLine("[VulkanRT] Too many skeletal instances for skinning descriptors this frame — skipping one.");
+                        EngineDiagnostics.PrintEditor("[VulkanRT] Too many skeletal instances for skinning descriptors this frame — skipping one.");
                         continue;
                     }
 
@@ -5066,7 +5748,7 @@ namespace Virtual3D.Draw
                     }
                     else
                     {
-                        Console.WriteLine($"[VulkanRT] Bone buffer full ({MAX_BONES} matrices) — skeletal entity {i} will not skin correctly.");
+                        EngineDiagnostics.PrintEditor($"[VulkanRT] Bone buffer full ({MAX_BONES} matrices) — skeletal entity {i} will not skin correctly.");
                         renderable.SkeletalComp.BoneOffset = -1;
                         registry.Renderables[i].BoneOffset = -1;
                     }
@@ -5088,8 +5770,8 @@ namespace Virtual3D.Draw
         /// </summary>
         public void RecordRasterSkeletalSkinning(CommandBuffer cmd, ECSRegistry registry, int frameIdx, bool copyPickReadback)
         {
-            if (_skinningPipeline.Handle == 0) { Console.WriteLine("[VulkanRT] _skinningPipeline.Handle == 0"); return; }
-            if (_boneBuffer == null) { Console.WriteLine("[VulkanRT] _boneBuffer == null"); return; }
+            if (_skinningPipeline.Handle == 0) { EngineDiagnostics.PrintEditor("[VulkanRT] _skinningPipeline.Handle == 0"); return; }
+            if (_boneBuffer == null) { EngineDiagnostics.PrintEditor("[VulkanRT] _boneBuffer == null"); return; }
 
             _skinningSetIndex = 0;
             var processed = new HashSet<SkeletalMeshComponent>();
@@ -5111,17 +5793,17 @@ namespace Virtual3D.Draw
                 var sk = renderable.SkeletalComp;
                 if (!processed.Add(sk))
                 {
-                    Console.WriteLine("[VulkanRT] Already processed sk");
+                    EngineDiagnostics.PrintEditor("[VulkanRT] Already processed sk");
                     continue;
                 }
                 if (sk.BoneOffset < 0)
                 {
-                    Console.WriteLine($"[VulkanRT] BoneOffset < 0: {sk.BoneOffset}");
+                    EngineDiagnostics.PrintEditor($"[VulkanRT] BoneOffset < 0: {sk.BoneOffset}");
                     continue;
                 }
                 if (!_skeletalInstanceCache.TryGetValue(sk, out var inst))
                 {
-                    Console.WriteLine("[VulkanRT] sk not in _skeletalInstanceCache!");
+                    EngineDiagnostics.PrintEditor("[VulkanRT] sk not in _skeletalInstanceCache!");
                     continue;
                 }
 
@@ -5132,7 +5814,7 @@ namespace Virtual3D.Draw
 
                 if (_skinningSetIndex >= SkinningSetsPerFrame)
                 {
-                    Console.WriteLine("[VulkanRT] Too many skeletal instances for skinning descriptors this frame — skipping one.");
+                    EngineDiagnostics.PrintEditor("[VulkanRT] Too many skeletal instances for skinning descriptors this frame — skipping one.");
                     continue;
                 }
 
@@ -5226,13 +5908,41 @@ namespace Virtual3D.Draw
             {
                 if (!WaitAndResetRtFence(frameIdx))
                 {
+                    // Still publish Full-RT failure / recovering banner — early return used to
+                    // leave RtFailureMessage null while TraceRays stayed suspended forever.
                     LastOutputIsHybrid = false;
+                    ulong pipeHandle;
+                    lock (_rtPipelineLock)
+                        pipeHandle = (ulong)_rtPipeline.Handle;
+                    UpdateRtFailureState(
+                        world.Registry,
+                        hasRtGeometry: false,
+                        hasPrimaryRtInstances: false,
+                        instCount: 0,
+                        tlasBuiltThisFrame: false,
+                        blasQuarantined: _asManager.HasQuarantinedBlas || !_asManager.IsBlasFenceIdle(),
+                        rtPipelineHandle: pipeHandle);
+                    if (HasRtPresentFailure && _hybridHdrImage.Handle != 0)
+                        LastOutputIsHybrid = true;
                     return;
                 }
                 // Shared geometry/material buffers — must not overwrite while the other slot TraceRays.
                 if (!WaitForRtFenceIfSubmitted(frameIdx ^ 1))
                 {
                     LastOutputIsHybrid = false;
+                    ulong pipeHandle;
+                    lock (_rtPipelineLock)
+                        pipeHandle = (ulong)_rtPipeline.Handle;
+                    UpdateRtFailureState(
+                        world.Registry,
+                        hasRtGeometry: false,
+                        hasPrimaryRtInstances: false,
+                        instCount: 0,
+                        tlasBuiltThisFrame: false,
+                        blasQuarantined: _asManager.HasQuarantinedBlas || !_asManager.IsBlasFenceIdle(),
+                        rtPipelineHandle: pipeHandle);
+                    if (HasRtPresentFailure && _hybridHdrImage.Handle != 0)
+                        LastOutputIsHybrid = true;
                     return;
                 }
             }
@@ -5240,7 +5950,13 @@ namespace Virtual3D.Draw
             if (EnableSkeletalPickGpuReadback)
                 ReadSkeletalPickCacheFromMappedBuffers();
 
+            // Twice: take a completed Full-RT BLAS then immediately submit the next priority build.
             PumpPendingBlas();
+            PumpPendingBlas();
+            // Release post-reload hold BEFORE TLAS/TraceRays so the same frame can rebuild TLAS.
+            // Releasing after ClearTLASSlot caused a one-frame false "TLAS was not rebuilt" failure.
+            TryResumeAfterFenceTimeout();
+            TryReleasePostReloadRtHold();
 
             if (!record)
             {
@@ -5280,6 +5996,8 @@ namespace Virtual3D.Draw
                     pipelineNeedsRecreate = true;
                 }
             }
+            if (WantSerRaygen() != _rtPipelineUsesSer)
+                pipelineNeedsRecreate = true;
             if (pipelineNeedsRecreate)
             {
                 RecreateRTPipeline();
@@ -5354,8 +6072,21 @@ namespace Virtual3D.Draw
 
             if (renderables.Count == 0) 
             {
-               // Console.WriteLine("[VulkanRT] No renderables found, skipping RT pass.");
-                LastOutputIsHybrid = false;
+                EnsureRtPipelineReady();
+                ulong emptyPipe;
+                lock (_rtPipelineLock)
+                    emptyPipe = (ulong)_rtPipeline.Handle;
+                bool emptyQuarantine = _asManager.HasQuarantinedBlas || !_asManager.IsBlasFenceIdle();
+                UpdateRtFailureState(
+                    registry,
+                    hasRtGeometry: false,
+                    hasPrimaryRtInstances: false,
+                    instCount: 0,
+                    tlasBuiltThisFrame: false,
+                    blasQuarantined: emptyQuarantine,
+                    rtPipelineHandle: emptyPipe);
+                // Full-RT failure: present error HDR, never silent raster fallback.
+                LastOutputIsHybrid = HasRtPresentFailure && _hybridHdrImage.Handle != 0;
                 RecordRTPassManaged(
                     _renderCommandBuffer, view, proj, camPos, near, far, lightCount: 0, hasRtGeometry: false);
                 _ctx.Vk.EndCommandBuffer(_renderCommandBuffer);
@@ -5394,7 +6125,7 @@ namespace Virtual3D.Draw
 
                     if (_skinningSetIndex >= SkinningSetsPerFrame)
                     {
-                        Console.WriteLine("[VulkanRT] Too many skeletal instances for skinning descriptors this frame — skipping one.");
+                        EngineDiagnostics.PrintEditor("[VulkanRT] Too many skeletal instances for skinning descriptors this frame — skipping one.");
                         continue;
                     }
 
@@ -5600,14 +6331,60 @@ namespace Virtual3D.Draw
 
             // 3. TLAS instances — geo indices must stay parallel to instList (not the full
             // renderables/geoIndices list). Wrong InstanceCustomIndex → OOB chit reads / GPU hang.
+            // Distance + frustum cull use per-chunk world AABBs (safe for dense merges).
             var instList = new List<(Matrix4 transform, AccelerationStructureKHR blas, uint sbtOffset, uint mask)>();
             var tlasGeoIndices = new List<int>();
+            float cullDist = RtSettings.TlasCullDistance;
+            float cullDistSq = cullDist > 0f ? cullDist * cullDist : 0f;
+            bool frustumCull = RtSettings.EnableTlasFrustumCull;
+            if (frustumCull)
+            {
+                // Same OpenTK compose as SceneView / ISceneGraph frustum (view * proj).
+                _rtTlasFrustum.Extract(view * proj);
+            }
+            int finishedPrimaryBlas = 0;
+            int primaryCulled = 0;
             for (int ri = 0; ri < renderables.Count; ri++)
             {
                 var r = renderables[ri];
                 if (r.mask == 0 || r.blas.Handle == 0)
                     continue;
-                instList.Add((registry.Transforms[r.entity].WorldMatrix, r.blas, r.sbtOffset, r.mask));
+                bool isPrimary = (r.mask & 0x01u) != 0;
+                if (isPrimary)
+                    finishedPrimaryBlas++;
+
+                Matrix4 worldMtx = registry.Transforms[r.entity].WorldMatrix;
+                if (cullDistSq > 0f || frustumCull)
+                {
+                    int chunkId = ri < renderableChunks.Count ? renderableChunks[ri] : -1;
+                    var mesh = registry.Renderables[r.entity].Mesh;
+                    BoundingBox localAabb = mesh?.LocalAABB ?? default;
+                    if (chunkId >= 0 && mesh != null)
+                    {
+                        var imported = GetOrImportMesh(mesh);
+                        if (imported.Chunks != null && chunkId < imported.Chunks.Length)
+                            localAabb = imported.Chunks[chunkId].LocalAABB;
+                    }
+                    BoundingBox worldAabb = localAabb.Transform(worldMtx);
+                    // Slight inflate avoids FP false-rejects on chunk edges.
+                    Vector3 pad = (worldAabb.Max - worldAabb.Min) * 0.01f + new Vector3(0.5f);
+                    worldAabb = new BoundingBox(worldAabb.Min - pad, worldAabb.Max + pad);
+
+                    if (cullDistSq > 0f && DistanceSqPointAabb(camPos, worldAabb) > cullDistSq)
+                    {
+                        if (isPrimary)
+                            primaryCulled++;
+                        continue;
+                    }
+                    if (frustumCull && !_rtTlasFrustum.Intersects(worldAabb))
+                    {
+                        if (isPrimary)
+                            primaryCulled++;
+                        continue;
+                    }
+                }
+
+                instList.Add((worldMtx, r.blas, r.sbtOffset, r.mask));
                 tlasGeoIndices.Add(geoIndices[ri]);
             }
 
@@ -5650,11 +6427,21 @@ namespace Virtual3D.Draw
 
             // 5. Per-frame TLAS — slot frameIdx only; the other frame may still TraceRays its TLAS.
             // instList only contains finished BLAS (CreateBLAS quarantines until TryTake).
-            // Do NOT TraceRays / rebuild TLAS while any BLAS is quarantined: the one-time BLAS
-            // submit is not on the RT timeline, and racing TraceRays DeviceLost on Play/boot.
+            // Allow TLAS + TraceRays while another BLAS batch is in flight — unfinished handles
+            // are never in instList. Blocking here made dense chunk cities invisible for N frames.
             bool tlasBuiltThisFrame = false;
             bool blasQuarantined = _asManager.HasQuarantinedBlas || !_asManager.IsBlasFenceIdle();
-            if (instList.Count > 0 && !_rtTraceSuspended && !blasQuarantined)
+            bool hasFinishedPrimaryForTlas = false;
+            for (int ii = 0; ii < instList.Count; ii++)
+            {
+                if ((instList[ii].mask & 0x01u) != 0)
+                {
+                    hasFinishedPrimaryForTlas = true;
+                    break;
+                }
+            }
+            bool allowTlasWhileBuilding = hasFinishedPrimaryForTlas;
+            if (instList.Count > 0 && !_rtTraceSuspended && (!blasQuarantined || allowTlasWhileBuilding))
             {
                 _asManager.CmdBuildTLAS(_renderCommandBuffer, instList, tlasGeoIndices, frameIdx);
                 tlasBuiltThisFrame = _asManager.GetTLAS(frameIdx).Handle != 0;
@@ -5727,13 +6514,18 @@ namespace Virtual3D.Draw
                     break;
                 }
             }
+            // Every finished Full-RT BLAS was distance/frustum culled — not a hard failure.
+            bool primaryOnlyDistanceCulled = finishedPrimaryBlas > 0
+                && !hasPrimaryRtInstances
+                && primaryCulled >= finishedPrimaryBlas
+                && (cullDistSq > 0f || frustumCull);
             // TraceRays only after a TLAS rebuild this frame with finished BLAS handles.
             // Walking a half-built BLAS or a stale TLAS after new instances appear hangs the GPU.
             TryReleasePostReloadRtHold();
 
             bool hasRtGeometry = !_rtTraceSuspended
                 && !_rtPostReloadHold
-                && !blasQuarantined
+                && (!blasQuarantined || hasPrimaryRtInstances)
                 && tlasBuiltThisFrame
                 && instList.Count > 0
                 && hasPrimaryRtInstances
@@ -5759,9 +6551,20 @@ namespace Virtual3D.Draw
             {
                 RtHangDiag.Note(
                     $"RT SKIP TraceRays: suspended={_rtTraceSuspended} tlasBuilt={tlasBuiltThisFrame} " +
-                    $"inst={instList.Count} primaryRt={hasPrimaryRtInstances} tlasHandle={_asManager.GetTLAS(frameIdx).Handle:X} " +
+                    $"inst={instList.Count} primaryRt={hasPrimaryRtInstances} culled={primaryCulled}/{finishedPrimaryBlas} " +
+                    $"tlasHandle={_asManager.GetTLAS(frameIdx).Handle:X} " +
                     $"rayView={_rayResultView.Handle:X} pipe={rtPipelineHandle:X} sbt={_raygenRegion.DeviceAddress:X}");
             }
+
+            UpdateRtFailureState(
+                registry,
+                hasRtGeometry,
+                hasPrimaryRtInstances,
+                instList.Count,
+                tlasBuiltThisFrame,
+                blasQuarantined,
+                rtPipelineHandle,
+                primaryOnlyDistanceCulled);
 
             var rasterWater = VulkanRasterManager.FindForRt(this);
             // Never hybrid-compose / RT water while suspended or in post-reload BLAS hold —
@@ -5770,15 +6573,18 @@ namespace Virtual3D.Draw
             bool wantsRtWater = RtSettings.UseRtWater
                 && !_rtTraceSuspended
                 && !_rtPostReloadHold
-                && !blasQuarantined
+                && (!blasQuarantined || hasPrimaryRtInstances)
                 && rasterWater != null
                 && rasterWater.WantsRtWater
                 && tlasBuiltThisFrame
                 && instList.Count > 0
-                && _asManager.GetTLAS(frameIdx).Handle != 0;
+                && _asManager.GetTLAS(frameIdx).Handle != 0
+                && !HasRtPresentFailure;
 
-            // Hybrid when Full-RT TraceRays runs, or RT Water needs HybridHdr for the late draw.
-            LastOutputIsHybrid = (hasRtGeometry || wantsRtWater) && _hybridHdrImage.Handle != 0;
+            // Hybrid when Full-RT TraceRays runs, RT Water needs HybridHdr, or Full-RT failed
+            // (error color in HybridHdr — never silent raster fallback for Raytraced nodes).
+            LastOutputIsHybrid = ((hasRtGeometry || wantsRtWater) || HasRtPresentFailure)
+                && _hybridHdrImage.Handle != 0;
 
             // First TraceRays after BLAS/TLAS catches up — keep kicking so TAA/AA settle at rest.
             if ((hasRtGeometry || wantsRtWater) && !_hadRtGeometryLastRecord)
@@ -6011,10 +6817,12 @@ namespace Virtual3D.Draw
             bool deferPresentationSignal = GameRenderer.DeferPresentationSemaphoreSignal();
             if (!deferPresentationSignal)
             {
+                // Keep a pre-reserved FSR present value — overwriting it with ppSignal made FSR
+                // re-signal an already-reached timeline value and wedged the queue after RT deletes.
                 if (halSync != null)
-                    halSync.SetPresentationReady(frameIdx, ppSignal);
+                    halSync.SetPresentationReadyIfUnreserved(frameIdx, ppSignal);
                 else
-                    sync.SetPresentationReady(frameIdx, ppSignal);
+                    sync.SetPresentationReadyIfUnreserved(frameIdx, ppSignal);
             }
 
             ReadOnlySpan<SemaphoreSubmitInfo> signalInfos = stackalloc SemaphoreSubmitInfo[]
@@ -6045,13 +6853,13 @@ namespace Virtual3D.Draw
             {
                 halSync.SetPpComplete(frameIdx, producerValue);
                 if (!GameRenderer.DeferPresentationSemaphoreSignal())
-                    halSync.SetPresentationReady(frameIdx, producerValue);
+                    halSync.SetPresentationReadyIfUnreserved(frameIdx, producerValue);
             }
             else
             {
                 sync.SetPpComplete(frameIdx, producerValue);
                 if (!GameRenderer.DeferPresentationSemaphoreSignal())
-                    sync.SetPresentationReady(frameIdx, producerValue);
+                    sync.SetPresentationReadyIfUnreserved(frameIdx, producerValue);
             }
         }
 
@@ -6062,7 +6870,7 @@ namespace Virtual3D.Draw
             {
                 var result = _ctx.Vk.WaitForFences(_ctx.Device, 1, ref fence, true, RtFenceTimeoutNs);
                 if (result != Result.Success)
-                    Console.WriteLine($"[VulkanRT] PP fence wait failed ({result}, frame {frameIdx}).");
+                    EngineDiagnostics.PrintEditor($"[VulkanRT] PP fence wait failed ({result}, frame {frameIdx}).");
             }
         }
 
@@ -6206,7 +7014,14 @@ namespace Virtual3D.Draw
             // RT frames force a separate PP CB so present-resolve can sample HybridHdr.
             // ACES film runs only when that PP is enabled — never as a silent renderer default.
             if (!wantsDoF && !anyEnabledHdr && !acesEnabled && !hasRTNodes)
+            {
+                // Raster may have deferred tonemap because NeedsSeparatePostProcessPass was set
+                // (sticky hybrid after RT delete). Still write MainSdr or SceneView freezes.
+                if (GameRenderer.Current?.NeedsSeparatePostProcessPass == true
+                    && GameRenderer.Current.RasterManager is VulkanRasterManager deferredPresent)
+                    deferredPresent.RenderLinearPresentAfterPostProcessing(_renderCommandBuffer);
                 return;
+            }
 
             if ((wantsDoF || anyEnabledHdr)
                 && (_postProcessImages[fIdx].Handle == 0 || _postProcessW != _renderWidth || _postProcessH != _renderHeight))
@@ -6315,7 +7130,7 @@ namespace Virtual3D.Draw
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[VulkanRTManager] Material texture load failed for '{logicalPath}': {ex.Message}");
+                EngineDiagnostics.PrintEditor($"[VulkanRTManager] Material texture load failed for '{logicalPath}': {ex.Message}");
                 return null;
             }
         }
@@ -6408,7 +7223,7 @@ namespace Virtual3D.Draw
                          // Always defer — never call ImportTextureInternal here, it does a SafeSubmit
                          // which can race with the background render task.
                          if (!_pendingImports.ContainsKey(tex))
-                             Console.WriteLine($"[VulkanRTManager] Texture {tex.Path ?? "unknown"} needs re-import ({tex.Width}x{tex.Height}, was {cachedRes.Width}x{cachedRes.Height}), queueing to index {idx}...");
+                             EngineDiagnostics.PrintEditor($"[VulkanRTManager] Texture {tex.Path ?? "unknown"} needs re-import ({tex.Width}x{tex.Height}, was {cachedRes.Width}x{cachedRes.Height}), queueing to index {idx}...");
                          _pendingImports[tex] = idx;
                          return idx;
                     }
@@ -6440,7 +7255,7 @@ namespace Virtual3D.Draw
                 // - From background threads: obvious concurrency hazard.
                 // ProcessPendingTextureImports() is called after _activeRenderTask.Wait() in GameRenderer.Render,
                 // which is the only guaranteed safe window.
-                Console.WriteLine($"[VulkanRTManager] Queuing import for texture {tex.Path ?? "unknown"} to slot {idx}.");
+                EngineDiagnostics.PrintEditor($"[VulkanRTManager] Queuing import for texture {tex.Path ?? "unknown"} to slot {idx}.");
                 _pendingImports[tex] = idx;
                 _descriptorsDirty[0] = true;
                 _descriptorsDirty[1] = true;
@@ -6535,7 +7350,7 @@ namespace Virtual3D.Draw
                             continue;
                         }
 
-                        Console.WriteLine($"[VulkanRTManager] Main thread importing deferred texture {tex.Path ?? "unknown"} to slot {idx}...");
+                        EngineDiagnostics.PrintEditor($"[VulkanRTManager] Main thread importing deferred texture {tex.Path ?? "unknown"} to slot {idx}...");
                         try
                         {
                             ImportTextureInternal(tex, idx);
@@ -6543,7 +7358,7 @@ namespace Virtual3D.Draw
                         }
                         catch (Exception ex)
                         {
-                            Console.WriteLine($"[VulkanRTManager] Failed importing {tex.Path ?? "unknown"} to slot {idx}: {ex.Message}");
+                            EngineDiagnostics.PrintEditor($"[VulkanRTManager] Failed importing {tex.Path ?? "unknown"} to slot {idx}: {ex.Message}");
                             if (idx < _vulkanTextures.Count)
                                 _vulkanTextures[idx] = new VulkanTextureResource { ImageView = _dummy2DView };
                             _descriptorsDirty[0] = true;
@@ -6610,7 +7425,7 @@ namespace Virtual3D.Draw
             Result createResult = _ctx.Vk.CreateImage(_ctx.Device, &imgInfo, null, out image);
             if (createResult != Result.Success || image.Handle == 0)
             {
-                Console.WriteLine($"[VulkanRTManager] CreateImage failed ({w}x{h}, mips={mipLevels}): {createResult}");
+                EngineDiagnostics.PrintEditor($"[VulkanRTManager] CreateImage failed ({w}x{h}, mips={mipLevels}): {createResult}");
                 image = default;
                 return false;
             }
@@ -6619,7 +7434,7 @@ namespace Virtual3D.Draw
             _ctx.Vk.GetImageMemoryRequirements(_ctx.Device, image, out reqs);
             if (reqs.Size == 0)
             {
-                Console.WriteLine($"[VulkanRTManager] GetImageMemoryRequirements returned size 0 ({w}x{h}).");
+                EngineDiagnostics.PrintEditor($"[VulkanRTManager] GetImageMemoryRequirements returned size 0 ({w}x{h}).");
                 _ctx.Vk.DestroyImage(_ctx.Device, image, null);
                 image = default;
                 return false;
@@ -6635,7 +7450,7 @@ namespace Virtual3D.Draw
             Result allocResult = _ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out memory);
             if (allocResult != Result.Success || memory.Handle == 0)
             {
-                Console.WriteLine($"[VulkanRTManager] AllocateMemory failed ({w}x{h}, {reqs.Size / (1024 * 1024)} MB): {allocResult}");
+                EngineDiagnostics.PrintEditor($"[VulkanRTManager] AllocateMemory failed ({w}x{h}, {reqs.Size / (1024 * 1024)} MB): {allocResult}");
                 _ctx.Vk.DestroyImage(_ctx.Device, image, null);
                 image = default;
                 memory = default;
@@ -6644,7 +7459,7 @@ namespace Virtual3D.Draw
 
             if (_ctx.Vk.BindImageMemory(_ctx.Device, image, memory, 0) != Result.Success)
             {
-                Console.WriteLine($"[VulkanRTManager] BindImageMemory failed ({w}x{h}).");
+                EngineDiagnostics.PrintEditor($"[VulkanRTManager] BindImageMemory failed ({w}x{h}).");
                 _ctx.Vk.DestroyImage(_ctx.Device, image, null);
                 _ctx.Vk.FreeMemory(_ctx.Device, memory, null);
                 image = default;
@@ -6662,7 +7477,7 @@ namespace Virtual3D.Draw
             // seconds after load, once async textures finished decoding.
             if (!WaitAllSubmittedRtFences())
             {
-                Console.WriteLine($"[VulkanRT] Deferring texture import for {tex.Path ?? "unknown"} — raytracing still on the GPU.");
+                EngineDiagnostics.PrintEditor($"[VulkanRT] Deferring texture import for {tex.Path ?? "unknown"} — raytracing still on the GPU.");
                 _pendingImports[tex] = idx;
                 return;
             }
@@ -6724,7 +7539,7 @@ namespace Virtual3D.Draw
 
                 if (w <= 1 && h <= 1)
                 {
-                    Console.WriteLine($"[VulkanRTManager] Unable to allocate even 1x1 for {tex.Path ?? "unknown"}; leaving dummy slot {idx}.");
+                    EngineDiagnostics.PrintEditor($"[VulkanRTManager] Unable to allocate even 1x1 for {tex.Path ?? "unknown"}; leaving dummy slot {idx}.");
                     _vulkanTextures[idx] = new VulkanTextureResource { ImageView = _dummy2DView };
                     _descriptorsDirty[0] = true;
                     _descriptorsDirty[1] = true;
@@ -6733,7 +7548,7 @@ namespace Virtual3D.Draw
 
                 uint nextW = Math.Max(1u, w / 2);
                 uint nextH = Math.Max(1u, h / 2);
-                Console.WriteLine($"[VulkanRTManager] Retrying texture import at {nextW}x{nextH} after allocation failure.");
+                EngineDiagnostics.PrintEditor($"[VulkanRTManager] Retrying texture import at {nextW}x{nextH} after allocation failure.");
                 pixels = DownscaleRgba8(pixels, (int)w, (int)h, (int)nextW, (int)nextH);
                 w = nextW;
                 h = nextH;
@@ -6749,7 +7564,7 @@ namespace Virtual3D.Draw
             };
             if (_ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out var view) != Result.Success || view.Handle == 0)
             {
-                Console.WriteLine($"[VulkanRTManager] CreateImageView failed for {tex.Path ?? "unknown"}; freeing image.");
+                EngineDiagnostics.PrintEditor($"[VulkanRTManager] CreateImageView failed for {tex.Path ?? "unknown"}; freeing image.");
                 _ctx.Vk.DestroyImage(_ctx.Device, image, null);
                 _ctx.Vk.FreeMemory(_ctx.Device, memory, null);
                 _vulkanTextures[idx] = new VulkanTextureResource { ImageView = _dummy2DView };
@@ -6802,7 +7617,7 @@ namespace Virtual3D.Draw
             }
 
             _vulkanTextures[idx] = new VulkanTextureResource { Image = image, Memory = memory, ImageView = view, Width = w, Height = h, MipLevels = mipLevels };
-            Console.WriteLine($"[VulkanRTManager] Imported texture to slot {idx}: {tex.Path ?? "unknown"} ({w}x{h}, mips={mipLevels}) Handle: 0x{image.Handle:x}");
+            EngineDiagnostics.PrintEditor($"[VulkanRTManager] Imported texture to slot {idx}: {tex.Path ?? "unknown"} ({w}x{h}, mips={mipLevels}) Handle: 0x{image.Handle:x}");
             // Tool-preview RTs keep private VkImages for their descriptor sets, but must NOT
             // overwrite Tex2D.VulkanTexture — that pointer is shared engine-wide. Stealing it
             // then DestroyImage on dispose leaves SceneView sampling freed memory (~4 FPS).
@@ -6946,7 +7761,7 @@ namespace Virtual3D.Draw
                     var priorWait = _ctx.Vk.WaitForFences(_ctx.Device, 1, ref waitFence, true, RtFenceTimeoutNs);
                     if (priorWait != Result.Success)
                     {
-                        Console.WriteLine($"[VulkanRT] ExecuteOneTimeCommands skipped — prior fence still live ({priorWait}).");
+                        EngineDiagnostics.PrintEditor($"[VulkanRT] ExecuteOneTimeCommands skipped — prior fence still live ({priorWait}).");
                         return;
                     }
                 }
@@ -6954,7 +7769,7 @@ namespace Virtual3D.Draw
                 var idle = _ctx.Vk.WaitForFences(_ctx.Device, 1, ref _oneTimeCommandFence, true, RtFenceTimeoutNs);
                 if (idle != Result.Success)
                 {
-                    Console.WriteLine($"[VulkanRT] ExecuteOneTimeCommands skipped — one-time fence still live ({idle}).");
+                    EngineDiagnostics.PrintEditor($"[VulkanRT] ExecuteOneTimeCommands skipped — one-time fence still live ({idle}).");
                     return;
                 }
 
@@ -6990,7 +7805,7 @@ namespace Virtual3D.Draw
                     // Leave the fence/CB alone until the GPU finishes — freeing early device-lost.
                     _oneTimePendingPool = pool;
                     _oneTimePendingCmd = cmd;
-                    Console.WriteLine($"[VulkanRT] ExecuteOneTimeCommands fence wait failed ({done}) — leaving submit queued.");
+                    EngineDiagnostics.PrintEditor($"[VulkanRT] ExecuteOneTimeCommands fence wait failed ({done}) — leaving submit queued.");
                     return;
                 }
                 _ctx.Vk.FreeCommandBuffers(_ctx.Device, pool, 1, &cmd);
@@ -7336,6 +8151,7 @@ namespace Virtual3D.Draw
         public void SuspendTraceForReload()
         {
             _rtTraceSuspended = true;
+            _rtSuspendedByFenceTimeout = false;
             LastOutputIsHybrid = false;
         }
 
@@ -7359,6 +8175,7 @@ namespace Virtual3D.Draw
             _rtPostReloadHoldAge = 0;
             _rtPostReloadHoldIdleStreak = 0;
             _rtPostReloadSawBlasWork = false;
+            _rtSuspendedByFenceTimeout = false;
             _rtTraceSuspended = false;
         }
 
@@ -7366,12 +8183,58 @@ namespace Virtual3D.Draw
         {
             _rtPostReloadHold = true;
             _rtTraceSuspended = true;
+            _rtSuspendedByFenceTimeout = false;
             LastOutputIsHybrid = false;
             _rtPostReloadHoldAge = 0;
             _rtPostReloadHoldIdleStreak = 0;
             _rtPostReloadSawBlasWork = _blasPending.Count > 0
                 || (_asManager != null && (_asManager.HasQuarantinedBlas || !_asManager.IsBlasFenceIdle()));
             RequestRtQualitySettle(PostReloadHoldMinAgeFrames);
+        }
+
+        /// <summary>
+        /// Pump BLAS + release post-reload hold even when the Full-RT pass is skipped
+        /// (otherwise hold never clears and TraceRays stays suspended forever).
+        /// </summary>
+        public void TickRtReloadHold()
+        {
+            TryResumeAfterFenceTimeout();
+            PumpPendingBlas();
+            TryReleasePostReloadRtHold();
+        }
+
+        /// <summary>
+        /// After an RT fence timeout, TraceRays was suspended forever (banner cleared).
+        /// Once every submitted slot is idle, resume so Full-RT can present again.
+        /// </summary>
+        private void TryResumeAfterFenceTimeout()
+        {
+            if (!_rtSuspendedByFenceTimeout)
+                return;
+
+            bool anyLive = false;
+            for (int i = 0; i < _rtFenceSubmitted.Length; i++)
+            {
+                if (!_rtFenceSubmitted[i])
+                    continue;
+                var fence = _renderFences[i];
+                var status = _ctx.Vk.GetFenceStatus(_ctx.Device, fence);
+                if (status == Result.Success)
+                {
+                    _rtFenceSubmitted[i] = false;
+                    continue;
+                }
+                anyLive = true;
+            }
+
+            if (anyLive)
+                return;
+
+            _rtSuspendedByFenceTimeout = false;
+            if (!_rtPostReloadHold)
+                _rtTraceSuspended = false;
+            RequestRtQualitySettle(8);
+            EngineDiagnostics.PrintEditor("[VulkanRT] Resumed TraceRays after fence-timeout drain.");
         }
 
         private void TryReleasePostReloadRtHold()
@@ -7409,9 +8272,19 @@ namespace Virtual3D.Draw
             _rtPostReloadHoldAge = 0;
             _rtPostReloadHoldIdleStreak = 0;
             _rtPostReloadSawBlasWork = false;
+            _rtSuspendedByFenceTimeout = false;
             _rtTraceSuspended = false;
+            _rtFullRtWaitFrames = 0;
+            RtFailureMessage = null;
+            RtFailureIsBuilding = false;
+            _rtFailureLogged = null;
             RequestRtQualitySettle(8);
-            Console.WriteLine("[VulkanRT] Post-reload RT hold released (BLAS idle streak).");
+            EngineDiagnostics.PrintEditor("[VulkanRT] Post-reload RT hold released (BLAS idle streak).");
+            // Console trims early lines (~10–20k chars); restate SER here so it isn't lost under texture spam.
+            bool useSer = TryDescribeSerRaygen(out string serReason);
+            LogSerRaygenChoice(useSer, serReason);
+            EngineDiagnostics.PrintEditor(
+                $"[VulkanRT] SER device support: {(_ctx.SupportsInvocationReorder ? (_ctx.SupportsInvocationReorderNv ? "yes (NV)" : "yes (EXT)") : "no")}");
         }
 
         /// <summary>
@@ -7432,7 +8305,7 @@ namespace Virtual3D.Draw
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[VulkanRT] DrainForSceneReload PP wait: {ex.Message}");
+                EngineDiagnostics.PrintEditor($"[VulkanRT] DrainForSceneReload PP wait: {ex.Message}");
             }
 
             bool ready = WaitAllSubmittedRtFences();
@@ -7447,7 +8320,7 @@ namespace Virtual3D.Draw
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[VulkanRT] DrainForSceneReload SafeDeviceWaitIdle: {ex.Message}");
+                    EngineDiagnostics.PrintEditor($"[VulkanRT] DrainForSceneReload SafeDeviceWaitIdle: {ex.Message}");
                 }
             }
             else if (ready)
@@ -7455,7 +8328,7 @@ namespace Virtual3D.Draw
                 try { _ctx.SafeWaitIdle(); }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[VulkanRT] DrainForSceneReload SafeWaitIdle: {ex.Message}");
+                    EngineDiagnostics.PrintEditor($"[VulkanRT] DrainForSceneReload SafeWaitIdle: {ex.Message}");
                     if (forceDeviceIdle)
                     {
                         try
@@ -7467,7 +8340,7 @@ namespace Virtual3D.Draw
                         }
                         catch (Exception ex2)
                         {
-                            Console.WriteLine($"[VulkanRT] DrainForSceneReload force idle: {ex2.Message}");
+                            EngineDiagnostics.PrintEditor($"[VulkanRT] DrainForSceneReload force idle: {ex2.Message}");
                             ready = false;
                         }
                     }
@@ -7489,7 +8362,7 @@ namespace Virtual3D.Draw
             // LoadSceneFromJson and DeviceLost on the next TraceRays.
             if (!DrainForSceneReload(forceDeviceIdle: true))
             {
-                Console.WriteLine(
+                EngineDiagnostics.PrintEditorWarning(
                     "[VulkanRT] ClearMeshCache aborted — RT still busy after force idle; leaving AS/buffers.");
                 lock (_meshLock)
                 {
@@ -7503,11 +8376,11 @@ namespace Virtual3D.Draw
             }
 
             try { DestroyParticleReflectionResources(); }
-            catch (Exception ex) { Console.WriteLine($"[VulkanRT] Particle reflection teardown: {ex.Message}"); }
+            catch (Exception ex) { EngineDiagnostics.PrintEditor($"[VulkanRT] Particle reflection teardown: {ex.Message}"); }
 
             // TLAS still referenced destroyed BLAS addresses after reload → black hybrid + TraceRays hang.
             try { _asManager.DestroyTLAS(); }
-            catch (Exception ex) { Console.WriteLine($"[VulkanRT] DestroyTLAS failed: {ex.Message}"); }
+            catch (Exception ex) { EngineDiagnostics.PrintEditor($"[VulkanRT] DestroyTLAS failed: {ex.Message}"); }
 
             lock (_meshLock)
             {
@@ -7550,7 +8423,7 @@ namespace Virtual3D.Draw
                     if (chunk.Blas.Handle != 0 && chunk.Blas.Handle != mesh.BLAS.Handle)
                     {
                         try { _asManager.DestroyBLAS(chunk.Blas); }
-                        catch (Exception ex) { Console.WriteLine($"[VulkanRT] DestroyBLAS chunk failed: {ex.Message}"); }
+                        catch (Exception ex) { EngineDiagnostics.PrintEditor($"[VulkanRT] DestroyBLAS chunk failed: {ex.Message}"); }
                     }
                     chunk.IndexBuffer?.Dispose();
                     chunk.Blas = default;
@@ -7560,7 +8433,7 @@ namespace Virtual3D.Draw
             if (mesh.BLAS.Handle != 0)
             {
                 try { _asManager.DestroyBLAS(mesh.BLAS); }
-                catch (Exception ex) { Console.WriteLine($"[VulkanRT] DestroyBLAS failed: {ex.Message}"); }
+                catch (Exception ex) { EngineDiagnostics.PrintEditor($"[VulkanRT] DestroyBLAS failed: {ex.Message}"); }
                 mesh.BLAS = default;
             }
             mesh.Dispose();
@@ -7573,7 +8446,7 @@ namespace Virtual3D.Draw
             if (inst.BLAS.Handle != 0)
             {
                 try { _asManager.DestroyBLAS(inst.BLAS); }
-                catch (Exception ex) { Console.WriteLine($"[VulkanRT] Skeletal DestroyBLAS failed: {ex.Message}"); }
+                catch (Exception ex) { EngineDiagnostics.PrintEditor($"[VulkanRT] Skeletal DestroyBLAS failed: {ex.Message}"); }
                 inst.BLAS = default;
             }
             inst.Dispose();
@@ -7599,7 +8472,7 @@ namespace Virtual3D.Draw
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[VulkanRTManager] Error running main thread action: {ex.Message}");
+                    EngineDiagnostics.PrintEditor($"[VulkanRTManager] Error running main thread action: {ex.Message}");
                 }
             }
 
@@ -7608,7 +8481,7 @@ namespace Virtual3D.Draw
             // QueueWaitIdle on the UI thread deadlocks behind a TraceRays that has not retired.
             if (!WaitAllSubmittedRtFences())
             {
-                Console.WriteLine("[VulkanRT] Mesh invalidation deferred — raytracing still in flight.");
+                EngineDiagnostics.PrintEditor("[VulkanRT] Mesh invalidation deferred — raytracing still in flight.");
                 return;
             }
             var raster = VulkanRasterManager.FindForRt(this);
@@ -7616,7 +8489,7 @@ namespace Virtual3D.Draw
                 && (!raster.WaitForFrameGpuComplete(0, RtFenceTimeoutNs)
                     || !raster.WaitForFrameGpuComplete(1, RtFenceTimeoutNs)))
             {
-                Console.WriteLine("[VulkanRT] Mesh invalidation deferred — raster fence still in flight.");
+                EngineDiagnostics.PrintEditor("[VulkanRT] Mesh invalidation deferred — raster fence still in flight.");
                 return;
             }
 

@@ -26,6 +26,17 @@ namespace Virtual3D.World
     }
 
     /// <summary>
+    /// Vogel-disk PCF sample count for directional soft shadows (when Smooth is on).
+    /// High=16, Mid=8, Low=4 taps, rotated with interleaved gradient noise.
+    /// </summary>
+    public enum SoftShadowsQuality
+    {
+        High,
+        Mid,
+        Low
+    }
+
+    /// <summary>
     /// Whether this light is expected to move. Static point lights cache a cube of unmoving
     /// casters. Moving point lights redraw the full cube, because a light-space cache is
     /// wrong as soon as the light moves.
@@ -79,6 +90,7 @@ namespace Virtual3D.World
     {
         private LightShadowQuality _shadowQuality = LightShadowQuality.Mid;
         private int _shadowResolution = LightShadowQualityUtil.MidPixels;
+        private SoftShadowsQuality _softShadowsQuality = SoftShadowsQuality.Mid;
 
         [Browsable(false)]
         public int ShadowMapIdx { get; set; } = -1;
@@ -156,6 +168,20 @@ namespace Virtual3D.World
             }
         }
 
+        [ShowInEditor]
+        [Category("Shadows")]
+        [Description("Directional only: soft penumbra via Vogel-disk PCF (rotated per pixel). Off keeps hard clipmap edges.")]
+        public bool Smooth { get; set; }
+
+        [ShowInEditor]
+        [Category("Shadows")]
+        [Description("Directional soft-shadow filter quality when Smooth is on. High=16, Mid=8, Low=4 Vogel taps.")]
+        public SoftShadowsQuality SoftShadowsQuality
+        {
+            get => _softShadowsQuality;
+            set => _softShadowsQuality = value;
+        }
+
         [Browsable(false)]
         [Category("Shadows")]
         public float ShadowBias { get; set; } = 0.005f;
@@ -193,7 +219,17 @@ namespace Virtual3D.World
             if (Type == Light3DType.Directional && propertyName == nameof(Range))
                 return false;
 
-            if (!CastShadows && (propertyName == nameof(SourceRadius) || propertyName == nameof(ShadowQuality)))
+            if (!CastShadows && (propertyName == nameof(SourceRadius)
+                || propertyName == nameof(ShadowQuality)
+                || propertyName == nameof(Smooth)
+                || propertyName == nameof(SoftShadowsQuality)))
+                return false;
+
+            if (Type != Light3DType.Directional
+                && (propertyName == nameof(Smooth) || propertyName == nameof(SoftShadowsQuality)))
+                return false;
+
+            if (propertyName == nameof(SoftShadowsQuality) && !Smooth)
                 return false;
 
             return base.IsPropertyVisible(propertyName);

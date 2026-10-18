@@ -26,58 +26,54 @@ void main() {
     vec4 rayRGBA = texelFetch(rayColor, coords, 0);
     float rayDepth = rayRGBA.a;
 
-    // Never punch out raster sky/background with RT misses (EnvIntensity 0 → black).
+    // No raster underlay for Full-RT — Raytraced meshes are absent from the G-buffer, so
+    // their pixels are sky until TraceRays hits. Misses stay sky (not a silent raster copy).
+    // Primary rays pass through Rasterizer meshes: reject far hits behind nearer raster.
     vec4 finalColor = rasterRGBA;
     bool rasterIsSky = rDepth >= 9999.0;
     bool rayHit = rayDepth > 0.0 && rayDepth < 9999.0
         && !isnan(rayDepth) && !isinf(rayDepth);
-    if (rayHit && !rasterIsSky)
+    bool rayBehindRaster = rayHit && !rasterIsSky
+        && rayDepth > (rDepth + max(1.0, rDepth * 0.02));
+    bool useRt = rayHit && (rasterIsSky || !rayBehindRaster);
+    if (useRt)
     {
-        // Primary rays only hit RenderKind.Raytraced (mask 0x01). Prefer RT shading when
-        // the hit is at/nearer than the raster surface (same mesh fallback, or RT in front).
-        // Wide relative slack: planar hitT vs abs(view Z) can disagree by meters at range.
-        float slack = max(2.0, rDepth * 0.08);
-        if (rayDepth <= rDepth + slack)
+        if (push.enableRtAa == 0 || rasterIsSky)
         {
-            if (push.enableRtAa == 0)
+            finalColor = vec4(rayRGBA.rgb, 1.0);
+        }
+        else
+        {
+            vec3 rtColor = rayRGBA.rgb;
+            float edge = 0.0;
+            vec3 sum = rtColor;
+            float wsum = 1.0;
+            ivec2 offs[4] = ivec2[](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+            for (int i = 0; i < 4; i++)
             {
-                finalColor = vec4(rayRGBA.rgb, 1.0);
-            }
-            else
-            {
-                // Soften RT silhouettes: cross-filter when a neighbor is a miss or depth jump
-                // so 1spp edges do not stair-step against MSAA raster.
-                vec3 rtColor = rayRGBA.rgb;
-                float edge = 0.0;
-                vec3 sum = rtColor;
-                float wsum = 1.0;
-                ivec2 offs[4] = ivec2[](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
-                for (int i = 0; i < 4; i++)
+                ivec2 nc = coords + offs[i];
+                if (nc.x < 0 || nc.y < 0 || nc.x >= size.x || nc.y >= size.y)
+                    continue;
+                vec4 n = texelFetch(rayColor, nc, 0);
+                bool nHit = n.a > 0.0 && n.a < 9999.0
+                    && !isnan(n.a) && !isinf(n.a);
+                if (!nHit)
                 {
-                    ivec2 nc = coords + offs[i];
-                    if (nc.x < 0 || nc.y < 0 || nc.x >= size.x || nc.y >= size.y)
-                        continue;
-                    vec4 n = texelFetch(rayColor, nc, 0);
-                    bool nHit = n.a > 0.0 && n.a < 9999.0
-                        && !isnan(n.a) && !isinf(n.a);
-                    if (!nHit)
-                    {
-                        edge = 1.0;
-                        continue;
-                    }
-                    float dz = abs(n.a - rayDepth);
-                    if (dz > max(0.5, rayDepth * 0.02))
-                    {
-                        edge = 1.0;
-                        continue;
-                    }
-                    sum += n.rgb;
-                    wsum += 1.0;
+                    edge = 1.0;
+                    continue;
                 }
-                rtColor = sum / max(wsum, 1.0);
-                float mixRt = mix(1.0, 0.7, edge);
-                finalColor = mix(rasterRGBA, vec4(rtColor, 1.0), mixRt);
+                float dz = abs(n.a - rayDepth);
+                if (dz > max(0.5, rayDepth * 0.02))
+                {
+                    edge = 1.0;
+                    continue;
+                }
+                sum += n.rgb;
+                wsum += 1.0;
             }
+            rtColor = sum / max(wsum, 1.0);
+            float mixRt = mix(1.0, 0.7, edge);
+            finalColor = mix(rasterRGBA, vec4(rtColor, 1.0), mixRt);
         }
     }
 

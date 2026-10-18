@@ -102,12 +102,11 @@ void main() {
         roughness = SpecularAARoughness(N, clamp(params.uSurface.x, 0.04, 1.0));
     }
 
-    // Match vis_resolve: fragment UV is the jitter-stable current position.
+    // FSR/AMD: MV = prevUV − currUV. No Halton subtract.
     vec2 res = frame.uJitter.zw;
     vec2 currUv = gl_FragCoord.xy / max(res, vec2(1.0));
     vec2 prevUv = (vPrevClip.xy / max(vPrevClip.w, 1e-5)) * vec2(0.5, -0.5) + 0.5;
-    vec2 vel = currUv - prevUv;
-    vel -= vec2(frame.uJitter.x * 0.5, -frame.uJitter.y * 0.5);
+    vec2 vel = prevUv - currUv;
 
     float linearDepth = length(vViewPos);
 

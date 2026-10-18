@@ -28,9 +28,6 @@ namespace Virtual3D.Core
         /// <summary>When false, suppresses the editor FPS counter overlay (e.g. for the installer).</summary>
         public bool ShowFpsOverlay { get; set; } = true;
 
-        /// <summary>Last paced editor-navigation present. Zero when the camera is idle.</summary>
-        private long _navPaceStamp;
-        
         private double _fpsTimer = 0;
         private int _fpsCount = 0;
         private int _currentFps = 0;
@@ -632,6 +629,7 @@ namespace Virtual3D.Core
             _processingStateUpdate = true;
             try
             {
+                FrameDefer.Run(FramePhase.BeforeUpdate);
                 GetCurrentState()?.UpdateState(args);
             }
             finally
@@ -824,7 +822,9 @@ namespace Virtual3D.Core
                         asyncGamePresent, ref swapchainUiSignaled, swapchain, args);
                     if (!drewStandaloneIntro)
                     {
+                        FrameDefer.Run(FramePhase.BeforeRender);
                         GetCurrentState()?.RenderState(args);
+                        FrameDefer.Run(FramePhase.AfterRender);
                         if (asyncGamePresent && Draw.Draw2D.TakeDefaultEndSignalUsed())
                             swapchainUiSignaled = true;
                     }
@@ -885,6 +885,7 @@ namespace Virtual3D.Core
                 presentWaitSem = swapchain.UiDrawFinishedSemaphore;
             }
 
+            FrameDefer.Run(FramePhase.BeforePresent);
             Profiler.BeginSampleIfCapturing("Window: TransitionToPresent");
             var presentResult = Vulkan.VulkanEngine.TransitionSwapchainImage(
                 imageIndex,
@@ -946,44 +947,11 @@ namespace Virtual3D.Core
             // AfterPresent kicks deferred SceneView 3D (sampled inside SceneView / GameRenderer).
             try { AfterSwapchainPresent?.Invoke(); }
             catch (Exception ex) { Console.WriteLine($"[LightWindow] AfterSwapchainPresent: {ex.Message}"); }
-
-            PaceEditorNavigation();
+            FrameDefer.Run(FramePhase.AfterPresent);
 
             if (!_isSplashActive)
                 NotificationManager.Render();
 
-        }
-
-        /// <summary>
-        /// While the editor camera is navigating, hold the loop to 120 Hz so a fast GPU
-        /// does not present uneven slices of mouse motion. A slower GPU is left alone.
-        /// </summary>
-        private void PaceEditorNavigation()
-        {
-            const int targetHz = 120;
-            if (!Draw.GameRenderer.EditorViewportNavigating)
-            {
-                _navPaceStamp = 0;
-                return;
-            }
-
-            long now = System.Diagnostics.Stopwatch.GetTimestamp();
-            long interval = System.Diagnostics.Stopwatch.Frequency / targetHz;
-            if (_navPaceStamp != 0)
-            {
-                long target = _navPaceStamp + interval;
-                if (now < target)
-                {
-                    int ms = (int)((target - now) * 1000 / System.Diagnostics.Stopwatch.Frequency);
-                    if (ms > 1)
-                        System.Threading.Thread.Sleep(ms - 1);
-                    while (System.Diagnostics.Stopwatch.GetTimestamp() < target)
-                    {
-                    }
-                }
-            }
-
-            _navPaceStamp = System.Diagnostics.Stopwatch.GetTimestamp();
         }
 
         private bool TryRenderStandaloneIntroVideo(
@@ -1063,7 +1031,9 @@ namespace Virtual3D.Core
             {
                 try
                 {
+                    FrameDefer.Run(FramePhase.BeforeRender);
                     GetCurrentState()?.RenderState(args);
+                    FrameDefer.Run(FramePhase.AfterRender);
                     if (!ProjectInfo.IsStandaloneGamePlayer && ProjectInfo.Mode != EngineMode.Game)
                         FloatingWindowManager.Render();
 
@@ -1087,10 +1057,11 @@ namespace Virtual3D.Core
                 }
             }
 
+            FrameDefer.Run(FramePhase.BeforePresent);
             api.EndFrame();
             try { AfterSwapchainPresent?.Invoke(); }
             catch (Exception ex) { Console.WriteLine($"[LightWindow] AfterSwapchainPresent: {ex.Message}"); }
-            PaceEditorNavigation();
+            FrameDefer.Run(FramePhase.AfterPresent);
             if (!_isSplashActive)
                 NotificationManager.Render();
         }

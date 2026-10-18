@@ -3,6 +3,7 @@ using OpenTK.Mathematics;
 using Virtual3D.Core;
 using Virtual3D.ECS;
 using Virtual3D.Graphics.Vulkan;
+using Virtual3D.World;
 
 namespace Virtual3D.Draw
 {
@@ -270,6 +271,7 @@ namespace Virtual3D.Draw
             _shadowIndirectInstances.Clear();
             _shadowIndirectCmds.Clear();
             _shadowIndirectAabbs.Clear();
+            _shadowIndirectEntities.Clear();
             _shadowTranslucentAabbs.Clear();
             int unresolved = 0;
 
@@ -302,6 +304,7 @@ namespace Virtual3D.Draw
                     _shadowIndirectInstances.Clear();
                     _shadowIndirectCmds.Clear();
                     _shadowIndirectAabbs.Clear();
+                    _shadowIndirectEntities.Clear();
                     _shadowTranslucentAabbs.Clear();
                     _shadowIndirectSlotValid[0] = false;
                     _shadowIndirectSlotValid[1] = false;
@@ -316,6 +319,7 @@ namespace Virtual3D.Draw
                     AlbedoMapIdx = -1
                 });
                 _shadowIndirectAabbs.Add(ResolveShadowCasterWorldAabb(renderable, registry.Transforms[e]));
+                _shadowIndirectEntities.Add(e);
                 _shadowIndirectCmds.Add(new DrawIndexedIndirectCommand
                 {
                     IndexCount = indexCount,
@@ -566,6 +570,117 @@ namespace Virtual3D.Draw
                 _shadowFaceCmdBuffer.Write(byteOffset, p, bytes);
 
             if (!TryRecordShadowIndirectNative(cmd, push.View, push.Proj, push.LightPos, push.FarPlane, push.LightType, faceDir, _shadowFaceCmdBuffer, (uint)byteOffset))
+                return false;
+            _shadowIndirectUsed = true;
+            return true;
+        }
+
+        /// <summary>
+        /// Directional CSM / spot 2D shadow. Uses the caster BVH to zero InstanceCount for
+        /// draws outside the cascade frustum (same slot layout as point-face indirect).
+        /// </summary>
+        private unsafe bool DrawDirectionalCascadeIndirect(CommandBuffer cmd, in ShadowPushConstants push, ECSRegistry registry)
+        {
+            if (!_shadowIndirectReady || _rainHeightCaptureAllOpaque)
+                return false;
+            if (_pointShadowCasterFilter == PointShadowCasterFilter.TranslucentOnly)
+                return false;
+            if (_shadowIndirectDrawCount == 0)
+            {
+                _shadowIndirectUsed = true;
+                return true;
+            }
+            if (_shadowIndirectAabbs.Count != _shadowIndirectCmds.Count
+                || _shadowIndirectEntities.Count != _shadowIndirectCmds.Count)
+                return DrawShadowMapIndirect(cmd, push);
+
+            EnsurePointFaceFrustum(push);
+            EnsureShadowCasterBvh(registry);
+
+            int n = _shadowIndirectCmds.Count;
+            if (_shadowFaceCmdCursor + n > _shadowFaceCmdCapacity || _shadowFaceCmdBuffer == null)
+                return false;
+
+            bool useBvh = !_shadowCasterBvh.IsEmpty;
+            if (useBvh)
+            {
+                _shadowCasterBvhCandidates.Clear();
+                _shadowCasterBvh.GatherInFrustum(_shadowFrustum, _shadowCasterBvhCandidates);
+                _shadowBvhVisibleSet.Clear();
+                for (int i = 0; i < _shadowCasterBvhCandidates.Count; i++)
+                    _shadowBvhVisibleSet.Add(_shadowCasterBvhCandidates[i]);
+            }
+
+            _shadowFaceCmds.Clear();
+            int visible = 0;
+            Vector3 cam = _rt.CurrentCamPos;
+            bool filterStatic = _pointShadowCasterFilter == PointShadowCasterFilter.StaticOpaque;
+            bool filterDynamic = _pointShadowCasterFilter == PointShadowCasterFilter.DynamicOpaque;
+            for (int i = 0; i < n; i++)
+            {
+                var command = _shadowIndirectCmds[i];
+                var aabb = _shadowIndirectAabbs[i];
+                int entity = _shadowIndirectEntities[i];
+
+                if (filterStatic || filterDynamic)
+                {
+                    bool isStatic = registry.Renderables[entity].MovementType != MovementType.Dynamic;
+                    if (filterStatic && !isStatic)
+                    {
+                        command.InstanceCount = 0;
+                        _shadowFaceCmds.Add(command);
+                        continue;
+                    }
+                    if (filterDynamic && isStatic)
+                    {
+                        command.InstanceCount = 0;
+                        _shadowFaceCmds.Add(command);
+                        continue;
+                    }
+                }
+
+                bool inView = useBvh
+                    ? _shadowBvhVisibleSet.Contains(entity)
+                    : _shadowFrustum.Intersects(aabb);
+
+                if (inView && _sunShadowMaskBake && SunShadowMaskSkipVolume(aabb))
+                    inView = false;
+
+                // The baked sun map must include static casters the camera is not near yet.
+                if (inView && push.LightType == 1 && !_sunShadowMaskBake)
+                {
+                    float dx = aabb.Max.X - aabb.Min.X;
+                    float dy = aabb.Max.Y - aabb.Min.Y;
+                    float dz = aabb.Max.Z - aabb.Min.Z;
+                    float extent = Math.Max(dx, Math.Max(dy, dz));
+                    Vector3 center = (aabb.Min + aabb.Max) * 0.5f;
+                    float distSq = (center - cam).LengthSquared;
+                    if (extent < 0.4f && distSq > 80f * 80f)
+                        inView = false;
+                }
+
+                if (!inView)
+                    command.InstanceCount = 0;
+                else
+                    visible++;
+                _shadowFaceCmds.Add(command);
+            }
+
+            if (visible == 0)
+            {
+                _shadowIndirectUsed = true;
+                return true;
+            }
+
+            int cursor = _shadowFaceCmdCursor;
+            _shadowFaceCmdCursor += n;
+            ulong byteOffset = (ulong)cursor * (ulong)sizeof(DrawIndexedIndirectCommand);
+            ulong bytes = (ulong)n * (ulong)sizeof(DrawIndexedIndirectCommand);
+            var span = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_shadowFaceCmds);
+            fixed (DrawIndexedIndirectCommand* p = span)
+                _shadowFaceCmdBuffer.Write(byteOffset, p, bytes);
+
+            if (!TryRecordShadowIndirectNative(cmd, push.View, push.Proj, push.LightPos, push.FarPlane, push.LightType, default, _shadowFaceCmdBuffer, (uint)byteOffset))
                 return false;
             _shadowIndirectUsed = true;
             return true;

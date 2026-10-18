@@ -109,16 +109,63 @@ namespace Virtual3D.Draw
         public static bool EnableRtWater { get; set; } = true;
 
         /// <summary>
-        /// Set while the editor camera is looking, flying, or panning. Saved toggles stay put;
-        /// the frame uses <see cref="UseReflections"/> and the other <c>Use*</c> accessors.
+        /// RT water: screen-space reflect march first (linear depth + scene HDR), TraceRay
+        /// only on low-confidence / off-screen misses (Far Cry 6 / AMD hybrid style).
+        /// </summary>
+        public static bool EnableRtWaterHybridSsr { get; set; } = true;
+
+        /// <summary>
+        /// TraceRays / RT-water map resolution as a fraction of the rasterizer render size
+        /// (<see cref="VulkanRTManager.RenderWidth"/> — already FSR internal res when FSR is on).
+        /// 1.0 = match raster/FSR native; 0.5 = half; clamp 0.25–1.0.
+        /// </summary>
+        public static float TraceResolutionScale { get; set; } = 1f;
+
+        public const float MinTraceResolutionScale = 0.25f;
+        public const float MaxTraceResolutionScale = 1f;
+
+        /// <summary>
+        /// Drop TLAS instances whose world AABB is farther than this (meters) from the camera.
+        /// 0 = off. Spatial BLAS chunks make this effective for merged city meshes.
+        /// </summary>
+        public static float TlasCullDistance { get; set; } = 0f;
+
+        /// <summary>
+        /// Drop TLAS instances whose world AABB is outside the camera frustum.
+        /// Uses per-chunk AABBs so looking away from part of a merged city culls those blocks.
+        /// </summary>
+        public static bool EnableTlasFrustumCull { get; set; } = true;
+
+        /// <summary>
+        /// Shader Execution Reordering in rt_gen (hitObject + reorderThread). Requires
+        /// VK_EXT_ray_tracing_invocation_reorder. Improves coherent closest-hit execution
+        /// on divergent city materials.
+        /// </summary>
+        public static bool EnableSer { get; set; } = true;
+
+        /// <summary>
+        /// Legacy editor-nav cut (WASD/pan used to drop RT reflections/water). Kept false;
+        /// <see cref="UseReflections"/> and other <c>Use*</c> accessors ignore it.
         /// </summary>
         public static bool NavigationQualityCut { get; set; }
 
-        public static bool UseReflections => EnableReflections && !NavigationQualityCut;
-        public static bool UseTemporal => EnableTemporal && !NavigationQualityCut;
-        public static bool UseDistanceRtAa => EnableDistanceRtAa && !NavigationQualityCut;
-        public static bool UseRtAntiAliasing => EnableRtAntiAliasing && !NavigationQualityCut;
-        public static bool UseRtWater => EnableRtWater && !NavigationQualityCut;
+        public static bool UseReflections => EnableReflections;
+        public static bool UseTemporal => EnableTemporal;
+        public static bool UseDistanceRtAa => EnableDistanceRtAa;
+        public static bool UseRtAntiAliasing => EnableRtAntiAliasing;
+        public static bool UseRtWater => EnableRtWater;
+        public static bool UseRtWaterHybridSsr => EnableRtWaterHybridSsr;
+        /// <summary>True when TraceRays / RT water should run below full render resolution.</summary>
+        public static bool UseScaledTracing => TraceResolutionScale < 0.999f;
+        public static bool UseSer => EnableSer;
+
+        /// <summary>Pixel extent for TraceRays / RT-water maps from the current raster render size.</summary>
+        public static void GetTraceExtent(int renderWidth, int renderHeight, out int traceW, out int traceH)
+        {
+            float s = Math.Clamp(TraceResolutionScale, MinTraceResolutionScale, MaxTraceResolutionScale);
+            traceW = Math.Max(1, (int)MathF.Round(renderWidth * s));
+            traceH = Math.Max(1, (int)MathF.Round(renderHeight * s));
+        }
 
         public static void NotifyManualEdit()
         {
@@ -144,6 +191,11 @@ namespace Virtual3D.Draw
             EnableRtAntiAliasing = true;
             EnableDistanceRtAa = true;
             EnableRtWater = true;
+            EnableRtWaterHybridSsr = true;
+            TraceResolutionScale = 1f;
+            TlasCullDistance = 0f;
+            EnableTlasFrustumCull = true;
+            EnableSer = true;
             ReflectionMetallicMin = 0f;
             Clamp();
         }
@@ -306,6 +358,11 @@ namespace Virtual3D.Draw
                     TemporalHistory = 0.8f;
                     SpatialStrength = 0.85f;
                     EnableFireflyClamp = true;
+                    TraceResolutionScale = 0.5f;
+                    // Far enough for bridge→city (~2km); chunk AABBs still drop distant blocks up close.
+                    TlasCullDistance = 4500f;
+                    EnableTlasFrustumCull = true;
+                    EnableSer = true;
                     break;
                 case RaytracingSetup.HighQuality:
                     BounceCount = 6;
@@ -350,6 +407,8 @@ namespace Virtual3D.Draw
             NormalSensitivity = Math.Clamp(NormalSensitivity, 0.1f, 4f);
             LumaSensitivity = Math.Clamp(LumaSensitivity, 0.1f, 4f);
             TemporalHistory = Math.Clamp(TemporalHistory, 0f, 0.99f);
+            TlasCullDistance = Math.Clamp(TlasCullDistance, 0f, 1_000_000f);
+            TraceResolutionScale = Math.Clamp(TraceResolutionScale, MinTraceResolutionScale, MaxTraceResolutionScale);
         }
 
         private static void ApplyPipelineDefaults()
@@ -385,6 +444,11 @@ namespace Virtual3D.Draw
             EnableRtAntiAliasing = true;
             EnableDistanceRtAa = true;
             EnableRtWater = true;
+            EnableRtWaterHybridSsr = true;
+            TraceResolutionScale = 1f;
+            TlasCullDistance = 0f;
+            EnableTlasFrustumCull = true;
+            EnableSer = true;
         }
     }
 }

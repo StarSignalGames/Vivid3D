@@ -73,6 +73,13 @@ namespace Virtual3D.Graphics
         public abstract void SetRtComplete(int frameIdx, ulong value);
         public abstract void SetPpComplete(int frameIdx, ulong value);
         public abstract void SetPresentationReady(int frameIdx, ulong value);
+        /// <summary>Set presentation ready only if the slot has no pre-reserved value.</summary>
+        public virtual void SetPresentationReadyIfUnreserved(int frameIdx, ulong value)
+        {
+            if (PresentationReady(frameIdx) != 0)
+                return;
+            SetPresentationReady(frameIdx, value);
+        }
         public abstract ulong ComputeComplete(int frameIdx);
         public abstract ulong RasterComplete(int frameIdx);
         public abstract ulong RtComplete(int frameIdx);

@@ -4,6 +4,7 @@
 #include "rt_light.glsl"
 #include "vsm_shadow.glsl"
 #include "directional_csm.glsl"
+#include "vsm_directional_eval.glsl" // Smooth Vogel-disk PCF + SoftShadowsQuality
 #include "point_shadow_sample.glsl"
 #include "soft_shadow_pcss.glsl"
 layout(location = 0) out vec4 outColor;
@@ -489,6 +490,7 @@ float Shadow2D(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
 vec3 ShadowForLight(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light, bool isPoint, float viewDepth) {
     if (light.ShadowMapIdx < 0) return vec3(1.0);
     if (light.Pad2 == 1) return vec3(ShadowVsm(fragWorldPos, N, L_world, light));
+    if (light.Pad2 == 3) return vec3(EvaluateDirectionalVSM(uint(max(light.ShadowMapIdx, 0)), fragWorldPos, N));
     if (light.Pad2 == 2) return vec3(ShadowDirectionalCsm(fragWorldPos, N, L_world, light, viewDepth));
     if (isPoint)
         return ShadowPoint(fragWorldPos, N, L_world, light);

@@ -1,4 +1,5 @@
 using Virtual3D.Core;
+using Virtual3D.Input;
 using Virtual3D.UI;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
@@ -13,7 +14,9 @@ namespace VirtualEditor.UI
         private readonly IHBox _filterBar;
         private readonly ICheckbox _chkErrors;
         private readonly ICheckbox _chkWarnings;
+        private readonly TextButton _btnCopy;
         private readonly IConsoleTextEditor _consoleEditor;
+        private float _copyFlashLeft;
 
         public IConsoleWindow()
         {
@@ -60,13 +63,31 @@ namespace VirtualEditor.UI
                 TextColor = IConsoleTextEditor.WarningColor,
                 OnValueChanged = v => _consoleEditor.ShowWarnings = v
             };
+            _btnCopy = new TextButton
+            {
+                Text = Loc.T("Copy"),
+                Size = new Vector2(72, 22),
+                TextScale = 0.72f,
+                Tooltip = Loc.T("Copy console text to clipboard (honors Error/Warning filters)")
+            };
+            _btnCopy.OnClick = CopyFilteredToClipboard;
+
             _filterBar.AddChild(_chkErrors);
             _filterBar.AddChild(_chkWarnings);
+            _filterBar.AddChild(_btnCopy);
 
             AddChild(_filterBar);
             AddChild(_consoleEditor);
 
             RegisterEditorConsole();
+        }
+
+        private void CopyFilteredToClipboard()
+        {
+            string text = _consoleEditor.GetFilteredPlainText() ?? "";
+            GameInput.ClipboardString = text;
+            _btnCopy.Text = Loc.T("Copied");
+            _copyFlashLeft = 1.25f;
         }
 
         public void RegisterEditorConsole()
@@ -96,6 +117,13 @@ namespace VirtualEditor.UI
         public override void OnUpdate(FrameEventArgs args)
         {
             base.OnUpdate(args);
+
+            if (_copyFlashLeft > 0f)
+            {
+                _copyFlashLeft -= (float)args.Time;
+                if (_copyFlashLeft <= 0f)
+                    _btnCopy.Text = Loc.T("Copy");
+            }
 
             float consoleOffset = GetContentOffset();
             _filterBar.Position = new Vector2(1, consoleOffset);

@@ -34,7 +34,8 @@ void main() {
     if (velPx < 0.35)
         velocity = vec2(0.0);
 
-    vec2 historyUV = uv - velocity;
+    // Velocity is FSR/AMD convention (prev − curr); history = curr + MV.
+    vec2 historyUV = uv + velocity;
 
     vec3 currentColor = textureLod(uCurrentColor, currentUv, 0.0).rgb;
 

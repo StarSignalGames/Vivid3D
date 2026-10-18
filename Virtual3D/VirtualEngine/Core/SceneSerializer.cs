@@ -317,6 +317,16 @@ namespace Virtual3D.Core
             public bool RtEnableRtAntiAliasing { get; set; } = true;
             public bool RtEnableDistanceRtAa { get; set; } = true;
             public bool RtEnableRtWater { get; set; } = true;
+            public bool RtEnableRtWaterHybridSsr { get; set; } = true;
+            /// <summary>1.0 = raster/FSR render size. Legacy scenes may omit this.</summary>
+            public float RtTraceResolutionScale { get; set; } = 1f;
+            /// <summary>Legacy; migrated into <see cref="RtTraceResolutionScale"/> on load.</summary>
+            public bool RtEnableRtWaterHalfRes { get; set; } = true;
+            /// <summary>Legacy; migrated into <see cref="RtTraceResolutionScale"/> on load.</summary>
+            public bool RtEnableHalfResTracing { get; set; } = false;
+            public float RtTlasCullDistance { get; set; } = 0f;
+            public bool RtEnableTlasFrustumCull { get; set; } = true;
+            public bool RtEnableSer { get; set; } = true;
         }
 
         /// <summary>Serialized post-process instance (type + Enabled + all writable public properties).</summary>
@@ -1330,7 +1340,14 @@ namespace Virtual3D.Core
                 RtEnableRtAntiAliasing = RtSettings.EnableRtAntiAliasing,
                 RtEnableDistanceRtAa = RtSettings.EnableDistanceRtAa,
                 RtEnableRtWater = RtSettings.EnableRtWater,
-                RtTemporalHistory = RtSettings.TemporalHistory
+                RtEnableRtWaterHybridSsr = RtSettings.EnableRtWaterHybridSsr,
+                RtTraceResolutionScale = RtSettings.TraceResolutionScale,
+                RtEnableRtWaterHalfRes = RtSettings.TraceResolutionScale <= 0.55f,
+                RtTemporalHistory = RtSettings.TemporalHistory,
+                RtEnableHalfResTracing = RtSettings.TraceResolutionScale <= 0.55f,
+                RtTlasCullDistance = RtSettings.TlasCullDistance,
+                RtEnableTlasFrustumCull = RtSettings.EnableTlasFrustumCull,
+                RtEnableSer = RtSettings.EnableSer
             };
 
             EnsureStandardPostProcesses(GameRenderer.PostProcesses);
@@ -1869,6 +1886,18 @@ namespace Virtual3D.Core
                     RtSettings.EnableRtAntiAliasing = scene.RenderSettings.RtEnableRtAntiAliasing;
                     RtSettings.EnableDistanceRtAa = scene.RenderSettings.RtEnableDistanceRtAa;
                     RtSettings.EnableRtWater = scene.RenderSettings.RtEnableRtWater;
+                    RtSettings.EnableRtWaterHybridSsr = scene.RenderSettings.RtEnableRtWaterHybridSsr;
+                    float scale = scene.RenderSettings.RtTraceResolutionScale;
+                    if (scale <= 0f || float.IsNaN(scale))
+                        scale = 1f;
+                    // Legacy Half-Res TraceRays → 0.5 when the new float was omitted (still default 1).
+                    if (scene.RenderSettings.RtEnableHalfResTracing
+                        && Math.Abs(scale - 1f) < 0.0001f)
+                        scale = 0.5f;
+                    RtSettings.TraceResolutionScale = scale;
+                    RtSettings.TlasCullDistance = scene.RenderSettings.RtTlasCullDistance;
+                    RtSettings.EnableTlasFrustumCull = scene.RenderSettings.RtEnableTlasFrustumCull;
+                    RtSettings.EnableSer = scene.RenderSettings.RtEnableSer;
                     // Old Default+LookingGlass factory left EnvIntensity 0 and dielectrics off —
                     // Full RT looked flat (no IBL, no glossy bounce). Promote that combo only.
                     if (RtSettings.Setup == RaytracingSetup.Default
@@ -2643,6 +2672,8 @@ namespace Virtual3D.Core
                 data.Properties["CastShadows"] = light.CastShadows;
                 data.Properties["HasSpecular"] = light.HasSpecular;
                 data.Properties["ShadowQuality"] = light.ShadowQuality.ToString();
+                data.Properties["Smooth"] = light.Smooth;
+                data.Properties["SoftShadowsQuality"] = light.SoftShadowsQuality.ToString();
                 data.Properties["Mobility"] = light.Mobility.ToString();
                 data.Properties["ShadowResolution"] = light.ShadowResolution;
                 data.Properties["ShadowBias"] = light.ShadowBias;
@@ -3719,6 +3750,10 @@ namespace Virtual3D.Core
                                 int legacyRes = GetPropInt(data.Properties, "ShadowResolution", LightShadowQualityUtil.MidPixels);
                                 comp.ShadowResolution = legacyRes;
                             }
+                            comp.Smooth = GetPropBool(data.Properties, "Smooth", false);
+                            if (data.Properties.TryGetValue("SoftShadowsQuality", out var softObj)
+                                && Enum.TryParse(softObj?.ToString(), ignoreCase: true, out SoftShadowsQuality softQuality))
+                                comp.SoftShadowsQuality = softQuality;
                             if (data.Properties.TryGetValue("Mobility", out var mobilityObj)
                                 && Enum.TryParse(mobilityObj?.ToString(), ignoreCase: true, out LightMobility mobility))
                                 comp.Mobility = mobility;

@@ -153,7 +153,12 @@ namespace VirtualEditor.UI
         private ICheckbox _chkRtAntiAliasing = null!;
         private ICheckbox _chkRtDistanceAa = null!;
         private ICheckbox _chkRtWater = null!;
+        private ICheckbox _chkRtWaterHybridSsr = null!;
+        private NumberInput _txtRtTraceScale = null!;
+        private ICheckbox _chkRtTlasFrustumCull = null!;
+        private ICheckbox _chkRtSer = null!;
         private ICheckbox _chkRtFirefly = null!;
+        private NumberInput _txtRtTlasCullDistance = null!;
         private NumberInput _txtRtFireflyThreshold = null!;
         private NumberInput _txtRtFireflyMix = null!;
         private NumberInput _txtRtSpatialStrength = null!;
@@ -421,6 +426,19 @@ namespace VirtualEditor.UI
             _chkRtDistanceAa.OnValueChanged = v => { RtSettings.EnableDistanceRtAa = v; DirtyRt(); };
             _chkRtWater = AddCheckbox(rayTracing, "Enable RT Water", RtSettings.EnableRtWater);
             _chkRtWater.OnValueChanged = v => { RtSettings.EnableRtWater = v; DirtyRt(); };
+            _chkRtWaterHybridSsr = AddCheckbox(rayTracing, "RT Water Hybrid SSR", RtSettings.EnableRtWaterHybridSsr);
+            _chkRtWaterHybridSsr.OnValueChanged = v => { RtSettings.EnableRtWaterHybridSsr = v; DirtyRt(); };
+            rayTracing.AddChild(SectionLabel("Performance"));
+            rayTracing.AddChild(HintLabel("Trace scale is relative to raster/FSR render size (1.0 = match). Below 1 upsamples before denoise. TLAS cull: 0 = off."));
+            _txtRtTraceScale = AddFloatField(rayTracing, "RT Trace Scale", RtSettings.TraceResolutionScale,
+                RtSettings.MinTraceResolutionScale, RtSettings.MaxTraceResolutionScale);
+            _txtRtTraceScale.OnTextChanged = _ => ApplyRtFields();
+            _chkRtTlasFrustumCull = AddCheckbox(rayTracing, "TLAS Frustum Cull", RtSettings.EnableTlasFrustumCull);
+            _chkRtTlasFrustumCull.OnValueChanged = v => { RtSettings.EnableTlasFrustumCull = v; MarkRtCustom(); DirtyRt(); };
+            _chkRtSer = AddCheckbox(rayTracing, "SER (Shader Execution Reorder)", RtSettings.EnableSer);
+            _chkRtSer.OnValueChanged = v => { RtSettings.EnableSer = v; MarkRtCustom(); DirtyRt(); };
+            _txtRtTlasCullDistance = AddFloatField(rayTracing, "TLAS Cull Distance", RtSettings.TlasCullDistance, 0f, 1_000_000f);
+            _txtRtTlasCullDistance.OnTextChanged = _ => ApplyRtFields();
             _txtRtTemporalHistory.OnTextChanged = _ => ApplyRtFields();
 
             var environment = CreateCategoryPanel(RenderSettingsCategory.Environment);
@@ -887,6 +905,10 @@ namespace VirtualEditor.UI
             _chkEmissiveBloom.OnValueChanged = v =>
             {
                 GameRenderer.EnableEmissiveBloom = v;
+                if (!v)
+                    EngineSettings.Current.BloomQuality = PostEffectQuality.Off;
+                else if (EngineSettings.Current.BloomQuality == PostEffectQuality.Off)
+                    EngineSettings.Current.BloomQuality = PostEffectQuality.Mid;
                 UpdateBloomSectionEnabled();
                 InvalidateRenderer();
             };
@@ -988,6 +1010,28 @@ namespace VirtualEditor.UI
                 TextColor = new Vector4(0.72f, 0.72f, 0.55f, 1f)
             });
 
+            performance.AddChild(SectionLabel("Ray Tracing Resolution"));
+            performance.AddChild(new TextLabel
+            {
+                Text = "1.0 = same pixels as rasterizer output (FSR internal size when FSR is on). 0.5 = half.",
+                Size = new Vector2(_formWidth, 36),
+                TextScale = 0.62f,
+                TextColor = new Vector4(0.72f, 0.72f, 0.55f, 1f)
+            });
+            // Shared control with Ray Tracing → Performance (same RtSettings field).
+            var perfRtScale = AddFloatField(performance, "RT Trace Scale", RtSettings.TraceResolutionScale,
+                RtSettings.MinTraceResolutionScale, RtSettings.MaxTraceResolutionScale);
+            perfRtScale.OnTextChanged = _ =>
+            {
+                perfRtScale.CommitPendingEdit();
+                RtSettings.TraceResolutionScale = (float)perfRtScale.Value;
+                RtSettings.Clamp();
+                MarkRtCustom();
+                DirtyRt();
+                if (_txtRtTraceScale != null && !_txtRtTraceScale.IsEditing)
+                    _txtRtTraceScale.SetValue(RtSettings.TraceResolutionScale, notify: false);
+            };
+
             performance.AddChild(SectionLabel("Resolution Paths"));
             _chkHalfResShading = AddCheckbox(performance, "Half-Res Deferred Shading", GameRenderer.HalfResShading);
             _chkHalfResShading.OnValueChanged = v => { GameRenderer.HalfResShading = v; InvalidateRenderer(); };
@@ -1016,15 +1060,49 @@ namespace VirtualEditor.UI
             {
                 if (GameRenderer.Current != null && v is GameRenderer.UpScalingType t)
                 {
-                    GameRenderer.Current.Upscaling = t;
-                    EngineSettings.Current.AiScaling = EngineSettings.FromUpscaling(t);
+                    if (t == GameRenderer.UpScalingType.FSR3)
+                    {
+                        GameRenderer.Current.EnableFsr3Quality();
+                        EngineSettings.Current.AiScaling = AiScalingMode.FSR3;
+                        if (_txtRenderScale != null)
+                            _txtRenderScale.SetValue(GameRenderer.Current.RenderScale, notify: false);
+                        if (_upscaleSelector != null)
+                            _upscaleSelector.SelectedValue = GameRenderer.UpScalingType.FSR3;
+                    }
+                    else
+                    {
+                        // AiScaling first so NotifyChanged→ApplyUpscaling does not briefly keep
+                        // FSR3 while forcing scale to 1 (and so leaving FSR restores Half-RT).
+                        EngineSettings.Current.AiScaling = EngineSettings.FromUpscaling(t);
+                        if (t == GameRenderer.UpScalingType.None)
+                        {
+                            EngineSettings.Current.RenderScale = 1f;
+                            GameRenderer.Current.RenderScale = 1f;
+                            GameRenderer.Current.Upscaling = GameRenderer.UpScalingType.None;
+                            // Upscaling may already be None during Resizing — still force Off.
+                            GameRenderer.Current.CancelFsrLifecycle();
+                            if (_txtRenderScale != null)
+                                _txtRenderScale.SetValue(1f, notify: false);
+                        }
+                        else
+                        {
+                            GameRenderer.Current.Upscaling = t;
+                        }
+                    }
                 }
                 InvalidateRenderer();
             };
             upscaleRow.AddChild(_upscaleSelector);
             performance.AddChild(upscaleRow);
             _txtRenderScale = AddFloatField(performance, "Internal Render Scale", CurrentRenderScale(), 0.25f, 2f);
-            _txtRenderScale.OnTextChanged = _ => ApplyRenderScale();
+            // Apply on Enter / focus-lost only — live OnTextChanged while typing "0.5" applies 0→0.25
+            // mid-edit and rebuilds all RTs + FSR (Release freeze).
+            _txtRenderScale.OnTextChanged = _ =>
+            {
+                if (_txtRenderScale.IsEditing)
+                    return;
+                ApplyRenderScale();
+            };
 
             var viewport = CreateCategoryPanel(RenderSettingsCategory.Viewport);
             viewport.AddChild(SectionLabel("Editor Viewport"));
@@ -1306,6 +1384,13 @@ namespace VirtualEditor.UI
             if (_chkRtAntiAliasing != null) _chkRtAntiAliasing.IsChecked = RtSettings.EnableRtAntiAliasing;
             if (_chkRtDistanceAa != null) _chkRtDistanceAa.IsChecked = RtSettings.EnableDistanceRtAa;
             if (_chkRtWater != null) _chkRtWater.IsChecked = RtSettings.EnableRtWater;
+            if (_chkRtWaterHybridSsr != null) _chkRtWaterHybridSsr.IsChecked = RtSettings.EnableRtWaterHybridSsr;
+            if (_txtRtTraceScale != null && !_txtRtTraceScale.IsEditing)
+                _txtRtTraceScale.SetValue(RtSettings.TraceResolutionScale, notify: false);
+            if (_chkRtTlasFrustumCull != null) _chkRtTlasFrustumCull.IsChecked = RtSettings.EnableTlasFrustumCull;
+            if (_chkRtSer != null) _chkRtSer.IsChecked = RtSettings.EnableSer;
+            if (_txtRtTlasCullDistance != null && !_txtRtTlasCullDistance.IsEditing)
+                _txtRtTlasCullDistance.SetValue(RtSettings.TlasCullDistance, notify: false);
             if (_txtRtBounces != null && !_txtRtBounces.IsEditing)
                 _txtRtBounces.SetValue(RtSettings.BounceCount, notify: false);
             if (_txtRtMaxDistance != null && !_txtRtMaxDistance.IsEditing)
@@ -1461,6 +1546,8 @@ namespace VirtualEditor.UI
             _txtRtNormalSensitivity?.CommitPendingEdit();
             _txtRtLumaSensitivity?.CommitPendingEdit();
             _txtRtTemporalHistory?.CommitPendingEdit();
+            _txtRtTlasCullDistance?.CommitPendingEdit();
+            _txtRtTraceScale?.CommitPendingEdit();
 
             if (_txtRtBounces != null) RtSettings.BounceCount = (int)_txtRtBounces.Value;
             if (_txtRtMaxDistance != null) RtSettings.MaxRayDistance = (float)_txtRtMaxDistance.Value;
@@ -1479,6 +1566,8 @@ namespace VirtualEditor.UI
             if (_txtRtNormalSensitivity != null) RtSettings.NormalSensitivity = (float)_txtRtNormalSensitivity.Value;
             if (_txtRtLumaSensitivity != null) RtSettings.LumaSensitivity = (float)_txtRtLumaSensitivity.Value;
             if (_txtRtTemporalHistory != null) RtSettings.TemporalHistory = (float)_txtRtTemporalHistory.Value;
+            if (_txtRtTlasCullDistance != null) RtSettings.TlasCullDistance = (float)_txtRtTlasCullDistance.Value;
+            if (_txtRtTraceScale != null) RtSettings.TraceResolutionScale = (float)_txtRtTraceScale.Value;
             RtSettings.Clamp();
             MarkRtCustom();
             DirtyRt();
@@ -1520,13 +1609,17 @@ namespace VirtualEditor.UI
 
         private void ApplyRenderScale()
         {
+            if (_txtRenderScale.IsEditing)
+                return;
             _txtRenderScale.CommitPendingEdit();
-            if (GameRenderer.Current != null)
-            {
-                float scale = (float)_txtRenderScale.Value;
-                GameRenderer.Current.RenderScale = scale;
-                EngineSettings.Current.RenderScale = scale;
-            }
+            if (GameRenderer.Current == null)
+                return;
+            float scale = (float)_txtRenderScale.Value;
+            if (Math.Abs(GameRenderer.Current.RenderScale - scale) < 0.0001f &&
+                Math.Abs(EngineSettings.Current.RenderScale - scale) < 0.0001f)
+                return;
+            GameRenderer.Current.RenderScale = scale;
+            EngineSettings.Current.RenderScale = scale;
             InvalidateRenderer();
         }
 

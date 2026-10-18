@@ -128,6 +128,10 @@ namespace Virtual3D.Draw
         public bool SupportsTaskShaders { get; private set; }
         public bool SupportsDepthClipEnable { get; private set; }
         public bool SupportsDepthClamp { get; private set; }
+        /// <summary>VK_EXT/NV_ray_tracing_invocation_reorder + feature (hitObject / reorderThread in rt_gen).</summary>
+        public bool SupportsInvocationReorder { get; private set; }
+        /// <summary>True when SER was enabled via the NV alias instead of EXT.</summary>
+        public bool SupportsInvocationReorderNv { get; private set; }
 
         public unsafe void SubmitBarriers(
             CommandBuffer cmd,
@@ -181,6 +185,16 @@ namespace Virtual3D.Draw
             #if DEBUG
             layers.Add("VK_LAYER_KHRONOS_validation");
             #endif
+            // Release A/B: set V3D_VK_VALIDATION=1 to enable the same layer Debug uses
+            // (if hang disappears → sync race; if not → elsewhere).
+            string? validationEnv = Environment.GetEnvironmentVariable("V3D_VK_VALIDATION");
+            if (!string.IsNullOrEmpty(validationEnv) &&
+                (validationEnv == "1" || validationEnv.Equals("true", StringComparison.OrdinalIgnoreCase)) &&
+                !layers.Contains("VK_LAYER_KHRONOS_validation"))
+            {
+                layers.Add("VK_LAYER_KHRONOS_validation");
+                Console.WriteLine("[Vulkan] V3D_VK_VALIDATION=1 — enabling VK_LAYER_KHRONOS_validation (Release A/B)");
+            }
 
             var pExtensions = (byte**)SilkMarshal.StringArrayToPtr(extensions);
             var pLayers = (byte**)SilkMarshal.StringArrayToPtr(layers);
@@ -341,6 +355,8 @@ namespace Virtual3D.Draw
             SupportsDepthClipEnable = _optionalFeatures.DepthClipEnable;
             SupportsFillModeNonSolid = supportedFeatures.FillModeNonSolid;
             SupportsDepthClamp = supportedFeatures.DepthClamp;
+            SupportsInvocationReorder = _optionalFeatures.RayTracingInvocationReorder;
+            SupportsInvocationReorderNv = _optionalFeatures.RayTracingInvocationReorderUseNv;
 
             // Find queue family
             uint queueFamilyCount = 0;
@@ -464,7 +480,6 @@ namespace Virtual3D.Draw
                 KhrAccelerationStructure.ExtensionName,
                 KhrDeferredHostOperations.ExtensionName,
                 KhrBufferDeviceAddress.ExtensionName,
-                "VK_EXT_ray_tracing_invocation_reorder",
                 "VK_KHR_timeline_semaphore",
                 "VK_KHR_push_descriptor",
                 "VK_KHR_16bit_storage",
@@ -473,6 +488,12 @@ namespace Virtual3D.Draw
                 KhrSwapchain.ExtensionName
             };
 
+            if (SupportsInvocationReorder)
+            {
+                extensions.Add(SupportsInvocationReorderNv
+                    ? Vulkan.VulkanDeviceCapabilities.RayTracingInvocationReorderNv
+                    : Vulkan.VulkanDeviceCapabilities.RayTracingInvocationReorder);
+            }
             if (_deviceCaps.HasBufferMarker)
                 extensions.Add(Vulkan.VulkanDeviceCapabilities.BufferMarkerAmd);
             if (_vrsSupported)
@@ -640,8 +661,11 @@ namespace Virtual3D.Draw
 
             var serFeatures = new PhysicalDeviceRayTracingInvocationReorderFeaturesEXT
             {
-                SType = (StructureType)1000490000,
-                RayTracingInvocationReorder = true,
+                // EXT=1000581000, NV=1000490000 — wrong sType silently drops the feature bit.
+                SType = SupportsInvocationReorderNv
+                    ? Vulkan.VulkanDeviceCapabilities.RayTracingInvocationReorderFeaturesNvSType
+                    : Vulkan.VulkanDeviceCapabilities.RayTracingInvocationReorderFeaturesExtSType,
+                RayTracingInvocationReorder = SupportsInvocationReorder,
                 PNext = &asFeatures
             };
 
@@ -650,7 +674,7 @@ namespace Virtual3D.Draw
                 SType = StructureType.PhysicalDeviceFragmentShadingRateFeaturesKhr,
                 PipelineFragmentShadingRate = true,
                 AttachmentFragmentShadingRate = true,
-                PNext = &serFeatures
+                PNext = SupportsInvocationReorder ? &serFeatures : &asFeatures
             };
 
             var pExtensions = (byte**)SilkMarshal.StringArrayToPtr(extensions);
@@ -681,7 +705,9 @@ namespace Virtual3D.Draw
                 PresentWait = SupportsPresentWait,
             };
 
-            void* devicePNext = _vrsSupported ? &fsRateFeatures : &serFeatures;
+            void* devicePNext = _vrsSupported
+                ? &fsRateFeatures
+                : (SupportsInvocationReorder ? &serFeatures : &asFeatures);
             if (SupportsPresentWait)
             {
                 presentIdFeatures.PNext = devicePNext;
@@ -711,12 +737,18 @@ namespace Virtual3D.Draw
                 SupportsPresentWait = false;
                 SupportsMeshShaders = false;
                 SupportsTaskShaders = false;
+                SupportsInvocationReorder = false;
+                SupportsInvocationReorderNv = false;
+                serFeatures.RayTracingInvocationReorder = false;
+                fsRateFeatures.PNext = &asFeatures;
                 extensions.RemoveAll(e =>
                     e == Vulkan.VulkanDeviceCapabilities.UnifiedImageLayouts
                     || e == Vulkan.VulkanDeviceCapabilities.ExtendedDynamicState3
                     || e == Vulkan.VulkanDeviceCapabilities.PresentWait
                     || e == Vulkan.VulkanDeviceCapabilities.PresentId
-                    || e == Vulkan.VulkanDeviceCapabilities.MeshShaderExt);
+                    || e == Vulkan.VulkanDeviceCapabilities.MeshShaderExt
+                    || e == Vulkan.VulkanDeviceCapabilities.RayTracingInvocationReorder
+                    || e == Vulkan.VulkanDeviceCapabilities.RayTracingInvocationReorderNv);
 
                 unifiedLayoutsFeatures.UnifiedImageLayouts = false;
                 eds3Features = default;
@@ -746,7 +778,9 @@ namespace Virtual3D.Draw
                     optionalFeatureChain = &meshShaderFeatures;
                 }
                 features13.PNext = optionalFeatureChain;
-                devicePNext = _vrsSupported ? &fsRateFeatures : &serFeatures;
+                devicePNext = _vrsSupported
+                    ? &fsRateFeatures
+                    : (SupportsInvocationReorder ? &serFeatures : &asFeatures);
 
                 for (int i = 0; i < extensions.Count; i++) SilkMarshal.Free((IntPtr)pExtensions[i]);
                 SilkMarshal.Free((IntPtr)pExtensions);
@@ -787,6 +821,24 @@ namespace Virtual3D.Draw
                     : "[Vulkan] VK_EXT_mesh_shader advertised but maintenance4 was not enabled/supported.");
             if (!_deviceCaps.HasBufferMarker)
                 Console.WriteLine("[Vulkan] VK_AMD_buffer_marker not available (optional).");
+            if (SupportsInvocationReorder)
+            {
+                string serExt = SupportsInvocationReorderNv
+                    ? Vulkan.VulkanDeviceCapabilities.RayTracingInvocationReorderNv
+                    : Vulkan.VulkanDeviceCapabilities.RayTracingInvocationReorder;
+                Console.WriteLine($"[Vulkan] {serExt} enabled (SER).");
+                EngineDiagnostics.PrintEditor($"[Vulkan] {serExt} enabled (SER).");
+            }
+            else if (_deviceCaps.HasRayTracingInvocationReorder)
+            {
+                Console.WriteLine("[Vulkan] ray_tracing_invocation_reorder advertised but feature bit unavailable.");
+                EngineDiagnostics.PrintEditor("[Vulkan] SER extension present but feature bit unavailable.");
+            }
+            else
+            {
+                Console.WriteLine("[Vulkan] ray_tracing_invocation_reorder not available (optional).");
+                EngineDiagnostics.PrintEditor("[Vulkan] SER not available on this GPU (optional).");
+            }
 
             for (int i = 0; i < extensions.Count; i++) SilkMarshal.Free((IntPtr)pExtensions[i]);
             SilkMarshal.Free((IntPtr)pExtensions);

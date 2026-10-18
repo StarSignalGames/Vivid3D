@@ -408,6 +408,12 @@ namespace VirtualEditor
             return true;
         }
 
+        public static bool MergeSelectedNodes()
+            => EditorNodeMerge.MergeSelectedNodes();
+
+        public static bool CanMergeSelectedNodes()
+            => EditorNodeMerge.CanMergeSelected();
+
         public static bool DuplicateSelectedNode()
         {
             var node = GetSelectedSceneNode();

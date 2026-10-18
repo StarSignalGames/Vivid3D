@@ -71,10 +71,10 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <OutDir>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\</OutDir>
+    <OutDir>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net11.0-windows10.0.19041.0\</OutDir>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <OutDir>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\</OutDir>
+    <OutDir>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net11.0-windows10.0.19041.0\</OutDir>
   </PropertyGroup>
   <PropertyGroup Label="UserMacros" />
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
@@ -130,7 +130,19 @@
       <AdditionalDependencies>amd_fidelityfx_vk.lib;vulkan-1.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <PostBuildEvent>
-      <Command>copy /Y "C:\GameProjects\FSR3\amd_fidelityfx_vk.dll" "$(OutDir)"</Command>
+      <Command>set NET11_DBG=C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net11.0-windows10.0.19041.0\
+set NET11_REL=C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net11.0-windows10.0.19041.0\
+copy /Y "C:\GameProjects\FSR3\amd_fidelityfx_vk.dll" "$(OutDir)"
+if not exist "%NET11_DBG%" mkdir "%NET11_DBG%"
+if not exist "%NET11_REL%" mkdir "%NET11_REL%"
+copy /Y "$(OutDir)LFCAccelerator.dll" "%NET11_DBG%"
+copy /Y "$(OutDir)LFCAccelerator.dll" "%NET11_REL%"
+copy /Y "C:\GameProjects\FSR3\amd_fidelityfx_vk.dll" "%NET11_DBG%"
+copy /Y "C:\GameProjects\FSR3\amd_fidelityfx_vk.dll" "%NET11_REL%"
+if exist "%NET11_DBG%templates\GamePlayer\" copy /Y "$(OutDir)LFCAccelerator.dll" "%NET11_DBG%templates\GamePlayer\"
+if exist "%NET11_DBG%templates\GamePlayer\" copy /Y "C:\GameProjects\FSR3\amd_fidelityfx_vk.dll" "%NET11_DBG%templates\GamePlayer\"
+if exist "%NET11_REL%templates\GamePlayer\" copy /Y "$(OutDir)LFCAccelerator.dll" "%NET11_REL%templates\GamePlayer\"
+if exist "%NET11_REL%templates\GamePlayer\" copy /Y "C:\GameProjects\FSR3\amd_fidelityfx_vk.dll" "%NET11_REL%templates\GamePlayer\"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -154,7 +166,19 @@
       <AdditionalDependencies>amd_fidelityfx_vk.lib;vulkan-1.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <PostBuildEvent>
-      <Command>copy /Y "C:\GameProjects\FSR3\amd_fidelityfx_vk.dll" "$(OutDir)"</Command>
+      <Command>set NET11_DBG=C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net11.0-windows10.0.19041.0\
+set NET11_REL=C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net11.0-windows10.0.19041.0\
+copy /Y "C:\GameProjects\FSR3\amd_fidelityfx_vk.dll" "$(OutDir)"
+if not exist "%NET11_DBG%" mkdir "%NET11_DBG%"
+if not exist "%NET11_REL%" mkdir "%NET11_REL%"
+copy /Y "$(OutDir)LFCAccelerator.dll" "%NET11_DBG%"
+copy /Y "$(OutDir)LFCAccelerator.dll" "%NET11_REL%"
+copy /Y "C:\GameProjects\FSR3\amd_fidelityfx_vk.dll" "%NET11_DBG%"
+copy /Y "C:\GameProjects\FSR3\amd_fidelityfx_vk.dll" "%NET11_REL%"
+if exist "%NET11_DBG%templates\GamePlayer\" copy /Y "$(OutDir)LFCAccelerator.dll" "%NET11_DBG%templates\GamePlayer\"
+if exist "%NET11_DBG%templates\GamePlayer\" copy /Y "C:\GameProjects\FSR3\amd_fidelityfx_vk.dll" "%NET11_DBG%templates\GamePlayer\"
+if exist "%NET11_REL%templates\GamePlayer\" copy /Y "$(OutDir)LFCAccelerator.dll" "%NET11_REL%templates\GamePlayer\"
+if exist "%NET11_REL%templates\GamePlayer\" copy /Y "C:\GameProjects\FSR3\amd_fidelityfx_vk.dll" "%NET11_REL%templates\GamePlayer\"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>

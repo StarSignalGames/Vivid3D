@@ -1164,6 +1164,14 @@ namespace VirtualEditor.UI
                     GameUI.ActiveContextMenu = null;
                 }));
             }
+            if (EditorNodeCommands.CanMergeSelectedNodes())
+            {
+                _contextMenu.AddItem(new IMenuItem(Loc.T("Merge Selected Nodes"), () =>
+                {
+                    EditorNodeCommands.MergeSelectedNodes();
+                    GameUI.ActiveContextMenu = null;
+                }));
+            }
             _contextMenu.AddItem(new IMenuItem(Loc.T("Add to Layer…"), () =>
             {
                 GameUI.ActiveContextMenu = null;

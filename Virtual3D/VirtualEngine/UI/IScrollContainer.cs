@@ -42,6 +42,15 @@ namespace Virtual3D.UI
         public bool AllowScrolling { get; set; } = true;
         public bool ForceDisableScrollbar { get; set; } = false;
 
+        /// <summary>Fires after <see cref="UpdateLayout"/> has placed the content.</summary>
+        public Action? AfterUpdateLayout { get; set; }
+
+        /// <summary>Fires when the user moves the scrollbar, not when layout writes <see cref="IVerticalScroller.Value"/>.</summary>
+        public Action? UserScrolled { get; set; }
+
+        /// <summary>True while <see cref="UpdateLayout"/> is running from <see cref="OnRender"/>.</summary>
+        internal bool InRenderLayout { get; private set; }
+
         public float ScrollbarGutterWidth =>
             Scroller.IsVisible ? IVerticalScroller.GutterWidth + IVerticalScroller.RightInset : 0f;
 
@@ -110,6 +119,7 @@ namespace Virtual3D.UI
         private void OnScroll(float value)
         {
             UpdateContentPosition();
+            UserScrolled?.Invoke();
         }
 
         private void UpdateContentPosition()
@@ -165,6 +175,8 @@ namespace Virtual3D.UI
                 
                 UpdateContentPosition();
             }
+
+            AfterUpdateLayout?.Invoke();
         }
 
         public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
@@ -198,6 +210,7 @@ namespace Virtual3D.UI
                     Scroller.Value = Math.Clamp(newValue, 0.0f, 1.0f);
                     Scroller.NotifyWheelActivity();
                     UpdateContentPosition();
+                    UserScrolled?.Invoke();
                     return true;
                 }
             }
@@ -206,7 +219,15 @@ namespace Virtual3D.UI
 
         public override void OnRender(Draw2D renderer, Font? font)
         {
-            UpdateLayout();
+            InRenderLayout = true;
+            try
+            {
+                UpdateLayout();
+            }
+            finally
+            {
+                InRenderLayout = false;
+            }
 
             if (BackgroundColor.W > 0)
                 renderer.DrawRect(Vector2.Zero, Size, BackgroundColor, null);

@@ -5,6 +5,7 @@ using Silk.NET.Core.Native;
 using Silk.NET.Vulkan;
 using Virtual3D.Vulkan;
 using Virtual3D.World;
+using Virtual3D.Core;
 
 namespace Virtual3D.Draw
 {
@@ -39,7 +40,7 @@ namespace Virtual3D.Draw
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[VulkanRT] Water RT pipeline failed: {ex.Message}");
+                EngineDiagnostics.PrintEditorError($"[VulkanRT] Water RT pipeline failed: {ex.Message}");
                 _waterRtPipelineReady = false;
             }
         }
@@ -144,7 +145,8 @@ namespace Virtual3D.Draw
             int frameIdx,
             ImageView reflectView,
             ImageView refractView,
-            ImageView depthView)
+            ImageView depthView,
+            ImageView sceneColorView)
         {
             var ds = _waterRtDescriptorSets[frameIdx];
             if (ds.Handle == 0)
@@ -175,6 +177,12 @@ namespace Virtual3D.Draw
                 ImageView = _renderAlbedoView.Handle != 0 ? _renderAlbedoView : dummyStorage.ImageView,
                 ImageLayout = ImageLayout.General
             };
+            // Binding 8: pre-water scene HDR for hybrid SSR (imageLoad in water_rt.rgen).
+            var sceneColorStorage = new DescriptorImageInfo
+            {
+                ImageView = sceneColorView.Handle != 0 ? sceneColorView : dummyStorage.ImageView,
+                ImageLayout = ImageLayout.General
+            };
 
             ImageView envView = _dummyCubeView;
             bool needEnvCube = RtSettings.EnvIntensity > 0f
@@ -200,7 +208,7 @@ namespace Virtual3D.Draw
             writes[n++] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 5, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &refractInfo };
             writes[n++] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 6, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &normalStorage };
             writes[n++] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 7, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &albedoStorage };
-            writes[n++] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 8, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &dummyStorage };
+            writes[n++] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 8, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &sceneColorStorage };
             writes[n++] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 9, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &dummyStorage };
             writes[n++] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 10, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &dummyStorage };
             writes[n++] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 11, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &albedoStorage };
@@ -324,10 +332,17 @@ namespace Virtual3D.Draw
                     int normalIdx = -1;
                     if (normalMap != null)
                         normalIdx = GetOrImportTexture(normalMap);
+
+                    // Pre-water scene for hybrid SSR (ComposeHybrid already ran).
+                    bool useHybridScene = LastOutputIsHybrid && _hybridHdrView.Handle != 0;
+                    Image sceneColorImg = useHybridScene ? _hybridHdrImage : _renderColorImage;
+                    ImageView sceneColorView = useHybridScene ? _hybridHdrView : _renderColorView;
+
                     UpdateTextureDescriptors();
                     UpdateWaterRtDescriptors(
                         frameIdx, reflectView, refractView,
-                        _renderLinearDepthView.Handle != 0 ? _renderLinearDepthView : _dummy2DView);
+                        _renderLinearDepthView.Handle != 0 ? _renderLinearDepthView : _dummy2DView,
+                        sceneColorView);
 
                     InsertRTImageBarrier(cmd, reflectImg, ImageLayout.General, ImageLayout.General,
                         AccessFlags.ShaderReadBit, AccessFlags.ShaderWriteBit, ColorSubresource);
@@ -337,6 +352,12 @@ namespace Virtual3D.Draw
                     {
                         InsertRTImageBarrier(cmd, _renderLinearDepthImage, ImageLayout.General, ImageLayout.ShaderReadOnlyOptimal,
                             AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentWriteBit, AccessFlags.ShaderReadBit, ColorSubresource);
+                    }
+                    if (sceneColorImg.Handle != 0)
+                    {
+                        InsertRTImageBarrier(cmd, sceneColorImg, ImageLayout.General, ImageLayout.General,
+                            AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentWriteBit,
+                            AccessFlags.ShaderReadBit, ColorSubresource);
                     }
 
                     var constants = new RTConstants
@@ -354,13 +375,14 @@ namespace Virtual3D.Draw
                     // Water-only packs (rgen reads these; chit must keep real material biases):
                     // camPos.w = waterY, frameIndex = floatBits(uvScale), reflectionSoftness = time,
                     // enableBillboardReflections = normal map idx.
-                    // Full-res single hit reflect TraceRay; no bounce/shadow TraceRays.
-                    // Maps must be equal size (see EnsureWaterPlanarResourcesForRt).
+                    // enableReflections bit0 = hybrid SSR before TraceRay.
+                    // Single-hit reflect TraceRay; no bounce/shadow TraceRays.
+                    // Maps equal size; launch may be half-res (see EnsureWaterPlanarResourcesForRt).
                     constants.ReflectionSoftness = time;
                     constants.FrameIndex = BitConverter.SingleToInt32Bits(uvScale);
                     constants.EnableTemporal = 0; // frameIndex holds uvScale, not a frame seed
                     constants.BounceCount = 1;
-                    constants.EnableReflections = 0;
+                    constants.EnableReflections = RtSettings.UseRtWaterHybridSsr ? 1 : 0;
                     constants.EnableShadows = 0;
                     constants.EnvIntensity = Math.Max(RtSettings.EnvIntensity, 1.15f);
                     constants.EnableBillboardReflections = normalIdx;
@@ -385,7 +407,7 @@ namespace Virtual3D.Draw
                     fixed (StridedDeviceAddressRegionKHR* pHit = &_waterHitRegion)
                     fixed (StridedDeviceAddressRegionKHR* pCallable = &_waterCallableRegion)
                     {
-                        // Launch must match water map extent (full-res).
+                        // Launch must match water map extent (half-res when enabled).
                         _ctx.RTPipeline.CmdTraceRays(
                             cmd, pRaygen, pMiss, pHit, pCallable,
                             (uint)mapW, (uint)mapH, 1);
@@ -406,7 +428,7 @@ namespace Virtual3D.Draw
                 if (!_loggedWaterRtMapsMissing)
                 {
                     _loggedWaterRtMapsMissing = true;
-                    Console.WriteLine("[VulkanRT] RT Water: draw without RT maps (TLAS/pipeline unavailable)");
+                    EngineDiagnostics.PrintEditor("[VulkanRT] RT Water: draw without RT maps (TLAS/pipeline unavailable)");
                 }
             }
             else

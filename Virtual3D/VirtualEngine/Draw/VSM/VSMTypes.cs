@@ -1,0 +1,158 @@
+using System;
+using System.Runtime.InteropServices;
+using OpenTK.Mathematics;
+using Virtual3D.World;
+
+namespace Virtual3D.Draw.VSM
+{
+    public static class VSMLimits
+    {
+        public const int PageResolution = 128;
+        public const int AtlasPagesX = 32;
+        public const int AtlasPagesY = 32;
+        public const int PhysicalPages = AtlasPagesX * AtlasPagesY;
+        public const int Levels = 4;
+        public const int VirtualPerAxis = 8;
+        public const int PagesPerLevel = VirtualPerAxis * VirtualPerAxis;
+        public const int PagesPerLight = Levels * PagesPerLevel;
+        public const int MaxInstances = 4096;
+        public const int MaxCommands = 65536;
+        public const int Frames = 3;
+        public const int PageBudget = 2;
+        public const float Level0Half = 32f;
+        /// <summary>Bump when clipmap page sizing / coverage rules change so lights rebuild.</summary>
+        public const int ClipmapLayoutVersion = 5;
+
+        public const uint StateEmpty = 0;
+        public const uint StateStaticCached = 1;
+        public const uint StateDynamicNeedsUpdate = 2;
+        public const uint PhysicalNone = 0xFFFFFFFFu;
+
+        /// <summary>
+        /// Near clipmap half-extent from the light's Shadow Quality.
+        /// Smaller = denser texels (less blocky). Page resolution stays 128.
+        /// </summary>
+        public static float Level0HalfFor(LightShadowQuality quality) => quality switch
+        {
+            LightShadowQuality.Ultra => 12f,
+            LightShadowQuality.High => 20f,
+            LightShadowQuality.Mid => 32f,
+            LightShadowQuality.Low => 48f,
+            LightShadowQuality.Retro => 72f,
+            _ => Level0Half
+        };
+
+        /// <summary>
+        /// Page world size for a clipmap level. Level 0 uses the light's quality
+        /// half-extent (Ultra denser). Outer levels never shrink below Mid, so
+        /// Ultra/High stay sharp nearby without losing far coverage.
+        /// </summary>
+        public static float PageWorldSize(int level, float level0Half = Level0Half)
+        {
+            float half = level <= 0 ? level0Half : MathF.Max(level0Half, Level0Half);
+            return (2f * half * (1 << level)) / VirtualPerAxis;
+        }
+    }
+
+    public struct DirectionalLightData
+    {
+        public int LightId;
+        /// <summary>World-space orientation -L. Rays travel along this vector.</summary>
+        public Vector3 Orientation;
+        public LightShadowQuality Quality;
+        public bool Smooth;
+        public SoftShadowsQuality SoftQuality;
+    }
+
+    public struct VSMSceneObject
+    {
+        public Matrix4 Model;
+        public Vector3 BoundsMin;
+        public Vector3 BoundsMax;
+        public bool IsStatic;
+        public bool IsDynamic;
+        public ulong VertexAddress;
+        public uint IndexCount;
+        public uint FirstIndex;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VSMInstanceGpu
+    {
+        public Vector4 BoundsMin;
+        public Vector4 BoundsMax;
+        public Matrix4 Model;
+        public ulong VertexAddress;
+        public uint IndexCount;
+        public uint FirstIndex;
+        public uint Pad0;
+        public uint Pad1;
+        public uint Pad2;
+        public uint Pad3;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VSMPageGpu
+    {
+        public uint Physical;
+        public uint State;
+        public int WorldX;
+        public int WorldY;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VSMPageRequest
+    {
+        public int WorldX;
+        public int WorldY;
+        public float CenterR;
+        public float CenterU;
+        public float Half;
+        public float PageWorld;
+        public uint Level;
+        public uint Pad;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VSMDrawCmd
+    {
+        public uint IndexCount;
+        public uint InstanceCount;
+        public uint FirstIndex;
+        public int VertexOffset;
+        public uint FirstInstance;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VSMDrawRef
+    {
+        public uint PageIndex;
+        public uint InstanceSlot;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VSMLightGpu
+    {
+        public Vector4 Orientation;
+        public Vector4 Right;
+        public Vector4 Up;
+        public Vector4 Depth;
+        public Vector4 Level0;
+        public Vector4 Level1;
+        public Vector4 Level2;
+        public Vector4 Level3;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VSMCounters
+    {
+        public int FreeCount;
+        public uint StaticPageCount;
+        public uint DynamicPageCount;
+        public uint StaticCmdCount;
+        public uint DynamicCmdCount;
+        public uint Pad0;
+        public uint Pad1;
+        public uint Pad2;
+    }
+}

@@ -15,6 +15,9 @@ namespace Virtual3D.Vulkan
         private uint _mipLevels;
         private Format _format;
         private Sampler _sampler;
+        private bool _ownsSampler;
+        private SamplerAddressMode _samplerAddressMode = SamplerAddressMode.Repeat;
+        private float _appliedMipLodBias;
 
         public Image Handle => _image;
         public ImageView ImageView => _imageView;
@@ -121,7 +124,9 @@ namespace Virtual3D.Vulkan
             _height = height;
             _format = format;
             _mipLevels = generateMipmaps ? (uint)(Math.Floor(Math.Log2(Math.Max(width, height))) + 1) : 1;
-            var addressMode = clampToEdge ? SamplerAddressMode.ClampToEdge : SamplerAddressMode.Repeat;
+            _ownsSampler = true;
+            _samplerAddressMode = clampToEdge ? SamplerAddressMode.ClampToEdge : SamplerAddressMode.Repeat;
+            var addressMode = _samplerAddressMode;
 
             ulong imageSize = (ulong)data.Length;
 
@@ -218,7 +223,9 @@ namespace Virtual3D.Vulkan
                 CompareEnable = false,
                 CompareOp = CompareOp.Always,
                 MipmapMode = SamplerMipmapMode.Linear,
-                MipLodBias = 0.0f,
+                // Bias only while FSR is active (0 when Off). Do not cache a non-zero value
+                // into long-lived textures across disable — FsrRecommendedMipLodBias returns 0 then.
+                MipLodBias = Virtual3D.Draw.GameRenderer.FsrRecommendedMipLodBias,
                 MinLod = 0.0f,
                 MaxLod = _mipLevels
             };
@@ -227,6 +234,45 @@ namespace Virtual3D.Vulkan
             {
                 throw new Exception("Failed to create texture sampler.");
             }
+            _appliedMipLodBias = samplerInfo.MipLodBias;
+        }
+
+        /// <summary>
+        /// Recreate owned sampler with current <see cref="GameRenderer.FsrRecommendedMipLodBias"/>.
+        /// No-op for wrapper textures / shared samplers.
+        /// </summary>
+        public void RefreshFsrMipLodBias()
+        {
+            if (!_ownsSampler || IsWrapper || _ctx == null || _sampler.Handle == 0)
+                return;
+            float bias = GameRenderer.FsrRecommendedMipLodBias;
+            if (Math.Abs(bias - _appliedMipLodBias) < 1e-4f)
+                return;
+
+            var old = _sampler;
+            var samplerInfo = new SamplerCreateInfo
+            {
+                SType = StructureType.SamplerCreateInfo,
+                MagFilter = Filter.Linear,
+                MinFilter = Filter.Linear,
+                AddressModeU = _samplerAddressMode,
+                AddressModeV = _samplerAddressMode,
+                AddressModeW = _samplerAddressMode,
+                AnisotropyEnable = true,
+                MaxAnisotropy = 16.0f,
+                BorderColor = BorderColor.IntOpaqueBlack,
+                UnnormalizedCoordinates = false,
+                CompareEnable = false,
+                CompareOp = CompareOp.Always,
+                MipmapMode = SamplerMipmapMode.Linear,
+                MipLodBias = bias,
+                MinLod = 0.0f,
+                MaxLod = _mipLevels
+            };
+            if (_ctx.Vk.CreateSampler(_ctx.Device, &samplerInfo, null, out _sampler) != Result.Success)
+                return;
+            _appliedMipLodBias = bias;
+            _ctx.Vk.DestroySampler(_ctx.Device, old, null);
         }
 
         public void UpdateData(VulkanTransfer transfer, byte[] data)

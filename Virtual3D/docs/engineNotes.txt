@@ -1,0 +1,120 @@
+Virtual3D engine notes — global helpers & frame hooks
+=====================================================
+Read this file when adding a new engine or editor feature (see .cursor/rules/feature-changelog.mdc).
+Prefer existing helpers over inventing a second queue or ad-hoc static Action.
+
+Newest sections at the top. Keep entries short and concrete.
+
+
+---------------------------------------------------------------------------
+FsrFrameGraph (Virtual3D.Draw.FsrFrameGraph / FsrLifecycleState)
+---------------------------------------------------------------------------
+FSR3 upscale-only stage ownership. Native (Off) is the hot path — no FSR
+fences, DeferPresentation, or upscale VRAM. Frame Generation is out of scope.
+
+  Off → Resizing → Ready → Dispatching → Off
+  FsrFrameGraph.MayTouchFsrGpu / OwnsPresentation / ShouldDeferPpPresent
+
+Stages on the timeline: RasterComplete → PostComplete → (FSR Present) → UiStable.
+When Off: PP/tonemap signals PresentationReady. When Dispatching: FSR does.
+AMD Post-A @ render (HDR/SSR/denoise) → FSR → Post-B @ display (tonemap/bloom).
+GameRenderer.EnableFsr3Quality / TryCompletePendingFsrNativeInit / CancelFsrLifecycle.
+Cancel must run when leaving FSR during Resizing (ApplyUpscaling early-out must not skip it).
+FSR3Upscaler.RequestHistoryReset: multi-frame FFX reset after Ready (mid-session enable).
+VulkanRTManager.EnsureUpscaleOutput / ReleaseUpscaleOutputIfUnused (alloc only while on).
+
+
+---------------------------------------------------------------------------
+FrameDefer (Virtual3D.Core.FrameDefer)
+---------------------------------------------------------------------------
+Schedule a lambda on the main-thread frame at a named phase.
+
+  FrameDefer.Once(FramePhase.AfterUiPresent, () => { ... });   // one shot
+  var h = FrameDefer.Always(FramePhase.AfterGraphUpdate, () => { ... }); // every frame
+  FrameDefer.Cancel(h);
+  FrameDefer.Clear();                     // all
+  FrameDefer.Clear(FramePhase.AfterRender); // one phase
+
+Phases wired today (FramePhase enum):
+
+  BeforeUpdate          LightWindow, start of OnUpdateFrame (before state UpdateState)
+  AfterGraphUpdate      end of GameGraph.Update (skipped if graph paused / Update returns early)
+  AfterPhysics          after Jolt PhysicsSystem.Update + body sync in GameGraph.Update
+  AfterAnimationMatrices  end of GameGraph.UpdateAnimationMatrices
+  BeforeUiUpdate        start of active GameUI.Update (GameManager.CurrentUI only)
+  AfterUiUpdate         end of that Update
+  BeforeUiPresent       start of active GameUI.Render
+  AfterUiPresent        end of that Render
+  BeforeRender          before state RenderState (VK + DX12 paths)
+  AfterRender           after state RenderState
+  BeforePresent         before swapchain PresentSrc transition
+  AfterPresent          after QueuePresent (alongside LightWindow.AfterSwapchainPresent)
+
+Notes:
+- UI phases fire only for GameManager.CurrentUI (nested designer/play canvases do not).
+- Registration is lock-safe from any thread; Run is main-thread only.
+- Once entries registered during the same phase's Run stay for the next frame.
+- Prefer FrameDefer over new static Action fields on LightWindow / GameUI.
+
+Good uses:
+- Once AfterUiUpdate / AfterUiPresent: rebuild or scroll after a properties toggle
+- Once AfterGraphUpdate: follow-up after spawning nodes this frame
+- Always AfterPresent: deferred 3D / GPU work that must not run during UI (SceneView pattern)
+- Always AfterPhysics: gameplay that needs post-step poses
+- Once BeforePresent: last CPU work before the image goes to the display
+
+
+---------------------------------------------------------------------------
+Other global helpers (do not reinvent)
+---------------------------------------------------------------------------
+GameUI.Post(Action)
+  Queue work onto the next GameUI.Update from a background thread.
+  FlushPostedActions() drains immediately (e.g. waiting on scene load exit).
+
+LightWindow.AfterSwapchainPresent
+  Legacy multicast for post-present GPU/3D. New code: FrameDefer.Always(AfterPresent, ...).
+  Still used by SceneView / I3DPreview; keep both until those migrate.
+
+GameManager
+  StateHost, CurrentUI, PlayUI, FPS, ScaledDeltaTime, screen size helpers.
+
+ProductInfo / version.json
+  Product title and Virtual3D - V{major}.{minor}.{patch}; bump patch with feature work.
+
+EngineJobSystem / EngineJobProgress
+  Background jobs with editor progress UI.
+
+GameInput
+  Mouse/keyboard, play viewport, EditorLookTick, mouse modes.
+
+Loc / GameUI.L
+  Editor string localization.
+
+
+---------------------------------------------------------------------------
+Candidate FrameDefer phases (not wired yet — add when a feature needs them)
+---------------------------------------------------------------------------
+AfterBakeToEcs          after IGameRenderer.Bake / BakeToECS for the frame
+BeforeSceneRender       before GameRenderer / SceneView records 3D
+AfterSceneRender        after 3D submit for the viewport (before or after present)
+AfterSceneLoad          when a .scene finishes loading onto the graph
+BeforePlay / AfterPlay  PIE or GameState play enter/exit
+AfterPlayStop           editor StopPlay settled
+AfterSelectionChanged   editor selection set changes
+EndOfFrame              after notifications / last LightWindow late work
+BeforePhysics           immediately before PhysicsSystem.Update
+AfterInteractionPick    after NodeInteractionSystem.UpdateCenterPick
+
+When adding a new phase: extend FramePhase, call FrameDefer.Run at the site,
+and append a bullet here under "Phases wired today".
+
+
+---------------------------------------------------------------------------
+Frame order (editor / play, approximate)
+---------------------------------------------------------------------------
+  BeforeUpdate
+  → State.UpdateState → BeforeUiUpdate → GameUI.Update → AfterUiUpdate
+  → GameGraph.Update → (AfterPhysics if sim) → AfterGraphUpdate
+  → UpdateAnimationMatrices → AfterAnimationMatrices
+  BeforeRender → RenderState → BeforeUiPresent → GameUI.Render → AfterUiPresent → AfterRender
+  BeforePresent → Present → AfterPresent

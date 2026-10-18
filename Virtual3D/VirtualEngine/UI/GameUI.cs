@@ -1152,6 +1152,10 @@ namespace Virtual3D.UI
 
         public void Render(Draw2D renderer, bool includePlayOverlays = true)
         {
+            bool raiseFrameDefer = ReferenceEquals(this, GameManager.CurrentUI);
+            if (raiseFrameDefer)
+                FrameDefer.Run(FramePhase.BeforeUiPresent);
+
             UIControl.BeginRenderPass();
             bool guiMsaa = GuiMsaaPass.TryBegin(renderer, this);
             try
@@ -1163,6 +1167,8 @@ namespace Virtual3D.UI
                 if (guiMsaa)
                     GuiMsaaPass.End(renderer);
                 UIControl.EndRenderPass();
+                if (raiseFrameDefer)
+                    FrameDefer.Run(FramePhase.AfterUiPresent);
             }
         }
 
@@ -1425,6 +1431,10 @@ namespace Virtual3D.UI
 
         public void Update(FrameEventArgs args)
         {
+            bool raiseFrameDefer = ReferenceEquals(this, GameManager.CurrentUI);
+            if (raiseFrameDefer)
+                FrameDefer.Run(FramePhase.BeforeUiUpdate);
+
             // Process thread-safe dispatch queue
             lock (_postQueue)
             {
@@ -1566,6 +1576,9 @@ namespace Virtual3D.UI
                 && !Virtual3D.Input.GameInput.IsGameMouseLocked
                 && !Virtual3D.Core.GameCursorOverlay.IsActive)
                 SystemCursor.ApplyForUi();
+
+            if (raiseFrameDefer)
+                FrameDefer.Run(FramePhase.AfterUiUpdate);
         }
 
         public static object? DragData { get; internal set; }

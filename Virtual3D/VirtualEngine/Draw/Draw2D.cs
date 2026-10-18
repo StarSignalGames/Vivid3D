@@ -142,6 +142,37 @@ namespace Virtual3D.Draw
 
         public static Draw2D? Current { get; private set; }
 
+        private static readonly List<Draw2D> _liveInstances = new();
+
+        /// <summary>
+        /// Wait until every live Draw2D slot fence is signaled so it is safe to DestroyImageView
+        /// resources that may still be referenced by UI descriptor sets (e.g. SceneView UiStable).
+        /// </summary>
+        public static void WaitAllSlotsIdle()
+        {
+            Draw2D[] snapshot;
+            lock (_liveInstances)
+                snapshot = _liveInstances.ToArray();
+
+            for (int i = 0; i < snapshot.Length; i++)
+            {
+                try { snapshot[i].WaitSlotsIdle(); }
+                catch { /* disposed mid-wait */ }
+            }
+        }
+
+        private void WaitSlotsIdle()
+        {
+            for (int i = 0; i < _slotFences.Length; i++)
+            {
+                // Active recording slot has a reset fence that only signals on End/Submit —
+                // waiting it here would deadlock the ContinueWith that rebuilds UiStable.
+                if (_isRecording && i == _activeSlot)
+                    continue;
+                _api.WaitFence(_slotFences[i], SlotFenceTimeoutNs);
+            }
+        }
+
         /// <summary>
         /// When set (standalone Game present path), <see cref="End"/> uses this as the submit
         /// signal if the caller did not pass one — so Present can wait on menu/logo/video UI.
@@ -308,6 +339,8 @@ namespace Virtual3D.Draw
                 $"Create ok (managed) size={width}x{height} vboBytes={CurrentHalVbo.SizeBytes} frames={_halVbos.Length} mapped=0x{(IntPtr)CurrentHalVbo.MappedData:X} backend={_api.Backend}");
 
             Resize(width, height);
+            lock (_liveInstances)
+                _liveInstances.Add(this);
         }
 
         private static bool IsHdrPresentTexture(Virtual3D.Graphics.Texture texture)
@@ -2051,6 +2084,8 @@ namespace Virtual3D.Draw
             foreach (var fence in _slotFences)
                 fence.Dispose();
             _halWhite.Dispose();
+            lock (_liveInstances)
+                _liveInstances.Remove(this);
         }
     }
 }

@@ -13,10 +13,18 @@ LFC_API int __cdecl FSR_Init(
     void* vkDevice, 
     void* vkPhysicalDevice, 
     void* vkGetDeviceProcAddr, 
-    int width, 
-    int height);
+    int renderWidth,
+    int renderHeight,
+    int displayWidth,
+    int displayHeight);
 
 LFC_API void FSR_Destroy();
+
+/// <summary>
+/// AMD thin-feature / bright-edge temporal stability knobs (call after FSR_Init).
+/// Reduces distant shimmer on high-contrast subpixel geometry (cables, poles).
+/// </summary>
+LFC_API void FSR_ConfigureThinFeatureStability();
 
 LFC_API int FSR_Upscale(
     void* vkCommandBuffer,
@@ -24,6 +32,7 @@ LFC_API int FSR_Upscale(
     void* velocityResource,
     void* depthResource,
     void* outputResource,
+    void* reactiveResource, // unused — pass null (no reactive/transparency mask)
     int width,
     int height,
     float jitterX,

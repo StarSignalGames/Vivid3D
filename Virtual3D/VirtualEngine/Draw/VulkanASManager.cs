@@ -4,6 +4,7 @@ using Silk.NET.Vulkan;
 using Virtual3D.Vulkan;
 using Silk.NET.Vulkan.Extensions.KHR;
 using Virtual3D.World;
+using Virtual3D.Core;
 using OpenTK.Mathematics;
 
 namespace Virtual3D.Draw
@@ -12,6 +13,7 @@ namespace Virtual3D.Draw
     {
         private const int FrameSlots = 2;
         private const ulong BlasFenceTimeoutNs = 5_000_000_000UL;
+        private const int MaxBlasCompactQueries = 16;
 
         private VulkanRTContext _ctx;
         private readonly AccelerationStructureKHR[] _tlas = new AccelerationStructureKHR[FrameSlots];
@@ -21,12 +23,16 @@ namespace Virtual3D.Draw
         private CommandPool _tlasCommandPool;
         private Dictionary<ulong, VulkanBuffer> _blasBufferMap = new Dictionary<ulong, VulkanBuffer>();
         private Fence _blasFence;
+        private QueryPool _blasCompactQueryPool;
         private bool _blasSubmitLive;
         private CommandPool _blasLivePool;
         private CommandBuffer _blasLiveCmd;
         private VulkanBuffer? _blasLiveScratch;
-        private AccelerationStructureKHR _blasLiveHandle;
-        /// <summary>Mesh waiting for <see cref="_blasLiveHandle"/> once the fence signals.</summary>
+        /// <summary>One or more BLAS handles waiting on <see cref="_blasFence"/> (batch chunk builds).</summary>
+        private AccelerationStructureKHR[]? _blasLiveHandles;
+        private ulong[]? _blasLiveAllocatedSizes;
+        private bool _blasLiveAllowCompact;
+        /// <summary>Mesh waiting for <see cref="_blasLiveHandles"/> once the fence signals.</summary>
         private Mesh? _blasLiveOwner;
 
         /// <summary>TLAS for the active frame slot (defaults to 0).</summary>
@@ -56,6 +62,15 @@ namespace Virtual3D.Draw
                 Flags = FenceCreateFlags.SignaledBit
             };
             _ctx.Vk.CreateFence(_ctx.Device, &fenceInfo, null, out _blasFence);
+
+            var queryInfo = new QueryPoolCreateInfo
+            {
+                SType = StructureType.QueryPoolCreateInfo,
+                QueryType = QueryType.AccelerationStructureCompactedSizeKhr,
+                QueryCount = MaxBlasCompactQueries
+            };
+            if (_ctx.Vk.CreateQueryPool(_ctx.Device, &queryInfo, null, out _blasCompactQueryPool) != Result.Success)
+                _blasCompactQueryPool = default;
         }
 
         private static int FrameSlot(int frameIdx)
@@ -148,161 +163,427 @@ namespace Virtual3D.Draw
         /// </param>
         public AccelerationStructureKHR CreateBLAS(ulong vertexAddress, ulong indexAddress, uint vertexCount, uint indexCount, bool allowUpdate = false, Mesh? owner = null)
         {
-            if (vertexCount == 0 || indexCount < 3)
+            if (!TryEnqueueBlasBuilds(owner, new[]
+                {
+                    (vertexAddress, indexAddress, vertexCount, indexCount)
+                }, allowUpdate))
                 return default;
+            return default;
+        }
 
-            var geometry = new AccelerationStructureGeometryKHR
-            {
-                SType = StructureType.AccelerationStructureGeometryKhr,
-                GeometryType = GeometryTypeKHR.TrianglesKhr,
-                Flags = GeometryFlagsKHR.OpaqueBitKhr
-            };
+        /// <summary>
+        /// Build several BLAS in one submit (spatial chunks). Quarantines all handles until
+        /// <see cref="TryTakeCompletedBlasBatch"/>. Returns false if the fence/quarantine is busy.
+        /// </summary>
+        public bool TryEnqueueBlasBuilds(
+            Mesh? owner,
+            (ulong vertexAddress, ulong indexAddress, uint vertexCount, uint indexCount)[] parts,
+            bool allowUpdate = false)
+        {
+            if (parts == null || parts.Length == 0)
+                return false;
 
-            geometry.Geometry.Triangles = new AccelerationStructureGeometryTrianglesDataKHR
-            {
-                SType = StructureType.AccelerationStructureGeometryTrianglesDataKhr,
-                VertexFormat = Format.R32G32B32Sfloat,
-                VertexData = new DeviceOrHostAddressConstKHR { DeviceAddress = vertexAddress },
-                VertexStride = (ulong)sizeof(RTVertex),
-                MaxVertex = vertexCount - 1,
-                IndexType = IndexType.Uint32,
-                IndexData = new DeviceOrHostAddressConstKHR { DeviceAddress = indexAddress }
-            };
+            var fence = _blasFence;
+            if (_ctx.Vk.GetFenceStatus(_ctx.Device, fence) != Result.Success
+                || (_blasLiveHandles != null && _blasLiveHandles.Length > 0))
+                return false;
+
+            if (parts.Length > MaxBlasCompactQueries)
+                return false;
 
             var flags = BuildAccelerationStructureFlagsKHR.PreferFastTraceBitKhr;
-            if (allowUpdate) flags |= BuildAccelerationStructureFlagsKHR.AllowUpdateBitKhr;
+            if (allowUpdate)
+                flags |= BuildAccelerationStructureFlagsKHR.AllowUpdateBitKhr;
+            else
+                flags |= BuildAccelerationStructureFlagsKHR.AllowCompactionBitKhr;
 
-            var buildInfo = new AccelerationStructureBuildGeometryInfoKHR
+            var handles = new AccelerationStructureKHR[parts.Length];
+            var allocatedSizes = new ulong[parts.Length];
+            var geometries = new AccelerationStructureGeometryKHR[parts.Length];
+            var ranges = new AccelerationStructureBuildRangeInfoKHR[parts.Length];
+            var buildInfos = new AccelerationStructureBuildGeometryInfoKHR[parts.Length];
+            ulong maxScratch = 0;
+
+            for (int i = 0; i < parts.Length; i++)
             {
-                SType = StructureType.AccelerationStructureBuildGeometryInfoKhr,
-                Type = AccelerationStructureTypeKHR.BottomLevelKhr,
-                Flags = flags,
-                Mode = BuildAccelerationStructureModeKHR.BuildKhr,
-                GeometryCount = 1,
-                PGeometries = &geometry
-            };
+                var (vertexAddress, indexAddress, vertexCount, indexCount) = parts[i];
+                if (vertexCount == 0 || indexCount < 3)
+                {
+                    for (int j = 0; j < i; j++)
+                        DestroyBLAS(handles[j]);
+                    return false;
+                }
 
-            uint triCount = indexCount / 3;
-            AccelerationStructureBuildSizesInfoKHR sizeInfo = new AccelerationStructureBuildSizesInfoKHR { SType = StructureType.AccelerationStructureBuildSizesInfoKhr };
-            _ctx.ASExtension.GetAccelerationStructureBuildSizes(_ctx.Device, AccelerationStructureBuildTypeKHR.DeviceKhr, &buildInfo, &triCount, &sizeInfo);
+                var geometry = new AccelerationStructureGeometryKHR
+                {
+                    SType = StructureType.AccelerationStructureGeometryKhr,
+                    GeometryType = GeometryTypeKHR.TrianglesKhr,
+                    Flags = GeometryFlagsKHR.OpaqueBitKhr
+                };
+                geometry.Geometry.Triangles = new AccelerationStructureGeometryTrianglesDataKHR
+                {
+                    SType = StructureType.AccelerationStructureGeometryTrianglesDataKhr,
+                    VertexFormat = Format.R32G32B32Sfloat,
+                    VertexData = new DeviceOrHostAddressConstKHR { DeviceAddress = vertexAddress },
+                    VertexStride = (ulong)sizeof(RTVertex),
+                    MaxVertex = vertexCount - 1,
+                    IndexType = IndexType.Uint32,
+                    IndexData = new DeviceOrHostAddressConstKHR { DeviceAddress = indexAddress }
+                };
 
-            var asBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, sizeInfo.AccelerationStructureSize, BufferUsageFlags.AccelerationStructureStorageBitKhr | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.DeviceLocalBit, "as.BLAS");
+                var buildInfo = new AccelerationStructureBuildGeometryInfoKHR
+                {
+                    SType = StructureType.AccelerationStructureBuildGeometryInfoKhr,
+                    Type = AccelerationStructureTypeKHR.BottomLevelKhr,
+                    Flags = flags,
+                    Mode = BuildAccelerationStructureModeKHR.BuildKhr,
+                    GeometryCount = 1,
+                    PGeometries = &geometry
+                };
 
-            var createInfo = new AccelerationStructureCreateInfoKHR
+                uint triCount = indexCount / 3;
+                var sizeInfo = new AccelerationStructureBuildSizesInfoKHR
+                {
+                    SType = StructureType.AccelerationStructureBuildSizesInfoKhr
+                };
+                _ctx.ASExtension.GetAccelerationStructureBuildSizes(
+                    _ctx.Device, AccelerationStructureBuildTypeKHR.DeviceKhr, &buildInfo, &triCount, &sizeInfo);
+
+                var asBuffer = new VulkanBuffer(
+                    _ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, sizeInfo.AccelerationStructureSize,
+                    BufferUsageFlags.AccelerationStructureStorageBitKhr | BufferUsageFlags.ShaderDeviceAddressBit,
+                    MemoryPropertyFlags.DeviceLocalBit, "as.BLAS");
+                var createInfo = new AccelerationStructureCreateInfoKHR
+                {
+                    SType = StructureType.AccelerationStructureCreateInfoKhr,
+                    Buffer = asBuffer.Buffer,
+                    Size = sizeInfo.AccelerationStructureSize,
+                    Type = AccelerationStructureTypeKHR.BottomLevelKhr
+                };
+                AccelerationStructureKHR handle;
+                _ctx.ASExtension.CreateAccelerationStructure(_ctx.Device, &createInfo, null, &handle);
+                _blasBufferMap[handle.Handle] = asBuffer;
+                handles[i] = handle;
+                allocatedSizes[i] = sizeInfo.AccelerationStructureSize;
+                geometries[i] = geometry;
+                ranges[i] = new AccelerationStructureBuildRangeInfoKHR
+                {
+                    PrimitiveCount = triCount,
+                    PrimitiveOffset = 0,
+                    FirstVertex = 0,
+                    TransformOffset = 0
+                };
+                buildInfos[i] = buildInfo;
+                if (sizeInfo.BuildScratchSize > maxScratch)
+                    maxScratch = sizeInfo.BuildScratchSize;
+            }
+
+            var scratchBuffer = new VulkanBuffer(
+                _ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, maxScratch,
+                BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit,
+                MemoryPropertyFlags.DeviceLocalBit, "as.BLAS.Scratch");
+            ulong scratchAddr = scratchBuffer.GetDeviceAddress();
+
+            var poolInfo = new CommandPoolCreateInfo
             {
-                SType = StructureType.AccelerationStructureCreateInfoKhr,
-                Buffer = asBuffer.Buffer,
-                Size = sizeInfo.AccelerationStructureSize,
-                Type = AccelerationStructureTypeKHR.BottomLevelKhr
+                SType = StructureType.CommandPoolCreateInfo,
+                QueueFamilyIndex = _ctx.QueueFamilyIndex,
+                Flags = CommandPoolCreateFlags.TransientBit
             };
-
-            AccelerationStructureKHR handle;
-            _ctx.ASExtension.CreateAccelerationStructure(_ctx.Device, &createInfo, null, &handle);
-            _blasBufferMap[handle.Handle] = asBuffer;
-
-            var scratchBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, sizeInfo.BuildScratchSize, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.DeviceLocalBit, "as.BLAS.Scratch");
-
-            var buildInfoLocal = buildInfo;
-            buildInfoLocal.DstAccelerationStructure = handle;
-            buildInfoLocal.ScratchData.DeviceAddress = scratchBuffer.GetDeviceAddress();
-
-            var rangeInfo = new AccelerationStructureBuildRangeInfoKHR
-            {
-                PrimitiveCount = triCount,
-                PrimitiveOffset = 0,
-                FirstVertex = 0,
-                TransformOffset = 0
-            };
-
-            var poolInfo = new CommandPoolCreateInfo { SType = StructureType.CommandPoolCreateInfo, QueueFamilyIndex = _ctx.QueueFamilyIndex, Flags = CommandPoolCreateFlags.TransientBit };
             _ctx.Vk.CreateCommandPool(_ctx.Device, &poolInfo, null, out var pool);
-            var allocInfo = new CommandBufferAllocateInfo { SType = StructureType.CommandBufferAllocateInfo, CommandPool = pool, Level = CommandBufferLevel.Primary, CommandBufferCount = 1 };
+            var allocInfo = new CommandBufferAllocateInfo
+            {
+                SType = StructureType.CommandBufferAllocateInfo,
+                CommandPool = pool,
+                Level = CommandBufferLevel.Primary,
+                CommandBufferCount = 1
+            };
             _ctx.Vk.AllocateCommandBuffers(_ctx.Device, &allocInfo, out var cmd);
-            var beginInfo = new CommandBufferBeginInfo { SType = StructureType.CommandBufferBeginInfo, Flags = CommandBufferUsageFlags.OneTimeSubmitBit };
+            var beginInfo = new CommandBufferBeginInfo
+            {
+                SType = StructureType.CommandBufferBeginInfo,
+                Flags = CommandBufferUsageFlags.OneTimeSubmitBit
+            };
             _ctx.Vk.BeginCommandBuffer(cmd, &beginInfo);
 
-            var geometries = new AccelerationStructureGeometryKHR[] { geometry };
-            var ranges = new AccelerationStructureBuildRangeInfoKHR[] { rangeInfo };
+            var hostBarrier = new MemoryBarrier
+            {
+                SType = StructureType.MemoryBarrier,
+                SrcAccessMask = AccessFlags.HostWriteBit,
+                DstAccessMask = AccessFlags.AccelerationStructureReadBitKhr
+            };
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 1, &hostBarrier, 0, null, 0, null);
+
             fixed (AccelerationStructureGeometryKHR* pGeos = geometries)
             fixed (AccelerationStructureBuildRangeInfoKHR* pRanges = ranges)
             {
-                // Host-visible vertex/index uploads must be visible before the build reads them.
-                var hostBarrier = new MemoryBarrier
+                for (int i = 0; i < parts.Length; i++)
                 {
-                    SType = StructureType.MemoryBarrier,
-                    SrcAccessMask = AccessFlags.HostWriteBit,
-                    DstAccessMask = AccessFlags.AccelerationStructureReadBitKhr
-                };
-                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 1, &hostBarrier, 0, null, 0, null);
+                    var bInfo = buildInfos[i];
+                    bInfo.DstAccelerationStructure = handles[i];
+                    bInfo.ScratchData.DeviceAddress = scratchAddr;
+                    bInfo.PGeometries = pGeos + i;
+                    var pRInfo = pRanges + i;
+                    _ctx.ASExtension.CmdBuildAccelerationStructures(cmd, 1, &bInfo, &pRInfo);
+                    var barrier = new MemoryBarrier
+                    {
+                        SType = StructureType.MemoryBarrier,
+                        SrcAccessMask = AccessFlags.AccelerationStructureWriteBitKhr,
+                        DstAccessMask = AccessFlags.AccelerationStructureReadBitKhr
+                            | AccessFlags.AccelerationStructureWriteBitKhr
+                    };
+                    VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 1, &barrier, 0, null, 0, null);
+                }
+            }
 
-                var bInfo = buildInfoLocal;
-                bInfo.PGeometries = pGeos;
-                var pRInfo = pRanges;
-                _ctx.ASExtension.CmdBuildAccelerationStructures(cmd, 1, &bInfo, &pRInfo);
-                var barrier = new MemoryBarrier { SType = StructureType.MemoryBarrier, SrcAccessMask = AccessFlags.AccelerationStructureWriteBitKhr, DstAccessMask = AccessFlags.AccelerationStructureReadBitKhr };
-                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 1, &barrier, 0, null, 0, null);
+            bool canCompact = !allowUpdate && _blasCompactQueryPool.Handle != 0;
+            if (canCompact)
+            {
+                _ctx.Vk.CmdResetQueryPool(cmd, _blasCompactQueryPool, 0, (uint)parts.Length);
+                fixed (AccelerationStructureKHR* pHandles = handles)
+                {
+                    _ctx.ASExtension.CmdWriteAccelerationStructuresProperties(
+                        cmd, (uint)parts.Length, pHandles,
+                        QueryType.AccelerationStructureCompactedSizeKhr,
+                        _blasCompactQueryPool, 0);
+                }
             }
 
             _ctx.Vk.EndCommandBuffer(cmd);
-
-            // Do not block the UI for BlasFenceTimeoutNs. A previous build that has not
-            // signaled yet must be left alone; waiting here froze the editor for 5s.
-            // Also refuse while a completed BLAS is still quarantined (must be Taken first).
-            var fence = _blasFence;
-            if (_ctx.Vk.GetFenceStatus(_ctx.Device, fence) != Result.Success
-                || _blasLiveHandle.Handle != 0)
-            {
-                _ctx.Vk.FreeCommandBuffers(_ctx.Device, pool, 1, &cmd);
-                _ctx.Vk.DestroyCommandPool(_ctx.Device, pool, null);
-                scratchBuffer.Dispose();
-                DestroyBLAS(handle);
-                return default;
-            }
 
             FreeQuarantinedBlasResources(destroyAs: false);
             _ctx.Vk.ResetFences(_ctx.Device, 1, &fence);
             _ctx.SafeSubmit(cmd, fence);
 
-            // Always quarantine. Returning the handle when GetFenceStatus is already Success
-            // right after submit is unsafe: a still-signaled fence (failed reset) or a
-            // same-tick race would publish a half-built BLAS into the TLAS and hang TraceRays.
             _blasSubmitLive = true;
             _blasLivePool = pool;
             _blasLiveCmd = cmd;
             _blasLiveScratch = scratchBuffer;
-            _blasLiveHandle = handle;
+            _blasLiveHandles = handles;
+            _blasLiveAllocatedSizes = allocatedSizes;
+            _blasLiveAllowCompact = canCompact;
             _blasLiveOwner = owner;
-            return default;
+            return true;
         }
 
         /// <summary>True while a BLAS submit is in flight or waiting to be taken.</summary>
-        public bool HasQuarantinedBlas => _blasLiveHandle.Handle != 0;
+        public bool HasQuarantinedBlas => _blasLiveHandles != null && _blasLiveHandles.Length > 0;
 
         /// <summary>
-        /// When a previous <see cref="CreateBLAS"/> finished, returns its AS and clears quarantine.
-        /// Does not destroy the AS — the caller owns it.
+        /// When a previous single <see cref="CreateBLAS"/> finished, returns its AS.
+        /// For batches use <see cref="TryTakeCompletedBlasBatch"/>.
         /// </summary>
         public bool TryTakeCompletedBlas(out AccelerationStructureKHR blas, out Mesh? owner)
         {
             blas = default;
             owner = null;
-            if (!_blasSubmitLive || _blasLiveHandle.Handle == 0)
+            if (!TryTakeCompletedBlasBatch(out var batch, out owner) || batch.Length == 0)
+                return false;
+            blas = batch[0];
+            // Orphan extras if a single-take path drained a batch — destroy leftovers.
+            for (int i = 1; i < batch.Length; i++)
+            {
+                if (batch[i].Handle != 0)
+                    DestroyBLAS(batch[i]);
+            }
+            return blas.Handle != 0;
+        }
+
+        /// <summary>
+        /// When a previous BLAS submit finished, returns all AS handles (1 for single, N for chunk batch).
+        /// Static builds may be compacted in-place before return (AllowCompaction).
+        /// </summary>
+        public bool TryTakeCompletedBlasBatch(out AccelerationStructureKHR[] blases, out Mesh? owner)
+        {
+            blases = Array.Empty<AccelerationStructureKHR>();
+            owner = null;
+            if (!_blasSubmitLive || _blasLiveHandles == null || _blasLiveHandles.Length == 0)
                 return false;
             if (_ctx.Vk.GetFenceStatus(_ctx.Device, _blasFence) != Result.Success)
                 return false;
 
-            blas = _blasLiveHandle;
+            blases = _blasLiveHandles;
             owner = _blasLiveOwner;
-            _blasLiveHandle = default;
+            bool allowCompact = _blasLiveAllowCompact;
+            ulong[]? allocated = _blasLiveAllocatedSizes;
+            _blasLiveHandles = null;
             _blasLiveOwner = null;
+            _blasLiveAllocatedSizes = null;
+            _blasLiveAllowCompact = false;
             FreeQuarantinedBlasResources(destroyAs: false);
-            return blas.Handle != 0;
+
+            if (allowCompact && allocated != null && blases.Length > 0)
+                CompactBlasBatch(blases, allocated);
+
+            return blases.Length > 0;
+        }
+
+        /// <summary>
+        /// Replace uncompacted BLAS with smaller copies when the driver reports a win.
+        /// Runs a short sync submit — only after the build fence already signaled.
+        /// </summary>
+        private void CompactBlasBatch(AccelerationStructureKHR[] handles, ulong[] allocatedSizes)
+        {
+            if (_blasCompactQueryPool.Handle == 0 || handles.Length == 0)
+                return;
+
+            int n = handles.Length;
+            var compacted = new ulong[n];
+            fixed (ulong* pSizes = compacted)
+            {
+                var qr = _ctx.Vk.GetQueryPoolResults(
+                    _ctx.Device, _blasCompactQueryPool, 0, (uint)n,
+                    (nuint)(sizeof(ulong) * n), pSizes, sizeof(ulong),
+                    QueryResultFlags.Result64Bit);
+                if (qr != Result.Success)
+                    return;
+            }
+
+            bool any = false;
+            for (int i = 0; i < n; i++)
+            {
+                if (compacted[i] > 0 && compacted[i] < allocatedSizes[i])
+                {
+                    any = true;
+                    break;
+                }
+            }
+            if (!any)
+                return;
+
+            var dstHandles = new AccelerationStructureKHR[n];
+            for (int i = 0; i < n; i++)
+            {
+                ulong destSize = compacted[i] > 0 && compacted[i] < allocatedSizes[i]
+                    ? compacted[i]
+                    : allocatedSizes[i];
+                if (destSize == allocatedSizes[i] || destSize == 0)
+                {
+                    dstHandles[i] = default; // keep original
+                    continue;
+                }
+
+                var asBuffer = new VulkanBuffer(
+                    _ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, destSize,
+                    BufferUsageFlags.AccelerationStructureStorageBitKhr | BufferUsageFlags.ShaderDeviceAddressBit,
+                    MemoryPropertyFlags.DeviceLocalBit, "as.BLAS.Compact");
+                var createInfo = new AccelerationStructureCreateInfoKHR
+                {
+                    SType = StructureType.AccelerationStructureCreateInfoKhr,
+                    Buffer = asBuffer.Buffer,
+                    Size = destSize,
+                    Type = AccelerationStructureTypeKHR.BottomLevelKhr
+                };
+                AccelerationStructureKHR dst;
+                _ctx.ASExtension.CreateAccelerationStructure(_ctx.Device, &createInfo, null, &dst);
+                _blasBufferMap[dst.Handle] = asBuffer;
+                dstHandles[i] = dst;
+            }
+
+            var poolInfo = new CommandPoolCreateInfo
+            {
+                SType = StructureType.CommandPoolCreateInfo,
+                QueueFamilyIndex = _ctx.QueueFamilyIndex,
+                Flags = CommandPoolCreateFlags.TransientBit
+            };
+            _ctx.Vk.CreateCommandPool(_ctx.Device, &poolInfo, null, out var pool);
+            var allocInfo = new CommandBufferAllocateInfo
+            {
+                SType = StructureType.CommandBufferAllocateInfo,
+                CommandPool = pool,
+                Level = CommandBufferLevel.Primary,
+                CommandBufferCount = 1
+            };
+            _ctx.Vk.AllocateCommandBuffers(_ctx.Device, &allocInfo, out var cmd);
+            var beginInfo = new CommandBufferBeginInfo
+            {
+                SType = StructureType.CommandBufferBeginInfo,
+                Flags = CommandBufferUsageFlags.OneTimeSubmitBit
+            };
+            _ctx.Vk.BeginCommandBuffer(cmd, &beginInfo);
+
+            int compactCount = 0;
+            for (int i = 0; i < n; i++)
+            {
+                if (dstHandles[i].Handle == 0)
+                    continue;
+                var info = new CopyAccelerationStructureInfoKHR
+                {
+                    SType = StructureType.CopyAccelerationStructureInfoKhr,
+                    Src = handles[i],
+                    Dst = dstHandles[i],
+                    Mode = CopyAccelerationStructureModeKHR.CompactKhr
+                };
+                _ctx.ASExtension.CmdCopyAccelerationStructure(cmd, &info);
+                compactCount++;
+            }
+
+            if (compactCount == 0)
+            {
+                _ctx.Vk.EndCommandBuffer(cmd);
+                _ctx.Vk.FreeCommandBuffers(_ctx.Device, pool, 1, &cmd);
+                _ctx.Vk.DestroyCommandPool(_ctx.Device, pool, null);
+                return;
+            }
+
+            var barrier = new MemoryBarrier
+            {
+                SType = StructureType.MemoryBarrier,
+                SrcAccessMask = AccessFlags.AccelerationStructureWriteBitKhr,
+                DstAccessMask = AccessFlags.AccelerationStructureReadBitKhr
+            };
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 1, &barrier, 0, null, 0, null);
+            _ctx.Vk.EndCommandBuffer(cmd);
+
+            var fence = _blasFence;
+            if (_ctx.Vk.GetFenceStatus(_ctx.Device, fence) != Result.Success)
+            {
+                // Should be idle after take — abort compact and destroy dsts.
+                for (int i = 0; i < n; i++)
+                {
+                    if (dstHandles[i].Handle != 0)
+                        DestroyBLAS(dstHandles[i]);
+                }
+                _ctx.Vk.FreeCommandBuffers(_ctx.Device, pool, 1, &cmd);
+                _ctx.Vk.DestroyCommandPool(_ctx.Device, pool, null);
+                return;
+            }
+
+            _ctx.Vk.ResetFences(_ctx.Device, 1, &fence);
+            _ctx.SafeSubmit(cmd, fence);
+            var waited = _ctx.Vk.WaitForFences(_ctx.Device, 1, &fence, true, BlasFenceTimeoutNs);
+            _ctx.Vk.FreeCommandBuffers(_ctx.Device, pool, 1, &cmd);
+            _ctx.Vk.DestroyCommandPool(_ctx.Device, pool, null);
+
+            if (waited != Result.Success)
+            {
+                EngineDiagnostics.PrintEditorWarning($"[VulkanAS] BLAS compact wait failed ({waited}) — keeping uncompacted.");
+                for (int i = 0; i < n; i++)
+                {
+                    if (dstHandles[i].Handle != 0)
+                        DestroyBLAS(dstHandles[i]);
+                }
+                return;
+            }
+
+            ulong saved = 0;
+            for (int i = 0; i < n; i++)
+            {
+                if (dstHandles[i].Handle == 0)
+                    continue;
+                saved += allocatedSizes[i] - compacted[i];
+                DestroyBLAS(handles[i]);
+                handles[i] = dstHandles[i];
+            }
+            if (saved > 0)
+                EngineDiagnostics.PrintEditor($"[VulkanAS] BLAS compacted {compactCount} AS, saved ~{saved / 1024} KB");
         }
 
         private void FreeQuarantinedBlasResources(bool destroyAs)
         {
+            bool hasHandles = _blasLiveHandles != null && _blasLiveHandles.Length > 0;
             if (!_blasSubmitLive && _blasLiveCmd.Handle == 0 && _blasLivePool.Handle == 0
-                && _blasLiveScratch == null && _blasLiveHandle.Handle == 0)
+                && _blasLiveScratch == null && !hasHandles)
                 return;
 
             _blasSubmitLive = false;
@@ -317,11 +598,17 @@ namespace Virtual3D.Draw
             _blasLivePool = default;
             _blasLiveScratch?.Dispose();
             _blasLiveScratch = null;
-            if (destroyAs && _blasLiveHandle.Handle != 0)
-                DestroyBLAS(_blasLiveHandle);
+            if (destroyAs && _blasLiveHandles != null)
+            {
+                for (int i = 0; i < _blasLiveHandles.Length; i++)
+                {
+                    if (_blasLiveHandles[i].Handle != 0)
+                        DestroyBLAS(_blasLiveHandles[i]);
+                }
+            }
             if (destroyAs)
             {
-                _blasLiveHandle = default;
+                _blasLiveHandles = null;
                 _blasLiveOwner = null;
             }
         }
@@ -460,10 +747,22 @@ namespace Virtual3D.Draw
                 if (blasAddr == 0)
                     continue;
 
+                // OpenTK Matrix4 is row-vector (translation in M41..M43). Vulkan RT expects a
+                // 3×4 object-to-world for column vectors (translation in the 4th column).
+                // Write elements explicitly — do not depend on Transpose + float* memory layout.
                 var trans = new TransformMatrixKHR();
-                var m = Matrix4.Transpose(modelMatrix);
-                float* pMat = (float*)&m;
-                for (int row = 0; row < 3; row++) for (int col = 0; col < 4; col++) trans.Matrix[row * 4 + col] = pMat[row * 4 + col];
+                trans.Matrix[0] = modelMatrix.M11;
+                trans.Matrix[1] = modelMatrix.M21;
+                trans.Matrix[2] = modelMatrix.M31;
+                trans.Matrix[3] = modelMatrix.M41;
+                trans.Matrix[4] = modelMatrix.M12;
+                trans.Matrix[5] = modelMatrix.M22;
+                trans.Matrix[6] = modelMatrix.M32;
+                trans.Matrix[7] = modelMatrix.M42;
+                trans.Matrix[8] = modelMatrix.M13;
+                trans.Matrix[9] = modelMatrix.M23;
+                trans.Matrix[10] = modelMatrix.M33;
+                trans.Matrix[11] = modelMatrix.M43;
 
                 instances[outIdx] = new AccelerationStructureInstanceKHR
                 {
@@ -584,9 +883,9 @@ namespace Virtual3D.Draw
 
             var fence = _blasFence;
             if (_ctx.Vk.GetFenceStatus(_ctx.Device, fence) != Result.Success
-                || _blasLiveHandle.Handle != 0)
+                || HasQuarantinedBlas)
             {
-                Console.WriteLine("[VulkanAS] ExecuteCommands skipped — BLAS fence/quarantine still live.");
+                EngineDiagnostics.PrintEditor("[VulkanAS] ExecuteCommands skipped — BLAS fence/quarantine still live.");
                 _ctx.Vk.FreeCommandBuffers(_ctx.Device, _tlasCommandPool, 1, &cmd);
                 return;
             }
@@ -596,7 +895,7 @@ namespace Virtual3D.Draw
             var waited = _ctx.Vk.WaitForFences(_ctx.Device, 1, &fence, true, BlasFenceTimeoutNs);
             if (waited != Result.Success)
             {
-                Console.WriteLine($"[VulkanAS] ExecuteCommands fence wait failed ({waited}).");
+                EngineDiagnostics.PrintEditor($"[VulkanAS] ExecuteCommands fence wait failed ({waited}).");
                 return;
             }
             _ctx.Vk.FreeCommandBuffers(_ctx.Device, _tlasCommandPool, 1, &cmd);
@@ -622,6 +921,11 @@ namespace Virtual3D.Draw
             {
                 _ctx.Vk.DestroyFence(_ctx.Device, _blasFence, null);
                 _blasFence = default;
+            }
+            if (_blasCompactQueryPool.Handle != 0)
+            {
+                _ctx.Vk.DestroyQueryPool(_ctx.Device, _blasCompactQueryPool, null);
+                _blasCompactQueryPool = default;
             }
 
             foreach (var kv in _blasBufferMap)

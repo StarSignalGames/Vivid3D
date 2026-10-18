@@ -687,6 +687,10 @@ namespace Virtual3D.Draw
                 }
             }
 
+            // SER raygen: same source as rt_gen.rgen with -DUSE_SER=1 (hitObject + reorderThread).
+            if (CompileSerRaygenVariant(shaderDir, latestIncludeWriteTime))
+                compileCount++;
+
             if (compileCount == 0)
             {
                 Console.WriteLine($"[ShaderCompiler] All {label} shaders are up to date.");
@@ -695,6 +699,27 @@ namespace Virtual3D.Draw
             {
                 ClearShaderPathCache();
             }
+        }
+
+        /// <summary>
+        /// Builds rt_gen_ser.rgen.spv from rt_gen.rgen with USE_SER enabled.
+        /// Returns true when a compile ran.
+        /// </summary>
+        private static bool CompileSerRaygenVariant(string shaderDir, DateTime latestIncludeWriteTime)
+        {
+            string src = Path.Combine(shaderDir, "rt_gen.rgen");
+            if (!File.Exists(src))
+                return false;
+
+            string target = Path.Combine(shaderDir, "rt_gen_ser.rgen.spv");
+            bool sourceNewer = !File.Exists(target) || File.GetLastWriteTime(src) > File.GetLastWriteTime(target);
+            bool includeNewer = File.Exists(target) && latestIncludeWriteTime > File.GetLastWriteTime(target);
+            if (!sourceNewer && !includeNewer)
+                return false;
+
+            Console.WriteLine("[ShaderCompiler] Compiling rt_gen.rgen -> rt_gen_ser.rgen.spv (USE_SER)...");
+            CompileShader(src, target, out _, null, "USE_SER=1");
+            return true;
         }
 
         private static void Compile(string src, string target)

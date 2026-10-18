@@ -1,0 +1,108 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+struct VSMInstance {
+    vec4 boundsMin;
+    vec4 boundsMax;
+    mat4 model;
+    uint64_t vertexAddress;
+    uint indexCount;
+    uint firstIndex;
+    uint pad0, pad1, pad2, pad3;
+};
+
+struct VSMRequest {
+    int worldX;
+    int worldY;
+    float centerR;
+    float centerU;
+    float halfExtent;
+    float pageWorld;
+    uint level;
+    uint pad;
+};
+
+struct VSMDrawCmd {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+
+struct VSMDrawRef {
+    uint pageIndex;
+    uint instanceSlot;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer Instances { VSMInstance instances[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Requests { VSMRequest requests[]; };
+layout(std430, set = 0, binding = 2) readonly buffer PageList { uint pageList[]; };
+layout(std430, set = 0, binding = 3) buffer Counters {
+    uint staticPageCount;
+    uint dynamicPageCount;
+    uint staticCmdCount;
+    uint dynamicCmdCount;
+    uint overlapCount[256];
+    uint drawnCount[256];
+};
+layout(std430, set = 0, binding = 4) buffer Commands { VSMDrawCmd commands[]; };
+layout(std430, set = 0, binding = 5) buffer Refs { VSMDrawRef refs[]; };
+layout(std430, set = 0, binding = 6) buffer Packed { VSMInstance packed[]; };
+
+layout(push_constant) uniform Push {
+    vec4 right;
+    vec4 up;
+    uint instanceCount;
+    uint dynamicPass;
+    uint maxCommands;
+    uint levelMin;
+    uint levelMax;
+} push;
+
+layout(local_size_x = 64) in;
+
+bool Overlaps(VSMInstance inst, VSMRequest req) {
+    vec3 c = (inst.boundsMin.xyz + inst.boundsMax.xyz) * 0.5;
+    vec3 e = abs(inst.boundsMax.xyz - inst.boundsMin.xyz) * 0.5;
+    vec3 right = push.right.xyz;
+    vec3 upv = push.up.xyz;
+    float r = dot(c, right);
+    float u = dot(c, upv);
+    float er = abs(right.x) * e.x + abs(right.y) * e.y + abs(right.z) * e.z;
+    float eu = abs(upv.x) * e.x + abs(upv.y) * e.y + abs(upv.z) * e.z;
+    // One-page margin so tall casters (bridge deck) still land in the receiver pages
+    // their shadow covers when the AABB center sits just outside the tile.
+    float margin = req.pageWorld;
+    return abs(r - req.centerR) <= req.halfExtent + er + margin
+        && abs(u - req.centerU) <= req.halfExtent + eu + margin;
+}
+
+void main() {
+    uint inst = gl_GlobalInvocationID.x;
+    if (inst >= push.instanceCount) return;
+    uint pageCount = min(push.dynamicPass == 0u ? staticPageCount : dynamicPageCount, 256u);
+    VSMInstance src = instances[inst];
+    for (uint p = 0u; p < pageCount; p++) {
+        uint pageIndex = pageList[p];
+        VSMRequest req = requests[pageIndex];
+        if (req.level < push.levelMin || req.level > push.levelMax) continue;
+        if (!Overlaps(src, req)) continue;
+        if (push.dynamicPass == 0u)
+            atomicAdd(overlapCount[pageIndex], 1u);
+        uint slot = push.dynamicPass == 0u
+            ? atomicAdd(staticCmdCount, 1u)
+            : atomicAdd(dynamicCmdCount, 1u);
+        if (slot >= push.maxCommands) continue;
+        if (push.dynamicPass == 0u)
+            atomicAdd(drawnCount[pageIndex], 1u);
+        commands[slot].indexCount = src.indexCount;
+        commands[slot].instanceCount = 1u;
+        commands[slot].firstIndex = src.firstIndex;
+        commands[slot].vertexOffset = 0;
+        commands[slot].firstInstance = 0u;
+        refs[slot].pageIndex = pageIndex;
+        refs[slot].instanceSlot = inst;
+        packed[slot] = src;
+    }
+}

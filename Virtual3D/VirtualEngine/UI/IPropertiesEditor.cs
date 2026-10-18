@@ -298,6 +298,13 @@ namespace Virtual3D.UI
         private bool _isRebuilding = false;
         private bool _inUpdateLoop = false;
         private bool _needsRebuild = false;
+        /// <summary>Next rebuild was caused by a toggle that can insert or remove rows. Keep that control under the cursor.</summary>
+        private bool _anchorPointerOnNextRebuild;
+        private UIControl? _anchorSource;
+        private ScrollAnchor? _pointerAnchor;
+        private bool _holdPointerAnchor;
+        private bool _aligningPointer;
+        private int _anchorStablePasses;
         private int _materialAssignCooldown = 0;
 
         /// <summary>
@@ -951,6 +958,9 @@ namespace Virtual3D.UI
             if (prop.Name.Contains("Emissive", StringComparison.OrdinalIgnoreCase)) return (0, 256);
             // GameItem projectile flight (m/s) — default (0,10) was too low for blaster bolts.
             if (prop.Name.Contains("ProjectileSpeed", StringComparison.OrdinalIgnoreCase)) return (0, 50);
+            if (prop.Name.Contains("TraceScale", StringComparison.OrdinalIgnoreCase)
+                || prop.Name.Contains("TraceResolution", StringComparison.OrdinalIgnoreCase))
+                return (0.25f, 1f);
             return (0, 10);
         }
 
@@ -1154,6 +1164,12 @@ namespace Virtual3D.UI
             _scroller = new IScrollContainer { AllowScrolling = true, Position = Vector2.Zero };
             _propertiesContainer = new IVBox { Padding = new Vector4(5, 5, 5, 40), Interval = 2, AutoSizeChildren = false };
             _scroller.SetContent(_propertiesContainer);
+            _scroller.AfterUpdateLayout = AlignPointerAnchor;
+            _scroller.UserScrolled = () =>
+            {
+                if (!_aligningPointer)
+                    _holdPointerAnchor = false;
+            };
             _rootContainer.AddChild(_scroller);
 
             RefreshTargetBanner();
@@ -1722,10 +1738,14 @@ namespace Virtual3D.UI
             return false;
         }
 
-        private void RebuildIfDynamicVisibilityChanged(HashSet<string> beforeKeys)
+        private void RebuildIfDynamicVisibilityChanged(HashSet<string> beforeKeys, UIControl source)
         {
             if (!beforeKeys.SetEquals(GetVisiblePropertyKeys()))
+            {
+                _anchorPointerOnNextRebuild = true;
+                _anchorSource = source;
                 RebuildUI();
+            }
         }
 
         private void PerformRebuildUI()
@@ -1735,6 +1755,10 @@ namespace Virtual3D.UI
 
             try
             {
+                bool anchorPointer = _anchorPointerOnNextRebuild;
+                _anchorPointerOnNextRebuild = false;
+                ScrollAnchor? pointerAnchor = anchorPointer ? TryCapturePointerAnchor() : null;
+
                 // --- FOCUS PRESERVATION ---
                 PropertyBinder? focusedBinder = null;
                 UIControl? focused = GameUI.FocusedControl;
@@ -1955,13 +1979,13 @@ namespace Virtual3D.UI
                     expanded =>
                     {
                         _categoryExpanded[catName] = expanded;
-                        RebuildUI();
                     });
                 if (grouped)
                     section.Header.LabelIndent = 14f;
                 section.Header.PropertyCount = propsInCat.Count;
                 section.Header.ModifiedCount = CountModified(propsInCat);
                 section.Header.OnSetAll = SetAllCategoriesExpanded;
+                section.CategoryKey = catName;
                 newChildren.Add(section);
 
                 foreach (var prop in propsInCat)
@@ -1987,6 +2011,20 @@ namespace Virtual3D.UI
                 scroller.UpdateLayout(); 
                 scroller.Scroller.Value = savedScroll;
                 scroller.UpdateLayout(); 
+            }
+
+            if (pointerAnchor is ScrollAnchor anchor)
+            {
+                _pointerAnchor = anchor;
+                _holdPointerAnchor = true;
+                _anchorStablePasses = 0;
+                FlushPropertyLayout();
+                _scroller.UpdateLayout();
+            }
+            else
+            {
+                _holdPointerAnchor = false;
+                _pointerAnchor = null;
             }
 
             // --- RESTORE FOCUS ---
@@ -2017,6 +2055,304 @@ namespace Virtual3D.UI
             _isRebuilding = false;
         }
     }
+
+        private enum ScrollAnchorKind { Property, Category, List }
+
+        private readonly struct ScrollAnchor
+        {
+            public ScrollAnchorKind Kind { get; init; }
+            public string? PropName { get; init; }
+            public int VectorIndex { get; init; }
+            public object? Target { get; init; }
+            public string? CategoryKey { get; init; }
+            public string? Title { get; init; }
+            public float AbsY { get; init; }
+            public float ContentY { get; init; }
+        }
+
+        /// <summary>
+        /// The control that fired the change. Hit-testing the cursor picks a neighbor when
+        /// rows overlap or the toggle does not fill its row, so the source control wins.
+        /// </summary>
+        private ScrollAnchor? TryCapturePointerAnchor()
+        {
+            UIControl? origin = _anchorSource;
+            _anchorSource = null;
+            if (origin == null)
+            {
+                Vector2 mouse = OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition;
+                origin = HitDeepest(_propertiesContainer, mouse);
+            }
+            if (origin == null)
+                return null;
+
+            for (UIControl? n = origin; n != null && !ReferenceEquals(n, _propertiesContainer); n = n.Parent)
+            {
+                PropertyBinder? binder = _binders.Find(b => ReferenceEquals(b.Control, n));
+                if (binder != null)
+                {
+                    return new ScrollAnchor
+                    {
+                        Kind = ScrollAnchorKind.Property,
+                        PropName = binder.Property.Name,
+                        VectorIndex = binder.VectorIndex,
+                        Target = AnchorTarget(binder.Property),
+                        CategoryKey = CategoryKeyOf(n),
+                        AbsY = n.GetAbsolutePosition().Y,
+                        ContentY = ContentTop(n)
+                    };
+                }
+
+                if (n is PropertyListHeader list)
+                {
+                    return new ScrollAnchor
+                    {
+                        Kind = ScrollAnchorKind.List,
+                        PropName = list.PropertyName,
+                        Title = list.Title,
+                        CategoryKey = CategoryKeyOf(n),
+                        AbsY = n.GetAbsolutePosition().Y,
+                        ContentY = ContentTop(n)
+                    };
+                }
+
+                if (n is PropertyCategoryHeader header)
+                {
+                    return new ScrollAnchor
+                    {
+                        Kind = ScrollAnchorKind.Category,
+                        Title = header.Title,
+                        CategoryKey = CategoryKeyOf(header),
+                        AbsY = n.GetAbsolutePosition().Y,
+                        ContentY = ContentTop(n)
+                    };
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Runs at the end of every scroll layout while a toggle rebuild is settling.
+        /// Places the content by the measured pixel error, then checks again, so a later
+        /// width or height pass cannot leave the control a few pixels off the cursor.
+        /// </summary>
+        private void AlignPointerAnchor()
+        {
+            if (!_holdPointerAnchor || _pointerAnchor is not ScrollAnchor anchor || _aligningPointer)
+                return;
+
+            _aligningPointer = true;
+            try
+            {
+                UIControl? widget = FindAnchoredControl(anchor);
+                if (widget == null)
+                {
+                    _holdPointerAnchor = false;
+                    _pointerAnchor = null;
+                    return;
+                }
+
+                float drift = widget.GetAbsolutePosition().Y - anchor.AbsY;
+                if (Math.Abs(drift) < 0.01f)
+                {
+                    // Release only after the draw layout agrees. Earlier passes still
+                    // change the content width, and releasing before that leaves a pixel gap.
+                    if (_scroller.InRenderLayout)
+                    {
+                        _anchorStablePasses++;
+                        if (_anchorStablePasses >= 2)
+                        {
+                            _holdPointerAnchor = false;
+                            _pointerAnchor = null;
+                        }
+                    }
+                    return;
+                }
+
+                _anchorStablePasses = 0;
+                float contentHeight = _propertiesContainer.GetContentHeight();
+                float maxScroll = contentHeight - _scroller.Size.Y;
+                if (maxScroll <= 0.5f)
+                {
+                    _scroller.Scroller.Value = 0f;
+                    _propertiesContainer.Position = Vector2.Zero;
+                    return;
+                }
+
+                float pixels = Math.Clamp(-_propertiesContainer.Position.Y + drift, 0f, maxScroll);
+                _scroller.Scroller.Value = pixels / maxScroll;
+                _propertiesContainer.Position = new Vector2(0f, -pixels);
+
+                float residual = widget.GetAbsolutePosition().Y - anchor.AbsY;
+                if (Math.Abs(residual) >= 0.01f)
+                {
+                    pixels = Math.Clamp(pixels + residual, 0f, maxScroll);
+                    _scroller.Scroller.Value = pixels / maxScroll;
+                    _propertiesContainer.Position = new Vector2(0f, -pixels);
+                }
+            }
+            finally
+            {
+                _aligningPointer = false;
+            }
+        }
+
+        /// <summary>Lay out nested rows at the width the scroll view will actually use.</summary>
+        private void FlushPropertyLayout()
+        {
+            float width = _scroller.ContentViewportWidth;
+            if (width > 1f && Math.Abs(_propertiesContainer.Size.X - width) > 0.5f)
+                _propertiesContainer.Size = new Vector2(width, _propertiesContainer.Size.Y);
+
+            LayoutTree(_propertiesContainer);
+            float height = _propertiesContainer.GetContentHeight();
+            if (Math.Abs(_propertiesContainer.Size.Y - height) > 0.01f)
+                _propertiesContainer.Size = new Vector2(_propertiesContainer.Size.X, height);
+            LayoutTree(_propertiesContainer);
+        }
+
+        private static void LayoutTree(UIControl node)
+        {
+            var children = node.Children;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (children[i] is UIControl child)
+                    LayoutTree(child);
+            }
+
+            if (node is IVBox vbox)
+                vbox.RecalculateLayout();
+            else if (node is IHBox hbox)
+                hbox.RecalculateLayout();
+        }
+
+        private object? AnchorTarget(PropertyData prop) => prop.TargetObject ?? _target;
+
+        private float ContentTop(UIControl control) =>
+            control.GetAbsolutePosition().Y - _propertiesContainer.GetAbsolutePosition().Y;
+
+        private UIControl? FindAnchoredControl(ScrollAnchor anchor)
+        {
+            if (anchor.Kind == ScrollAnchorKind.Category)
+            {
+                UIControl? byTitle = null;
+                foreach (UIControl child in _propertiesContainer.Children)
+                {
+                    if (child is not PropertyCategorySection section)
+                        continue;
+                    if (!string.IsNullOrEmpty(anchor.CategoryKey)
+                        && string.Equals(section.CategoryKey, anchor.CategoryKey, StringComparison.Ordinal))
+                        return section.Header;
+                    if (byTitle == null && string.Equals(section.Header.Title, anchor.Title, StringComparison.Ordinal))
+                        byTitle = section.Header;
+                }
+                return byTitle;
+            }
+
+            if (anchor.Kind == ScrollAnchorKind.List)
+                return FindBestListHeader(anchor);
+
+            UIControl? best = null;
+            float bestDist = float.MaxValue;
+            bool bestExact = false;
+            foreach (PropertyBinder binder in _binders)
+            {
+                if (!string.Equals(binder.Property.Name, anchor.PropName, StringComparison.Ordinal))
+                    continue;
+                if (binder.VectorIndex != anchor.VectorIndex)
+                    continue;
+                if (!ReferenceEquals(AnchorTarget(binder.Property), anchor.Target))
+                    continue;
+
+                bool exact = string.Equals(CategoryKeyOf(binder.Control), anchor.CategoryKey, StringComparison.Ordinal);
+                float dist = Math.Abs(ContentTop(binder.Control) - anchor.ContentY);
+                if (best == null || (exact && !bestExact) || (exact == bestExact && dist < bestDist))
+                {
+                    best = binder.Control;
+                    bestExact = exact;
+                    bestDist = dist;
+                }
+            }
+
+            return best;
+        }
+
+        private UIControl? FindBestListHeader(ScrollAnchor anchor)
+        {
+            UIControl? best = null;
+            float bestDist = float.MaxValue;
+            bool bestExact = false;
+            foreach (UIControl child in _propertiesContainer.Children)
+            {
+                if (child is not PropertyCategorySection section)
+                    continue;
+                PropertyListHeader? header = FindListHeader(section, anchor.PropName, anchor.Title);
+                if (header == null)
+                    continue;
+
+                bool exact = string.Equals(section.CategoryKey, anchor.CategoryKey, StringComparison.Ordinal);
+                float dist = Math.Abs(ContentTop(header) - anchor.ContentY);
+                if (best == null || (exact && !bestExact) || (exact == bestExact && dist < bestDist))
+                {
+                    best = header;
+                    bestExact = exact;
+                    bestDist = dist;
+                }
+            }
+
+            return best;
+        }
+
+        private static PropertyListHeader? FindListHeader(UIControl root, string? propertyName, string? title)
+        {
+            if (root is PropertyListHeader header)
+            {
+                if (!string.IsNullOrEmpty(propertyName)
+                    && string.Equals(header.PropertyName, propertyName, StringComparison.Ordinal))
+                    return header;
+                if (string.IsNullOrEmpty(propertyName) && string.Equals(header.Title, title, StringComparison.Ordinal))
+                    return header;
+            }
+
+            foreach (UIControl child in root.Children)
+            {
+                PropertyListHeader? found = FindListHeader(child, propertyName, title);
+                if (found != null)
+                    return found;
+            }
+
+            return null;
+        }
+
+        private static string? CategoryKeyOf(UIControl control)
+        {
+            for (UIControl? n = control; n != null; n = n.Parent)
+            {
+                if (n is PropertyCategorySection section)
+                    return section.CategoryKey;
+            }
+            return null;
+        }
+
+        private static UIControl? HitDeepest(UIControl root, Vector2 mouse)
+        {
+            if (!root.IsVisible || root.Size.X <= 0f || root.Size.Y <= 0f)
+                return null;
+
+            Vector2 abs = root.GetAbsolutePosition();
+            if (mouse.X < abs.X || mouse.Y < abs.Y || mouse.X >= abs.X + root.Size.X || mouse.Y >= abs.Y + root.Size.Y)
+                return null;
+
+            for (int i = root.Children.Count - 1; i >= 0; i--)
+            {
+                UIControl? hit = HitDeepest(root.Children[i], mouse);
+                if (hit != null)
+                    return hit;
+            }
+
+            return root;
+        }
 
         private IScrollContainer? FindParentScroller()
         {
@@ -2298,10 +2634,11 @@ namespace Virtual3D.UI
 
         private class PropertyCategorySection : UIControl
         {
-            private const float AnimSpeed = 18f;
+            private const float AnimSpeed = 14f;
 
             public PropertyCategoryHeader Header { get; }
             public IVBox Content { get; }
+            public string CategoryKey { get; set; } = "";
 
             private readonly Action<bool> _onExpandedChanged;
             private bool _expanded;
@@ -2319,7 +2656,7 @@ namespace Virtual3D.UI
                 Header = new PropertyCategoryHeader
                 {
                     Title = name,
-                    Size = new Vector2(width, GameUI.CurrentTheme.FlatChrome ? 30 : (name.StartsWith("[Component]", StringComparison.Ordinal) ? 26 : 28)),
+                    Size = new Vector2(width, (GameUI.CurrentTheme.FlatChrome ? 40f : 34f) * 0.6f),
                     IsExpanded = expanded
                 };
                 Header.OnToggle = Toggle;
@@ -2336,9 +2673,19 @@ namespace Virtual3D.UI
                 AddChild(Content);
             }
 
+            /// <summary>Laid-out section height — do not walk clipped children (under-scroll otherwise).</summary>
+            public override float GetContentHeight() => Size.Y > 0.5f ? Size.Y : Header.Size.Y;
+
+            private float MeasureContentHeight()
+            {
+                Content.RecalculateLayout();
+                // Slack so the last row is not clipped under the section / scroll viewport.
+                return Content.GetContentHeight() + 4f;
+            }
+
             public void InitializeLayout(float width)
             {
-                float fullHeight = Content.GetContentHeight();
+                float fullHeight = MeasureContentHeight();
                 _targetContentHeight = _expanded ? fullHeight : 0f;
                 _currentContentHeight = _targetContentHeight;
                 _isAnimating = false;
@@ -2347,18 +2694,27 @@ namespace Virtual3D.UI
 
             public void Toggle()
             {
-                _expanded = !_expanded;
-                Header.IsExpanded = _expanded;
+                SetExpanded(!_expanded);
+            }
+
+            /// <summary>Fold or open this section. Height eases; the row list is not rebuilt.</summary>
+            public void SetExpanded(bool expanded)
+            {
+                _expanded = expanded;
+                Header.IsExpanded = expanded;
                 _onExpandedChanged(_expanded);
-                _targetContentHeight = _expanded ? Content.GetContentHeight() : 0f;
-                _isAnimating = true;
+                _targetContentHeight = _expanded ? MeasureContentHeight() : 0f;
+                _isAnimating = Math.Abs(_currentContentHeight - _targetContentHeight) > 0.5f;
+                if (!_isAnimating)
+                    _currentContentHeight = _targetContentHeight;
+                ApplyLayout(Size.X > 0 ? Size.X : Header.Size.X);
             }
 
             public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
             {
                 base.OnUpdate(args);
 
-                float fullHeight = Content.GetContentHeight();
+                float fullHeight = MeasureContentHeight();
                 if (_expanded)
                     _targetContentHeight = fullHeight;
 
@@ -2481,23 +2837,42 @@ namespace Virtual3D.UI
                 _chevT = _chevT < 0f ? chevTarget : UIAnim.Approach(_chevT, chevTarget, _frameDt, UIAnim.Medium);
                 _fillT = _fillT < 0f ? chevTarget : UIAnim.Approach(_fillT, chevTarget, _frameDt, UIAnim.Medium);
 
-                // Hover is a soft inset pill — no group-box plate.
-                if (_hoverT > 0.01f)
-                {
-                    Vector4 wash = theme.PropHeaderHoverColor;
-                    renderer.DrawRoundedRect(new Vector2(2f, 2f), new Vector2(Size.X - 4f, Size.Y - 4f),
-                        new Vector4(wash.X, wash.Y, wash.Z, wash.W * 0.85f * _hoverT), 8f);
-                }
-
                 Font? drawFont = font ?? theme.Font ?? GameUI.CurrentFont;
                 if (drawFont == null)
                     return;
 
-                float dim = (!IsExpanded && _hoverT < 0.35f) ? 0.6f : 1f;
-                textCol = kind == HeaderKind.Category ? mutedCol : textCol;
+                float dim = 1f;
+                textCol = theme.PropHeaderTextColor;
                 textCol.W *= dim;
                 mutedCol.W *= dim;
-                float textScale = kind == HeaderKind.Category ? 0.58f : 0.70f;
+                float textScale = (kind == HeaderKind.Category ? 0.86f : 0.92f) * 0.85f * 0.80f;
+
+                Vector4 plateTop = theme.PropHeaderHoverColor;
+                Vector4 plateBot = new Vector4(
+                    plateTop.X * 0.82f,
+                    plateTop.Y * 0.82f,
+                    plateTop.Z * 0.82f,
+                    1f);
+                if (_hoverT > 0.01f)
+                {
+                    Vector4 hover = new Vector4(
+                        Math.Min(1f, plateTop.X + 0.06f),
+                        Math.Min(1f, plateTop.Y + 0.06f),
+                        Math.Min(1f, plateTop.Z + 0.07f),
+                        1f);
+                    plateTop = Vector4.Lerp(plateTop, hover, _hoverT);
+                    plateBot = Vector4.Lerp(plateBot, hover, _hoverT * 0.45f);
+                }
+
+                const float inset = 3f;
+                var platePos = new Vector2(inset, 1f);
+                var plateSize = new Vector2(Math.Max(1f, Size.X - inset * 2f), Math.Max(1f, Size.Y - 2f));
+                renderer.DrawRectGradientVertical(platePos, plateSize, plateTop, plateBot, null, BlendMode.Solid);
+                renderer.DrawRect(new Vector2(inset, 1f), new Vector2(plateSize.X, 1f), new Vector4(1f, 1f, 1f, 0.10f), null, BlendMode.Alpha);
+                renderer.DrawRect(new Vector2(inset, Size.Y - 2f), new Vector2(plateSize.X, 1f), new Vector4(0f, 0f, 0f, 0.45f), null, BlendMode.Alpha);
+                Vector4 barCol = kindCol;
+                barCol.W = 0.95f;
+                renderer.DrawRect(new Vector2(inset, 5f), new Vector2(3f, Math.Max(1f, Size.Y - 10f)), barCol, null, BlendMode.Solid);
                 float textY = (Size.Y - drawFont.Height * textScale) * 0.5f + drawFont.Ascent * textScale;
                 float x = 14f + LabelIndent;
                 if (!TrySplitTaggedTitle(Title, out string primary, out string secondary))
@@ -2534,11 +2909,11 @@ namespace Virtual3D.UI
                     float cs = 0.58f;
                     Vector2 csz = drawFont.MeasureString(changed, cs);
                     right -= csz.X;
-                    Vector4 accent = theme.ButtonSelectedBorderColor;
+                    Vector4 changedCol = theme.ButtonSelectedBorderColor;
                     if (right > x)
                     {
-                        renderer.DrawRoundedRect(new Vector2(right - 10f, Size.Y * 0.5f - 3f), new Vector2(6f, 6f), accent, 3f);
-                        drawFont.DrawString(renderer, changed, new Vector2(right, textY), cs, accent);
+                        renderer.DrawRoundedRect(new Vector2(right - 10f, Size.Y * 0.5f - 3f), new Vector2(6f, 6f), changedCol, 3f);
+                        drawFont.DrawString(renderer, changed, new Vector2(right, textY), cs, changedCol);
                     }
                 }
 
@@ -2654,7 +3029,7 @@ namespace Virtual3D.UI
                     return;
 
                 float textX = 24f;
-                float textScale = isComponent ? 0.58f : 0.62f;
+                float textScale = (isComponent ? 0.78f : 0.86f) * 0.85f * 0.80f;
                 float textY = (Size.Y - drawFont.Height * textScale) * 0.5f + drawFont.Ascent * textScale;
 
                 if (TrySplitComponentTitle(Title, out string primary, out string secondary))
@@ -2734,6 +3109,7 @@ namespace Virtual3D.UI
         private class PropertyListHeader : UIControl
         {
             public string Title { get; set; } = "";
+            public string PropertyName { get; set; } = "";
             public int Count { get; set; }
             public bool IsExpanded { get; set; } = true;
             public Action? OnAddClicked { get; set; }
@@ -2880,7 +3256,7 @@ namespace Virtual3D.UI
 
                     originalVal = currentVal; // Update original to avoid double push if both Enter and FocusLost fire
                     if (visibilityBeforeEdit != null)
-                        RebuildIfDynamicVisibilityChanged(visibilityBeforeEdit);
+                        RebuildIfDynamicVisibilityChanged(visibilityBeforeEdit, input);
                 }
                 else
                 {
@@ -3219,6 +3595,16 @@ namespace Virtual3D.UI
 
         private void EnsureCategoryExpansionDefault(string catName, int categoryCount)
         {
+            // Tools → Settings binds one left-rail category via CategoryFilter. That page
+            // must open immediately — otherwise the user picks the category, then still
+            // has to click the property-section header to see the fields.
+            if (!string.IsNullOrEmpty(CategoryFilter)
+                && string.Equals(catName, CategoryFilter, StringComparison.OrdinalIgnoreCase))
+            {
+                _categoryExpanded[catName] = true;
+                return;
+            }
+
             if (_categoryExpanded.ContainsKey(catName))
                 return;
             // Dense composite FX (explosions) create many emitter categories. Expanding
@@ -4591,6 +4977,10 @@ namespace Virtual3D.UI
                     {
                         slider = new ISlider { Size = new Vector2(valWidth - 60, 24), Value = Math.Clamp(((startValue ?? 0) - min) / (max - min), 0, 1) };
                         slider.OnRightClick = () => ShowPropertyRangePopup(prop, slider, propType);
+                        // RenderScale rebuilds all Vulkan RTs — live slider writes mid-drag raced
+                        // Draw2D (destroyed UiStable ImageView → invalid CB / Debug crash).
+                        bool deferLiveGpuWrite = string.Equals(prop.Name, "RenderScale", StringComparison.Ordinal);
+
                         slider.OnValueChanged = (v) => {
                             // Only apply from real slider drags. Text typing also assigns
                             // slider.Value for the thumb — that must not re-capture baselines
@@ -4610,11 +5000,20 @@ namespace Virtual3D.UI
 
                             // Ternary int/float promotes to float before boxing — cast through object.
                             object finalVal = propType == typeof(int) ? (object)(int)fval : fval;
-                            WritePropertyToAllTargets(prop, finalVal);
+                            if (!deferLiveGpuWrite)
+                                WritePropertyToAllTargets(prop, finalVal);
                             input.SetValue(Convert.ToDouble(finalVal, System.Globalization.CultureInfo.InvariantCulture), notify: false);
                         };
 
                         slider.OnDragEnd = (v) => {
+                            if (deferLiveGpuWrite && sliderDragCaptured)
+                            {
+                                float fval = min + v * (max - min);
+                                if (propType == typeof(int)) fval = MathF.Round(fval);
+                                object finalVal = propType == typeof(int) ? (object)(int)fval : fval;
+                                WritePropertyToAllTargets(prop, finalVal);
+                                input.SetValue(Convert.ToDouble(finalVal, System.Globalization.CultureInfo.InvariantCulture), notify: false);
+                            }
                             sliderDragCaptured = false;
                             var currentVal = prop.GetValue(_target);
                             if (ShouldCommitPropertyChange(prop, originalVal, currentVal))
@@ -4643,21 +5042,41 @@ namespace Virtual3D.UI
                 
                 input.OnTextChanged = (text) => {
                     var culture = System.Globalization.CultureInfo.InvariantCulture;
-                    if (propType == typeof(float)) { 
+                    // Live typing must not write the property — e.g. Render Scale "0.5" would
+                    // apply 0→0.25 then 0.5 and rebuild all Vulkan targets mid-keystroke (freeze).
+                    // Slider thumb may preview; WriteProperty runs on focus-lost / Enter below.
+                    if (input.IsEditing)
+                    {
+                        if (propType == typeof(float) && float.TryParse(text, culture, out float previewF) && slider != null && max > min)
+                            slider.Value = Math.Clamp((previewF - min) / (max - min), 0, 1);
+                        else if (propType == typeof(int) && int.TryParse(text, culture, out int previewI) && slider != null && max > min)
+                            slider.Value = Math.Clamp(((float)previewI - min) / (max - min), 0, 1);
+                        return;
+                    }
+
+                    if (propType == typeof(float)) {
                         if (float.TryParse(text, culture, out float r)) {
                             WritePropertyToAllTargets(prop, r);
                             if (slider != null && max > min) slider.Value = Math.Clamp((r - min) / (max - min), 0, 1);
                         }
                     }
-                    else { 
-                        if (int.TryParse(text, culture, out int r)) { 
-                            WritePropertyToAllTargets(prop, r); 
+                    else {
+                        if (int.TryParse(text, culture, out int r)) {
+                            WritePropertyToAllTargets(prop, r);
                             if (slider != null && max > min) slider.Value = Math.Clamp(((float)r - min) / (max - min), 0, 1);
-                        } 
+                        }
                     }
                 };
 
                 Action<string> commit = (t) => {
+                    // Ensure the typed value is written once (OnTextChanged was skipped while editing).
+                    input.CommitPendingEdit();
+                    var culture = System.Globalization.CultureInfo.InvariantCulture;
+                    if (propType == typeof(float) && float.TryParse(input.Text, culture, out float rf))
+                        WritePropertyToAllTargets(prop, rf);
+                    else if (propType == typeof(int) && int.TryParse(input.Text, culture, out int ri))
+                        WritePropertyToAllTargets(prop, ri);
+
                     var currentVal = prop.GetValue(_target);
                     if (ShouldCommitPropertyChange(prop, originalVal, currentVal)) {
                         var targetObjLocal = prop.TargetObject ?? _target;
@@ -4692,12 +5111,22 @@ namespace Virtual3D.UI
                         scrubValue += dx * scrubStep;
                         if (max > min) scrubValue = Math.Clamp(scrubValue, min, max);
                         object finalVal = propType == typeof(int) ? (object)(int)MathF.Round(scrubValue) : scrubValue;
-                        WritePropertyToAllTargets(prop, finalVal);
+                        // Same as slider: RenderScale must not rebuild RTs on every scrub tick.
+                        if (!string.Equals(prop.Name, "RenderScale", StringComparison.Ordinal))
+                            WritePropertyToAllTargets(prop, finalVal);
                         double d = Convert.ToDouble(finalVal, System.Globalization.CultureInfo.InvariantCulture);
                         input.SetValue(d, notify: false);
                         if (slider != null && max > min) slider.Value = Math.Clamp(((float)d - min) / (max - min), 0, 1);
                     };
-                    label.OnScrubEnd = () => commit(input.Text);
+                    label.OnScrubEnd = () =>
+                    {
+                        if (string.Equals(prop.Name, "RenderScale", StringComparison.Ordinal))
+                        {
+                            object finalVal = propType == typeof(int) ? (object)(int)MathF.Round(scrubValue) : scrubValue;
+                            WritePropertyToAllTargets(prop, finalVal);
+                        }
+                        commit(input.Text);
+                    };
                 }
                 binders.Add(new PropertyBinder { Property = prop, Control = input, Slider = slider, Background = bg });
                 valContainer.AddChild(input);
@@ -4732,7 +5161,7 @@ namespace Virtual3D.UI
                         PushPropertyChange(prop, targetObjLocal, oldVal, on);
 
                     if (beforeKeys != null)
-                        RebuildIfDynamicVisibilityChanged(beforeKeys);
+                        RebuildIfDynamicVisibilityChanged(beforeKeys, toggle);
                 };
                 binders.Add(new PropertyBinder { Property = prop, Control = toggle, Background = bg });
                 
@@ -4762,7 +5191,7 @@ namespace Virtual3D.UI
                         PushPropertyChange(prop, targetObjLocal, oldVal, v);
 
                     if (beforeKeys != null)
-                        RebuildIfDynamicVisibilityChanged(beforeKeys);
+                        RebuildIfDynamicVisibilityChanged(beforeKeys, selector);
                 };
                 binders.Add(new PropertyBinder { Property = prop, Control = selector, Background = bg });
                 
@@ -4865,6 +5294,7 @@ namespace Virtual3D.UI
             var headerRow = new PropertyListHeader
             {
                 Title = formattedName,
+                PropertyName = prop.Name,
                 Count = list.Count,
                 IsExpanded = _listExpanded[listKey],
                 Size = new Vector2(w, 28)
@@ -4872,6 +5302,8 @@ namespace Virtual3D.UI
             headerRow.OnToggle = () =>
             {
                 _listExpanded[listKey] = !_listExpanded[listKey];
+                _anchorSource = headerRow;
+                _anchorPointerOnNextRebuild = true;
                 RebuildUI();
             };
             headerRow.OnAddClicked = () =>
@@ -5180,7 +5612,18 @@ namespace Virtual3D.UI
         {
             foreach (var key in _categoryExpanded.Keys.ToList())
                 _categoryExpanded[key] = expanded;
-            RebuildUI();
+
+            bool any = false;
+            foreach (UIControl child in _propertiesContainer.Children)
+            {
+                if (child is not PropertyCategorySection section)
+                    continue;
+                section.SetExpanded(expanded);
+                any = true;
+            }
+
+            if (!any)
+                RebuildUI();
         }
 
         private class AssetPreviewControl : UIControl

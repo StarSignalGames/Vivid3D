@@ -82,9 +82,10 @@ void main() {
     outAttrLinearDepth = abs(vViewPos.z);
     outAttrLightmapUV = vLightmapUV;
 
+    // FSR/AMD: MV = prevUV − currUV (same as vis_resolve).
     vec2 vel = vec2(0.0);
     if (vPrevClip.w > 0.0001 && vCurrClip.w > 0.0001) {
-        vel = (vCurrClip.xy / vCurrClip.w - vPrevClip.xy / vPrevClip.w) * 0.5;
+        vel = (vPrevClip.xy / vPrevClip.w - vCurrClip.xy / vCurrClip.w) * 0.5;
         vel.y = -vel.y;
     }
     outAttrVelocity = vel;

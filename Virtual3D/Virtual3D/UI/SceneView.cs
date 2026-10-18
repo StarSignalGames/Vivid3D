@@ -1373,8 +1373,6 @@ namespace VirtualEditor.UI
                 }
 
                 // RMB look is only a camera rotation. TickEditorLook owns the flag.
-                // It must not enter the navigation path: that cuts reflections / temporal /
-                // RT AA and the raytraced buildings go dark.
                 _editorCamNavigating = userFly || userPan || wantOrbit
                     || _orbitCamState != OrbitCamState.Idle;
                 if (userFly || userPan || freeLook)
@@ -1396,7 +1394,8 @@ namespace VirtualEditor.UI
                 && EditorGlobals.SelectedNode != null;
             Virtual3D.Draw.GameRenderer.EditorViewportNavigating = navigating;
             Virtual3D.Draw.GameRenderer.EditorViewportFreeLook = false;
-            Virtual3D.Draw.RtSettings.NavigationQualityCut = navigating;
+            // Keep RT / RT water / temporal on while flying — nav quality cut removed.
+            Virtual3D.Draw.RtSettings.NavigationQualityCut = false;
             // RMB look hides the cursor but does not grab it (grab forces MouseState.Delta).
             GameInput.EditorLookCursorHidden = _editorRmbLooking
                 || (!GameInput.EditorLookCursorGrabbed && navigating && rmbHeld && (_rmbLookArmed || ctrlOrbit));
@@ -1439,6 +1438,8 @@ namespace VirtualEditor.UI
                 }
                 try { DrawFpsVramOverlay(renderer, font, titleHeight, viewportSize); }
                 catch (Exception ex) { Console.WriteLine($"[SceneView] FPS overlay: {ex.Message}"); }
+                try { DrawRtFailureOverlay(renderer, font, titleHeight, viewportSize); }
+                catch (Exception ex) { Console.WriteLine($"[SceneView] RT failure overlay: {ex.Message}"); }
             }
 
             if (GameRenderer == null)
@@ -1629,49 +1630,21 @@ namespace VirtualEditor.UI
                 // queue before Acquire's in-flight fence (that was the ~60 FPS lock).
                 // While viewport RT recreate is deferred, only stretch-blit — a 3D kick
                 // would call EnsureResources→Resize and undo the deferral (13 FPS drag).
-                // Navigation waits for this pose's copy before the blit. Render scale stays
-                // at the user setting: dropping it would rebuild every render target on press.
-                // Same present as WASD: this pose is on screen before the next mouse sample.
-                // A deferred blit repeats the old image, then jumps — that read as lag.
-                // WASD presents this pose before the next sample. RMB look does too, so the
-                // view does not repeat an old frame and then jump. Quality cut stays off
-                // (that flag is EditorViewportNavigating, which look does not set).
-                bool navigationPresent = (_editorCamNavigating || _editorRmbLooking)
-                    && ProjectInfo.CurrentRunMode != RunMode.Playing
-                    && !_viewportResizeDeferred
+                // WASD/look used to call PresentNavigationFrame (wait GPU + UiStable, render,
+                // wait again) and locked the editor at ~100 FPS. Idle deferred stays ~350 —
+                // navigation uses the same after-present kick with the pose latched first.
+                //
+                // Play (incl. fullscreen) must use this path too. Sync Render+Wait during
+                // OnRender called ApplyPendingResize while Draw2D was still recording, so the
+                // fullscreen size never stuck — needsRebuild stayed true and the 80ms resize
+                // throttle capped View FPS at ~12 while UI FPS stayed hundreds.
+                bool useDeferred3d = !_viewportResizeDeferred
+                    && ProjectInfo.Mode == EngineMode.Editor
                     && !GameManager.CineExportInProgress;
-                if (navigationPresent)
+                if (useDeferred3d)
                 {
-                    LatchEditorLookBeforePresent();
-                    try
-                    {
-                        if (useDx12 && _dxCtx != null)
-                        {
-                            GameRenderer!.Render(_dxCtx, activeCam, drawGraph);
-                            Virtual3D.Draw.GameRenderer.NoteViewportImage();
-                        }
-                        else if (rt != null && GameRenderer is GameRenderer navRenderer)
-                            navRenderer.PresentNavigationFrame(rt, activeCam, drawGraph);
-                        else if (rt != null)
-                        {
-                            GameRenderer!.Render(rt, activeCam, drawGraph);
-                            GameRenderer.Wait();
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Console.WriteLine($"[SceneView] Navigation present: {ex.Message}");
-                        _defer3dAfterPresent = true;
-                        _useDx12Deferred = useDx12;
-                        _deferred3dCamera = activeCam;
-                        _deferred3dGraph = drawGraph;
-                    }
-                }
-                else if (!_viewportResizeDeferred && ProjectInfo.Mode == EngineMode.Editor
-                    && !GameManager.CineExportInProgress)
-                {
-                    // Always re-record. Idle-skip was dropping look frames when the camera
-                    // matrix barely moved, which clashed with full-rate WASD presents.
+                    if (_editorCamNavigating || _editorRmbLooking)
+                        LatchEditorLookBeforePresent();
                     _defer3dAfterPresent = true;
                     _useDx12Deferred = useDx12;
                     _deferred3dCamera = activeCam;
@@ -1926,6 +1899,36 @@ namespace VirtualEditor.UI
         }
 
         /// <summary>FPS + VRAM plate in the bottom-left of the 3D content area.</summary>
+        private void DrawRtFailureOverlay(Draw2D renderer, Font? font, float titleHeight, Vector2 viewportSize)
+        {
+            if (font == null || ProjectInfo.IsStandaloneGamePlayer)
+                return;
+            string? msg = _rt?.RtFailureMessage;
+            if (string.IsNullOrEmpty(msg))
+                return;
+
+            const float textScale = 0.95f;
+            const float padX = 14f;
+            const float padY = 10f;
+            const float margin = 12f;
+            Vector2 textSize = font.MeasureString(msg, textScale);
+            float boxW = MathF.Min(viewportSize.X - margin * 2f, textSize.X + padX * 2f);
+            float boxH = textSize.Y + padY * 2f;
+            float boxX = margin;
+            float boxY = titleHeight + margin;
+            bool building = _rt?.RtFailureIsBuilding == true;
+            renderer.DrawRect(
+                new Vector2(boxX, boxY),
+                new Vector2(boxW, boxH),
+                building
+                    ? new Vector4(0.45f, 0.28f, 0.06f, 0.92f)
+                    : new Vector4(0.55f, 0.08f, 0.08f, 0.92f),
+                null,
+                BlendMode.Alpha);
+            float baseline = boxY + padY + font.Ascent * textScale;
+            font.DrawString(renderer, msg, new Vector2(boxX + padX, baseline), textScale, new Vector4(1f, 0.92f, 0.92f, 1f));
+        }
+
         private void DrawFpsVramOverlay(Draw2D renderer, Font? font, float titleHeight, Vector2 viewportSize)
         {
             if (font == null || ProjectInfo.IsStandaloneGamePlayer || !EditorGlobals.ShowViewportFpsOverlay)
@@ -5097,6 +5100,12 @@ namespace VirtualEditor.UI
                 _defer3dAfterPresent = false;
                 return;
             }
+            // Land resizes queued during OnRender (Draw2D recording) even if the prior
+            // record is still in flight — otherwise fullscreen Play never matches display
+            // size and View FPS sticks at the ~80ms resize throttle.
+            try { _rt?.ApplyPendingResize(); }
+            catch (Exception ex) { Console.WriteLine($"[SceneView] ApplyPendingResize: {ex.Message}"); }
+
             // Keep the pending flag if the previous record is still running so the next
             // present retries the kick (clearing early dropped frames when the GPU is light).
             if (GameRenderer is GameRenderer csharpBusy && csharpBusy.IsRenderTaskInFlight)

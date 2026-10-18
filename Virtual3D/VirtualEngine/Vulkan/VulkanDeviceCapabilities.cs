@@ -19,6 +19,11 @@ namespace Virtual3D.Vulkan
         public const string PresentId = "VK_KHR_present_id";
         public const string BufferMarkerAmd = "VK_AMD_buffer_marker";
         public const string MeshShaderExt = "VK_EXT_mesh_shader";
+        public const string RayTracingInvocationReorder = "VK_EXT_ray_tracing_invocation_reorder";
+        public const string RayTracingInvocationReorderNv = "VK_NV_ray_tracing_invocation_reorder";
+        // EXT and NV use different sTypes — 1000490000 is NV; EXT is 1000581000.
+        public const StructureType RayTracingInvocationReorderFeaturesExtSType = (StructureType)1000581000;
+        public const StructureType RayTracingInvocationReorderFeaturesNvSType = (StructureType)1000490000;
 
         public readonly struct ProbeResult
         {
@@ -39,6 +44,10 @@ namespace Virtual3D.Vulkan
             public bool HasPresentId { get; init; }
             public bool HasMeshShader { get; init; }
             public bool HasDepthClipEnable { get; init; }
+            public bool HasRayTracingInvocationReorderExt { get; init; }
+            public bool HasRayTracingInvocationReorderNv { get; init; }
+            public bool HasRayTracingInvocationReorder =>
+                HasRayTracingInvocationReorderExt || HasRayTracingInvocationReorderNv;
 
             public bool MeetsMinimumRequirements =>
                 HasRayTracing && HasAccelerationStructure && HasDynamicRendering && HasMemoryRequirements2;
@@ -60,6 +69,9 @@ namespace Virtual3D.Vulkan
             public bool PresentId { get; init; }
             public bool MeshShader { get; init; }
             public bool TaskShader { get; init; }
+            public bool RayTracingInvocationReorder { get; init; }
+            /// <summary>Prefer enabling EXT; NV only when EXT is absent.</summary>
+            public bool RayTracingInvocationReorderUseNv { get; init; }
 
             public bool ExtendedDynamicState3DepthClampEnable { get; init; }
             public bool ExtendedDynamicState3PolygonMode { get; init; }
@@ -112,6 +124,8 @@ namespace Virtual3D.Vulkan
                 HasPresentId = names.Contains(PresentId),
                 HasMeshShader = names.Contains(MeshShaderExt),
                 HasDepthClipEnable = names.Contains(DepthClipEnable),
+                HasRayTracingInvocationReorderExt = names.Contains(RayTracingInvocationReorder),
+                HasRayTracingInvocationReorderNv = names.Contains(RayTracingInvocationReorderNv),
             };
         }
 
@@ -149,6 +163,13 @@ namespace Virtual3D.Vulkan
             {
                 SType = StructureType.PhysicalDeviceDepthClipEnableFeaturesExt,
             };
+            // Prefer EXT sType; NV alias struct is binary-compatible (one Bool32 feature).
+            var ser = new PhysicalDeviceRayTracingInvocationReorderFeaturesEXT
+            {
+                SType = extensions.HasRayTracingInvocationReorderExt
+                    ? RayTracingInvocationReorderFeaturesExtSType
+                    : RayTracingInvocationReorderFeaturesNvSType,
+            };
             var vulkan13 = new PhysicalDeviceVulkan13Features
             {
                 SType = StructureType.PhysicalDeviceVulkan13Features,
@@ -158,6 +179,12 @@ namespace Virtual3D.Vulkan
 
             vulkan13.PNext = chainTail;
             chainTail = &vulkan13;
+
+            if (extensions.HasRayTracingInvocationReorder)
+            {
+                ser.PNext = chainTail;
+                chainTail = &ser;
+            }
 
             if (extensions.HasDepthClipEnable)
             {
@@ -218,6 +245,10 @@ namespace Virtual3D.Vulkan
                 PresentId = extensions.HasPresentId && presentId.PresentId,
                 MeshShader = extensions.HasMeshShader && meshShader.MeshShader,
                 TaskShader = extensions.HasMeshShader && meshShader.TaskShader,
+                RayTracingInvocationReorder = extensions.HasRayTracingInvocationReorder && ser.RayTracingInvocationReorder,
+                RayTracingInvocationReorderUseNv = !extensions.HasRayTracingInvocationReorderExt
+                    && extensions.HasRayTracingInvocationReorderNv
+                    && ser.RayTracingInvocationReorder,
                 ExtendedDynamicState3DepthClampEnable = extensions.HasExtendedDynamicState3 && eds3.ExtendedDynamicState3DepthClampEnable,
                 ExtendedDynamicState3PolygonMode = extensions.HasExtendedDynamicState3 && eds3.ExtendedDynamicState3PolygonMode,
                 ExtendedDynamicState3RasterizationSamples = extensions.HasExtendedDynamicState3 && eds3.ExtendedDynamicState3RasterizationSamples,

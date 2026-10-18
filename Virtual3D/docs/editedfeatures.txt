@@ -1,3 +1,50 @@
+17/10/2026 - RT Trace Scale (0.25–1.0) replaces half-res toggles; 1.0 = raster/FSR render size for Full-RT + RT water
+17/10/2026 - RT Water hybrid SSR: sky/open misses use raster HDR or env (no TraceRay); TraceRay only for opaque near-miss / off-screen geo
+17/10/2026 - RT Water: hybrid SSR first (linear-depth march + scene HDR), TraceRay only on low-confidence/off-screen; toggle in Render Settings
+17/10/2026 - RT Water: half-res TraceRays by default (equal maps + water.frag upsample); Render Settings toggle
+17/10/2026 - Editor WASD/pan/orbit: keep RT reflections, temporal, RT AA, and RT water (nav quality cut off)
+17/10/2026 - FSR3: drop reactive/transparency mask path entirely (null to FFX; no R8 compute)
+17/10/2026 - vis_resolve: remove silhouette duv clamp (GetUV barycentric clamp is enough)
+17/10/2026 - FSR3: multi-frame FFX history reset on Ready; disable during Resizing always Cancels (no stuck Halton)
+17/10/2026 - FSR3: motion vectors no longer bake Halton cancel (fixes far edge flicker); milder far-only reactive
+17/10/2026 - FSR3: motion vectors flipped to AMD prev−curr; TSR history uses uv+MV; reactive mask off
+17/10/2026 - FSR3: unjittered MVs + Cauldron-correct Halton/FSR jitter signs (far thin-edge shimmer)
+17/10/2026 - FSR3: device-depth input + thin-edge reactive mask for far cable shimmer; VelocityFactor=0; MinDisocclusion=0.15
+17/10/2026 - FSR3 distant shimmer: VelocityFactor=0 + MinDisocclusionAccumulation=0 + slight AccumulationAddedPerFrame; live bindless/material mipLODBias on FSR toggle
+17/10/2026 - FSR3 frame graph redesign: lifecycle SM; native zero FSR waits; HDR MainOutput→FSR; same-queue PostComplete wait; Destroy/free upscale on Off
+17/10/2026 - FSR3: remove CPU cross-slot waits that made Quality 0.7 slower than native; GPU timeline sync kept
+17/10/2026 - FSR3: AMD-correct Halton pixel jitter + phase count; Quality enable turns on Half-Res TraceRays (scale×½); restore frame overlap; mip bias for new samplers; scale-chain log
+17/10/2026 - Editor Hub: Run button on hovered workspace rows; Settings opens the picked category without a second header click
+17/10/2026 - FSR3: skip dispatch at 100% RenderScale (pure overhead); switching Upscaling to None restores 100% scale
+16/10/2026 - Performance settings: selecting FSR3 with RenderScale at 100% auto-sets Quality (~67%)
+16/10/2026 - RT FPS #3: static BLAS builds use AllowCompaction + compact copy (VRAM save after quarantine)
+16/10/2026 - RT FPS #2: TLAS frustum cull on chunk AABBs (with distance cull); Render Settings toggle
+16/10/2026 - RT/BLAS logs (split, failures, hang dump) go to the editor Console Output panel only
+16/10/2026 - RT FPS #2: dense merges split into spatial BLAS chunks (batch build); TraceRays while more chunks build; TLAS distance cull
+16/10/2026 - RT: Full-RT failure shows error HDR + viewport banner instead of silently falling back to raster
+16/10/2026 - RT: Half-Res TraceRays (blit + denoise) and TLAS distance cull (sparse BLAS chunks only; dense merges stay one BLAS)
+16/10/2026 - Directional shadows: Smooth toggle + SoftShadowsQuality (High/Mid/Low) Vogel-disk PCF with per-pixel IGN rotation
+16/10/2026 - Directional clipmaps: Shadow Quality (Ultra→Retro) sets near-window density so Ultra/High are less blocky
+16/10/2026 - Directional clipmaps: slow camera movement stays on the cached window and does not keep redrawing shadows
+16/10/2026 - Directional clipmaps: camera movement redraws only the pages that scrolled in, eight per frame, so holding forward no longer rebuilds the whole map
+16/10/2026 - Directional clipmaps: a page that misses its redraw stays unfinished and samples the coarser level, so movement no longer leaves permanent shadow gaps
+16/10/2026 - Properties: section bars at 60% height, header type 20% smaller, toggle scroll tracks the clicked control
+16/10/2026 - Properties: header type 15% smaller, and a toggle that rebuilds the page keeps that control on the same pixel
+16/10/2026 - Directional clipmaps: page-allocate shader push constants match the pipeline, so a dynamic caster no longer aborts the frame
+16/10/2026 - Directional clipmaps: a moving dynamic caster rebuilds only the pages it covers, restoring the static shadow underneath
+16/10/2026 - Directional clipmaps: neighboring pages overlap by one texel and PCF stays inside the page, closing the lit crack
+16/10/2026 - Properties headers: raised plate, larger header type, fold animation without rebuilding the page
+16/10/2026 - Directional clipmaps: reused pages clear with depth-compare always, so a moved camera does not keep the old silhouette
+16/10/2026 - Properties: after a toggle rebuilds the page, scroll so the cursor stays on that toggle
+16/10/2026 - Directional clipmaps: stop clamping caster depth per vertex, and keep the light-space depth origin fixed while the camera moves
+16/10/2026 - Directional lights: VSM clipmaps rewritten to the spec (GPU page allocation, static and dynamic indirect passes, cached pages submit no geometry)
+16/10/2026 - Directional lights: standalone clipmap virtual shadow maps (shared page pool, per-light pages, compute cull, static pages stay cached)
+16/10/2026 - Directional sun: one baked static depth for the whole scene; camera motion does not redraw it, and only Dynamic casters are composited when they move
+16/10/2026 - Directional CSM: camera-centered cascades stay put while looking (no scroll tear, no per-frame redraw)
+16/10/2026 - Directional CSM: tile clears no longer wipe the rest of the atlas (black sun shadows) and static cache reuse ignores depth jitter
+16/10/2026 - Directional CSM: mixed static cache (reuse/scroll/rebuild) + dynamics every frame (UE/HDRP style)
+16/10/2026 - Directional/spot shadows: same caster BVH frustum-culls CSM and 2D cascade draws (indirect + ECS)
+16/10/2026 - Point shadows: caster BVH rejects whole AABB groups outside a light face before hash/draw
 15/10/2026 - Point shadows: idle frames check one pose counter instead of every caster matrix
 15/10/2026 - Point shadows: lighting shader cube samples restored after the FPS sanity check
 15/10/2026 - Point shadows: a held split cube skips the per-frame caster walk and the indirect shadow rebuild

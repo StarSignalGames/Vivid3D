@@ -327,16 +327,13 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
     vec2 uv_dy = GetUV(pixelPos + vec2(0.0, derivScale), res, resData.uInverseProjection, v0vs, v1vs, v2vs, N_plane, area, v0.uv, v1.uv, v2.uv, d_plane);
     duv_dx = uv_dx - uv;
     duv_dy = uv_dy - uv;
-    // Cap so a bad offset sample cannot force the coarsest mip across the bridge.
-    const float kMaxDuv = 0.25;
-    duv_dx = clamp(duv_dx, vec2(-kMaxDuv), vec2(kMaxDuv));
-    duv_dy = clamp(duv_dy, vec2(-kMaxDuv), vec2(kMaxDuv));
+    // GetUV already clamps barycentrics so offset rays cannot explode UVs into the
+    // coarsest mip. Do NOT clamp duv further — a tight kMaxDuv forced fine mips on
+    // every silhouette (white fringe + texture bandwidth / FPS cliff) with FSR off.
     linearDepth = abs(P.z);
 
-    // Velocity: current = this fragment's UV (raster lands on pixel centers even when the
-    // projection is jittered). Previous = unjittered PrevViewProj. Subtract this frame's
-    // jitter so static geometry reports ~0 motion — analytic currClip left a Halton-sized
-    // residual that shook the whole frame when upscaling (render scale < 1).
+    // FSR/AMD convention: prevUV = currUV + MV  ⇒  MV = prevUV − currUV (UV space).
+    // Unjittered pixel UV vs unjittered PrevViewProj. No Halton subtract.
     vec3 PprevWorld = (prevModelMat * vec4(v0.pos * b0 + v1.pos * b1 + v2.pos * b2, 1.0)).xyz;
     vec4 prevClip = resData.uPrevViewProj * vec4(PprevWorld, 1.0);
 
@@ -344,8 +341,7 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
     if (prevClip.w > 0.0001) {
         vec2 currUv = pixelPos / res;
         vec2 prevUv = (prevClip.xy / prevClip.w) * vec2(0.5, -0.5) + 0.5;
-        vel = currUv - prevUv;
-        vel -= vec2(push.uJitter.x * 0.5, -push.uJitter.y * 0.5);
+        vel = prevUv - currUv;
     }
 
     if ((push.uEnableTileSkip & 4u) != 0u) {

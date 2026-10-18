@@ -283,9 +283,21 @@ namespace Virtual3D.Draw
                 _shadowFrustumKey = faceViewProj.Value;
             }
 
-            for (int i = 0; i < _shadowCasterEntitiesScratch.Count; i++)
+            // Sphere ∩ face frustum via caster BVH — skip city/bridge chunks outside the light.
+            List<int> candidates;
+            if (faceViewProj.HasValue)
             {
-                int e = _shadowCasterEntitiesScratch[i];
+                candidates = GatherPointShadowCasterCandidates(registry, lightPos, range);
+            }
+            else
+            {
+                EnsureShadowCasterEntityList(registry);
+                candidates = _shadowCasterEntitiesScratch;
+            }
+
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                int e = candidates[i];
                 ref var renderable = ref registry.Renderables[e];
                 if (!IsRasterShadowCaster(renderable))
                     continue;
@@ -293,11 +305,13 @@ namespace Virtual3D.Draw
                 if (staticCaster != staticCasters)
                     continue;
                 ref var transform = ref registry.Transforms[e];
-                var worldAabb = ResolveShadowCasterWorldAabb(renderable, transform);
-                if (!ShadowCasterIntersectsLightRange(lightPos, worldAabb, range, 0))
-                    continue;
-                if (faceViewProj.HasValue && !_shadowFrustum.Intersects(worldAabb))
-                    continue;
+                // BVH already applied sphere + frustum when faceViewProj is set.
+                if (!faceViewProj.HasValue)
+                {
+                    var worldAabb = ResolveShadowCasterWorldAabb(renderable, transform);
+                    if (!ShadowCasterIntersectsLightRange(lightPos, worldAabb, range, 0))
+                        continue;
+                }
                 var m = transform.WorldMatrix;
                 // 2 cm / ~1° steps. Bake noise must not dirty a face that would look the same.
                 h = MixFloat(h, QuantizeCaster(m.M41));

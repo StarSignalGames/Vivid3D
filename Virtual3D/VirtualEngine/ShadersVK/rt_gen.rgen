@@ -2,6 +2,9 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_ray_tracing : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#ifdef USE_SER
+#extension GL_EXT_shader_invocation_reorder : require
+#endif
 
 layout(binding = 0, set = 0) uniform accelerationStructureEXT topLevelAS;
 layout(binding = 1, set = 0, rgba16f) uniform image2D image;
@@ -26,6 +29,25 @@ struct HitPayload {
 };
 
 layout(location = 0) rayPayloadEXT HitPayload payload;
+
+// Primary / bounce traces. With USE_SER: hitObject + reorderThread before closest-hit/miss.
+void rtTraceScene(uint rayFlags, uint cullMask, vec3 origin, float tMin, vec3 dir, float tMax)
+{
+#ifdef USE_SER
+    hitObjectEXT hObj;
+    hitObjectRecordEmptyEXT(hObj);
+    hitObjectTraceRayEXT(hObj, topLevelAS, rayFlags, cullMask, 0, 0, 0,
+        origin, tMin, dir, tMax, 0);
+    uint hint = 0u;
+    if (hitObjectIsHitEXT(hObj))
+        hint = uint(hitObjectGetInstanceCustomIndexEXT(hObj));
+    reorderThreadEXT(hObj, hint, 8);
+    hitObjectExecuteShaderEXT(hObj, 0);
+#else
+    traceRayEXT(topLevelAS, rayFlags, cullMask, 0, 0, 0,
+        origin, tMin, dir, tMax, 0);
+#endif
+}
 
 float rtHalton(int index, int base)
 {
@@ -64,8 +86,7 @@ vec3 rtTracePrimary(vec3 origin, vec3 dir, float tMax, out float hitT, out vec3 
     payload.albedo = vec3(0.0);
     payload.roughness = 1.0;
 
-    traceRayEXT(topLevelAS, gl_RayFlagsOpaqueEXT, 0x01u, 0, 0, 0,
-        origin, 0.001, dir, tMax, 0);
+    rtTraceScene(gl_RayFlagsOpaqueEXT, 0x01u, origin, 0.001, dir, tMax);
 
     hitT = payload.hitT;
     hitN = payload.normal;
@@ -125,7 +146,7 @@ void main() {
             uint mask = (bounce == 0) ? 0x01u : 0x03u;
             if (particlePassthrough && layersAccumulated < kMaxParticleLayers)
                 mask |= 0x04u;
-            traceRayEXT(topLevelAS, rayFlags, mask, 0, 0, 0, stepOrigin, stepTMin, stepDir, tMax, 0);
+            rtTraceScene(rayFlags, mask, stepOrigin, stepTMin, stepDir, tMax);
 
             if (bounce == 0 && step == 0) {
                 primaryHitT = payload.hitT;

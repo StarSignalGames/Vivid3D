@@ -92,7 +92,7 @@ namespace Virtual3D.Draw
             if (!_waterSurfacesActive || _waterScratch.Count == 0)
                 return false;
 
-            // RT water needs full-res reflect + refract targets (raygen launch size).
+            // RT water maps drive TraceRays launch size (TraceResolutionScale × render).
             EnsureWaterPlanarResourcesForRt();
             if (_waterReflectColorView.Handle == 0 || _waterRefractColorView.Handle == 0)
                 return false;
@@ -152,15 +152,14 @@ namespace Virtual3D.Draw
 
         private void EnsureWaterPlanarResourcesForRt()
         {
-            // Full-res reflect/refract maps (matches Scene View / water.frag UVs).
-            // Cost is controlled in water_rt.rgen (single hit, no shadow TraceRays).
+            // Equal reflect/refract maps (unequal sizes caused OOB DeviceLost).
+            // Size follows TraceResolutionScale × raster render (matches FSR internal when FSR is on).
             if (_graphicsCbRecording)
                 return;
             if (!_waterSurfacesActive)
                 return;
 
-            int w = Math.Max(1, _rt.RenderWidth);
-            int h = Math.Max(1, _rt.RenderHeight);
+            RtSettings.GetTraceExtent(_rt.RenderWidth, _rt.RenderHeight, out int w, out int h);
             if (_waterReflectColorView.Handle != 0
                 && _waterRefractColorView.Handle != 0
                 && w == _waterReflectW && h == _waterReflectH

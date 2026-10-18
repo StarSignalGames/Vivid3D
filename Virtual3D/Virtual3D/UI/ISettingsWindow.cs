@@ -160,7 +160,13 @@ namespace VirtualEditor.UI
 
             var effects = EnumerateEffects().ToList();
             _effectStamp = EffectStamp(effects);
-            AddHeader(Loc.T("Post Processes"));
+            string postTitle = Loc.T("Post Processes");
+            AddHeader(postTitle, () =>
+            {
+                if (effects.Count == 0)
+                    return;
+                SelectEffect(effects[0]);
+            });
             if (effects.Count == 0)
             {
                 var empty = _categories.AddItem(Loc.T("None"), () =>
@@ -174,7 +180,7 @@ namespace VirtualEditor.UI
                     _editor.TargetObject = null;
                 });
                 empty.Indent = 12f;
-                empty.GroupKey = Loc.T("Post Processes");
+                empty.GroupKey = postTitle;
             }
             else
             {
@@ -184,7 +190,7 @@ namespace VirtualEditor.UI
                     var item = _categories.AddItem(Loc.T(effect.Name), () => SelectEffect(captured));
                     item.Tag = effect;
                     item.Indent = 12f;
-                    item.GroupKey = Loc.T("Post Processes");
+                    item.GroupKey = postTitle;
                     item.IsSelected = ReferenceEquals(effect, keepEffect);
                     var cb = new ICheckbox { IsChecked = effect.Enabled, Size = new Vector2(16, 16) };
                     cb.OnValueChanged = v =>
@@ -226,10 +232,11 @@ namespace VirtualEditor.UI
 
         private void AddGroup(string title, SettingsPage page, object? target, List<string>? subs)
         {
-            AddHeader(title);
             subs ??= target != null ? IPropertiesEditor.DiscoverCategories(target) : new List<string>();
             if (subs.Count == 0)
                 subs.Add(title);
+            string firstSub = subs[0];
+            AddHeader(title, () => SelectSub(page, firstSub));
             foreach (var sub in subs)
             {
                 string captured = sub;
@@ -240,21 +247,49 @@ namespace VirtualEditor.UI
             }
         }
 
-        private void AddHeader(string title)
+        /// <summary>
+        /// Clicking a group opens that group's settings. A second click on the active
+        /// group folds it; clicking another group's header switches without a child click.
+        /// </summary>
+        private void AddHeader(string title, Action? onOpen = null)
         {
             var header = _categories.AddHeader(title, () =>
             {
-                if (!_collapsed.Add(title))
-                    _collapsed.Remove(title);
-                foreach (var item in _categories.Items)
+                bool wasCollapsed = _collapsed.Contains(title);
+                bool isActiveGroup = _effect != null
+                    ? string.Equals(title, Loc.T("Post Processes"), StringComparison.Ordinal)
+                    : string.Equals(title, GroupTitle(_page), StringComparison.Ordinal);
+
+                if (wasCollapsed)
                 {
-                    if (item.IsHeader && item.Label == title)
-                        item.Collapsed = _collapsed.Contains(title);
+                    _collapsed.Remove(title);
+                    SyncHeaderCollapsed(title);
+                    ApplyCollapse();
+                    onOpen?.Invoke();
+                    return;
                 }
+
+                if (onOpen != null && !isActiveGroup)
+                {
+                    onOpen.Invoke();
+                    return;
+                }
+
+                _collapsed.Add(title);
+                SyncHeaderCollapsed(title);
                 ApplyCollapse();
             });
             header.GroupKey = title;
             header.Collapsed = _collapsed.Contains(title);
+        }
+
+        private void SyncHeaderCollapsed(string title)
+        {
+            foreach (var item in _categories.Items)
+            {
+                if (item.IsHeader && item.Label == title)
+                    item.Collapsed = _collapsed.Contains(title);
+            }
         }
 
         private void ApplyCollapse()

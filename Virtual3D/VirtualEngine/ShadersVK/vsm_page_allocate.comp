@@ -1,0 +1,161 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+struct VSMPage {
+    uint physical;
+    uint state;
+    int worldX;
+    int worldY;
+};
+
+struct VSMRequest {
+    int worldX;
+    int worldY;
+    float centerR;
+    float centerU;
+    float halfExtent;
+    float pageWorld;
+    uint level;
+    uint pad;
+};
+
+struct VSMInstance {
+    vec4 boundsMin;
+    vec4 boundsMax;
+    mat4 model;
+    uint64_t vertexAddress;
+    uint indexCount;
+    uint firstIndex;
+    uint pad0, pad1, pad2, pad3;
+};
+
+layout(std430, set = 0, binding = 0) buffer Pages { VSMPage pages[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Requests { VSMRequest requests[]; };
+layout(std430, set = 0, binding = 2) buffer FreeList {
+    uint freeList[1024];
+    int freeCount;
+};
+layout(std430, set = 0, binding = 3) buffer Counters {
+    uint staticPageCount;
+    uint dynamicPageCount;
+    uint staticCmdCount;
+    uint dynamicCmdCount;
+};
+layout(std430, set = 0, binding = 4) buffer StaticPages { uint staticPages[]; };
+layout(std430, set = 0, binding = 5) buffer DynamicPages { uint dynamicPages[]; };
+layout(std430, set = 0, binding = 6) readonly buffer Dynamics { VSMInstance dynamics[]; };
+layout(std430, set = 0, binding = 7) buffer ClearCmds { uvec4 clearCmds[]; };
+layout(std430, set = 0, binding = 8) readonly buffer DirtyVolumes { VSMInstance dirties[]; };
+
+layout(push_constant) uniform Push {
+    vec4 orientation;
+    vec4 right;
+    vec4 up;
+    uint dynamicCount;
+    uint dynamicMoved;
+    uint pageCount;
+    uint forceStatic;
+    uint dirtyCount;
+    uint pageBudget;
+    uint padDirty1;
+    uint padDirty2;
+} push;
+
+layout(local_size_x = 256) in;
+
+shared uint sNeedAlloc[256];
+shared uint sNeedStatic[256];
+shared uint sNeedDynamic[256];
+
+bool Overlaps(VSMInstance inst, VSMRequest req) {
+    vec3 c = (inst.boundsMin.xyz + inst.boundsMax.xyz) * 0.5;
+    vec3 e = abs(inst.boundsMax.xyz - inst.boundsMin.xyz) * 0.5;
+    vec3 right = push.right.xyz;
+    vec3 upv = push.up.xyz;
+    float r = dot(c, right);
+    float u = dot(c, upv);
+    float er = abs(right.x) * e.x + abs(right.y) * e.y + abs(right.z) * e.z;
+    float eu = abs(upv.x) * e.x + abs(upv.y) * e.y + abs(upv.z) * e.z;
+    float margin = req.pageWorld;
+    return abs(r - req.centerR) <= req.halfExtent + er + margin
+        && abs(u - req.centerU) <= req.halfExtent + eu + margin;
+}
+
+void main() {
+    uint i = gl_LocalInvocationID.x;
+    VSMPage page = pages[i];
+    VSMRequest req = requests[i];
+    bool idMatch = page.physical != 0xFFFFFFFFu && page.worldX == req.worldX && page.worldY == req.worldY;
+    bool alloc = !idMatch;
+    bool dirtyHit = false;
+    if (idMatch && push.forceStatic == 0u && push.dirtyCount > 0u) {
+        for (uint d = 0u; d < push.dirtyCount && !dirtyHit; d++)
+            dirtyHit = Overlaps(dirties[d], req);
+    }
+    bool rebuild = alloc || push.forceStatic != 0u || dirtyHit;
+    sNeedAlloc[i] = alloc ? 1u : 0u;
+    sNeedStatic[i] = (!alloc && rebuild) ? 1u : 0u;
+
+    bool hit = false;
+    if (rebuild && push.dynamicCount > 0u) {
+        for (uint d = 0u; d < push.dynamicCount && !hit; d++)
+            hit = Overlaps(dynamics[d], req);
+    }
+    sNeedDynamic[i] = hit ? 1u : 0u;
+    pages[i] = page;
+
+    barrier();
+
+    if (i != 0u) return;
+    uint accepted = 0u;
+    // Coarse pages first so the budget keeps a fallback resident while fine pages catch up.
+    for (int level = 3; level >= 0; level--) {
+        uint begin = uint(level) * 64u;
+        uint end = begin + 64u;
+        for (uint p = begin; p < end; p++) {
+            if (sNeedAlloc[p] == 0u) continue;
+            if (accepted >= push.pageBudget) continue;
+            accepted++;
+            VSMPage cur = pages[p];
+            if (cur.physical == 0xFFFFFFFFu) {
+                int slot = atomicAdd(freeCount, -1) - 1;
+                if (slot < 0) continue;
+                cur.physical = freeList[uint(slot)];
+            }
+            cur.worldX = requests[p].worldX;
+            cur.worldY = requests[p].worldY;
+            cur.state = 0u;
+            pages[p] = cur;
+            uint dst = atomicAdd(staticPageCount, 1u);
+            if (dst < 256u) {
+                staticPages[dst] = p;
+                clearCmds[dst] = uvec4(6u, 1u, 0u, p);
+            }
+            if (sNeedDynamic[p] != 0u && pages[p].physical != 0xFFFFFFFFu) {
+                pages[p].state = 2u;
+                uint dyn = atomicAdd(dynamicPageCount, 1u);
+                if (dyn < 256u) dynamicPages[dyn] = p;
+            }
+        }
+    }
+    for (int level = 3; level >= 0; level--) {
+        uint begin = uint(level) * 64u;
+        uint end = begin + 64u;
+        for (uint p = begin; p < end; p++) {
+            if (sNeedAlloc[p] != 0u || sNeedStatic[p] == 0u) continue;
+            if (accepted >= push.pageBudget) continue;
+            accepted++;
+            uint dst = atomicAdd(staticPageCount, 1u);
+            if (dst < 256u) {
+                staticPages[dst] = p;
+                clearCmds[dst] = uvec4(6u, 1u, 0u, p);
+            }
+            pages[p].state = 0u;
+            if (sNeedDynamic[p] != 0u && pages[p].physical != 0xFFFFFFFFu) {
+                pages[p].state = 2u;
+                uint dyn = atomicAdd(dynamicPageCount, 1u);
+                if (dyn < 256u) dynamicPages[dyn] = p;
+            }
+        }
+    }
+}

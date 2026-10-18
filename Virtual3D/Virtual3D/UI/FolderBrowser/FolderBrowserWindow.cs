@@ -6,6 +6,7 @@ using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using GfxKeys = OpenTK.Windowing.GraphicsLibraryFramework.Keys;
+using Virtual3D.Core;
 using Virtual3D.Draw;
 using Virtual3D.Input;
 using Virtual3D.UI;
@@ -557,6 +558,8 @@ namespace VirtualEditor.UI
         private void ConfirmSelection()
         {
             string selectedPath = string.IsNullOrWhiteSpace(_selectedFolderPath) ? _currentPath : _selectedFolderPath;
+            if (_options.AutoCreateMissingProjectInfo)
+                ProjectInfo.EnsureProjectInfo(selectedPath);
             if (_options.RequireProjectInfo && !IsProjectRoot(selectedPath))
                 return;
             Close(selectedPath);

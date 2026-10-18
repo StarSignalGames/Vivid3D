@@ -35,6 +35,8 @@ namespace Virtual3D.Draw
         private volatile int _frameCount = 0;
         private float _renderScale = 1.0f;
         private Vector2 _currentJitter = Vector2.Zero;
+        /// <summary>Halton sub-pixel offset in render pixels [−0.5, +0.5] — FSR dispatch jitterOffset.</summary>
+        private Vector2 _currentJitterPixels = Vector2.Zero;
         private IUpscaler? _currentUpscaler;
         private System.Threading.Tasks.Task? _activeRenderTask = null;
         // Overlaps GPU fence waits with CPU setup; must be awaited before RenderECS/DispatchPostProcessing reset those fences.
@@ -47,6 +49,9 @@ namespace Virtual3D.Draw
         /// <summary>Raster manager bound to the RT being rendered this frame (scene vs export).</summary>
         private VulkanRasterManager? _renderRasterManager;
         private VulkanRasterManager? Rm => _renderRasterManager ?? _rasterManager;
+
+        /// <summary>Rewrite material CombinedImageSamplers after FSR mip-bias sampler recreate.</summary>
+        public void RefreshMaterialSamplersForFsrBias() => Rm?.RefreshMaterialSamplersForFsrBias();
 
         /// <summary>Concrete Vulkan raster manager (particles / custom resolve still Vulkan-bound).</summary>
         public VulkanRasterManager? RasterManager => _renderRasterManager ?? _rasterManager;
@@ -76,6 +81,29 @@ namespace Virtual3D.Draw
                 foreach (var r in _instances)
                 {
                     r.InvalidateCache();
+                }
+            }
+        }
+
+        /// <summary>
+        /// RenderKind flip: rebuild deferred pool / RT BLAS on the next frames without joining
+        /// the in-flight render task (InvalidateAllCaches waits and freezes the editor when RT
+        /// fence waits are slow).
+        /// </summary>
+        public static void NotifyRenderKindChanged()
+        {
+            lock (_instances)
+            {
+                foreach (var r in _instances)
+                {
+                    System.Threading.Interlocked.Increment(ref _contentEpoch);
+                    System.Threading.Volatile.Write(ref r._cachedSnapshots[0], null);
+                    System.Threading.Volatile.Write(ref r._cachedSnapshots[1], null);
+                    r._cacheReuseAllowedAfterFrame = r._frameCount + 4;
+                    r._dirtyBakeFrames = Math.Max(r._dirtyBakeFrames, 4);
+                    // Flag-only: do not ClearResolveInstancePool on the UI thread (races the
+                    // render task). UpdateResolveBuffers rebuilds on the next record.
+                    r.Rm?.RequestResolveRebuild();
                 }
             }
         }
@@ -305,21 +333,276 @@ namespace Virtual3D.Draw
         public enum UpScalingType { TSR3, FSR3, None }
 
         private UpScalingType _upscaling = UpScalingType.None;
+        private FsrLifecycleState _fsrLifecycle = FsrLifecycleState.Off;
+        private int _fsrScaleSettleFrames;
+        /// <summary>Native Init finished; apply Upscaling=FSR3 on the next kick (not same AfterPresent).</summary>
+        private bool _fsrApplyUpscalingNextKick;
+        /// <summary>Half-Res TraceRays value captured when entering FSR (restored on leave).</summary>
+        private bool? _halfResTracingBeforeFsr;
+        /// <summary>Render scale before FSR Quality enable (restored on leave).</summary>
+        private float? _renderScaleBeforeFsr;
+
+        /// <summary>True while Quality enable is waiting for resize + idle FSR_Init.</summary>
+        public bool FsrNativeInitPending => _fsrLifecycle == FsrLifecycleState.Resizing;
+
+        public FsrLifecycleState FsrLifecycle => _fsrLifecycle;
+
+        /// <summary>Force lifecycle Off (AI Scaling=None / user cancel during Resizing).</summary>
+        public void CancelFsrLifecycle()
+        {
+            // Prefer Upscaling setter so Ready/Dispatching get full RestoreState (scale, half-RT, mip).
+            if (_upscaling == UpScalingType.FSR3)
+            {
+                Upscaling = UpScalingType.None;
+                return;
+            }
+
+            bool wasActive = _fsrLifecycle != FsrLifecycleState.Off;
+            if (wasActive)
+                EnterFsrLifecycle(FsrLifecycleState.Off);
+            _renderScaleBeforeFsr = null;
+            _halfResTracingBeforeFsr = null;
+            _jitterPhase = 0;
+            _currentJitter = Vector2.Zero;
+            _currentJitterPixels = Vector2.Zero;
+            PrevJitter = Vector2.Zero;
+            // Only refresh samplers when we actually left Resizing/Ready — not on every
+            // ApplyUpscaling(None) while already Off (sampler recreate thrash).
+            if (wasActive)
+                VulkanRTManager.Current?.ApplyFsrMipLodBias();
+        }
+
         public UpScalingType Upscaling
         {
             get => _upscaling;
             set
             {
+                if (value != UpScalingType.FSR3)
+                    _fsrApplyUpscalingNextKick = false;
+
                 if (_upscaling != value)
                 {
+                    var prev = _upscaling;
                     _upscaling = value;
                     if (Upscalers.TryGetValue(value, out var u))
                         _currentUpscaler = u;
                     else
                         _currentUpscaler = null;
-                    
+
+                    // Upscaling cleared first so ReleaseUpscaleOutput sees native mode.
+                    if (prev == UpScalingType.FSR3 && value != UpScalingType.FSR3)
+                        RestoreStateAfterLeavingFsr3();
+                    else if (value == UpScalingType.FSR3)
+                        VulkanRTManager.Current?.ApplyFsrMipLodBias();
+
                     InvalidateCache();
                 }
+            }
+        }
+
+        private void EnterFsrLifecycle(FsrLifecycleState next)
+        {
+            if (_fsrLifecycle == next)
+                return;
+            var prev = _fsrLifecycle;
+            _fsrLifecycle = next;
+            Console.WriteLine($"[FSR3] Lifecycle {prev} → {next}");
+
+            if (next == FsrLifecycleState.Off)
+            {
+                _fsrApplyUpscalingNextKick = false;
+                _fsrScaleSettleFrames = 0;
+                if (VulkanRTManager.Current != null)
+                {
+                    VulkanRTManager.Current.UpscalePresentWritten = false;
+                    // Only free when not on TSR (shares the same display buffer).
+                    if (_upscaling != UpScalingType.TSR3)
+                        VulkanRTManager.Current.ReleaseUpscaleOutputIfUnused();
+                }
+                if (Upscalers.TryGetValue(UpScalingType.FSR3, out var u) && u is FSR3Upscaler fsr)
+                    fsr.ShutdownNative();
+            }
+        }
+
+        /// <summary>
+        /// Undo side effects from entering FSR so native (None) matches the pre-FSR baseline.
+        /// </summary>
+        private void RestoreStateAfterLeavingFsr3()
+        {
+            EnterFsrLifecycle(FsrLifecycleState.Off);
+
+            // TraceResolutionScale is independent of FSR (1.0 already matches FSR render size).
+            _halfResTracingBeforeFsr = null;
+
+            if (_renderScaleBeforeFsr.HasValue)
+            {
+                float s = _renderScaleBeforeFsr.Value;
+                _renderScaleBeforeFsr = null;
+                if (Math.Abs(_renderScale - s) > 0.0001f)
+                {
+                    _renderScale = s;
+                    EngineSettings.Current.RenderScale = s;
+                }
+            }
+
+            _loggedFsrScaleChain = false;
+            if (VulkanRTManager.Current != null)
+            {
+                VulkanRTManager.Current.UpscalePresentWritten = false;
+                // Clear FSR mip bias from the live bindless sampler (bias was 0 at create for
+                // textures already loaded; sticky bias on disable was a prior FPS/quality bug).
+                VulkanRTManager.Current.ApplyFsrMipLodBias();
+            }
+        }
+
+        /// <summary>
+        /// Legacy no-op: TraceResolutionScale is independent of FSR (1.0 = FSR render size).
+        /// </summary>
+        public void CaptureHalfResTracingBeforeFsr()
+        {
+        }
+
+        /// <summary>
+        /// Enable FSR3 at Quality (~67%): resize first while Upscaling stays None, then
+        /// <see cref="TryCompletePendingFsrNativeInit"/> runs FSR_Init only when the GPU is idle.
+        /// </summary>
+        public void EnableFsr3Quality()
+        {
+            // Already settling / live — do not restart (would wipe Ready via Upscaling=None).
+            if (_fsrLifecycle == FsrLifecycleState.Resizing
+                || _fsrLifecycle == FsrLifecycleState.Ready
+                || _fsrLifecycle == FsrLifecycleState.Dispatching)
+                return;
+
+            // Mark Resizing BEFORE RenderScale notify — ApplyUpscaling must not force Upscaling=FSR3
+            // before native Init (Release freeze).
+            _renderScaleBeforeFsr ??= _renderScale;
+            EnterFsrLifecycle(FsrLifecycleState.Resizing);
+            _fsrApplyUpscalingNextKick = false;
+            _fsrScaleSettleFrames = 2;
+
+            // Clear Upscaling without RestoreStateAfterLeavingFsr3 (that would force lifecycle Off).
+            if (_upscaling == UpScalingType.FSR3)
+            {
+                _upscaling = UpScalingType.None;
+                _currentUpscaler = null;
+            }
+
+            // Restart Halton phase; jitter itself only applies once Ready/Dispatching.
+            _jitterPhase = 0;
+            _currentJitter = Vector2.Zero;
+            _currentJitterPixels = Vector2.Zero;
+            PrevJitter = Vector2.Zero;
+
+            CaptureHalfResTracingBeforeFsr();
+
+            if (_renderScale >= 0.999f)
+            {
+                _renderScale = 0.67f;
+                EngineSettings.Current.RenderScale = 0.67f;
+            }
+
+            _loggedFsrScaleChain = false;
+            Console.WriteLine("[FSR3] Quality enable: scale applied; native init when GPU idle");
+            InvalidateCache();
+        }
+
+        /// <summary>
+        /// Call after <see cref="EnsureResources"/> when the previous render task has finished.
+        /// Performs FSR_Init only with bounded GPU waits.
+        /// </summary>
+        public void TryCompletePendingFsrNativeInit(VulkanRTManager rt)
+        {
+            if (rt == null || SkipRaytracePass)
+                return;
+
+            // Arm Upscaling=FSR3 one kick after Init (not same AfterPresent as Init).
+            if (_fsrApplyUpscalingNextKick && _fsrLifecycle == FsrLifecycleState.Resizing)
+            {
+                _fsrApplyUpscalingNextKick = false;
+                if (!Upscalers.ContainsKey(UpScalingType.FSR3))
+                    Upscalers[UpScalingType.FSR3] = new FSR3Upscaler();
+                rt.EnsureUpscaleOutput();
+                Upscaling = UpScalingType.FSR3;
+                if (EngineSettings.Current.AiScaling != AiScalingMode.FSR3)
+                    EngineSettings.Current.AiScaling = AiScalingMode.FSR3;
+                EnterFsrLifecycle(FsrLifecycleState.Ready);
+                if (Upscalers.TryGetValue(UpScalingType.FSR3, out var readyU)
+                    && readyU is FSR3Upscaler readyFsr)
+                    readyFsr.RequestHistoryReset();
+                DrainGpuBeforeFsrTransition(rt);
+                Console.WriteLine("[FSR3] Ready — PP owns present until first successful dispatch");
+                return;
+            }
+
+            if (_fsrLifecycle != FsrLifecycleState.Resizing)
+                return;
+
+            float scale = Math.Clamp(_renderScale, 0.25f, 2f);
+            int wantW = Math.Max(1, (int)(rt.Width * scale));
+            int wantH = Math.Max(1, (int)(rt.Height * scale));
+            if (rt.RenderWidth != wantW || rt.RenderHeight != wantH)
+                return;
+
+            if (_fsrScaleSettleFrames > 0)
+            {
+                _fsrScaleSettleFrames--;
+                return;
+            }
+
+            DrainGpuBeforeFsrTransition(rt);
+
+            if (!Upscalers.ContainsKey(UpScalingType.FSR3))
+                Upscalers[UpScalingType.FSR3] = new FSR3Upscaler();
+
+            var fsr = (FSR3Upscaler)Upscalers[UpScalingType.FSR3];
+            rt.EnsureUpscaleOutput();
+            fsr.Initialize(rt.Width, rt.Height);
+            fsr.Resize(rt.Width, rt.Height, rt.RenderWidth, rt.RenderHeight);
+            fsr.Initialize(rt.Context);
+
+            if (!fsr.IsNativeReady)
+            {
+                Console.WriteLine("[FSR3] Native Init failed — staying Off");
+                EngineSettings.Current.AiScaling = AiScalingMode.None;
+                EnterFsrLifecycle(FsrLifecycleState.Off);
+                return;
+            }
+
+            // Stay Resizing with Upscaling=None this kick; next kick → Ready.
+            _fsrApplyUpscalingNextKick = true;
+            Console.WriteLine("[FSR3] Native Init complete — will enter Ready next kick");
+        }
+
+        /// <summary>Bounded fence drain before Init / first Ready transition.</summary>
+        private void DrainGpuBeforeFsrTransition(VulkanRTManager rt)
+        {
+            const ulong drainTimeoutNs = 2_000_000_000UL;
+            try
+            {
+                WaitForActiveRenderTaskAndUiStable();
+                if (_rasterManager != null)
+                {
+                    _rasterManager.WaitForFrameGpuComplete(0, drainTimeoutNs);
+                    _rasterManager.WaitForFrameGpuComplete(1, drainTimeoutNs);
+                }
+                if (_isolatedRasterManager != null)
+                {
+                    _isolatedRasterManager.WaitForFrameGpuComplete(0, drainTimeoutNs);
+                    _isolatedRasterManager.WaitForFrameGpuComplete(1, drainTimeoutNs);
+                }
+                rt.WaitForPostProcessGpuComplete(0);
+                rt.WaitForPostProcessGpuComplete(1);
+                if (Upscalers.TryGetValue(UpScalingType.FSR3, out var existing) && existing is FSR3Upscaler fsrWait
+                    && fsrWait.IsNativeReady)
+                {
+                    fsrWait.WaitForGpuComplete(0, drainTimeoutNs);
+                    fsrWait.WaitForGpuComplete(1, drainTimeoutNs);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[FSR3] Transition drain: {ex.Message}");
             }
         }
 
@@ -680,9 +963,27 @@ namespace Virtual3D.Draw
         }
 
         public float RenderScale 
-        { 
+        {
             get => _renderScale;
             set => _renderScale = value;
+        }
+
+        /// <summary>
+        /// AMD FSR sampler bias: log2(renderScale) − 1 while FSR is active below native.
+        /// Applied when new VulkanTexture samplers are created.
+        /// </summary>
+        public static float FsrRecommendedMipLodBias
+        {
+            get
+            {
+                var cur = Current;
+                if (cur == null || cur.Upscaling != UpScalingType.FSR3)
+                    return 0f;
+                float scale = Math.Clamp(cur._renderScale, 0.25f, 1f);
+                if (scale >= 0.999f)
+                    return 0f;
+                return MathF.Log2(scale) - 1f;
+            }
         }
 
         public static Vector2 CurrentJitter
@@ -708,23 +1009,30 @@ namespace Virtual3D.Draw
 
         /// <summary>
         /// Next sub-pixel camera offset in NDC (added to clip.xy), from a Halton(2,3) sequence.
-        /// Only meaningful when a temporal accumulator is resolving the extra samples.
+        /// Also updates <see cref="_currentJitterPixels"/> for FSR (render-pixel units, AMD range).
+        /// Phase count follows ffxFsr3UpscalerGetJitterPhaseCount ≈ 8·(display/render)².
         /// </summary>
         private Vector2 NextHaltonJitter(int renderW, int renderH, int displayW, int displayH)
         {
             if (renderW <= 0 || renderH <= 0)
+            {
+                _currentJitterPixels = Vector2.Zero;
                 return Vector2.Zero;
+            }
 
-            _jitterPhase = (_jitterPhase + 1) % 16;
+            // AMD: basePhaseCount * (displayWidth/renderWidth)^2 — more phases at lower scale.
+            float scaleX = displayW > 0 ? (float)displayW / renderW : 1f;
+            int phaseCount = Math.Clamp((int)MathF.Round(8f * scaleX * scaleX), 8, 32);
+            _jitterPhase = (_jitterPhase + 1) % phaseCount;
+            // Same units as ffxQueryDescUpscaleGetJitterOffset (render pixels, ~[−0.5,+0.5]).
             float px = Halton(_jitterPhase + 1, 2) - 0.5f;
             float py = Halton(_jitterPhase + 1, 3) - 0.5f;
+            _currentJitterPixels = new Vector2(px, py);
 
-            // Render-space Halton is magnified on screen by 1/renderScale when upscaling.
-            // Keep offsets in display pixels so 0.25 scale does not crawl several pixels/frame.
-            bool upscaling = displayW > renderW || displayH > renderH;
-            if (upscaling && displayW > 0 && displayH > 0)
-                return new Vector2(2f * px / displayW, 2f * py / displayH);
-            return new Vector2(2f * px / renderW, 2f * py / renderH);
+            // Cauldron FSR sample: NDC = (−2·jx/W, +2·jy/H), then FSR gets (−jx, −jy).
+            // Matching that pair is required — mismatched signs make history miss and far
+            // edges shimmer while near surfaces still look stable.
+            return new Vector2(-2f * px / renderW, 2f * py / renderH);
         }
 
         /// <summary>
@@ -865,16 +1173,42 @@ namespace Virtual3D.Draw
         /// <summary>
         /// When true, post-processing must not signal the presentation semaphore — the active
         /// upscaler is the final pass and signals it after writing <c>MainUpscaleOutputImage</c>.
+        /// Native (FSR Off): always false — zero FSR tax on the hot path.
         /// </summary>
         public static bool DeferPresentationSemaphoreSignal()
         {
             if (Current == null || Current.Upscaling == UpScalingType.None || Current._currentUpscaler == null)
                 return false;
+            // FSR owns present only in Dispatching (after first successful submit).
+            if (Current.Upscaling == UpScalingType.FSR3)
+                return FsrFrameGraph.ShouldDeferPpPresent(Current._fsrLifecycle);
             if (Current.Upscaling == UpScalingType.TSR3)
                 return true;
-            if (Current.Upscaling == UpScalingType.FSR3 && ProjectInfo.Mode != EngineMode.Editor)
-                return true;
             return false;
+        }
+
+        /// <summary>
+        /// When FSR/TSR was supposed to signal presentation but skipped (init defer, failure),
+        /// alias PresentationReady to Pp/RasterComplete so LightWindow/SceneView do not hang.
+        /// </summary>
+        private static void EnsurePresentationReadyAfterUpscaleSkip(VulkanRTManager rt)
+        {
+            if (rt?.Context?.FrameSync == null)
+                return;
+            // FSR already submitted a GPU signal for the reserved value — do not HostSignal again.
+            if (rt.UpscalePresentWritten)
+                return;
+            int fIdx = FrameIndex;
+            var sync = rt.Context.FrameSync;
+            // FromFsr is set only immediately before a successful FSR SafeSubmit. The GPU
+            // will signal that value — HostSignal here double-signals and wedges AMD.
+            if (sync.IsPresentationReserved(fIdx))
+                return;
+            ulong ready = sync.PpComplete(fIdx);
+            if (ready == 0)
+                ready = sync.RasterComplete(fIdx);
+            if (ready != 0)
+                sync.SetPresentationReady(fIdx, ready);
         }
 
         public class GBufferData 
@@ -1126,6 +1460,8 @@ namespace Virtual3D.Draw
             int skeletalCount = CountSkeletalRenderables(registry);
             int structureVersion = graph?.StructureVersion ?? -1;
             // Same structure + same skeletal count → mesh GPU imports already done.
+            // Still nudge Full-RT BLAS every frame so post-reload hold can see builds.
+            PrewarmRtBlas(registry, rt);
             if (structureVersion == _prewarmStructureVersion && skeletalCount == _prewarmSkeletalCount)
                 return;
 
@@ -1137,6 +1473,23 @@ namespace Virtual3D.Draw
 
             _prewarmStructureVersion = structureVersion;
             _prewarmSkeletalCount = skeletalCount;
+        }
+
+        private static void PrewarmRtBlas(ECSRegistry registry, VulkanRTManager rt)
+        {
+            for (int i = 0; i < registry.EntityCount; i++)
+            {
+                if (!registry.EntityActive[i] || (registry.ComponentMask[i] & ECSRegistry.MaskRenderable) == 0)
+                    continue;
+                var kind = registry.Renderables[i].RenderKind;
+                if (kind != RenderKind.Raytraced && kind != RenderKind.RasterizerRT)
+                    continue;
+                var mesh = registry.Renderables[i].Mesh;
+                if (mesh == null)
+                    continue;
+                rt.GetOrImportMesh(mesh);
+                rt.EnsureMeshBlas(mesh, highPriority: kind == RenderKind.Raytraced);
+            }
         }
 
         private static int CountSkeletalRenderables(ECSRegistry registry)
@@ -1159,7 +1512,7 @@ namespace Virtual3D.Draw
         /// never submits one-off BLAS builds mid command-buffer recording (which can hang
         /// the queue and trigger ErrorDeviceLost on the next submit).
         /// </summary>
-        private static void PrewarmGpuMeshes(ECSRegistry registry)
+            private static void PrewarmGpuMeshes(ECSRegistry registry)
         {
             var rt = VulkanRTManager.Current;
             if (rt == null) return;
@@ -1173,12 +1526,19 @@ namespace Virtual3D.Draw
                 if (mesh != null)
                 {
                     rt.GetOrImportMesh(mesh);
+                    var kind = registry.Renderables[i].RenderKind;
+                    if (kind == RenderKind.Raytraced || kind == RenderKind.RasterizerRT)
+                        rt.EnsureMeshBlas(mesh, highPriority: kind == RenderKind.Raytraced);
                     if (mesh.LodGroup != null)
                     {
                         foreach (var lodMesh in mesh.LodGroup.Levels)
                         {
                             if (lodMesh != mesh)
+                            {
                                 rt.GetOrImportMesh(lodMesh);
+                                if (kind == RenderKind.Raytraced || kind == RenderKind.RasterizerRT)
+                                    rt.EnsureMeshBlas(lodMesh, highPriority: kind == RenderKind.Raytraced);
+                            }
                         }
                     }
                 }
@@ -1275,7 +1635,7 @@ namespace Virtual3D.Draw
 
         /// <summary>
         /// RMB is rotating the editor camera. Skips graph/scene-graph work for the hold.
-        /// Does not change shading (that is <see cref="RtSettings.NavigationQualityCut"/>).
+        /// Present/input only — does not cut RT shading.
         /// </summary>
         public static bool EditorCameraLooking { get; set; }
 
@@ -1308,15 +1668,13 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// Record the current camera and block until its SDR copy is safe to blit.
-        /// Used while the editor camera is navigating so the presented image is this pose.
+        /// Kick a navigation frame without draining GPU slots. SceneView now uses the
+        /// deferred after-present path for WASD/look; this remains for callers that still
+        /// want a non-blocking kick with the latest camera pose.
         /// </summary>
         public void PresentNavigationFrame(VulkanRTManager rt, CameraComponent camera, GameGraph graph)
         {
-            WaitForActiveRenderTaskAndUiStable();
-            if (!TryRender(rt, camera, graph))
-                return;
-            WaitForActiveRenderTaskAndUiStable();
+            TryRender(rt, camera, graph);
         }
 
         public void Wait()
@@ -1374,7 +1732,26 @@ namespace Virtual3D.Draw
             {
                 _rasterManager?.WaitForFrameGpuComplete(i);
                 VulkanRTManager.Current?.WaitForPostProcessGpuComplete(i);
+                // Native hot path: never wait FSR fences when lifecycle is Off.
+                if (FsrFrameGraph.MayTouchFsrGpu(_fsrLifecycle)
+                    && Upscaling == UpScalingType.FSR3
+                    && _currentUpscaler is FSR3Upscaler fsr
+                    && fsr.IsNativeReady)
+                {
+                    fsr.WaitForGpuComplete(i);
+                }
             }
+        }
+
+        /// <summary>Wait FSR fence for a ping-pong slot only while FSR is actively dispatching.</summary>
+        private void WaitForFsrSlotIfNeeded(int frameIdx)
+        {
+            if (!FsrFrameGraph.MayTouchFsrGpu(_fsrLifecycle)
+                || Upscaling != UpScalingType.FSR3
+                || _currentUpscaler is not FSR3Upscaler fsr
+                || !fsr.IsNativeReady)
+                return;
+            fsr.WaitForGpuComplete(frameIdx);
         }
 
         /// <summary>
@@ -1409,8 +1786,18 @@ namespace Virtual3D.Draw
             }
             if (!SkipRaytracePass)
                 VulkanRTManager.Current?.WaitForPostProcessGpuComplete(fIdx);
-            if (DeferPresentationSemaphoreSignal())
+            if (DeferPresentationSemaphoreSignal()
+                && FsrFrameGraph.MayTouchFsrGpu(_fsrLifecycle)
+                && _currentUpscaler is FSR3Upscaler fsrWait)
+            {
+                fsrWait.WaitForGpuComplete(fIdx);
+                if (fsrWait.IsGpuComplete(fIdx) && VulkanRTManager.Current != null)
+                    VulkanRTManager.Current.UpscalePresentWritten = true;
+            }
+            else if (DeferPresentationSemaphoreSignal() && Upscaling == UpScalingType.TSR3)
+            {
                 _currentUpscaler?.WaitForGpuComplete(fIdx);
+            }
             Profiler.EndSampleIfCapturing("VK: WaitForPresentation");
         }
 
@@ -1605,11 +1992,19 @@ namespace Virtual3D.Draw
                     }
                     Profiler.EndSampleIfCapturing("CPU: WaitPrevRenderTask");
                     _activeRenderTask = null;
+                    // Execute finished (FSR submitted) but GPU may still sample MainSdr — drain
+                    // that slot's FSR fence before resize / next record rewrites shared inputs.
+                    if (FsrFrameGraph.MayTouchFsrGpu(_fsrLifecycle))
+                        WaitForFsrSlotIfNeeded(_lastSubmitFrameIndex);
                 }
 
                 int fbW = rt.Width;
                 int fbH = rt.Height;
+                // Scale changes deferred mid-UI Draw2D land here (AfterPresent / next kick).
+                rt.ApplyPendingResize();
                 EnsureResources(rt, fbW, fbH);
+                // FSR_Init only when resize is done and no record/submit is in flight.
+                TryCompletePendingFsrNativeInit(rt);
                 _renderRasterManager = EnsureRasterManagerForRenderTarget(rt);
                 VirtualRenderNative.NotifyFrame(rt.Context);
 
@@ -1621,7 +2016,10 @@ namespace Virtual3D.Draw
                     Profiler.BeginSampleIfCapturing("CPU: WaitGpuSlot");
                     try
                     {
-                        // Slot-only wait is part of the multi-threaded render pipeline.
+                        // Wait the slot we reuse. While FSR is live, also wait the *other*
+                        // slot's FSR fence: MainSdr/velocity/depth are single-buffered and FSR
+                        // samples them — RMB / settings UI churn used to let slot N+1 rewrite
+                        // those images while slot N's FSR was still reading (AMD queue hang).
                         if (EngineSettings.RenderJobsEnabled
                             && UseOverlappedGameRendering
                             && !HasSkeletalNodes)
@@ -1631,6 +2029,9 @@ namespace Virtual3D.Draw
                                 : (int)((_frameCount + 1) % 2);
                             Rm?.WaitForFrameGpuComplete(upcoming);
                             rt?.WaitForPostProcessGpuComplete(upcoming);
+                            WaitForFsrSlotIfNeeded(upcoming);
+                            if (FsrFrameGraph.MayTouchFsrGpu(_fsrLifecycle))
+                                WaitForFsrSlotIfNeeded(1 - upcoming);
                         }
                         else
                         {
@@ -1661,11 +2062,14 @@ namespace Virtual3D.Draw
                     : (int)((_frameCount + 1) % 2);
                 var rm  = Rm;
                 var rtm = rt;
+                var fsrWait = Upscaling == UpScalingType.FSR3 ? _currentUpscaler as FSR3Upscaler : null;
                 _framePreWaitTask = System.Threading.Tasks.Task.Run(() =>
                 {
                     rm?.WaitForFrameGpuComplete(preWaitIdx);
                     if (waitPostProcessFence)
                         rtm?.WaitForPostProcessGpuComplete(preWaitIdx);
+                    // Only the slot we reuse — not the other (keeps frame overlap).
+                    fsrWait?.WaitForGpuComplete(preWaitIdx);
                 });
             }
             else
@@ -1816,6 +2220,9 @@ namespace Virtual3D.Draw
                     }
                 }
             }
+            // Graph backup: if a GraphNode is Raytraced but ECS lagged a frame, still run the RT path.
+            if (!HasAnyRTNodes && graph != null && graph.HasRaytracedOrRasterizerRtNodes())
+                HasAnyRTNodes = true;
             HasSkeletalNodes = hasSkeletal;
 
             var viewMatrix = camera.GetViewMatrix();
@@ -1833,12 +2240,21 @@ namespace Virtual3D.Draw
 
             var editorKeys = GetEditorStateKeys?.Invoke() ?? (null, Vector3.Zero, 0, 0);
 
-            // Sub-pixel jitter only pays off when a temporal accumulator resolves it; without
-            // one it is just a wobbling image.
+            // Sub-pixel jitter when a temporal accumulator will resolve it (FSR Ready/Dispatching).
+            // Do NOT jitter during Resizing: Upscaling is still None — unresoluted Halton
+            // produces white silhouette fringes and costs FPS if cancel leaves Resizing stuck.
             PrevJitter = _currentJitter;
-            _currentJitter = (Upscaling == UpScalingType.TSR3 && _currentUpscaler != null && !SkipRaytracePass)
-                ? NextHaltonJitter(_renderWidth, _renderHeight, _width, _height)
-                : Vector2.Zero;
+            bool temporalUpscale = _currentUpscaler != null
+                && !SkipRaytracePass
+                && ((Upscaling == UpScalingType.TSR3)
+                    || (Upscaling == UpScalingType.FSR3 && FsrFrameGraph.MayTouchFsrGpu(_fsrLifecycle)));
+            if (temporalUpscale)
+                _currentJitter = NextHaltonJitter(_renderWidth, _renderHeight, _width, _height);
+            else
+            {
+                _currentJitter = Vector2.Zero;
+                _currentJitterPixels = Vector2.Zero;
+            }
 
             // Always re-record. Command buffers use OneTimeSubmitBit; setting record=false to
             // replay a parked-camera CB is illegal Vulkan usage and on some drivers leaves the
@@ -1878,6 +2294,7 @@ namespace Virtual3D.Draw
                 cached.CamPos = camera.Owner.WorldPosition;
                 cached.CamForward = camForward;
                 cached.Jitter = _currentJitter;
+                cached.JitterPixels = _currentJitterPixels;
                 cached.HasAnyRTNodes = HasAnyRTNodes;
                 cached.HasSkeletalNodes = hasSkeletal;
                 cached.SelectedNode = editorKeys.selectedNode;
@@ -1906,7 +2323,15 @@ namespace Virtual3D.Draw
 
             // Previews / export must not clear shared FrameSync slots — that races SceneView.
             if (!SkipRaytracePass && !cineExport)
+            {
                 rt?.Context.FrameSync.BeginFrameSlot(submitFrameIdx);
+                // Do NOT ReservePresentationReady here. AllocateSignalValue at BeginFrameSlot
+                // then Raster/PP allocate higher values and signal them first; FSR later signaling
+                // the older reserved value violates timeline monotonicity and wedges AMD
+                // (log: presentSig=5708 < pp=5712 → Raster/PresentSrc/FSR timeouts on frame 2).
+                // FSR allocates Present at submit (after PP). CPU serializes Execute so the
+                // other slot's Raster can wait on the previous frame's FSR-owned Present.
+            }
 
             if (UseOverlappedGameRendering)
             {
@@ -1992,6 +2417,14 @@ namespace Virtual3D.Draw
                 }
                 finally
                 {
+                    // Reserve happens before Task.Run. Any throw / early path that skipped
+                    // TryDispatchUpscaler left PresentationReady reserved → other slot Raster
+                    // waits forever (frozen 3D, UI icons still move). Always unblock.
+                    try { EnsurePresentationReadyAfterUpscaleSkip(rt); }
+                    catch (Exception ensureEx)
+                    {
+                        Console.WriteLine($"[GameRenderer] Present unblock after render: {ensureEx.Message}");
+                    }
                     FrameIndex = prevFrameIndex;
                 }
             });
@@ -2047,16 +2480,31 @@ namespace Virtual3D.Draw
                 && Rm.WantsRtWater;
             bool needsFullRtPass = (snapshot.HasAnyRTNodes || wantsRtWater) && !SkipRaytracePass;
             bool needsRtSubmit = needsFullRtPass;
-            // Stay on raster until RenderECS confirms TraceRays ran (avoids black hybrid after RT skip/hang).
+            // Always advance post-reload BLAS hold — if Full-RT is skipped, hold must not stick
+            // with TraceRays suspended forever (all Raytraced nodes look like Rasterizer).
+            if (!SkipRaytracePass)
+                rt.TickRtReloadHold();
+            // Cleared each frame; RenderECS sets hybrid when TraceRays ran, or error-HDR when
+            // Full-RT failed (no silent raster fallback for Raytraced nodes).
             rt.LastOutputIsHybrid = false;
-            // Hybrid compose lands in HybridHdr after raster. Defer present-resolve / ACES PP
-            // until after RT so MainSdr samples HybridHdr (ACES only when that PP is enabled).
+            // Without an RT pass, sticky HadHybrid/failure never clears inside RenderECS.
+            // That kept NeedsSeparatePostProcessPass true after deleting the last RT node:
+            // raster deferred tonemap → PP early-out (no hasRTNodes) → MainSdr frozen while UI moved.
+            if (!needsFullRtPass)
+                rt.NotifyNoFullRtPassThisFrame();
+            // Full-RT has no raster underlay — HybridHdr must present whenever Raytraced nodes
+            // exist (TraceRays hits or sky holes), plus water / hard RT failure.
+            bool expectHybridPresent = wantsRtWater
+                || snapshot.HasAnyRTNodes
+                || rt.HadHybridWorkLastFrame
+                || rt.HasRtPresentFailure;
             NeedsSeparatePostProcessPass = ComputeNeedsSeparatePostProcessPass(camera, snapshot.PostProcesses)
-                || needsFullRtPass;
+                || expectHybridPresent;
 
             // Passes read Renderer.CurrentJitter while recording. Pin it to the snapshot so the
             // pushed offsets always describe the projection this frame was actually drawn with.
             _currentJitter = snapshot.Jitter;
+            _currentJitterPixels = snapshot.JitterPixels;
 
             if (!record)
             {
@@ -2085,7 +2533,7 @@ namespace Virtual3D.Draw
                 }
                 
                 // 4. Upscaling Dispatch (Native Vulkan: TSR3 or FSR3)
-                TryDispatchUpscaler(rt, snapshot.Jitter, allowNativeUpscalers: true);
+                TryDispatchUpscaler(rt, snapshot.Jitter, snapshot.JitterPixels, allowNativeUpscalers: true, submitFrameIdx);
                 return;
             }
 
@@ -2101,6 +2549,8 @@ namespace Virtual3D.Draw
             if (!recordedRaster)
             {
                 Profiler.EndSampleIfCapturing("VK: RecordPass");
+                // Unblock any other slot waiting on a pre-reserved FSR present value.
+                EnsurePresentationReadyAfterUpscaleSkip(rt);
                 return;
             }
 
@@ -2121,6 +2571,7 @@ namespace Virtual3D.Draw
             if (SkipRaytracePass)
             {
                 Rm?.SubmitECS();
+                EnsurePresentationReadyAfterUpscaleSkip(rt);
                 return;
             }
 
@@ -2147,8 +2598,8 @@ namespace Virtual3D.Draw
             else
                 rt.MarkPostProcessSkippedAsRasterComplete(needsFullRtPass, submitFrameIdx);
 
-            // 4. Upscaling Dispatch
-            TryDispatchUpscaler(rt, snapshot.Jitter, allowNativeUpscalers: ProjectInfo.Mode != EngineMode.Editor);
+            // 4. Upscaling Dispatch — pass pinned slot (shared FrameIndex races overlapped tasks).
+            TryDispatchUpscaler(rt, snapshot.Jitter, snapshot.JitterPixels, allowNativeUpscalers: true, submitFrameIdx);
             Profiler.EndSampleIfCapturing("VK: Submit");
             }
             finally
@@ -2158,44 +2609,99 @@ namespace Virtual3D.Draw
         }
 
         private static bool _warnedTsrPresentFormat;
+        private static bool _loggedFsrScaleChain;
 
         /// <summary>
         /// Runs the active upscaler and keeps <see cref="VulkanRTManager.UpscalePresentWritten"/>
         /// in step, so presentation falls back to the tone-mapped render-resolution target
         /// whenever the upscale pass is skipped.
         /// </summary>
-        private void TryDispatchUpscaler(VulkanRTManager rt, Vector2 jitter, bool allowNativeUpscalers)
+        private void TryDispatchUpscaler(VulkanRTManager rt, Vector2 jitterNdc, Vector2 jitterPixels, bool allowNativeUpscalers, int submitFrameIdx)
         {
+            // Native hot path — no FSR/TSR work, no present defer side effects.
             if (Upscaling == UpScalingType.None || _currentUpscaler == null)
             {
                 rt.UpscalePresentWritten = false;
                 return;
             }
 
-            // Native vendor SDKs (FSR3, DLSS) are skipped in the editor to reduce GPU load and
-            // isolate TDR risk; TSR3 is our own compute shader and is safe there.
-            if (!allowNativeUpscalers && Upscaling != UpScalingType.TSR3)
+            if (Upscaling == UpScalingType.FSR3
+                && !FsrFrameGraph.MayTouchFsrGpu(_fsrLifecycle))
             {
                 rt.UpscalePresentWritten = false;
                 return;
             }
 
-            // TSR reconstructs into an UNORM8 image, so it can only own presentation while the
-            // swapchain is SDR. On an HDR present format the tone-mapped scene stays presented.
-            if (Upscaling == UpScalingType.TSR3 &&
+            if (!allowNativeUpscalers && Upscaling != UpScalingType.TSR3)
+            {
+                rt.UpscalePresentWritten = false;
+                EnsurePresentationReadyAfterUpscaleSkip(rt);
+                return;
+            }
+
+            if ((Upscaling == UpScalingType.TSR3 || Upscaling == UpScalingType.FSR3) &&
                 (rt.MainUpscaleOutputImage.Handle == 0 || HdrDisplay.PresentColorFormat != Silk.NET.Vulkan.Format.R8G8B8A8Unorm))
             {
                 if (!_warnedTsrPresentFormat)
                 {
                     _warnedTsrPresentFormat = true;
-                    Console.WriteLine($"[GameRenderer] TSR disabled — present format {HdrDisplay.PresentColorFormat} is not UNORM8 (HDR output).");
+                    Console.WriteLine($"[GameRenderer] Upscaler disabled — present format {HdrDisplay.PresentColorFormat} is not UNORM8 (HDR output).");
                 }
                 rt.UpscalePresentWritten = false;
+                EnsurePresentationReadyAfterUpscaleSkip(rt);
                 return;
             }
 
-            if (!_currentUpscaler.Upscale(null, null, null, null, jitter))
+            if (Upscaling == UpScalingType.FSR3 && _renderScale >= 0.999f)
+            {
+                if (GameRenderer.FrameCount % 120 == 0)
+                {
+                    EngineDiagnostics.PrintEditor(
+                        "[FSR3] Skipped — RenderScale is 100%. Use ~67%/50% (Quality/Balanced) or FSR adds cost only.");
+                }
                 rt.UpscalePresentWritten = false;
+                EnsurePresentationReadyAfterUpscaleSkip(rt);
+                return;
+            }
+
+            Vector2 upscaleJitter = Upscaling == UpScalingType.FSR3 ? jitterPixels : jitterNdc;
+            if (_currentUpscaler is FSR3Upscaler fsrDispatch)
+                fsrDispatch.SetDispatchSlot(submitFrameIdx);
+            if (!_currentUpscaler.Upscale(null, null, null, null, upscaleJitter))
+            {
+                rt.UpscalePresentWritten = false;
+                EnsurePresentationReadyAfterUpscaleSkip(rt);
+            }
+            else if (Upscaling == UpScalingType.FSR3)
+            {
+                // First successful submit: enter Dispatching (FSR owns present).
+                if (_fsrLifecycle == FsrLifecycleState.Ready)
+                {
+                    if (_currentUpscaler is FSR3Upscaler fsrArm)
+                    {
+                        fsrArm.WaitForGpuComplete(submitFrameIdx, 2_000_000_000UL);
+                        if (!fsrArm.IsGpuComplete(submitFrameIdx))
+                        {
+                            Console.WriteLine("[FSR3] First dispatch did not retire — staying Ready (PP present)");
+                            rt.UpscalePresentWritten = false;
+                            EnsurePresentationReadyAfterUpscaleSkip(rt);
+                            return;
+                        }
+                    }
+                    EnterFsrLifecycle(FsrLifecycleState.Dispatching);
+                    if (!_loggedFsrScaleChain)
+                    {
+                        _loggedFsrScaleChain = true;
+                        RtSettings.GetTraceExtent(rt.RenderWidth, rt.RenderHeight, out int tw, out int th);
+                        Console.WriteLine(
+                            $"[FSR3] Scale chain: display {rt.Width}x{rt.Height} | render(scale={_renderScale:0.###}) {rt.RenderWidth}x{rt.RenderHeight} | RT trace(scale={RtSettings.TraceResolutionScale:0.###}) {tw}x{th} | FSR {rt.RenderWidth}x{rt.RenderHeight}->{rt.Width}x{rt.Height} | {FsrFrameGraph.PostSplitNotes}");
+                    }
+                }
+            }
+            else
+            {
+                rt.UpscalePresentWritten = true;
+            }
         }
 
         public void InvalidateCache()
@@ -2292,6 +2798,47 @@ namespace Virtual3D.Draw
                 toWait[i].WaitForActiveRenderTaskAndUiStable();
         }
 
+        /// <summary>
+        /// FSR/TSR submit their own CBs after PP — Resize must drain those fences before
+        /// destroying MainSdr/velocity/depth/upscale images or the GPU hangs (scale 0.25→0.5 freeze).
+        /// </summary>
+        public static void WaitForUpscalersUsingRt(VulkanRTManager rt)
+        {
+            if (rt == null) return;
+
+            List<GameRenderer>? toWait = null;
+            lock (_instances)
+            {
+                foreach (var r in _instances)
+                {
+                    bool usesRt =
+                        ReferenceEquals(r._rasterManager?.BoundRt, rt)
+                        || ReferenceEquals(r._isolatedRasterManager?.BoundRt, rt)
+                        || ReferenceEquals(r._renderRasterManager?.BoundRt, rt);
+                    if (!usesRt || r._currentUpscaler == null)
+                        continue;
+
+                    toWait ??= new List<GameRenderer>(2);
+                    toWait.Add(r);
+                }
+            }
+
+            if (toWait == null)
+                return;
+
+            for (int i = 0; i < toWait.Count; i++)
+            {
+                var u = toWait[i]._currentUpscaler;
+                if (u == null) continue;
+                try
+                {
+                    u.WaitForGpuComplete(0);
+                    u.WaitForGpuComplete(1);
+                }
+                catch { /* fences may not exist yet */ }
+            }
+        }
+
         private static void EnsureUserMaterialTexturesImported(ECSRegistry registry)
         {
             var rt = VulkanRTManager.Current;
@@ -2338,7 +2885,8 @@ namespace Virtual3D.Draw
                 {
                     Upscalers[UpScalingType.TSR3] = new TSRUpscaler();
                     Upscalers[UpScalingType.FSR3] = new FSR3Upscaler();
-                    foreach (var u in Upscalers.Values) u.Initialize(w, h);
+                    // TSR only — FSR native context is created on first Upscale after settle.
+                    Upscalers[UpScalingType.TSR3].Initialize(w, h);
                     if (Upscalers.TryGetValue(Upscaling, out var curU))
                         _currentUpscaler = curU;
                 }
@@ -2360,12 +2908,32 @@ namespace Virtual3D.Draw
 
             if (rt != null)
             {
-                rt.Resize(w, h, renderW, renderH);
-                
-                if (_width != w || _height != h || _renderWidth != renderW || _renderHeight != renderH)
+                rt.ApplyPendingResize();
+
+                bool sizeChanging = _width != w || _height != h || _renderWidth != renderW || _renderHeight != renderH
+                    || rt.Width != w || rt.Height != h || rt.RenderWidth != renderW || rt.RenderHeight != renderH;
+                if (sizeChanging)
                 {
-                    _width = w; _height = h;
-                    _renderWidth = renderW; _renderHeight = renderH;
+                    // FSR native res change: settle before Init/dispatch touches new images.
+                    if (Upscaling == UpScalingType.FSR3 || FsrNativeInitPending)
+                        _fsrScaleSettleFrames = Math.Max(_fsrScaleSettleFrames, 2);
+                }
+
+                rt.Resize(w, h, renderW, renderH);
+                // Trace Scale can change without a display/render resize (Performance preset / UI).
+                // Rebuild outside RecordRtPass so we never one-time-submit mid-CB.
+                rt.EnsureRtScaleImages();
+
+                // If Draw2D was recording, Resize deferred — keep GameRenderer sizes in sync with
+                // the live RT until the pending rebuild applies (avoids double-mismatch thrash).
+                int liveW = rt.Width;
+                int liveH = rt.Height;
+                int liveRW = rt.RenderWidth;
+                int liveRH = rt.RenderHeight;
+                if (_width != liveW || _height != liveH || _renderWidth != liveRW || _renderHeight != liveRH)
+                {
+                    _width = liveW; _height = liveH;
+                    _renderWidth = liveRW; _renderHeight = liveRH;
                     InvalidateCache();
                 }
             }
@@ -2549,6 +3117,8 @@ namespace Virtual3D.Draw
         public Vector3 CamPos;
         public Vector3 CamForward;
         public Vector2 Jitter;
+        /// <summary>Render-pixel Halton [−0.5,+0.5] for FSR jitterOffset (not NDC).</summary>
+        public Vector2 JitterPixels;
         public bool HasAnyRTNodes;
         public bool HasSkeletalNodes;
         public List<PostProcess> PostProcesses;

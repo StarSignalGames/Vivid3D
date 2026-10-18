@@ -46,6 +46,18 @@ namespace Virtual3D.Core
         private static long _maxCacheBytes = 256 * 1024 * 1024; // 256MB default cache limit
         private static long _memoryThresholdBytes = 1024 * 1024 * 1024; // 1GB threshold to trigger aggressive clearing
 
+        /// <summary>
+        /// Recreate owned VulkanTexture samplers with the current FSR mipLODBias (0 when Off).
+        /// </summary>
+        public static void RefreshCachedTextureFsrMipBias()
+        {
+            foreach (var tex in _texCache.Values)
+            {
+                try { tex?.VulkanTexture?.RefreshFsrMipLodBias(); }
+                catch { /* disposed/racy */ }
+            }
+        }
+
         /// <summary>Snapshot for <see cref="MemDiag"/> — VFS cache bytes, texture/model counts, retained CPU tex pixels.</summary>
         public static (long vfsBytes, int vfsCount, int texCount, int modelCount, long texCpuBytes) GetMemoryDiagStats()
         {
@@ -735,6 +747,44 @@ namespace Virtual3D.Core
 
             try { return Path.GetFullPath(Path.Combine(root, normalized)); }
             catch { return Path.Combine(root, normalized); }
+        }
+
+        /// <summary>
+        /// Locate a cooked <c>.lfm</c> on disk. Unlike <see cref="GetPath"/>, this prefers the
+        /// project folder even when the extensionless source (FBX/OBJ) never existed.
+        /// </summary>
+        private static string? ResolveLfmDiskPath(string relativeOrAbsoluteLfm)
+        {
+            if (string.IsNullOrWhiteSpace(relativeOrAbsoluteLfm))
+                return null;
+
+            string normalized = NormalizePath(relativeOrAbsoluteLfm);
+            if (!normalized.EndsWith(".lfm", StringComparison.OrdinalIgnoreCase))
+                normalized += ".lfm";
+
+            string? resolved = ResolvePhysicalAssetPath(normalized);
+            if (!string.IsNullOrEmpty(resolved) && File.Exists(resolved))
+                return resolved;
+
+            if (!VirtualInstall.IsInstallerRuntime && !string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
+            {
+                string projectLfm = Path.Combine(
+                    ProjectInfo.CurrentProjectPath,
+                    normalized.Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(projectLfm))
+                    return projectLfm;
+            }
+
+            if (!VirtualInstall.IsInstallerRuntime && !string.IsNullOrEmpty(GameManager.ProjectPath))
+            {
+                string gameLfm = Path.Combine(
+                    GameManager.ProjectPath,
+                    normalized.Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(gameLfm))
+                    return gameLfm;
+            }
+
+            return null;
         }
 
         /// <summary>True when <paramref name="path"/> is under <see cref="ProjectInfo.CurrentProjectPath"/> (or no project is open).</summary>
@@ -1678,96 +1728,131 @@ namespace Virtual3D.Core
             try
             {
                 string ext = Path.GetExtension(normalizedPath);
-                string physicalPath = GetPath(normalizedPath);
-                string modelDir = Path.GetDirectoryName(physicalPath) ?? "";
-                string diskCachePath = physicalPath + ".lfm";
 
-                // 1. Primary Priority: Local Disk Cache (Ideal for development/iteration)
-                // Skip when source FBX/OBJ is newer than the .lfm (forces Assimp recook below).
-                bool diskSourceExists = File.Exists(physicalPath);
-                bool diskCacheUsable = File.Exists(diskCachePath)
-                    && NativeModelCache.IsUsableCacheForSource(diskCachePath, diskSourceExists ? physicalPath : null);
-                if (diskCacheUsable)
+                // Cooked-only meshes (e.g. merged/merged001.lfm) — load native cache directly.
+                // Do not treat the .lfm as an Assimp source or look for path+".lfm".
+                if (ext.Equals(".lfm", StringComparison.OrdinalIgnoreCase))
                 {
-                    model = NativeModelCache.Load(diskCachePath, shaderBound);
+                    string? lfmDisk = ResolveLfmDiskPath(normalizedPath);
+                    if (lfmDisk != null)
+                        model = NativeModelCache.Load(lfmDisk, shaderBound);
+
                     if (model != null)
                     {
                         sw.Stop();
-                        Console.WriteLine($"[ResourceManager] Loaded from local disk cache: {normalizedPath} - {sw.Elapsed.TotalMilliseconds:F2}ms");
+                        Console.WriteLine($"[ResourceManager] Loaded cooked .lfm: {normalizedPath} - {sw.Elapsed.TotalMilliseconds:F2}ms");
+                        SetModelPathRecursive(model.RootNode, model, normalizedPath);
+                        long diskBytes = 0;
+                        try { diskBytes = new FileInfo(lfmDisk!).Length; } catch { /* ignore */ }
+                        ResourceLoadTrace.NoteModel(normalizedPath, model, diskBytes);
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[ResourceManager] FAILED to load cooked .lfm: {normalizedPath}");
                     }
                 }
-                else if (File.Exists(diskCachePath) && diskSourceExists)
+                else
                 {
-                    Console.WriteLine($"[ResourceManager] Stale .lfm for {normalizedPath} — will recook from source.");
-                }
+                    string physicalPath = GetPath(normalizedPath);
+                    string modelDir = Path.GetDirectoryName(physicalPath) ?? "";
+                    string diskCachePath = physicalPath + ".lfm";
 
-                // 2. Local disk source when cache missing/stale (before VFS so an edited FBX
-                // is not shadowed by an older packed .lfm in engine.content).
-                if (model == null && diskSourceExists && !diskCacheUsable)
-                {
-                    model = ModelImporter.Load(physicalPath, shaderBound);
-                    if (model != null)
-                        Console.WriteLine($"[ResourceManager] Successfully loaded disk model: {normalizedPath} (First-Time Cook / Recook)");
-                }
-
-                // 3. VFS/Content Package (Production / no local source)
-                if (model == null && data != null && FileExistsInVFS(normalizedPath))
-                {
-                    using (var ms = new MemoryStream(data))
+                    // Extensionless / missing source: still find project-relative .lfm sidecar
+                    // (merged/merged001 → merged/merged001.lfm). GetPath only resolves existing files.
+                    if (!File.Exists(diskCachePath))
                     {
-                        // Try high-speed Native Induction from packed content
-                        model = NativeModelCache.LoadFromStream(ms, shaderBound, normalizedPath);
-                        
+                        string? sidecar = ResolveLfmDiskPath(normalizedPath + ".lfm");
+                        if (sidecar != null)
+                            diskCachePath = sidecar;
+                    }
+
+                    // 1. Primary Priority: Local Disk Cache (Ideal for development/iteration)
+                    // Skip when source FBX/OBJ is newer than the .lfm (forces Assimp recook below).
+                    bool diskSourceExists = File.Exists(physicalPath);
+                    bool diskCacheUsable = File.Exists(diskCachePath)
+                        && NativeModelCache.IsUsableCacheForSource(diskCachePath, diskSourceExists ? physicalPath : null);
+                    if (diskCacheUsable)
+                    {
+                        model = NativeModelCache.Load(diskCachePath, shaderBound);
                         if (model != null)
                         {
                             sw.Stop();
-                            Console.WriteLine($"[ResourceManager] Loaded from content file: {normalizedPath} (Native Induction Path) - {sw.Elapsed.TotalMilliseconds:F2}ms");
-                        }
-                        else
-                        {
-                            // Fallback to Assimp Stream Parser (if content is raw)
-                            ms.Position = 0; 
-                            model = ModelImporter.LoadFromStream(ms, ext, modelDir, shaderBound);
-                            sw.Stop();
-                            Console.WriteLine($"[ResourceManager] Successfully loaded VFS model: {normalizedPath} (Assimp Fallback Path) - {sw.Elapsed.TotalMilliseconds:F2}ms");
+                            Console.WriteLine($"[ResourceManager] Loaded from local disk cache: {normalizedPath} - {sw.Elapsed.TotalMilliseconds:F2}ms");
                         }
                     }
-                }
-                else if (model == null && data == null && FileExistsInVFS(normalizedPath))
-                {
-                    Console.WriteLine($"[ResourceManager] VFS Lookup Missed for {normalizedPath}. Resource not found in content package.");
-                }
-
-                // 4. Local disk when cache was usable but Load failed, or no VFS hit
-                if (model == null && diskSourceExists)
-                {
-                    model = ModelImporter.Load(physicalPath, shaderBound);
-                    if (model != null)
-                        Console.WriteLine($"[ResourceManager] Successfully loaded disk model: {normalizedPath} (Disk Fallback)");
-                }
-
-                if (model == null)
-                {
-                    bool existsOnDisk = File.Exists(physicalPath);
-                    bool existsInVfs = FileExistsInVFS(normalizedPath);
-                    Console.WriteLine($"[ResourceManager] FAILED to load model: {normalizedPath}. Disk: {existsOnDisk}, VFS: {existsInVfs}, VPath: {_vfsContentPath}");
-                }
-
-                if (model != null)
-                {
-                    SetModelPathRecursive(model.RootNode, model, normalizedPath);
-                    long diskBytes = 0;
-                    try
+                    else if (File.Exists(diskCachePath) && diskSourceExists)
                     {
-                        if (File.Exists(diskCachePath))
-                            diskBytes = new FileInfo(diskCachePath).Length;
-                        else if (File.Exists(physicalPath))
-                            diskBytes = new FileInfo(physicalPath).Length;
-                        else if (data != null)
-                            diskBytes = data.Length;
+                        Console.WriteLine($"[ResourceManager] Stale .lfm for {normalizedPath} — will recook from source.");
                     }
-                    catch { /* ignore */ }
-                    ResourceLoadTrace.NoteModel(normalizedPath, model, diskBytes);
+
+                    // 2. Local disk source when cache missing/stale (before VFS so an edited FBX
+                    // is not shadowed by an older packed .lfm in engine.content).
+                    if (model == null && diskSourceExists && !diskCacheUsable)
+                    {
+                        model = ModelImporter.Load(physicalPath, shaderBound);
+                        if (model != null)
+                            Console.WriteLine($"[ResourceManager] Successfully loaded disk model: {normalizedPath} (First-Time Cook / Recook)");
+                    }
+
+                    // 3. VFS/Content Package (Production / no local source)
+                    if (model == null && data != null && FileExistsInVFS(normalizedPath))
+                    {
+                        using (var ms = new MemoryStream(data))
+                        {
+                            // Try high-speed Native Induction from packed content
+                            model = NativeModelCache.LoadFromStream(ms, shaderBound, normalizedPath);
+
+                            if (model != null)
+                            {
+                                sw.Stop();
+                                Console.WriteLine($"[ResourceManager] Loaded from content file: {normalizedPath} (Native Induction Path) - {sw.Elapsed.TotalMilliseconds:F2}ms");
+                            }
+                            else
+                            {
+                                // Fallback to Assimp Stream Parser (if content is raw)
+                                ms.Position = 0;
+                                model = ModelImporter.LoadFromStream(ms, ext, modelDir, shaderBound);
+                                sw.Stop();
+                                Console.WriteLine($"[ResourceManager] Successfully loaded VFS model: {normalizedPath} (Assimp Fallback Path) - {sw.Elapsed.TotalMilliseconds:F2}ms");
+                            }
+                        }
+                    }
+                    else if (model == null && data == null && FileExistsInVFS(normalizedPath))
+                    {
+                        Console.WriteLine($"[ResourceManager] VFS Lookup Missed for {normalizedPath}. Resource not found in content package.");
+                    }
+
+                    // 4. Local disk when cache was usable but Load failed, or no VFS hit
+                    if (model == null && diskSourceExists)
+                    {
+                        model = ModelImporter.Load(physicalPath, shaderBound);
+                        if (model != null)
+                            Console.WriteLine($"[ResourceManager] Successfully loaded disk model: {normalizedPath} (Disk Fallback)");
+                    }
+
+                    if (model == null)
+                    {
+                        bool existsOnDisk = File.Exists(physicalPath) || File.Exists(diskCachePath);
+                        bool existsInVfs = FileExistsInVFS(normalizedPath);
+                        Console.WriteLine($"[ResourceManager] FAILED to load model: {normalizedPath}. Disk: {existsOnDisk}, VFS: {existsInVfs}, VPath: {_vfsContentPath}");
+                    }
+
+                    if (model != null)
+                    {
+                        SetModelPathRecursive(model.RootNode, model, normalizedPath);
+                        long diskBytes = 0;
+                        try
+                        {
+                            if (File.Exists(diskCachePath))
+                                diskBytes = new FileInfo(diskCachePath).Length;
+                            else if (File.Exists(physicalPath))
+                                diskBytes = new FileInfo(physicalPath).Length;
+                            else if (data != null)
+                                diskBytes = data.Length;
+                        }
+                        catch { /* ignore */ }
+                        ResourceLoadTrace.NoteModel(normalizedPath, model, diskBytes);
+                    }
                 }
             }
             catch (SkeletalImportException)

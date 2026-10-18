@@ -17,8 +17,9 @@ namespace VirtualEditor.UI
     /// </summary>
     public class IConsoleTextEditor : ITextEditor
     {
-        private const int MaxChars = 20000;
-        private const int TrimToChars = 10000;
+        // RT boot spam (texture imports) used to wipe early SER/device lines at 10k chars.
+        private const int MaxChars = 200000;
+        private const int TrimToChars = 100000;
 
         public static readonly Vector4 InfoColor = new(1f, 1f, 1f, 1f);
         public static readonly Vector4 WarningColor = new(0.35f, 0.55f, 1f, 1f);
@@ -94,6 +95,33 @@ namespace VirtualEditor.UI
                 Lines = new List<string> { "" };
                 _bufferDirty = false;
                 _wrapCacheDirty = true;
+            }
+        }
+
+        /// <summary>
+        /// Plain text of all lines that pass the Error/Warning filters (full buffer, not
+        /// viewport-clipped). Hidden severities are omitted.
+        /// </summary>
+        public string GetFilteredPlainText()
+        {
+            lock (_bufferLock)
+            {
+                FlushPendingLocked();
+                _bufferDirty = false;
+                var sb = new StringBuilder();
+                bool any = false;
+                for (int i = 0; i < _allLines.Count; i++)
+                {
+                    var line = _allLines[i];
+                    if (!IsKindVisible(line.Kind))
+                        continue;
+                    if (any)
+                        sb.Append('\n');
+                    foreach (var run in line.Runs)
+                        sb.Append(run.Text);
+                    any = true;
+                }
+                return sb.ToString();
             }
         }
 
