@@ -65,6 +65,40 @@ Good uses:
 
 
 ---------------------------------------------------------------------------
+GpuBvhBuilder / GPU-driven cull phases (RDNA3)
+---------------------------------------------------------------------------
+Dual forest (static + dynamic) → bvh_frustum_cull.comp.
+Static = IsStatic && !Skeletal; permanent shared node buffer; dynamic refit.
+
+Phase 1 (SHIPPED): Wave32 + LDS emit compaction (one atomic/flush) + subgroup
+overflow fallback; VGPR stack; hierarchical AABB parent prune. Normal cones
+(binding 7) are opt-in (EnableGpuBvhNormalCones, default OFF).
+Hi-Z: EnableGpuBvhHzb (default ON) — safe hard leaf test vs prev-frame pyramid
+(binding 9): maxDim≤96px, mip-1, dense ≤4×4 texels, reject off-screen UV.
+Camera-move still sets BypassHzb.
+
+Phase 2 (PERF-GATED): EnableGpuBvhMultiViewCull default OFF. Cascade cull outputs
+exist but CSM draws via CPU caster BVH (shadows run before VisBuffer). When the
+flag is on, only unique cascade VPs that differ from the main camera are dispatched
+(today's CSM stores 4 identical matrices → zero extra work). Do not wire cascade
+consume into shadow update until distinct PSSM VPs + pre-shadow cull timing exist.
+
+Phase 3 (SHIPPED): EnableGpuBvhMaterialSort (default ON). After main cull, single-WG
+4×8-bit radix sorts DrawCommand + CulledInstance by (material<<16)|mesh; rewrites
+firstInstance. VisBuffer stays single-PSO; batches same mesh/material for VB locality.
+
+Phase 4 (STAGED): vis_resolve_tile.comp (rg32ui vis) + EnableComputeTileResolve
+(default OFF). Frag resolve remains production until MSAA/ODO/custom parity.
+
+Phase 5 (PARTIAL): CullParams SSBO (focalPx from proj M22) + optional subpixel
+reject (EnableGpuBvhSubpixelReject, default off). Discrete GPU LOD mesh swap deferred
+(legacy LodGroup generation off; needs InstanceData vertexAddress remap).
+
+GpuBvhBuilder: CollectWaveSeeds, OffsetForestInPlace, RefitFromBounds,
+ComputeMeshNormalCone / BuildNormalCones.
+
+
+---------------------------------------------------------------------------
 Other global helpers (do not reinvent)
 ---------------------------------------------------------------------------
 GameUI.Post(Action)

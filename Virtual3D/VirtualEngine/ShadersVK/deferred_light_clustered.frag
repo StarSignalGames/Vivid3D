@@ -4,7 +4,7 @@
 #include "rt_light.glsl"
 #include "vsm_shadow.glsl"
 #include "directional_csm.glsl"
-#include "vsm_directional_eval.glsl" // Smooth Vogel-disk PCF + SoftShadowsQuality
+#include "vsm_directional_eval.glsl" // Robust clipmap bias + PCF (layout v10)
 #include "point_shadow_sample.glsl"
 #include "soft_shadow_pcss.glsl"
 layout(location = 0) out vec4 outColor;
@@ -326,16 +326,14 @@ float ShadowDirectionalCsm(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight ligh
     int cascade = csmSelectCascade(viewDepth, entry);
     vec4 params = csmCascadeParams(entry, cascade);
 
-    float cosTheta = clamp(dot(N, L_world), 0.0, 1.0);
-    float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
-    float tanTheta = min(sinTheta / max(cosTheta, 1e-3), 4.0);
     float worldTexel = max(params.x, 1e-4);
     float invDepthRange = max(params.y, 1e-7);
-    // Bias in world units, converted through this cascade's actual depth range.
-    // This remains proportional at every cascade distance and light angle.
-    float normalOffset = worldTexel * (1.25 + 1.25 * tanTheta);
-    vec3 samplePos = fragWorldPos + N * normalOffset;
-    float bias = max(worldTexel * (0.65 + 0.35 * tanTheta) * invDepthRange, 1e-6);
+    // params.z = light ShadowBias (world-unit scale; default 0.005 → scale 1).
+    // Caps + light-dir offset seal thin walls when the sun mask is scene-wide.
+    vec3 sampleOffset;
+    float bias;
+    CsmComputeReceiverBias(N, L_world, worldTexel, invDepthRange, params.z, sampleOffset, bias);
+    vec3 samplePos = fragWorldPos + sampleOffset;
 
     bool valid;
     float result = csmSampleCascade(cascade, entry, light, samplePos, bias, valid);
@@ -490,6 +488,8 @@ float Shadow2D(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
 vec3 ShadowForLight(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light, bool isPoint, float viewDepth) {
     if (light.ShadowMapIdx < 0) return vec3(1.0);
     if (light.Pad2 == 1) return vec3(ShadowVsm(fragWorldPos, N, L_world, light));
+    // Pad2==3: directional clipmap VSM (active path). Pad2==2: legacy sun-mask CSM.
+    // Pad2==3: directional clipmap. Pad2==2: legacy sun-mask CSM.
     if (light.Pad2 == 3) return vec3(EvaluateDirectionalVSM(uint(max(light.ShadowMapIdx, 0)), fragWorldPos, N));
     if (light.Pad2 == 2) return vec3(ShadowDirectionalCsm(fragWorldPos, N, L_world, light, viewDepth));
     if (isPoint)

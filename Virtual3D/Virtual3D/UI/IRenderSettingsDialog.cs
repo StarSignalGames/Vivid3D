@@ -52,7 +52,8 @@ namespace VirtualEditor.UI
         private EnumSelector _selectGameGuiMsaa = null!;
         private TextLabel _lblGameGuiMsaa = null!;
         private ICheckbox _chkGpuDrivenInstances = null!;
-        private ICheckbox _chkEditorGpuCull = null!;
+        private EnumSelector _selectCullMode = null!;
+        private ICheckbox _chkEnableGpuBvhCull = null!;
         private ICheckbox _chkShowViewportGrid = null!;
         // Classic Mesh LOD / ODO are globally retired (GameRenderer getters always false).
         // private ICheckbox _chkMeshLod = null!;
@@ -1041,8 +1042,40 @@ namespace VirtualEditor.UI
             _chkResolveTileSkip.OnValueChanged = v => { GameRenderer.ResolveTileSkip = v; InvalidateRenderer(); };
             _chkGpuDrivenInstances = AddCheckbox(performance, "GPU-Driven Instance Pool", GameRenderer.GpuDrivenInstances);
             _chkGpuDrivenInstances.OnValueChanged = v => { GameRenderer.GpuDrivenInstances = v; InvalidateRenderer(); };
-            _chkEditorGpuCull = AddCheckbox(performance, "Editor GPU Instance Cull", GameRenderer.EnableEditorGpuCull);
-            _chkEditorGpuCull.OnValueChanged = v => { GameRenderer.EnableEditorGpuCull = v; InvalidateRenderer(); };
+
+            performance.AddChild(SectionLabel("Culling"));
+            var cullRow = new IHBox { Size = new Vector2(_formWidth, 28), Interval = 10, AutoSizeChildren = false };
+            cullRow.AddChild(new TextLabel { Text = Loc.T("Instance Cull Mode"), Size = new Vector2(160, 28), TextScale = 0.7f });
+            _selectCullMode = new EnumSelector(typeof(GameRenderer.InstanceCullMode))
+            {
+                Size = new Vector2(_formWidth - 170, 28),
+                SelectedValue = GameRenderer.CullMode,
+                ShowTypePrefix = false
+            };
+            _selectCullMode.OnValueChanged = v =>
+            {
+                if (v is GameRenderer.InstanceCullMode mode)
+                {
+                    GameRenderer.CullMode = mode;
+                    EngineSettings.Current.InstanceCullMode = mode;
+                    if (_chkEnableGpuBvhCull != null)
+                        _chkEnableGpuBvhCull.IsChecked = mode == GameRenderer.InstanceCullMode.GpuBvhCull;
+                    // CullMode already requests a resolve rebuild — do not InvalidateAllCaches
+                    // (destroys UI samplers mid-frame).
+                    MarkSceneRenderSettingsDirty();
+                }
+            };
+            cullRow.AddChild(_selectCullMode);
+            performance.AddChild(cullRow);
+            _chkEnableGpuBvhCull = AddCheckbox(performance, "Enable GPU BVH Cull", GameRenderer.EnableGpuBvhCull);
+            _chkEnableGpuBvhCull.OnValueChanged = v =>
+            {
+                GameRenderer.EnableGpuBvhCull = v;
+                EngineSettings.Current.EnableGpuBvhCull = v;
+                if (_selectCullMode != null)
+                    _selectCullMode.SelectedValue = GameRenderer.CullMode;
+                MarkSceneRenderSettingsDirty();
+            };
             // Editor always records a fresh command buffer, so this toggle has no effect here.
             // _chkDisableCommandCache = AddCheckbox(performance, "Disable Command Cache", GameRenderer.DisableCommandCache);
             // _chkDisableCommandCache.OnValueChanged = v => GameRenderer.DisableCommandCache = v;
@@ -1265,7 +1298,10 @@ namespace VirtualEditor.UI
             if (!Equals(_selectGameGuiMsaa.SelectedValue, GameRenderer.GameGuiMsaaQuality))
                 _selectGameGuiMsaa.SelectedValue = GameRenderer.GameGuiMsaaQuality;
             _chkGpuDrivenInstances.IsChecked = GameRenderer.GpuDrivenInstances;
-            _chkEditorGpuCull.IsChecked = GameRenderer.EnableEditorGpuCull;
+            if (_selectCullMode != null && !Equals(_selectCullMode.SelectedValue, GameRenderer.CullMode))
+                _selectCullMode.SelectedValue = GameRenderer.CullMode;
+            if (_chkEnableGpuBvhCull != null)
+                _chkEnableGpuBvhCull.IsChecked = GameRenderer.EnableGpuBvhCull;
             _chkShowViewportGrid.IsChecked = EditorGlobals.ShowViewportGrid;
             // _chkMeshLod.IsChecked = GameRenderer.MeshLodEnabled;
             // _chkOdo.IsChecked = GameRenderer.OdoEnabled;

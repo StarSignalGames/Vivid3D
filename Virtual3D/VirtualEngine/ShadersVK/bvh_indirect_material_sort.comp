@@ -1,0 +1,84 @@
+#version 450
+// Phase 3 — single-workgroup 8-bit digit radix pass for BVH indirect draws.
+// Permutes DrawCommand + CulledInstance together and rewrites firstInstance = dst slot.
+// Dispatch (1,1,1) with local_size 256; threads stride over all draws.
+// Key = CulledInstance.materialKey (pad0): (materialIndex << 16) | (meshIndex & 0xFFFF).
+
+layout(local_size_x = 256) in;
+
+struct DrawCommand {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int  vertexOffset;
+    uint firstInstance;
+};
+
+struct CulledInstance {
+    mat4 model;
+    uint instanceID;
+    uint materialKey;
+    uint pad1;
+    uint pad2;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer InCmds { DrawCommand inCmds[]; };
+layout(std430, set = 0, binding = 1) readonly buffer InCulled { CulledInstance inCulled[]; };
+layout(std430, set = 0, binding = 2) buffer OutCmds { DrawCommand outCmds[]; };
+layout(std430, set = 0, binding = 3) buffer OutCulled { CulledInstance outCulled[]; };
+layout(std430, set = 0, binding = 4) readonly buffer Meta { uint drawCount; uint pad0; uint pad1; uint pad2; };
+
+layout(push_constant) uniform P {
+    uint digit;   // 0..3
+    uint maxCmds;
+} pc;
+
+shared uint shHist[256];
+shared uint shBase[256];
+
+void main()
+{
+    uint lid = gl_LocalInvocationID.x;
+    uint n = min(drawCount, pc.maxCmds);
+
+    if (lid < 256u)
+        shHist[lid] = 0u;
+    barrier();
+
+    for (uint id = lid; id < n; id += 256u)
+    {
+        uint key = inCulled[id].materialKey;
+        uint bin = (key >> (pc.digit * 8u)) & 255u;
+        atomicAdd(shHist[bin], 1u);
+    }
+    barrier();
+
+    // Exclusive prefix (lane 0) → bin bases.
+    if (lid == 0u)
+    {
+        uint sum = 0u;
+        for (uint i = 0u; i < 256u; i++)
+        {
+            uint c = shHist[i];
+            shBase[i] = sum;
+            sum += c;
+        }
+    }
+    barrier();
+
+    // Stable-ish scatter: atomic bump per bin (order within bin not guaranteed across
+    // iterations; good enough for material/mesh batching).
+    for (uint id = lid; id < n; id += 256u)
+    {
+        uint key = inCulled[id].materialKey;
+        uint bin = (key >> (pc.digit * 8u)) & 255u;
+        uint dst = atomicAdd(shBase[bin], 1u);
+        if (dst < n)
+        {
+            DrawCommand cmd = inCmds[id];
+            cmd.firstInstance = dst;
+            outCmds[dst] = cmd;
+            outCulled[dst] = inCulled[id];
+        }
+    }
+}

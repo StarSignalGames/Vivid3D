@@ -1,3 +1,4 @@
+using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
@@ -9,6 +10,21 @@ namespace Virtual3D.Draw
     public class Frustum
     {
         private Vector4[] _planes = new Vector4[6];
+
+        /// <summary>Normalized frustum planes (xyz = normal, w = distance). Length always 6.</summary>
+        public Vector4[] Planes => _planes;
+
+        /// <summary>
+        /// Copies the six normalized planes into <paramref name="dst"/> (must hold at least 6).
+        /// Used for GPU BVH cull push constants (96 bytes).
+        /// </summary>
+        public void CopyPlanes(Span<Vector4> dst)
+        {
+            if (dst.Length < 6)
+                throw new ArgumentException("Destination must hold at least 6 planes.", nameof(dst));
+            for (int i = 0; i < 6; i++)
+                dst[i] = _planes[i];
+        }
 
         /// <summary>
         /// Extracts the 6 planes of the frustum from a View-Projection matrix.

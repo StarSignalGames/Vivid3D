@@ -93,6 +93,14 @@ namespace VirtualEditor.UI
             GameRenderer.InvalidateAllCaches();
         }
 
+        /// <summary>Cull toggles only need a resolve rebuild — full InvalidateAllCaches races UI samplers.</summary>
+        private static void TouchCull()
+        {
+            if (EditorGlobals.CurrentGraph != null)
+                EditorGlobals.CurrentGraph.IsDirty = true;
+            GameRenderer.NotifyCullModeChanged();
+        }
+
         private static void TouchRt()
         {
             Touch();
@@ -645,8 +653,31 @@ namespace VirtualEditor.UI
         [ShowInEditor, Category("Performance"), DisplayName("GPU-Driven Instances")]
         public bool GpuDrivenInstances { get => GameRenderer.GpuDrivenInstances; set { GameRenderer.GpuDrivenInstances = value; Touch(); } }
 
-        [ShowInEditor, Category("Performance"), DisplayName("Editor GPU Instance Cull")]
-        public bool EditorGpuCull { get => GameRenderer.EnableEditorGpuCull; set { GameRenderer.EnableEditorGpuCull = value; Touch(); } }
+        [ShowInEditor, Category("Culling"), DisplayName("Instance Cull Mode")]
+        [Description("Cpu No Cull: CPU fills draws. Instance Cull: flat GPU instance_cull + Hi-Z. Gpu Bvh Cull: hierarchical BVH compute (default).")]
+        public GameRenderer.InstanceCullMode InstanceCullMode
+        {
+            get => GameRenderer.CullMode;
+            set
+            {
+                GameRenderer.CullMode = value;
+                EngineSettings.Current.InstanceCullMode = value;
+                TouchCull();
+            }
+        }
+
+        [ShowInEditor, Category("Culling"), DisplayName("Enable GPU BVH Cull")]
+        [Description("On selects Gpu Bvh Cull. Off falls back to GPU Instance Cull (or stays Cpu No Cull).")]
+        public bool EnableGpuBvhCull
+        {
+            get => GameRenderer.EnableGpuBvhCull;
+            set
+            {
+                GameRenderer.EnableGpuBvhCull = value;
+                EngineSettings.Current.EnableGpuBvhCull = value;
+                TouchCull();
+            }
+        }
 
         [ShowInEditor, Category("Performance"), DisplayName("Upscaler")]
         public GameRenderer.UpScalingType Upscaler

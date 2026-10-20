@@ -18,10 +18,11 @@ namespace Virtual3D.Draw.VSM
         public const int MaxInstances = 4096;
         public const int MaxCommands = 65536;
         public const int Frames = 3;
+        /// <summary>Legacy trickle budget; scroll/dir/depth always use <see cref="PagesPerLight"/>.</summary>
         public const int PageBudget = 2;
         public const float Level0Half = 32f;
         /// <summary>Bump when clipmap page sizing / coverage rules change so lights rebuild.</summary>
-        public const int ClipmapLayoutVersion = 5;
+        public const int ClipmapLayoutVersion = 10;
 
         public const uint StateEmpty = 0;
         public const uint StateStaticCached = 1;
@@ -30,7 +31,7 @@ namespace Virtual3D.Draw.VSM
 
         /// <summary>
         /// Near clipmap half-extent from the light's Shadow Quality.
-        /// Smaller = denser texels (less blocky). Page resolution stays 128.
+        /// Smaller = denser texels. Page resolution stays 128.
         /// </summary>
         public static float Level0HalfFor(LightShadowQuality quality) => quality switch
         {
@@ -62,6 +63,8 @@ namespace Virtual3D.Draw.VSM
         public LightShadowQuality Quality;
         public bool Smooth;
         public SoftShadowsQuality SoftQuality;
+        /// <summary>Receiver bias in world units (default 0.005). Packed into Level0.w for the lighting shader.</summary>
+        public float ShadowBias;
     }
 
     public struct VSMSceneObject

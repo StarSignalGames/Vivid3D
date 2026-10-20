@@ -25,7 +25,7 @@ namespace Virtual3D.Draw
             public Vector4 Splits;
             /// <summary>X/Y = atlas tile size (1 = full map). Z = cascade count. W = 1 when valid.</summary>
             public Vector4 Info;
-            /// <summary>X = world units/texel, Y = inverse light-space depth range.</summary>
+            /// <summary>X = world units/texel, Y = inverse light-space depth range, Z = ShadowBias (world-unit scale).</summary>
             public Vector4 CascadeParams0;
             public Vector4 CascadeParams1;
             public Vector4 CascadeParams2;
@@ -334,7 +334,11 @@ namespace Virtual3D.Draw
                 || mask.Resolution != shadowRes;
             bool dynamicsDirty = hasDynamics && mask.DynamicsPose != poseSerial;
             if (!rebuild && !dynamicsDirty)
+            {
+                // Bake is warm — still refresh ShadowBias into cascade params (sample-time only).
+                WriteSunMaskCsmEntry(slot, entityIdx, registry, mask.View, mask.Proj, mask.WorldTexel, mask.InverseDepthRange);
                 return;
+            }
 
             var map2D = EnsureShadow2DMap(slot, shadowRes);
             var cacheMap = EnsureCsmStaticCacheMap(slot, shadowRes);
@@ -420,28 +424,7 @@ namespace Virtual3D.Draw
             _shadow2DLayouts[slot] = workingLayout;
             _csmStaticCacheLayouts[slot] = cacheLayout;
 
-            const float noFade = 1.0e7f;
-            Matrix4 viewProj = useView * useProj;
-            ref var csmEntry = ref _directionalCsmCpu[slot];
-            csmEntry.CascadeViewProj0 = viewProj;
-            csmEntry.CascadeViewProj1 = viewProj;
-            csmEntry.CascadeViewProj2 = viewProj;
-            csmEntry.CascadeViewProj3 = viewProj;
-            csmEntry.Splits = new Vector4(noFade, noFade, noFade, noFade);
-            csmEntry.Info = new Vector4(1f, 1f, 1f, 1f);
-            var parms = new Vector4(worldTexel, invDepth, 0f, noFade);
-            csmEntry.CascadeParams0 = parms;
-            csmEntry.CascadeParams1 = parms;
-            csmEntry.CascadeParams2 = parms;
-            csmEntry.CascadeParams3 = parms;
-            _directionalCsmDirty = true;
-
-            var ecsLight = registry.Lights[entityIdx];
-            ecsLight.ShadowView = viewProj;
-            ecsLight.ShadowProj = Matrix4.Identity;
-            _lastShadowView[slot] = ecsLight.ShadowView;
-            _lastShadowProj[slot] = ecsLight.ShadowProj;
-            registry.Lights[entityIdx] = ecsLight;
+            WriteSunMaskCsmEntry(slot, entityIdx, registry, useView, useProj, worldTexel, invDepth);
 
             if (workingLayout != ImageLayout.ShaderReadOnlyOptimal)
             {
@@ -453,6 +436,46 @@ namespace Virtual3D.Draw
             _shadowsDirty[1] = true;
             var transform = registry.Transforms[entityIdx];
             StoreShadowMapCache(slot, light, transform, shadowRes);
+        }
+
+        private void WriteSunMaskCsmEntry(
+            int slot,
+            int entityIdx,
+            ECSRegistry registry,
+            Matrix4 useView,
+            Matrix4 useProj,
+            float worldTexel,
+            float invDepth)
+        {
+            const float noFade = 1.0e7f;
+            Matrix4 viewProj = useView * useProj;
+            var ecsLight = registry.Lights[entityIdx];
+            float shadowBias = ecsLight.ShadowBias > 1e-6f ? ecsLight.ShadowBias : 0.005f;
+            var parms = new Vector4(worldTexel, invDepth, shadowBias, noFade);
+            ref var csmEntry = ref _directionalCsmCpu[slot];
+            bool changed = csmEntry.Info.W < 0.5f
+                || csmEntry.CascadeParams0 != parms
+                || csmEntry.CascadeViewProj0 != viewProj;
+            if (changed)
+            {
+                csmEntry.CascadeViewProj0 = viewProj;
+                csmEntry.CascadeViewProj1 = viewProj;
+                csmEntry.CascadeViewProj2 = viewProj;
+                csmEntry.CascadeViewProj3 = viewProj;
+                csmEntry.Splits = new Vector4(noFade, noFade, noFade, noFade);
+                csmEntry.Info = new Vector4(1f, 1f, 1f, 1f);
+                csmEntry.CascadeParams0 = parms;
+                csmEntry.CascadeParams1 = parms;
+                csmEntry.CascadeParams2 = parms;
+                csmEntry.CascadeParams3 = parms;
+                _directionalCsmDirty = true;
+            }
+
+            ecsLight.ShadowView = viewProj;
+            ecsLight.ShadowProj = Matrix4.Identity;
+            _lastShadowView[slot] = ecsLight.ShadowView;
+            _lastShadowProj[slot] = ecsLight.ShadowProj;
+            registry.Lights[entityIdx] = ecsLight;
         }
 
         /// <summary>
@@ -530,13 +553,21 @@ namespace Virtual3D.Draw
             depthRange = MathF.Max((maxD - originD) + depthPad, 32f);
         }
 
-        /// <summary>Atmosphere volumes would swallow a scene-wide sun map. Flat terrain stays in.</summary>
+        /// <summary>
+        /// Atmosphere / ocean / huge thin ground pads must not inflate the sun map —
+        /// coarse texels are what leak light through interior wall seams.
+        /// </summary>
         private static bool SunShadowMaskSkipVolume(in BoundingBox aabb)
         {
             float dx = aabb.Max.X - aabb.Min.X;
             float dy = aabb.Max.Y - aabb.Min.Y;
             float dz = aabb.Max.Z - aabb.Min.Z;
-            return dx > 2000f && dy > 2000f && dz > 2000f;
+            if (dx > 2000f && dy > 2000f && dz > 2000f)
+                return true;
+            // Thin but kilometer-scale slabs (terrain, water) dominate XY coverage.
+            if (dy < 4f && dx * dz > 200_000f)
+                return true;
+            return false;
         }
     }
 }

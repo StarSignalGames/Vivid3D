@@ -796,6 +796,13 @@ namespace Virtual3D.Draw
         private DescriptorSet[]     _cullDescriptorSets = new DescriptorSet[2];
         private Virtual3D.Graphics.GPUBuffer?[] _cullCounterBuffers = new Virtual3D.Graphics.GPUBuffer?[2];
         private Virtual3D.Graphics.GPUBuffer? _cullCounterBuffer => _cullCounterBuffers[_frameIndex];
+        /// <summary>Instances submitted to the last completed GPU cull pass (per frame slot).</summary>
+        private readonly int[] _instanceCullSubmittedTotal = new int[2];
+        /// <summary>Culled count for FPS overlay (completed GPU/CPU cull, 1–2 frames lag).</summary>
+        public int LastCullCulled { get; private set; }
+        /// <summary>Not-culled / drawn count for FPS overlay.</summary>
+        public int LastCullNotCulled { get; private set; }
+        public int LastCullTotal { get; private set; }
         /// <summary>Per-instance last-frame visibility for soft two-pass Hi-Z (skip occlusion if was visible). Shared across ping-pong slots.</summary>
         private Virtual3D.Graphics.GPUBuffer? _cullVisibilityHistoryBuffer;
         private int _cullVisibilityHistoryCapacity;
@@ -3637,6 +3644,8 @@ namespace Virtual3D.Draw
         public const ulong InstanceFlagSkeletal = 1uL;
         public const ulong InstanceFlagSkipEnvMapping = 2uL;
         public const ulong InstanceFlagMoving = 4uL;
+        /// <summary>GraphNode.IsStatic — eligible for permanent DEVICE_LOCAL BVH forest.</summary>
+        public const ulong InstanceFlagStatic = 8uL;
 
         public static ulong PackInstanceFlags(in ERenderable renderable)
         {
@@ -3648,8 +3657,14 @@ namespace Virtual3D.Draw
                 flags |= InstanceFlagSkipEnvMapping;
             if (renderable.IsMoving)
                 flags |= InstanceFlagMoving;
+            if (renderable.IsStatic)
+                flags |= InstanceFlagStatic;
             return flags;
         }
+
+        /// <summary>Static non-skeletal instances go in the permanent BVH forest.</summary>
+        public static bool IsBvhStaticInstance(ulong flags)
+            => (flags & InstanceFlagStatic) != 0 && (flags & InstanceFlagSkeletal) == 0;
 
         [StructLayout(LayoutKind.Sequential)]
         public struct ShadowPushConstants
@@ -4132,7 +4147,7 @@ namespace Virtual3D.Draw
                 _instanceVertexBuffers[i] = CreateBuffer(1024 * 80,  BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
                 _culledInstanceBuffers[i] = CreateBuffer(1024 * 80,  BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
                 _indirectDrawBuffers[i]   = CreateBuffer(1024 * 20,  BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
-                _meshBoundsBuffers[i]     = CreateBuffer(1024 * 32,  BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
+                _meshBoundsBuffers[i]     = CreateBuffer(1024 * 48,  BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
                 _meshletSphereBuffers[i]  = CreateBuffer(1024 * 16,  BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
                 _materialDataBuffers[i]   = CreateBuffer(1024 * 64,  BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
                 _resolveDataBuffers[i]    = CreateBuffer((uint)sizeof(ResolveData), BufferUsageFlags.UniformBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
@@ -4147,6 +4162,7 @@ namespace Virtual3D.Draw
                 InitTerrainPipeline();
             InitVisPipeline();
             InitCullPipeline();
+            InitGpuBvhCullPipeline();
             MemDiag.Checkpoint("RasterManager after InitCullPipeline");
             // ODO pipelines/descriptors are expensive and currently unused (OdoRuntimeEnabled=false).
             // Creating them still let UploadOdoFrameBuffers write ODO descriptor sets every frame and crash.
@@ -4950,15 +4966,18 @@ namespace Virtual3D.Draw
         }
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct CullPushConstants
+        private unsafe struct CullPushConstants
         {
-            public Matrix4 ViewProj;
+            /// <summary>CPU <see cref="Frustum.Extract"/> planes (6×vec4) — same as BVH cull.</summary>
+            public fixed float Planes[24];
             public Matrix4 PrevViewProj;
             public Vector2 ScreenSize;
             public float MaxMip;
             public uint InstanceCount;
             public uint BypassDepthFilter;
         }
+
+        private readonly Frustum _instanceCullFrustum = new();
 
         [StructLayout(LayoutKind.Sequential)]
         private struct HiZPushConstants
@@ -5132,9 +5151,11 @@ namespace Virtual3D.Draw
                 srcStageOverride: PipelineStageFlags2.TransferBit,
                 dstStageOverride: PipelineStageFlags2.ComputeShaderBit);
 
+            _instanceCullSubmittedTotal[frameIdx] = (int)instanceCount;
+
+            _instanceCullFrustum.Extract(viewProj);
             var push = new CullPushConstants
             {
-                ViewProj = viewProj,
                 PrevViewProj = _rt.PrevViewProj,
                 ScreenSize = new Vector2(_rt.RenderWidth, _rt.RenderHeight),
                 MaxMip = _rt.MainLinearDepthMipLevels - 1.0f,
@@ -5145,6 +5166,14 @@ namespace Virtual3D.Draw
                 // (orbit is what normally sets BypassDepthFilter via view != _prevView).
                 BypassDepthFilter = (_bypassHiZFrames > 0 || _minimalToolPreview) ? 1u : 0u
             };
+            for (int i = 0; i < 6; i++)
+            {
+                Vector4 p = _instanceCullFrustum.Planes[i];
+                push.Planes[i * 4 + 0] = p.X;
+                push.Planes[i * 4 + 1] = p.Y;
+                push.Planes[i * 4 + 2] = p.Z;
+                push.Planes[i * 4 + 3] = p.W;
+            }
 
             Hal(cmd).BindComputePipeline(_halCullPipeline);
             var cullDS = _cullDescriptorSets[frameIdx];
@@ -5597,13 +5626,16 @@ namespace Virtual3D.Draw
             bool hasOdoDraws = HasOdoCandidates && !_waterPlanarPassActive;
             if (visibleEntities != null && (hasCulledDraws || hasNoCullDraws || hasOdoDraws))
             {
-                // GPU cull pass: only operates on regular (culled) instances
+                // GPU cull pass: hierarchical BVH frustum cull, or flat per-instance cull.
                 if (_lastIndirectDrawCount > 0 && regularCount > 0 && !UseCpuInstanceCullPath())
                 {
-                    DispatchCullPass(cmd, _frameIndex,
-                        (uint)regularCount,
-                        (uint)_lastIndirectDrawCount,
-                        cullVulkanProj);
+                    if (UseGpuBvhCullPath() && _bvhCullReady && _bvhUploadedThisFrame)
+                        DispatchGpuBvhCullPass(cmd, _frameIndex, cullVulkanProj);
+                    else
+                        DispatchCullPass(cmd, _frameIndex,
+                            (uint)regularCount,
+                            (uint)_lastIndirectDrawCount,
+                            cullVulkanProj);
                 }
 
                 // ODO cull now runs on the async compute queue (see RenderECS); nothing to
@@ -5614,10 +5646,13 @@ namespace Virtual3D.Draw
 
                 bool visWireframe = GameRenderer.ViewportRenderMode == ViewportRenderMode.Wireframe
                     && _halVisWireframePipeline != null;
-                bool nativeVis = !useMsaa && !visWireframe && !hasOdoDraws
+                bool bvhIndirectActive = UseGpuBvhCullPath() && _bvhCullReady && _bvhUploadedThisFrame;
+                // Native/Rust vis paths still issue DrawIndexedIndirect against the grouped
+                // command buffer — keep the C# IndirectCount path when GPU BVH cull is live.
+                bool nativeVis = !bvhIndirectActive && !useMsaa && !visWireframe && !hasOdoDraws
                     && VirtualRenderNative.UsesNative(VirtualRenderNative.PassVisBuffer);
                 bool visRecordedByNative = nativeVis && TryRecordVisBufferNative(cmd, view, vulkanProj);
-                bool visRecordedByRust = !visRecordedByNative && !_waterPlanarPassActive
+                bool visRecordedByRust = !bvhIndirectActive && !visRecordedByNative && !_waterPlanarPassActive
                     && !useMsaa && !hasOdoDraws && !visWireframe && TryRecordVisBufferRust(cmd, view, vulkanProj);
 
                 if (!visRecordedByNative && !visRecordedByRust)
@@ -5650,13 +5685,20 @@ namespace Virtual3D.Draw
                             _waterPlanarPassActive ? CullModeFlags.None : CullModeFlags.BackBit);
                         Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment | Virtual3D.Graphics.ShaderStage.Task | Virtual3D.Graphics.ShaderStage.Mesh, 0, (uint)sizeof(VisPushConstants), &push);
 
-                        Hal(cmd).BindVertexBuffer(1, _culledInstanceBuffers[_frameIndex]!, 0);
+                        if (UseGpuBvhCullPath() && _bvhCullReady && _bvhUploadedThisFrame)
+                        {
+                            DrawGpuBvhIndirect(cmd, _frameIndex);
+                        }
+                        else
+                        {
+                            Hal(cmd).BindVertexBuffer(1, _culledInstanceBuffers[_frameIndex]!, 0);
 
-                        Hal(cmd).DrawIndexedIndirect(
-                            (GPUBufferVK)_indirectDrawBuffers[_frameIndex]!,
-                            0,
-                            (uint)_lastIndirectDrawCount,
-                            (uint)sizeof(DrawIndexedIndirectCommand));
+                            Hal(cmd).DrawIndexedIndirect(
+                                (GPUBufferVK)_indirectDrawBuffers[_frameIndex]!,
+                                0,
+                                (uint)_lastIndirectDrawCount,
+                                (uint)sizeof(DrawIndexedIndirectCommand));
+                        }
                     }
 
                     if (_lastNoCullDrawCount > 0 && _noCullInstanceVertexBuffers[_frameIndex] != null && _noCullIndirectDrawBuffers[_frameIndex] != null)
@@ -6207,6 +6249,19 @@ namespace Virtual3D.Draw
             _bypassHiZFrames = Math.Max(_bypassHiZFrames, 4);
         }
 
+        /// <summary>
+        /// Cull-mode switch: rebuild instance pool + clear soft Hi-Z history so the new path
+        /// does not inherit visibility bits / occluder state from the previous mode.
+        /// </summary>
+        public void NotifyCullModeChanged()
+        {
+            RequestResolveRebuild();
+            ClearCullVisibilityHistory();
+            _bypassHiZFrames = Math.Max(_bypassHiZFrames, 8);
+            _bvhUploadedThisFrame = false;
+            InvalidateBvhTopologyCache();
+        }
+
         public void InvalidateResolveCaches()
         {
             _forceResolveBufferRebuild = true;
@@ -6354,6 +6409,10 @@ namespace Virtual3D.Draw
             _noCullIndirectCmdList.Clear();
             _meshBoundsList.Clear();
             _meshletSphereList.Clear();
+            InvalidateBvhTopologyCache();
+            _bvhLeafCount = 0;
+            _bvhNodeCount = 0;
+            _bvhUploadedThisFrame = false;
             _lastIndirectDrawCount = 0;
             _lastNoCullDrawCount = 0;
             LastActiveTriangleCount = 0;
@@ -6868,7 +6927,9 @@ namespace Virtual3D.Draw
             if (!TryExistingPoolStructureMatches(registry))
                 return false;
 
-            if (!GameRenderer.StaticInstancePool && visibleEntities != null)
+            // Full-pool gather (GPU cull / CpuNoCull / StaticInstancePool) — do not treat
+            // newly frustum-visible entities as a structure change.
+            if (!GatherFullRasterInstancePool() && visibleEntities != null)
             {
                 for (int i = 0; i < visibleEntities.Count; i++)
                 {
@@ -6919,9 +6980,12 @@ namespace Virtual3D.Draw
 
         private bool TryApplyGpuTransformPatch(ECSRegistry registry, IReadOnlyList<int> visibleEntities, Matrix4 view)
         {
+            // Require at least one prior full rebuild. Do NOT require both ping-pong slots
+            // valid — a transform patch intentionally invalidates the other slot so it cannot
+            // keep presenting the previous pose (moving-node current↔previous flicker).
             if (!GameRenderer.GpuDrivenInstances
                 || _instanceDataList.Count == 0
-                || _resolveBufferValidMask != ResolveBufferBothFramesValid)
+                || _resolveBufferValidMask == 0)
                 return false;
 
             if (!TrySceneStructureMatches(registry, visibleEntities))
@@ -7006,7 +7070,25 @@ namespace Virtual3D.Draw
         {
             // Keep regular raster meshes on the same CPU-built visible-instance path in game
             // builds and editor builds, while ODO continues to use its own CPU selection path.
-            return ProjectInfo.Mode != EngineMode.Editor || !GameRenderer.EnableEditorGpuCull;
+            // CpuNoCull still uses this path for draw filling — but gathers the full pool
+            // (see GatherFullRasterInstancePool), not SceneBVH frustum-visible entities.
+            return ProjectInfo.Mode != EngineMode.Editor
+                || GameRenderer.CullMode == GameRenderer.InstanceCullMode.CpuNoCull;
+        }
+
+        /// <summary>
+        /// When true, resolve builds every raster instance. When false, only SceneBVH
+        /// frustum-visible entities are uploaded (classic CPU cull).
+        /// </summary>
+        private static bool GatherFullRasterInstancePool()
+        {
+            if (GameRenderer.StaticInstancePool)
+                return true;
+            // Explicit no-cull: NC must be camera-stable (full scene), not frustum-filtered.
+            if (GameRenderer.CullMode == GameRenderer.InstanceCullMode.CpuNoCull)
+                return true;
+            // Editor GPU cull modes need the unfiltered pool for instance / BVH compute.
+            return !UseCpuInstanceCullPath();
         }
 
         private void UploadResolveFrameBuffers(int frameIdx)
@@ -7041,6 +7123,7 @@ namespace Virtual3D.Draw
             UpdateBuffer(ref _meshletSphereBuffers[frameIdx], _meshletSphereList, BufferUsageFlags.StorageBufferBit);
             UpdateBuffer(ref _noCullInstanceVertexBuffers[frameIdx], _noCullInstanceVertexList, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit);
             UpdateBuffer(ref _noCullIndirectDrawBuffers[frameIdx], _noCullIndirectCmdList, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit);
+            UploadGpuBvhBuffers(frameIdx);
         }
 
         private void EnsureInstancePoolGpuCapacity(int frameIdx, int requiredCount)
@@ -7102,6 +7185,12 @@ namespace Virtual3D.Draw
             UpdateBuffer(ref _instanceVertexBuffers[frameIdx], _instanceVertexList, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit);
             UpdateBuffer(ref _noCullInstanceVertexBuffers[frameIdx], _noCullInstanceVertexList, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit);
             UploadGpuCullIndirectCommands(frameIdx);
+            if (UseGpuBvhCullPath())
+            {
+                // Transforms only — bottom-up refit when topology (mesh set) is stable.
+                UpdateGpuBvhFromInstancePool();
+                UploadGpuBvhBuffers(frameIdx);
+            }
         }
 
         private bool TryResolveVertexAddresses(ERenderable renderable, Mesh mesh, out ulong vertexAddr, out ulong prevVertexAddr)
@@ -7326,11 +7415,13 @@ namespace Virtual3D.Draw
                 _meshDataDirty = false;
             }
 
-            UploadResolveTransformPatchesForRecording();
+            // Invalidate the other ping-pong slot so idle frames must refresh it from the
+            // CPU instance list. Leaving it valid kept the previous pose and the viewport
+            // flip-flopped current↔previous on the moving node every other present.
+            UploadResolveTransformPatchesForRecording(invalidateOtherSlot: true);
 
             CommitSceneCache(registry, visibleEntities);
             _lastResolveView = view;
-            _resolveBufferValidMask |= 1 << _frameIndex;
         }
 
         private void UploadResolveBuffersAfterFullRebuild()
@@ -7367,20 +7458,25 @@ namespace Virtual3D.Draw
 
             if ((_resolveBufferValidMask & (1 << frameIdx)) == 0)
             {
-                UploadResolveFrameBuffers(frameIdx);
+                // Slot was invalidated by a transform patch on the sibling frame. CPU lists
+                // already hold the latest poses — push transforms only (fence for this slot
+                // was waited at RenderECS entry).
+                UploadResolveTransformPatch(frameIdx);
                 UpdateResolveDescriptorSet(frameIdx);
                 UpdateCullDescriptorSet(frameIdx);
                 _resolveBufferValidMask |= 1 << frameIdx;
             }
         }
 
-        private void UploadResolveTransformPatchesForRecording()
+        private void UploadResolveTransformPatchesForRecording(bool invalidateOtherSlot = false)
         {
             // This slot's fence was waited at the start of RenderECS. The other slot is
             // still in flight — writing it here stalled the CPU for the whole previous
             // frame whenever the camera moved or rotated.
             UploadResolveTransformPatch(_frameIndex);
             _resolveBufferValidMask |= 1 << _frameIndex;
+            if (invalidateOtherSlot)
+                _resolveBufferValidMask &= ~(1 << ((_frameIndex + 1) & 1));
         }
 
         private void UpdateResolveBuffersViewOnly(Matrix4 view)
@@ -7393,7 +7489,9 @@ namespace Virtual3D.Draw
                 _meshDataDirty = false;
             }
 
-            UploadResolveTransformPatchesForRecording();
+            // View-only: keep the other slot valid (world Model unchanged; GPU cull uses
+            // push-constant view). Invalidating here reintroduced the camera-move FPS cliff.
+            UploadResolveTransformPatchesForRecording(invalidateOtherSlot: false);
             _lastResolveView = view;
         }
 
@@ -7512,7 +7610,9 @@ namespace Virtual3D.Draw
         private void GatherRasterInstanceEntities(ECSRegistry registry, IReadOnlyList<int>? visibleEntities, List<int> outEntities)
         {
             outEntities.Clear();
-            if (GameRenderer.StaticInstancePool)
+            // Full pool for GPU cull and CpuNoCull. Feeding SceneBVH VisibleEntities here made
+            // Cpu No Cull's NC: track the camera, and left GPU cull with Culled:0 / Hi-Z-only rejects.
+            if (GatherFullRasterInstancePool())
             {
                 for (int i = 0; i < registry.EntityCount; i++)
                 {
@@ -7601,15 +7701,10 @@ namespace Virtual3D.Draw
                             FirstInstance = (uint)grpStart
                         });
 
+                        // Full mesh LocalAABB — same BB source as GPU BVH. Do not substitute
+                        // subsampled meshlet spheres for frustum (they miss clear-view pieces).
                         var min = grpMesh.LocalAABB.Min;
                         var max = grpMesh.LocalAABB.Max;
-                        var center = (min + max) * 0.5f;
-                        var radius = (max - min).Length * 0.5f;
-                        var meshletSpheres = grpMesh.GetMeshletCullSpheres();
-                        uint meshletCount = (uint)meshletSpheres.Length;
-                        uint meshletOffset = (uint)_meshletSphereList.Count;
-                        for (int m = 0; m < meshletSpheres.Length; m++)
-                            _meshletSphereList.Add(meshletSpheres[m]);
 
                         for (int k = grpStart; k < j; k++)
                         {
@@ -7620,10 +7715,11 @@ namespace Virtual3D.Draw
 
                             _meshBoundsList.Add(new MeshGroupBounds
                             {
-                                Sphere = new Vector4(center.X, center.Y, center.Z, radius),
+                                AabbMin = new Vector4(min.X, min.Y, min.Z, 0f),
+                                AabbMax = new Vector4(max.X, max.Y, max.Z, 0f),
                                 GroupIndex = drawIdx,
-                                MeshletCount = meshletCount,
-                                MeshletOffset = meshletOffset,
+                                MeshletCount = 0,
+                                MeshletOffset = 0,
                                 Pad = 0
                             });
                         }
@@ -8125,6 +8221,7 @@ namespace Virtual3D.Draw
             _lastNoCullDrawCount = _noCullIndirectCmdList.Count;
 
             RebuildIndirectCommandsFromInstancePool();
+            UpdateGpuBvhFromInstancePool();
             if (odoCandidateTicks > 0)
             UploadOdoClusterData();
             FinalizeOdoSkipSummary();
@@ -8855,6 +8952,7 @@ namespace Virtual3D.Draw
                     return false;
                 }
                 CaptureCompletedOdoGpuStats(_frameIndex);
+                FlushGpuCullStats(_frameIndex);
                 CaptureCompletedOdoGpuProfile(_frameIndex);
                 CaptureSceneGpuTimestamps(_frameIndex);
             }
@@ -9032,11 +9130,19 @@ namespace Virtual3D.Draw
 
             ProcessPendingPipelineBuilds();
 
-            // Bypass depth filter (Hi-Z culling) if camera is moving or rotating to prevent shimmering
+            // Bypass depth filter (Hi-Z culling) if camera is moving or rotating to prevent shimmering.
+            // Also when casters move with a static camera: prev-frame Hi-Z still has the mesh at
+            // its old depth, so the new pose fails occlusion and the moving node flickers
+            // between current/previous (rest of the scene looks fine).
             if (view != _prevView)
             {
                 _bypassHiZFrames = HiZBypassFramesOnCameraMove;
                 _prevView = view;
+            }
+            if (GameRenderer.FreezeTraditionalShadowCache
+                || _shadowPoseSerialSeen != GameGraph.ShadowPoseSerial)
+            {
+                _bypassHiZFrames = Math.Max(_bypassHiZFrames, 2);
             }
 
             // Late-bound render-size changes (e.g. toggling TSR) are handled in
@@ -11105,8 +11211,14 @@ namespace Virtual3D.Draw
             // structure and material edits bump the geometry epoch.
             if (_shadowPoseSerialSeen != GameGraph.ShadowPoseSerial)
             {
-                InvalidateTraditionalShadowMapsIfCastersMoved(registry);
-                _shadowPoseSerialSeen = GameGraph.ShadowPoseSerial;
+                // During gizmo drag FreezeTraditionalShadowCache skips the wipe. Do NOT advance
+                // _shadowPoseSerialSeen in that case — otherwise release never invalidates and
+                // directional clipmaps stay skipped forever (object move alone does nothing).
+                if (!GameRenderer.FreezeTraditionalShadowCache)
+                {
+                    InvalidateTraditionalShadowMapsIfCastersMoved(registry);
+                    _shadowPoseSerialSeen = GameGraph.ShadowPoseSerial;
+                }
             }
             if (_shadowClassEpoch != _shadowGeometryEpoch)
             {
@@ -11189,15 +11301,38 @@ namespace Virtual3D.Draw
                     continue;
                 }
 
-                // The clipmap is cached in world space, so looking around does not rebuild it.
-                // The old cascade path still rebuilds on a real camera move so the map does not swim.
+                // Directional clipmap owns its own dirty detection (pose hash / scroll).
+                // Never skip it via TryReuseShadowMap — that cache is light+camera only and
+                // missed static gizmo moves (especially after FreezeTraditionalShadowCache).
                 bool directionalClipmap = light.Type == Light3DType.Directional
                     && !_minimalToolPreview
                     && GameRenderer.EnableDirectionalCSM;
+                if (directionalClipmap)
+                {
+                    NotePointShadowLight(light, slot, shadowRes, "directional-clipmap");
+                    NotePointShadowDirectional();
+                    if (!csmGpuStamped)
+                    {
+                        WriteSceneGpuStamp(cmd, SceneGpuStamp.CsmStart);
+                        RenderDirectionalClipmaps(cmd, registry, lightIndices);
+                        WriteSceneGpuStamp(cmd, SceneGpuStamp.CsmEnd);
+                        csmGpuStamped = true;
+                    }
+                    if (!_loggedDirectionalCsmOnce)
+                    {
+                        _loggedDirectionalCsmOnce = true;
+                        bool celestial = Math.Abs(light.SourceRadius - (-7777f)) < 0.1f;
+                        Console.WriteLine(
+                            $"[CSM] Directional shadows active (slot={slot}, res={shadowRes}, " +
+                            $"celestial={celestial}, VSM={GameRenderer.EnableVirtualShadowMaps}, " +
+                            $"VsmPointOnly={GameRenderer.VsmPointLightsOnly}).");
+                    }
+                    StoreShadowMapCache(slot, light, transform, shadowRes);
+                    continue;
+                }
+
                 if (TryReuseShadowMap(slot, light, transform, shadowRes)
-                    && (directionalClipmap
-                        || light.Type != Light3DType.Directional
-                        || TryReuseDirectionalCsmView(slot)))
+                    && (light.Type != Light3DType.Directional || TryReuseDirectionalCsmView(slot)))
                 {
                     if (light.Type == Light3DType.Directional || light.Type == Light3DType.Spot)
                     {
@@ -11346,30 +11481,6 @@ namespace Virtual3D.Draw
                 {
                     Vector3 lightDir = light.Direction.LengthSquared > 1e-6f ? Vector3.Normalize(light.Direction) : -Vector3.UnitZ;
                     Vector3 up = Math.Abs(Vector3.Dot(lightDir, Vector3.UnitY)) > 0.99f ? Vector3.UnitZ : Vector3.UnitY;
-
-                    if (light.Type == Light3DType.Directional && GameRenderer.EnableDirectionalCSM)
-                    {
-                        NotePointShadowLight(light, slot, shadowRes, "directional-clipmap");
-                        NotePointShadowDirectional();
-                        if (!csmGpuStamped)
-                        {
-                            WriteSceneGpuStamp(cmd, SceneGpuStamp.CsmStart);
-                            RenderDirectionalClipmaps(cmd, registry, lightIndices);
-                            WriteSceneGpuStamp(cmd, SceneGpuStamp.CsmEnd);
-                            csmGpuStamped = true;
-                        }
-                        if (!_loggedDirectionalCsmOnce)
-                        {
-                            _loggedDirectionalCsmOnce = true;
-                            bool celestial = Math.Abs(light.SourceRadius - (-7777f)) < 0.1f;
-                            Console.WriteLine(
-                                $"[CSM] Directional shadows active (slot={slot}, res={shadowRes}, " +
-                                $"celestial={celestial}, VSM={GameRenderer.EnableVirtualShadowMaps}, " +
-                                $"VsmPointOnly={GameRenderer.VsmPointLightsOnly}).");
-                        }
-                        StoreShadowMapCache(slot, light, transform, shadowRes);
-                        continue;
-                    }
 
                     NotePointShadowLight(light, slot, shadowRes, light.Type == Light3DType.Spot ? "spot" : "directional-2d");
                     NotePointShadowSpot();
@@ -13497,6 +13608,7 @@ namespace Virtual3D.Draw
                 _halCullPipeline = DisposeHalPipeline(_halCullPipeline, ref _cullPipeline)!;
                 SafeDestroyPipelineLayout(ref _cullPipelineLayout);
                 SafeDestroyDescriptorSetLayout(ref _cullDescriptorSetLayout);
+                DisposeGpuBvhCull();
                 // ODO vis pipelines may be raw or HAL depending on path — destroy safely once.
                 SafeDestroyPipeline(ref _odoVisPipeline);
                 SafeDestroyPipeline(ref _odoVisWireframePipeline);

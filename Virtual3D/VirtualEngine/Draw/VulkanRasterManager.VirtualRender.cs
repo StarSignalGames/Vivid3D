@@ -578,6 +578,8 @@ namespace Virtual3D.Draw
         /// <summary>
         /// Directional CSM / spot 2D shadow. Uses the caster BVH to zero InstanceCount for
         /// draws outside the cascade frustum (same slot layout as point-face indirect).
+        /// Intentionally does <b>not</b> consume GPU BVH cascade cull buffers — those run
+        /// after shadows in the frame and would add cost without replacing this path.
         /// </summary>
         private unsafe bool DrawDirectionalCascadeIndirect(CommandBuffer cmd, in ShadowPushConstants push, ECSRegistry registry)
         {

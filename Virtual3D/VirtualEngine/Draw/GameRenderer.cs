@@ -199,7 +199,7 @@ namespace Virtual3D.Draw
             EditorGuiMsaaQuality = MsaaQuality.Off;
             GameGuiMsaaQuality = MsaaQuality.Off;
             GpuDrivenInstances = true;
-            EnableEditorGpuCull = true;
+            CullMode = InstanceCullMode.GpuBvhCull;
             EnableVolumetricFog = false;
             VolumetricShadowContrast = 1.85f;
             VolumetricShadowSoftness = 0.72f;
@@ -608,8 +608,96 @@ namespace Virtual3D.Draw
 
         // --- MIGRATED LEGACY STATIC PROPERTIES (Bridged to GameRenderer) ---
         public static bool DisableCommandCache { get; set; } = false;
-        /// <summary>When true, editor Scene View uses GPU instance culling instead of CPU-filled indirect draws.</summary>
-        public static bool EnableEditorGpuCull { get; set; } = true;
+
+        /// <summary>
+        /// Editor instance visibility path. Default <see cref="InstanceCullMode.GpuBvhCull"/>.
+        /// </summary>
+        public enum InstanceCullMode
+        {
+            /// <summary>CPU fills indirect draws / no GPU cull pass.</summary>
+            CpuNoCull = 0,
+            /// <summary>Flat per-instance GPU cull (<c>instance_cull.comp</c>) + Hi-Z.</summary>
+            InstanceCull = 1,
+            /// <summary>Hierarchical GPU BVH frustum cull + <c>vkCmdDrawIndexedIndirectCount</c>.</summary>
+            GpuBvhCull = 2
+        }
+
+        private static InstanceCullMode _instanceCullMode = InstanceCullMode.GpuBvhCull;
+
+        /// <summary>Editor cull path: CPU, flat GPU instance cull, or hierarchical GPU BVH (default).</summary>
+        public static InstanceCullMode CullMode
+        {
+            get => _instanceCullMode;
+            set
+            {
+                if (_instanceCullMode == value)
+                    return;
+                _instanceCullMode = value;
+                // Resolve/instance rebuild only — never InvalidateAllCaches here (destroys UI
+                // samplers mid-frame when toggled from Settings → DeviceLost on Draw2D).
+                NotifyCullModeChanged();
+            }
+        }
+
+        /// <summary>
+        /// Marks resolve pools dirty after a cull-mode switch without tearing down RTs / samplers.
+        /// </summary>
+        public static void NotifyCullModeChanged()
+        {
+            lock (_instances)
+            {
+                foreach (var r in _instances)
+                {
+                    System.Threading.Interlocked.Increment(ref _contentEpoch);
+                    r._cacheReuseAllowedAfterFrame = r._frameCount + 2;
+                    r.Rm?.NotifyCullModeChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Latest cull overlay counts (1–2 frames lag). Returns false when no raster stats yet.
+        /// </summary>
+        public static bool TryGetCullOverlayStats(out int culled, out int notCulled)
+        {
+            culled = 0;
+            notCulled = 0;
+            var rm = Current?.RasterManager;
+            if (rm == null || rm.LastCullTotal <= 0 && rm.LastCullNotCulled <= 0 && rm.LastCullCulled <= 0)
+                return false;
+            culled = rm.LastCullCulled;
+            notCulled = rm.LastCullNotCulled;
+            return true;
+        }
+
+        /// <summary>When true, editor Scene View uses a GPU cull pass instead of CPU-filled indirect draws.</summary>
+        public static bool EnableEditorGpuCull
+        {
+            get => _instanceCullMode != InstanceCullMode.CpuNoCull;
+            set
+            {
+                if (!value)
+                    _instanceCullMode = InstanceCullMode.CpuNoCull;
+                else if (_instanceCullMode == InstanceCullMode.CpuNoCull)
+                    _instanceCullMode = InstanceCullMode.GpuBvhCull;
+            }
+        }
+
+        /// <summary>
+        /// When true, hierarchical GPU BVH frustum culling is selected
+        /// (<see cref="InstanceCullMode.GpuBvhCull"/>). Clearing selects flat instance cull.
+        /// </summary>
+        public static bool EnableGpuBvhCull
+        {
+            get => _instanceCullMode == InstanceCullMode.GpuBvhCull;
+            set
+            {
+                if (value)
+                    _instanceCullMode = InstanceCullMode.GpuBvhCull;
+                else if (_instanceCullMode == InstanceCullMode.GpuBvhCull)
+                    _instanceCullMode = InstanceCullMode.InstanceCull;
+            }
+        }
         /// <summary>Skip shadow map re-render when light parameters and casters are unchanged.</summary>
         /// <summary>When false, traditional shadow maps are rebuilt every frame for moving lights/casters.</summary>
         public static bool EnableShadowMapCache { get; set; } = true;
@@ -660,6 +748,42 @@ namespace Virtual3D.Draw
         public static bool EnableDirectionalCSM { get; set; } = true;
 
         public const int DirectionalCascadeCount = 4;
+
+        /// <summary>
+        /// Phase 2: after main-camera BVH cull, also cull into per-cascade indirect buffers.
+        /// Default <c>false</c> — CSM currently draws via CPU frustum / caster BVH and does not
+        /// consume these buffers; enabling would burn 1–4 extra BVH dispatches per frame with
+        /// no shadow win (and today's CSM stores four identical VPs). Opt-in only when a
+        /// cascade-consume shadow path lands with distinct PSSM matrices.
+        /// </summary>
+        public static bool EnableGpuBvhMultiViewCull { get; set; } = false;
+
+        /// <summary>
+        /// Phase 3: after BVH cull, radix-sort indirect draws by
+        /// <c>(materialIndex&lt;&lt;16)|meshIndex</c> so like materials/meshes draw back-to-back.
+        /// Uses fixed A→B / B→A descriptor sets (no mid-CB descriptor rewrite).
+        /// </summary>
+        public static bool EnableGpuBvhMaterialSort { get; set; } = true;
+
+        /// <summary>
+        /// Phase 4: 8×8 tile compute resolve. Default off — frag resolve remains until
+        /// MSAA / ODO / custom-material parity is complete.
+        /// </summary>
+        public static bool EnableComputeTileResolve { get; set; } = false;
+
+        /// <summary>Phase 5: opt-in sub-pixel leaf reject in BVH cull (flags bit0). Default off.</summary>
+        public static bool EnableGpuBvhSubpixelReject { get; set; } = false;
+
+        /// <summary>
+        /// GPU BVH normal-cone backface prune. Default off — frustum AABB cull is the win;
+        /// cones need CPU build/upload and were re-scanning mesh verts on every dynamic move.
+        /// </summary>
+        public static bool EnableGpuBvhNormalCones { get; set; } = false;
+
+        /// <summary>
+        /// Prev-frame Hi-Z on GPU BVH leaves (safe hard test; skips large/coarse AABBs).
+        /// </summary>
+        public static bool EnableGpuBvhHzb { get; set; } = true;
 
         /// <summary>
         /// Fallback atlas size for directional CSM when a light has no ShadowResolution
@@ -2154,6 +2278,13 @@ namespace Virtual3D.Draw
                 Profiler.BeginSampleIfCapturing("CPU: BakeToECS");
                 graph.BakeToECS(_ecsWorld.Registry);
                 Profiler.EndSampleIfCapturing("CPU: BakeToECS");
+
+                // Gizmo-dragged meshes leave large object motion that FSR/TAA reprojects as a
+                // current↔previous ghost on that node only. Discard history while dragging.
+                if (FreezeTraditionalShadowCache
+                    && Upscaling == UpScalingType.FSR3
+                    && _currentUpscaler is FSR3Upscaler fsrDrag)
+                    fsrDrag.RequestHistoryReset(1);
 
                 if (structureDirty)
                 {

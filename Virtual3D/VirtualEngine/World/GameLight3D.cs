@@ -182,8 +182,9 @@ namespace Virtual3D.World
             set => _softShadowsQuality = value;
         }
 
-        [Browsable(false)]
+        [ShowInEditor]
         [Category("Shadows")]
+        [Description("Directional clipmap receiver bias (world units). Lower seals wall seams; raise if acne appears. Default 0.005.")]
         public float ShadowBias { get; set; } = 0.005f;
 
         [ShowInEditor]
@@ -222,11 +223,14 @@ namespace Virtual3D.World
             if (!CastShadows && (propertyName == nameof(SourceRadius)
                 || propertyName == nameof(ShadowQuality)
                 || propertyName == nameof(Smooth)
-                || propertyName == nameof(SoftShadowsQuality)))
+                || propertyName == nameof(SoftShadowsQuality)
+                || propertyName == nameof(ShadowBias)))
                 return false;
 
             if (Type != Light3DType.Directional
-                && (propertyName == nameof(Smooth) || propertyName == nameof(SoftShadowsQuality)))
+                && (propertyName == nameof(Smooth)
+                    || propertyName == nameof(SoftShadowsQuality)
+                    || propertyName == nameof(ShadowBias)))
                 return false;
 
             if (propertyName == nameof(SoftShadowsQuality) && !Smooth)

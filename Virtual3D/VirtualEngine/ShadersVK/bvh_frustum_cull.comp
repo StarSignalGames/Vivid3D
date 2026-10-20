@@ -1,0 +1,355 @@
+#version 450
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+#extension GL_GOOGLE_include_directive : require
+
+// =============================================================================
+// GPU BVH frustum cull + optional prev-frame Hi-Z (safe hard, leaf-only)
+// Hard-tests every leaf, but refuses coarse-mip / large-screen AABBs that caused
+// bridge-deck holes. Soft skip-wasVisible never raised C behind occluders.
+// =============================================================================
+
+#include "bvh_cull_params.glsl"
+
+struct GpuBvhNode {
+    float minX, minY, minZ;
+    uint  left;
+    float maxX, maxY, maxZ;
+    uint  rightOrLeaf;
+};
+
+struct GpuBvhLeaf {
+    uint indexCount;
+    uint firstIndex;
+    int  vertexOffset;
+    uint sourceInstance;
+};
+
+struct GpuBvhNormalCone {
+    float ax, ay, az;
+    float cosAngle;
+};
+
+struct DrawCommand {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int  vertexOffset;
+    uint firstInstance;
+};
+
+struct CulledInstance {
+    mat4 model;
+    uint instanceID;
+    uint materialKey;
+    uint pad1;
+    uint pad2;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer BvhNodes { GpuBvhNode nodes[]; };
+layout(std430, set = 0, binding = 1) readonly buffer BvhLeaves { GpuBvhLeaf leaves[]; };
+layout(std430, set = 0, binding = 2) buffer Commands { DrawCommand cmds[]; };
+layout(std430, set = 0, binding = 3) buffer CullCounter { uint drawCount; };
+layout(std430, set = 0, binding = 4) readonly buffer SrcInstances { CulledInstance src[]; };
+layout(std430, set = 0, binding = 5) writeonly buffer DstInstances { CulledInstance dst[]; };
+layout(std430, set = 0, binding = 6) readonly buffer WaveSeeds { uint seeds[]; };
+layout(std430, set = 0, binding = 7) readonly buffer NormalCones { GpuBvhNormalCone cones[]; };
+layout(std430, set = 0, binding = 8) readonly buffer CullParamsBuf { BvhCullParams cullParams; };
+layout(set = 0, binding = 9) uniform sampler2D uHiZPyramid;
+layout(std430, set = 0, binding = 10) buffer VisHistory { uint visHistory[]; };
+
+layout(push_constant) uniform Push {
+    vec4 planes[6];
+    uint maxCommands;
+    uint nodeCount;
+    uint leafCount;
+    uint srcCount;
+    uint seedCount;
+    float camX;
+    float camY;
+    float camZ;
+} pc;
+
+float ApproxScreenDiameterPx(vec3 bmin, vec3 bmax)
+{
+    vec3 c = 0.5 * (bmin + bmax);
+    float r = 0.5 * length(bmax - bmin);
+    vec3 cam = vec3(pc.camX, pc.camY, pc.camZ);
+    float dist = max(length(c - cam), 1e-3);
+    float focal = cullParams.focalPx > 1.0 ? cullParams.focalPx : 1000.0;
+    return (r / dist) * focal;
+}
+
+// Prev-frame Hi-Z. Conservative: never cull when the screen AABB is large or the
+// mip rect is wider than we densely sample — coarse 4-corner @ high mip collapses
+// the whole bridge to "scene min depth" and false-occludes the deck.
+bool IsAabbOccludedHzb(vec3 wmin, vec3 wmax)
+{
+    bool allInFront = true;
+    vec2 minUV = vec2(1.0);
+    vec2 maxUV = vec2(0.0);
+    float minLinearDepth = 100000.0;
+
+    for (int i = 0; i < 8; i++)
+    {
+        vec3 corner = vec3(
+            (i & 1) == 0 ? wmin.x : wmax.x,
+            (i & 2) == 0 ? wmin.y : wmax.y,
+            (i & 4) == 0 ? wmin.z : wmax.z);
+        vec4 clip = cullParams.prevViewProj * vec4(corner, 1.0);
+        if (clip.w <= 0.1)
+        {
+            allInFront = false;
+            break;
+        }
+        vec3 ndc = clip.xyz / clip.w;
+        vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+        minUV = min(minUV, uv);
+        maxUV = max(maxUV, uv);
+        minLinearDepth = min(minLinearDepth, clip.w);
+    }
+
+    if (!allInFront)
+        return false;
+
+    // Partially off-screen after prev-frame project — clamping shrinks the rect and
+    // can make a near occluder look like it covers the whole AABB.
+    if (minUV.x < 0.0 || minUV.y < 0.0 || maxUV.x > 1.0 || maxUV.y > 1.0)
+        return false;
+
+    minUV = clamp(minUV, vec2(0.0), vec2(1.0));
+    maxUV = clamp(maxUV, vec2(0.0), vec2(1.0));
+
+    vec2 size = (maxUV - minUV) * cullParams.screenSize;
+    float maxDim = max(size.x, size.y);
+    if (maxDim <= 1.0)
+        return false;
+    // Large screenspace AABBs: one coarse texel ≈ min depth of half the frame.
+    if (maxDim > 96.0)
+        return false;
+
+    // One mip finer than ceil(log2) so a single texel cannot swallow the AABB.
+    float mip = clamp(ceil(log2(maxDim)) - 1.0, 0.0, cullParams.maxMip);
+    ivec2 mipSize = textureSize(uHiZPyramid, int(mip));
+    ivec2 p00 = ivec2(clamp(minUV * vec2(mipSize), vec2(0.0), vec2(mipSize - 1)));
+    ivec2 p11 = ivec2(clamp(maxUV * vec2(mipSize), vec2(0.0), vec2(mipSize - 1)));
+    int spanX = p11.x - p00.x;
+    int spanY = p11.y - p00.y;
+    // Sparse 4-corner is unsafe when the rect covers many texels.
+    if (spanX > 3 || spanY > 3)
+        return false;
+
+    float conservativeOccluder = 0.0;
+    for (int y = p00.y; y <= p11.y; ++y)
+    {
+        for (int x = p00.x; x <= p11.x; ++x)
+            conservativeOccluder = max(conservativeOccluder, texelFetch(uHiZPyramid, ivec2(x, y), int(mip)).r);
+    }
+
+    float bias = cullParams.occlBias > 0.0 ? cullParams.occlBias : 0.05;
+    return minLinearDepth > conservativeOccluder + bias;
+}
+
+layout(local_size_x = 32) in;
+
+const uint LEAF_MARKER = 0xFFFFFFFFu;
+const int  MAX_STACK   = 32;
+const uint MAX_ITERS   = 65536u;
+const uint LDS_CAP     = 256u;
+
+shared uint shLeafIdx[LDS_CAP];
+shared uint shLeafCount;
+shared uint shFlushBase;
+
+bool AabbOutsideFrustum(float minX, float minY, float minZ, float maxX, float maxY, float maxZ)
+{
+    vec4 p; float px, py, pz;
+    p = pc.planes[0];
+    px = p.x > 0.0 ? maxX : minX; py = p.y > 0.0 ? maxY : minY; pz = p.z > 0.0 ? maxZ : minZ;
+    if (p.x * px + p.y * py + p.z * pz + p.w < 0.0) return true;
+    p = pc.planes[1];
+    px = p.x > 0.0 ? maxX : minX; py = p.y > 0.0 ? maxY : minY; pz = p.z > 0.0 ? maxZ : minZ;
+    if (p.x * px + p.y * py + p.z * pz + p.w < 0.0) return true;
+    p = pc.planes[2];
+    px = p.x > 0.0 ? maxX : minX; py = p.y > 0.0 ? maxY : minY; pz = p.z > 0.0 ? maxZ : minZ;
+    if (p.x * px + p.y * py + p.z * pz + p.w < 0.0) return true;
+    p = pc.planes[3];
+    px = p.x > 0.0 ? maxX : minX; py = p.y > 0.0 ? maxY : minY; pz = p.z > 0.0 ? maxZ : minZ;
+    if (p.x * px + p.y * py + p.z * pz + p.w < 0.0) return true;
+    p = pc.planes[4];
+    px = p.x > 0.0 ? maxX : minX; py = p.y > 0.0 ? maxY : minY; pz = p.z > 0.0 ? maxZ : minZ;
+    if (p.x * px + p.y * py + p.z * pz + p.w < 0.0) return true;
+    p = pc.planes[5];
+    px = p.x > 0.0 ? maxX : minX; py = p.y > 0.0 ? maxY : minY; pz = p.z > 0.0 ? maxZ : minZ;
+    if (p.x * px + p.y * py + p.z * pz + p.w < 0.0) return true;
+    return false;
+}
+
+bool ConeBackfaceCulled(uint nodeIdx, vec3 center)
+{
+    if (nodeIdx >= pc.nodeCount)
+        return false;
+    GpuBvhNormalCone c = cones[nodeIdx];
+    if (c.cosAngle <= 0.0)
+        return false;
+
+    vec3 axis = vec3(c.ax, c.ay, c.az);
+    float al = length(axis);
+    if (al < 1e-6)
+        return false;
+    axis /= al;
+
+    vec3 cam = vec3(pc.camX, pc.camY, pc.camZ);
+    vec3 toCam = cam - center;
+    float tl = length(toCam);
+    if (tl < 1e-4)
+        return false;
+    toCam /= tl;
+
+    float sinAngle = sqrt(max(0.0, 1.0 - c.cosAngle * c.cosAngle));
+    return dot(axis, toCam) < -sinAngle;
+}
+
+void WriteDrawSlot(uint slot, uint leafIndex)
+{
+    if (slot >= pc.maxCommands || leafIndex >= pc.leafCount)
+        return;
+    GpuBvhLeaf leaf = leaves[leafIndex];
+    if (leaf.sourceInstance >= pc.srcCount)
+        return;
+
+    cmds[slot].indexCount    = leaf.indexCount;
+    cmds[slot].instanceCount = 1u;
+    cmds[slot].firstIndex    = leaf.firstIndex;
+    cmds[slot].vertexOffset  = leaf.vertexOffset;
+    cmds[slot].firstInstance = slot;
+    dst[slot] = src[leaf.sourceInstance];
+}
+
+void FlushLdsEmits()
+{
+    barrier();
+    memoryBarrierShared();
+
+    uint n = min(shLeafCount, LDS_CAP);
+    if (gl_LocalInvocationID.x == 0u)
+        shFlushBase = (n > 0u) ? atomicAdd(drawCount, n) : 0u;
+
+    barrier();
+    memoryBarrierShared();
+
+    uint base = shFlushBase;
+    for (uint i = gl_LocalInvocationID.x; i < n; i += 32u)
+        WriteDrawSlot(base + i, shLeafIdx[i]);
+
+    barrier();
+    if (gl_LocalInvocationID.x == 0u)
+        shLeafCount = 0u;
+    barrier();
+}
+
+void QueueLeaf(uint leafIndex)
+{
+    uint slot = atomicAdd(shLeafCount, 1u);
+    if (slot < LDS_CAP)
+    {
+        shLeafIdx[slot] = leafIndex;
+        return;
+    }
+    uvec4 ballot = subgroupBallot(true);
+    uint waveCount = subgroupBallotBitCount(ballot);
+    uint waveOffset = subgroupBallotExclusiveBitCount(ballot);
+    uint base = 0u;
+    if (subgroupElect())
+        base = atomicAdd(drawCount, waveCount);
+    base = subgroupBroadcastFirst(base);
+    WriteDrawSlot(base + waveOffset, leafIndex);
+}
+
+bool TryAcceptLeaf(uint leafTableIdx, vec3 bmin, vec3 bmax)
+{
+    if (leafTableIdx >= pc.leafCount)
+        return false;
+    GpuBvhLeaf leaf = leaves[leafTableIdx];
+    uint srcInst = leaf.sourceInstance;
+    if (srcInst >= pc.srcCount)
+        return false;
+
+    bool hzbOn = (cullParams.flags & 2u) != 0u && cullParams.bypassHzb == 0u;
+    if (hzbOn && IsAabbOccludedHzb(bmin, bmax))
+    {
+        visHistory[srcInst] = 0u;
+        return false;
+    }
+
+    visHistory[srcInst] = 1u;
+    QueueLeaf(leafTableIdx);
+    return true;
+}
+
+void WalkFromSeed(uint seed)
+{
+    uint stack[MAX_STACK];
+    int sp = 0;
+    stack[sp++] = seed;
+
+    uint iters = 0u;
+    while (sp > 0 && iters < MAX_ITERS)
+    {
+        ++iters;
+        uint nodeIdx = stack[--sp];
+        if (nodeIdx >= pc.nodeCount)
+            continue;
+
+        GpuBvhNode node = nodes[nodeIdx];
+
+        if (AabbOutsideFrustum(node.minX, node.minY, node.minZ, node.maxX, node.maxY, node.maxZ))
+            continue;
+
+        vec3 bmin = vec3(node.minX, node.minY, node.minZ);
+        vec3 bmax = vec3(node.maxX, node.maxY, node.maxZ);
+        vec3 center = 0.5 * (bmin + bmax);
+
+        if (node.left == LEAF_MARKER)
+        {
+            if (ConeBackfaceCulled(nodeIdx, center))
+                continue;
+
+            if ((cullParams.flags & 1u) != 0u)
+            {
+                float dpx = ApproxScreenDiameterPx(bmin, bmax);
+                if (dpx < 0.5)
+                    continue;
+            }
+
+            TryAcceptLeaf(node.rightOrLeaf, bmin, bmax);
+            continue;
+        }
+
+        uint right = node.rightOrLeaf;
+        uint left  = node.left;
+        if (right < pc.nodeCount && right != nodeIdx && sp < MAX_STACK)
+            stack[sp++] = right;
+        if (left < pc.nodeCount && left != nodeIdx && sp < MAX_STACK)
+            stack[sp++] = left;
+    }
+}
+
+void main()
+{
+    if (gl_LocalInvocationID.x == 0u)
+        shLeafCount = 0u;
+    barrier();
+
+    if (pc.maxCommands == 0u || pc.nodeCount == 0u || pc.seedCount == 0u)
+    {
+        FlushLdsEmits();
+        return;
+    }
+
+    uint seedIdx = gl_GlobalInvocationID.x;
+    if (seedIdx < pc.seedCount)
+        WalkFromSeed(seeds[seedIdx]);
+
+    FlushLdsEmits();
+}

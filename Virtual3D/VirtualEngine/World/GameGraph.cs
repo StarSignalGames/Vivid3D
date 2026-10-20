@@ -3409,6 +3409,7 @@ namespace Virtual3D.World
                     ecs.Lights[light.EntityID].ShadowResolution = light.ShadowResolution;
                     ecs.Lights[light.EntityID].SoftShadows = light.Smooth;
                     ecs.Lights[light.EntityID].SoftShadowsQuality = light.SoftShadowsQuality;
+                    ecs.Lights[light.EntityID].ShadowBias = light.ShadowBias;
                     ecs.Lights[light.EntityID].Mobility = light.Mobility;
                     ecs.Lights[light.EntityID].SourceRadius = light.SourceRadius;
 

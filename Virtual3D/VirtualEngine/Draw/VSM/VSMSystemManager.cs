@@ -93,6 +93,7 @@ namespace Virtual3D.Draw.VSM
                 context.Light.SetQuality(data.Quality);
                 context.Light.Smooth = data.Smooth;
                 context.Light.SoftQuality = data.SoftQuality;
+                context.Light.ShadowBias = data.ShadowBias > 1e-6f ? data.ShadowBias : 0.005f;
                 bool needPages = context.Light.Prepare(data.Orientation, camera, staticChanged, dynamicMoved);
                 // Lighting samples the atlas with the baked basis so a newer gizmo pose cannot
                 // fight stale page depths mid-drag (that was the rotate flicker).
@@ -149,8 +150,10 @@ namespace Virtual3D.Draw.VSM
 
             foreach (var light in active)
             {
-                uint force = light.ForcePageRebuild ? 1u : 0u;
-                uint dirtyCount = force != 0 || dirtyOverflow ? 0u : (uint)_dirtyList.Count;
+                // dirtyOverflow clears the volume list — must force a full rebuild or
+                // static moves that dirty too many pages leave the atlas unchanged.
+                uint force = (light.ForcePageRebuild || dirtyOverflow) ? 1u : 0u;
+                uint dirtyCount = force != 0 ? 0u : (uint)_dirtyList.Count;
                 _culler.Allocate(cmd, light, _pool, _dynamicInstances[FrameSlot]!, _dirtyVolumes[FrameSlot]!, (uint)dynamicCount, dynamicMoved ? 1u : 0u, force, dirtyCount);
                 Barrier(cmd, PipelineStageFlags.ComputeShaderBit, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
                 if (staticCount > 0)
@@ -184,7 +187,8 @@ namespace Virtual3D.Draw.VSM
                 var src = light.PageTable!.Buffer;
                 var dst = _pool.LightingPages.Buffer;
                 _vk.CmdCopyBuffer(cmd, src, dst, 1, &region);
-                // Pages now match the current basis — publish it for lighting.
+                // Publish sample basis only after this frame's page draws. Never CommitBake
+                // from Prepare alone — that left lighting on a new origin with empty fine pages.
                 light.CommitBake();
                 WriteAt(_pool.LightingLights, light.LightId * Marshal.SizeOf<VSMLightGpu>(), light.ToGpuBaked());
             }
@@ -658,27 +662,31 @@ namespace Virtual3D.Draw.VSM
             hash = Mix(hash, obj.VertexAddress);
             hash = Mix(hash, obj.IndexCount);
             hash = Mix(hash, obj.FirstIndex);
-            hash = Mix(hash, obj.BoundsMin.X);
-            hash = Mix(hash, obj.BoundsMin.Y);
-            hash = Mix(hash, obj.BoundsMin.Z);
-            hash = Mix(hash, obj.BoundsMax.X);
-            hash = Mix(hash, obj.BoundsMax.Y);
-            hash = Mix(hash, obj.BoundsMax.Z);
-            // Full transform — translation-only missed in-place spins.
-            hash = Mix(hash, obj.Model.M11);
-            hash = Mix(hash, obj.Model.M12);
-            hash = Mix(hash, obj.Model.M13);
-            hash = Mix(hash, obj.Model.M21);
-            hash = Mix(hash, obj.Model.M22);
-            hash = Mix(hash, obj.Model.M23);
-            hash = Mix(hash, obj.Model.M31);
-            hash = Mix(hash, obj.Model.M32);
-            hash = Mix(hash, obj.Model.M33);
-            hash = Mix(hash, obj.Model.M41);
-            hash = Mix(hash, obj.Model.M42);
-            hash = Mix(hash, obj.Model.M43);
+            // Quantize so float noise from AABB rebuilds does not thrash staticChanged
+            // every frame (that cleared+redrew pages forever → shimmer).
+            hash = Mix(hash, Quantize(obj.BoundsMin.X, 0.001f));
+            hash = Mix(hash, Quantize(obj.BoundsMin.Y, 0.001f));
+            hash = Mix(hash, Quantize(obj.BoundsMin.Z, 0.001f));
+            hash = Mix(hash, Quantize(obj.BoundsMax.X, 0.001f));
+            hash = Mix(hash, Quantize(obj.BoundsMax.Y, 0.001f));
+            hash = Mix(hash, Quantize(obj.BoundsMax.Z, 0.001f));
+            hash = Mix(hash, Quantize(obj.Model.M11, 1e-4f));
+            hash = Mix(hash, Quantize(obj.Model.M12, 1e-4f));
+            hash = Mix(hash, Quantize(obj.Model.M13, 1e-4f));
+            hash = Mix(hash, Quantize(obj.Model.M21, 1e-4f));
+            hash = Mix(hash, Quantize(obj.Model.M22, 1e-4f));
+            hash = Mix(hash, Quantize(obj.Model.M23, 1e-4f));
+            hash = Mix(hash, Quantize(obj.Model.M31, 1e-4f));
+            hash = Mix(hash, Quantize(obj.Model.M32, 1e-4f));
+            hash = Mix(hash, Quantize(obj.Model.M33, 1e-4f));
+            hash = Mix(hash, Quantize(obj.Model.M41, 0.001f));
+            hash = Mix(hash, Quantize(obj.Model.M42, 0.001f));
+            hash = Mix(hash, Quantize(obj.Model.M43, 0.001f));
             return hash;
         }
+
+        private static float Quantize(float value, float step)
+            => MathF.Round(value / step) * step;
 
         private static ulong Mix(ulong hash, ulong value)
         {

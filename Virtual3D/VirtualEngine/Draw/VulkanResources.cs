@@ -111,11 +111,14 @@ namespace Virtual3D.Draw
     [StructLayout(LayoutKind.Sequential)]
     public struct MeshGroupBounds
     {
-        public Vector4 Sphere;       // xyz = local-space center, w = radius
+        /// <summary>Local-space AABB min (xyz). Matches mesh.LocalAABB — same source as GPU BVH.</summary>
+        public Vector4 AabbMin;
+        /// <summary>Local-space AABB max (xyz).</summary>
+        public Vector4 AabbMax;
         public uint    GroupIndex;   // matches draw command index
-        /// <summary>Optional meshlet sphere count in MeshletSphereBuffer (0 = AABB sphere only).</summary>
+        /// <summary>Reserved (meshlet path unused for frustum; kept for SSBO layout stability).</summary>
         public uint MeshletCount;
-        /// <summary>Start index into MeshletSphereBuffer for this instance.</summary>
+        /// <summary>Reserved meshlet sphere start index.</summary>
         public uint MeshletOffset;
         public uint Pad;
     }

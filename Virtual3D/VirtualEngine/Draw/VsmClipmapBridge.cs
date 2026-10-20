@@ -16,6 +16,7 @@ namespace Virtual3D.Draw
         private readonly List<int> _vsmDynamicSlots = new();
         private readonly List<int> _vsmDynamicEntities = new();
         private uint _vsmCachedEpoch = uint.MaxValue;
+        private uint _vsmCachedPoseSerial = uint.MaxValue;
 
         private VSMSystemManager? EnsureDirectionalClipmap()
         {
@@ -47,12 +48,25 @@ namespace Virtual3D.Draw
                     Orientation = dir,
                     Quality = LightShadowQualityUtil.FromPixels(light.ShadowResolution),
                     Smooth = light.SoftShadows,
-                    SoftQuality = light.SoftShadowsQuality
+                    SoftQuality = light.SoftShadowsQuality,
+                    ShadowBias = light.ShadowBias > 1e-6f ? light.ShadowBias : 0.005f
                 });
             }
 
+            // Geometry epoch = add/remove/mesh change. Pose serial = any caster transform
+            // (including MovementType.Static gizmo moves). Dynamics alone is not enough —
+            // static meshes kept stale Model matrices and their shadows never moved.
+            uint poseSerial = GameGraph.ShadowPoseSerial;
             if (_vsmCachedEpoch != _shadowGeometryEpoch)
+            {
                 RebuildVsmObjects(registry);
+                _vsmCachedPoseSerial = poseSerial;
+            }
+            else if (_vsmCachedPoseSerial != poseSerial)
+            {
+                RebuildVsmObjects(registry);
+                _vsmCachedPoseSerial = poseSerial;
+            }
             else
                 RefreshVsmDynamics(registry);
 

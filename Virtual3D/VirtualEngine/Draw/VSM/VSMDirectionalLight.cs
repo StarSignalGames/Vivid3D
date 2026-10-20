@@ -22,6 +22,8 @@ namespace Virtual3D.Draw.VSM
         public LightShadowQuality Quality { get; private set; } = LightShadowQuality.Mid;
         public bool Smooth { get; set; }
         public SoftShadowsQuality SoftQuality { get; set; } = SoftShadowsQuality.Mid;
+        /// <summary>Receiver bias in world units; uploaded as Level0.w for EvaluateDirectionalVSM.</summary>
+        public float ShadowBias { get; set; } = 0.005f;
         public bool Allocated { get; set; }
         public bool DepthShifted { get; private set; }
         /// <summary>True when pages must be cleared/redrawn even if world indices match (e.g. light rotated).</summary>
@@ -143,6 +145,7 @@ namespace Virtual3D.Draw.VSM
             float camU = Vector3.Dot(camera, scrollUp);
             int pageX = (int)MathF.Floor(camR / page0);
             int pageY = (int)MathF.Floor(camU / page0);
+            // Scroll when the camera leaves the 1-page hysteresis band around the anchor.
             bool scrolled = _hasBaked && (Math.Abs(pageX - _anchorPageX) > 1 || Math.Abs(pageY - _anchorPageY) > 1);
 
             float cameraDepth = Vector3.Dot(camera, dirChanged ? snapped : (_hasBaked ? _bakedOrientation : snapped));
@@ -158,12 +161,15 @@ namespace Virtual3D.Draw.VSM
                     depthShift = true;
             }
 
-            ForcePageRebuild = !Allocated || depthShift || dirChanged;
+            // Robust policy: any scroll, light change, or caster move fully clears+redraws
+            // the clipmap window. Dirty-volume partial updates left stale atlas ghosts
+            // (blocky black trails) when physical pages were reused.
+            bool castersMoved = staticChanged || dynamicMoved;
+            ForcePageRebuild = !Allocated || depthShift || dirChanged || scrolled || castersMoved;
             bool full = ForcePageRebuild;
-            if (!full && !scrolled && !dynamicMoved && !staticChanged && Allocated)
+            if (!full && Allocated)
                 return false;
 
-            // Only now adopt a new basis — lighting keeps the baked basis until CommitBake.
             if (scrolled || !_hasBaked || dirChanged)
             {
                 _anchorPageX = pageX;
@@ -179,19 +185,11 @@ namespace Virtual3D.Draw.VSM
                 OriginD = Vector3.Dot(camera, snapped) - DepthRange * 0.5f;
                 _hasDepth = true;
             }
-            DepthShifted = depthShift || dirChanged;
-            ForcePageRebuild = !Allocated || DepthShifted || dirChanged;
-            full = ForcePageRebuild;
-
-            if (full || scrolled)
-                FillRequests();
-            RedrawPages = full || scrolled || dynamicMoved || staticChanged;
-            // Scroll can trickle in a few pages per frame. Dynamic/static invalidation must
-            // finish every touched page in one go — otherwise the hash goes quiet and the
-            // leftover pages keep the old silhouette forever (play-mode movers look stuck).
-            FrameBudget = (full || dynamicMoved || staticChanged)
-                ? (uint)VSMLimits.PagesPerLight
-                : (uint)VSMLimits.PageBudget;
+            DepthShifted = depthShift || dirChanged || scrolled;
+            ForcePageRebuild = true;
+            FillRequests();
+            RedrawPages = true;
+            FrameBudget = (uint)VSMLimits.PagesPerLight;
             return true;
         }
 
@@ -242,6 +240,8 @@ namespace Virtual3D.Draw.VSM
                 Depth = new Vector4(originD, DepthRange, centerR, centerU)
             };
             gpu.Level0 = LevelVectorAt(0, centerR, centerU);
+            // Level0.w was unused half-page; carry ShadowBias for the lighting shader.
+            gpu.Level0.W = ShadowBias > 1e-6f ? ShadowBias : 0.005f;
             gpu.Level1 = LevelVectorAt(1, centerR, centerU);
             gpu.Level2 = LevelVectorAt(2, centerR, centerU);
             gpu.Level3 = LevelVectorAt(3, centerR, centerU);

@@ -362,6 +362,7 @@ namespace Virtual3D.Core
         private bool _fullscreen = true;
         private bool _multiThreadedGraphUpdate;
         private bool _multiThreadedRender;
+        private GameRenderer.InstanceCullMode _instanceCullMode = GameRenderer.InstanceCullMode.GpuBvhCull;
 
         [ShowInEditor]
         [Category("Graphics")]
@@ -637,6 +638,49 @@ namespace Virtual3D.Core
                     return;
                 _multiThreadedRender = value;
                 NotifyChanged();
+            }
+        }
+
+        [ShowInEditor]
+        [Category("Culling")]
+        [DisplayName("Instance Cull Mode")]
+        [Description("Cpu No Cull: CPU fills indirect draws. Instance Cull: flat GPU instance_cull + Hi-Z. Gpu Bvh Cull: hierarchical BVH compute + indirect count (default).")]
+        public GameRenderer.InstanceCullMode InstanceCullMode
+        {
+            get => _instanceCullMode;
+            set
+            {
+                if (_instanceCullMode == value)
+                    return;
+                _instanceCullMode = value;
+                // Persist only — do not NotifyChanged (that rebuilds textures / invalidates
+                // RTs and races UI Draw2D samplers). CullMode notifies resolve rebuild.
+                GameRenderer.CullMode = value;
+                if (!_suppressNotify)
+                    Save();
+            }
+        }
+
+        [ShowInEditor]
+        [Category("Culling")]
+        [DisplayName("Enable GPU BVH Cull")]
+        [Description("Shortcut for Instance Cull Mode = Gpu Bvh Cull. Off switches to flat GPU Instance Cull (or Cpu No Cull if GPU cull was already off).")]
+        public bool EnableGpuBvhCull
+        {
+            get => _instanceCullMode == GameRenderer.InstanceCullMode.GpuBvhCull;
+            set
+            {
+                var next = value
+                    ? GameRenderer.InstanceCullMode.GpuBvhCull
+                    : (_instanceCullMode == GameRenderer.InstanceCullMode.CpuNoCull
+                        ? GameRenderer.InstanceCullMode.CpuNoCull
+                        : GameRenderer.InstanceCullMode.InstanceCull);
+                if (_instanceCullMode == next)
+                    return;
+                _instanceCullMode = next;
+                GameRenderer.CullMode = next;
+                if (!_suppressNotify)
+                    Save();
             }
         }
 
@@ -1129,6 +1173,7 @@ namespace Virtual3D.Core
                 }
 
                 Current._volumetricLighting = GameRenderer.EnableVolumetricFog;
+                Current._instanceCullMode = GameRenderer.CullMode;
 
                 // Keep quality enums aligned with live enable flags so a later ApplyPostProcessing
                 // (Load / preset) does not turn Bloom/Flare back on after the user disabled them.
@@ -1203,13 +1248,14 @@ namespace Virtual3D.Core
             ApplyAntiAliasing();
             ApplyUpscaling();
             ApplyPostProcessing();
+            ApplyCulling();
             TryApplyResolution();
             Console.WriteLine(
                 $"[EngineSettings] First-run seed → Tex={Current._textureQuality}, Shader={Current._shaderQuality}, " +
                 $"Shadow={Current._shadowQuality}, AI={Current._aiScaling}, Scale={Current._renderScale:0.##}, " +
                 $"Bloom={Current._bloomQuality}, Flare={Current._lensFlareQuality}, Vol={Current._volumetricLighting}, " +
                 $"SceneAA={Current._sceneAntiAliasing}, GuiAA={Current._guiAntiAliasing}, " +
-                $"Res={Current._resolutionWidth}x{Current._resolutionHeight}");
+                $"Res={Current._resolutionWidth}x{Current._resolutionHeight}, Cull={Current._instanceCullMode}");
         }
 
         /// <summary>
@@ -1507,6 +1553,7 @@ namespace Virtual3D.Core
                 Current._resolutionHeight = 1080;
                 Current._multiThreadedGraphUpdate = false;
                 Current._multiThreadedRender = false;
+                Current._instanceCullMode = GameRenderer.InstanceCullMode.GpuBvhCull;
 
                 string? json = TryReadJson(projectPath);
                 if (string.IsNullOrWhiteSpace(json))
@@ -1539,6 +1586,7 @@ namespace Virtual3D.Core
                 Current._fullscreen = dto.Fullscreen ?? true;
                 Current._multiThreadedGraphUpdate = dto.MultiThreadedGraphUpdate;
                 Current._multiThreadedRender = dto.MultiThreadedRender;
+                Current._instanceCullMode = NormalizeCullMode(dto.InstanceCullMode, dto.EnableGpuBvhCull);
                 if (Current._graphicsPreset != GraphicsPreset.Custom
                     && !Current.MatchesGraphicsPreset(Current._graphicsPreset))
                     Current._graphicsPreset = GraphicsPreset.Custom;
@@ -1548,6 +1596,7 @@ namespace Virtual3D.Core
                     ApplyAntiAliasing();
                     ApplyUpscaling();
                     ApplyPostProcessing();
+                    ApplyCulling();
                 }
                 Console.WriteLine(
                     $"[EngineSettings] Loaded Preset={Current._graphicsPreset}, TextureQuality={Current._textureQuality}, ShaderQuality={Current._shaderQuality}, " +
@@ -1555,7 +1604,8 @@ namespace Virtual3D.Core
                     $"Bloom={Current._bloomQuality}, Flare={Current._lensFlareQuality}, Vol={Current._volumetricLighting}, " +
                     $"SceneAA={Current._sceneAntiAliasing}, GuiAA={Current._guiAntiAliasing}, " +
                     $"Res={Current._resolutionWidth}x{Current._resolutionHeight}, " +
-                    $"MT Graph={Current._multiThreadedGraphUpdate}, MT Render={Current._multiThreadedRender}");
+                    $"MT Graph={Current._multiThreadedGraphUpdate}, MT Render={Current._multiThreadedRender}, " +
+                    $"Cull={Current._instanceCullMode}");
             }
             catch (Exception ex)
             {
@@ -1575,12 +1625,14 @@ namespace Virtual3D.Core
                 Current._resolutionHeight = 1080;
                 Current._multiThreadedGraphUpdate = false;
                 Current._multiThreadedRender = false;
+                Current._instanceCullMode = GameRenderer.InstanceCullMode.GpuBvhCull;
                 ClampUnsupportedToGpu();
                 if (apply)
                 {
                     ApplyAntiAliasing();
                     ApplyUpscaling();
                     ApplyPostProcessing();
+                    ApplyCulling();
                 }
             }
             finally
@@ -1619,7 +1671,9 @@ namespace Virtual3D.Core
                     ResolutionHeight = Current._resolutionHeight,
                     Fullscreen = Current._fullscreen,
                     MultiThreadedGraphUpdate = Current._multiThreadedGraphUpdate,
-                    MultiThreadedRender = Current._multiThreadedRender
+                    MultiThreadedRender = Current._multiThreadedRender,
+                    InstanceCullMode = (int)Current._instanceCullMode,
+                    EnableGpuBvhCull = Current._instanceCullMode == GameRenderer.InstanceCullMode.GpuBvhCull
                 };
                 string json = JsonSerializer.Serialize(dto, JsonOptions);
                 File.WriteAllText(path, json);
@@ -1661,6 +1715,21 @@ namespace Virtual3D.Core
             return null;
         }
 
+        private static void ApplyCulling()
+        {
+            GameRenderer.CullMode = Current._instanceCullMode;
+        }
+
+        private static GameRenderer.InstanceCullMode NormalizeCullMode(int? mode, bool? enableGpuBvh)
+        {
+            if (mode.HasValue && Enum.IsDefined(typeof(GameRenderer.InstanceCullMode), mode.Value))
+                return (GameRenderer.InstanceCullMode)mode.Value;
+            // Legacy files without InstanceCullMode: keep BVH on by default unless explicitly disabled.
+            if (enableGpuBvh == false)
+                return GameRenderer.InstanceCullMode.InstanceCull;
+            return GameRenderer.InstanceCullMode.GpuBvhCull;
+        }
+
         private sealed class EngineSettingsDto
         {
             public GraphicsPreset GraphicsPreset { get; set; } = GraphicsPreset.Custom;
@@ -1679,6 +1748,10 @@ namespace Virtual3D.Core
             public bool? Fullscreen { get; set; }
             public bool MultiThreadedGraphUpdate { get; set; }
             public bool MultiThreadedRender { get; set; }
+            /// <summary><see cref="GameRenderer.InstanceCullMode"/> as int. Null = legacy file.</summary>
+            public int? InstanceCullMode { get; set; }
+            /// <summary>Legacy / companion flag for BVH enable.</summary>
+            public bool? EnableGpuBvhCull { get; set; }
         }
     }
 }

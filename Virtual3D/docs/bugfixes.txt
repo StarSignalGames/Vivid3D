@@ -1,3 +1,17 @@
+20/10/2026 - Moving mesh current↔previous flicker: transform-patch invalidates sibling ping-pong instance slot (idle frames were presenting two poses)
+20/10/2026 - Moving mesh flicker (current↔previous): bypass prev-frame Hi-Z while casters move / gizmo drag; FSR history reset during drag
+20/10/2026 - SceneView mouse-wheel dolly: CommitEditorCameraPose + navigate flag (matched WASD; stale WorldMatrix caused clipmap black slabs)
+19/10/2026 - GPU BVH Hi-Z: soft never raised C; naive hard punched bridge holes — safe hard (maxDim/mip/span caps + dense sample)
+19/10/2026 - GPU BVH move 300→40fps: transform refit re-scanned all mesh verts for cones + full src/cone SSBO rewrite; cache local cones + dyn-range patch uploads
+19/10/2026 - GPU BVH blank scene: material sort mid-CB descriptor rewrite (UB); fixed with dual A→B/B→A sets; sort default on again
+19/10/2026 - GPU BVH over-cull: cone test used -cos(α) instead of -sin(α); leaf-only cones; disable sub-pixel reject; safer merge/scale
+19/10/2026 - GpuBvhTypes: GpuBvhMaxCullViews moved into type (namespace const broke build); cone buffer size compare cast to ulong
+19/10/2026 - Removed per-frame culling.txt append (overlay C:/NC: only; no disk I/O on cull path)
+19/10/2026 - Instance Cull: full LocalAABB→world AABB frustum/Hi-Z (not meshlet subsample / sphere×max-scale); CPU Frustum planes like BVH
+19/10/2026 - Cpu No Cull: gather full raster pool (NC no longer tracks SceneBVH frustum camera)
+19/10/2026 - GPU cull: feed full instance pool (not CPU-pre-culled); fix instance_cull near plane; clear Hi-Z history on cull-mode switch
+19/10/2026 - Cull mode dropdown DeviceLost: EngineSettings.NotifyChanged rebuilt textures/RTs mid-UI; cull toggles now Save + RequestResolveRebuild only
+19/10/2026 - GPU BVH cull DeviceLost: std430 vec3 padded nodes to 64B vs CPU 32B (infinite traverse); switched to scalar layout + SSBO descriptors + iter cap
 18/10/2026 - Play after opening cine: ActivateObject resolves FPS Controller→NPFpsController, restores play camera/mouse; CineGameEvent fires during FinishPlayback commit
 18/10/2026 - Compile: restore GameGraph.CollectPickCandidates, MeshPickUtility.AllowCpuMeshPick, FolderBrowserOptions.AutoCreateMissingProjectInfo (editor + engine)
 17/10/2026 - Play Full-RT city DeviceLost: EnsureRtScaleImages no longer Destroy/Create + one-time submit mid-RecordRtPass (Performance Trace Scale 0.5); rebuild in Resize/EnsureResources only

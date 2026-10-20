@@ -9,6 +9,13 @@ namespace Virtual3D.Core
 {
     public class SceneBVH
     {
+        /// <summary>
+        /// Flatten this tree into a GPU-linear node buffer plus one leaf entry per component.
+        /// Multi-component CPU leaves are expanded for tighter hierarchical culling.
+        /// </summary>
+        public uint FlattenToGpu(List<GpuBvhNode> nodesOut, List<NodeComponent> leafComponentsOut)
+            => GpuBvhBuilder.FlattenSceneBvh(this, nodesOut, leafComponentsOut);
+
         public class Node
         {
             public BoundingBox Bounds;

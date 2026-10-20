@@ -15,8 +15,11 @@ struct InstanceData {
     uint64_t padding0;
 };
 
+// Local-space AABB — must match Virtual3D.Draw.MeshGroupBounds (48 bytes).
+// Frustum/Hi-Z use LocalAABB.Transform(model) (8 corners), same as GPU BVH leaves.
 struct MeshBounds {
-    vec4 sphere;
+    vec4 aabbMin; // xyz = local min
+    vec4 aabbMax; // xyz = local max
     uint groupIndex;
     uint meshletCount;
     uint meshletOffset;
@@ -48,7 +51,8 @@ layout(std430, set = 0, binding = 6) buffer VisibilityHistory { uint visHistory[
 layout(std430, set = 0, binding = 7) readonly buffer MeshletSphereBuffer { vec4 meshletSpheres[]; };
 
 layout(push_constant) uniform Constants {
-    mat4 uViewProj;
+    // CPU Frustum.Extract planes — same source as bvh_frustum_cull (no GPU matrix decode).
+    vec4 uPlanes[6];
     mat4 uPrevViewProj;
     vec2 uScreenSize;
     float uMaxMip;
@@ -58,44 +62,52 @@ layout(push_constant) uniform Constants {
 
 layout(local_size_x = 64) in;
 
-bool FrustumCheck(vec3 center, float radius) {
-    vec4 planes[6];
-    mat4 m = push.uViewProj;
+void LocalAabbToWorld(mat4 model, vec3 bmin, vec3 bmax, out vec3 wmin, out vec3 wmax)
+{
+    wmin = vec3( 1e30);
+    wmax = vec3(-1e30);
+    for (int i = 0; i < 8; i++)
+    {
+        vec3 lp = vec3(
+            (i & 1) == 0 ? bmin.x : bmax.x,
+            (i & 2) == 0 ? bmin.y : bmax.y,
+            (i & 4) == 0 ? bmin.z : bmax.z);
+        vec3 wp = (model * vec4(lp, 1.0)).xyz;
+        wmin = min(wmin, wp);
+        wmax = max(wmax, wp);
+    }
+}
 
-    planes[0] = vec4(m[0][3] + m[0][0], m[1][3] + m[1][0], m[2][3] + m[2][0], m[3][3] + m[3][0]);
-    planes[1] = vec4(m[0][3] - m[0][0], m[1][3] - m[1][0], m[2][3] - m[2][0], m[3][3] - m[3][0]);
-    planes[2] = vec4(m[0][3] + m[0][1], m[1][3] + m[1][1], m[2][3] + m[2][1], m[3][3] + m[3][1]);
-    planes[3] = vec4(m[0][3] - m[0][1], m[1][3] - m[1][1], m[2][3] - m[2][1], m[3][3] - m[3][1]);
-    planes[4] = vec4(m[0][2], m[1][2], m[2][2], m[3][2]);
-    planes[5] = vec4(m[0][3] - m[0][2], m[1][3] - m[1][2], m[2][3] - m[2][2], m[3][3] - m[3][2]);
-
-    for (int i = 0; i < 6; i++) {
-        float len = length(planes[i].xyz);
-        planes[i] /= len;
-        if (dot(planes[i], vec4(center, 1.0)) < -radius) return false;
+bool FrustumCheckAabb(vec3 bmin, vec3 bmax)
+{
+    for (int i = 0; i < 6; i++)
+    {
+        vec4 p = push.uPlanes[i];
+        float px = p.x > 0.0 ? bmax.x : bmin.x;
+        float py = p.y > 0.0 ? bmax.y : bmin.y;
+        float pz = p.z > 0.0 ? bmax.z : bmin.z;
+        if (p.x * px + p.y * py + p.z * pz + p.w < 0.0)
+            return false;
     }
     return true;
 }
 
-bool IsSphereOccluded(vec3 localCenter, float localRadius, mat4 prevModel) {
+bool IsAabbOccluded(vec3 wmin, vec3 wmax)
+{
     bool allInFront = true;
     vec2 minUV = vec2(1.0);
     vec2 maxUV = vec2(0.0);
     float minLinearDepth = 100000.0;
 
-    vec3 offsets[8] = vec3[8](
-        vec3(-1,-1,-1), vec3(1,-1,-1), vec3(-1,1,-1), vec3(1,1,-1),
-        vec3(-1,-1,1), vec3(1,-1,1), vec3(-1,1,1), vec3(1,1,1)
-    );
-
-    vec3 prevWorldCenter = (prevModel * vec4(localCenter, 1.0)).xyz;
-    float prevS = max(length(prevModel[0].xyz), max(length(prevModel[1].xyz), length(prevModel[2].xyz)));
-    float prevWorldRadius = localRadius * prevS;
-
-    for (int i = 0; i < 8; i++) {
-        vec3 corner = prevWorldCenter + offsets[i] * prevWorldRadius;
+    for (int i = 0; i < 8; i++)
+    {
+        vec3 corner = vec3(
+            (i & 1) == 0 ? wmin.x : wmax.x,
+            (i & 2) == 0 ? wmin.y : wmax.y,
+            (i & 4) == 0 ? wmin.z : wmax.z);
         vec4 clip = push.uPrevViewProj * vec4(corner, 1.0);
-        if (clip.w <= 0.1) {
+        if (clip.w <= 0.1)
+        {
             allInFront = false;
             break;
         }
@@ -145,26 +157,16 @@ void main() {
     InstanceData instance = instances[gIdx];
     MeshBounds b = bounds[gIdx];
 
-    float s = max(length(instance.model[0].xyz), max(length(instance.model[1].xyz), length(instance.model[2].xyz)));
-    bool anyInFrustum = false;
+    vec3 localMin = b.aabbMin.xyz;
+    vec3 localMax = b.aabbMax.xyz;
 
-    if (b.meshletCount > 0u) {
-        for (uint i = 0u; i < b.meshletCount; ++i) {
-            vec4 ms = meshletSpheres[b.meshletOffset + i];
-            vec3 worldCenter = (instance.model * vec4(ms.xyz, 1.0)).xyz;
-            float worldRadius = ms.w * s;
-            if (FrustumCheck(worldCenter, worldRadius)) {
-                anyInFrustum = true;
-                break;
-            }
-        }
-    } else {
-        vec3 worldCenter = (instance.model * vec4(b.sphere.xyz, 1.0)).xyz;
-        float worldRadius = b.sphere.w * s;
-        anyInFrustum = FrustumCheck(worldCenter, worldRadius);
-    }
+    vec3 worldMin, worldMax;
+    LocalAabbToWorld(instance.model, localMin, localMax, worldMin, worldMax);
 
-    if (!anyInFrustum) {
+    // Always test the full mesh LocalAABB (world). Meshlet spheres are a subsample —
+    // using them alone for frustum rejected clear-view bridge pieces.
+    if (!FrustumCheckAabb(worldMin, worldMax))
+    {
         visHistory[gIdx] = 0u;
         return;
     }
@@ -174,23 +176,15 @@ void main() {
 
     // Soft two-pass (Bevy/Nanite-style): last-frame visibles skip Hi-Z so disocclusions
     // still draw; only frustum-new candidates test against the previous-frame pyramid.
-    if (!wasVisible && push.uBypassDepthFilter == 0) {
-        if (b.meshletCount > 0u) {
-            // Cull only when every meshlet sphere is occluded (or out of prev frustum).
-            isOccluded = true;
-            for (uint i = 0u; i < b.meshletCount; ++i) {
-                vec4 ms = meshletSpheres[b.meshletOffset + i];
-                if (!IsSphereOccluded(ms.xyz, ms.w, instance.prevModel)) {
-                    isOccluded = false;
-                    break;
-                }
-            }
-        } else {
-            isOccluded = IsSphereOccluded(b.sphere.xyz, b.sphere.w, instance.prevModel);
-        }
+    if (!wasVisible && push.uBypassDepthFilter == 0)
+    {
+        vec3 prevMin, prevMax;
+        LocalAabbToWorld(instance.prevModel, localMin, localMax, prevMin, prevMax);
+        isOccluded = IsAabbOccluded(prevMin, prevMax);
     }
 
-    if (isOccluded) {
+    if (isOccluded)
+    {
         visHistory[gIdx] = 0u;
         return;
     }

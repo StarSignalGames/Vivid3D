@@ -1,3 +1,24 @@
+20/10/2026 - Directional clipmap rewrite: classic slope bias + ½-texel normal offset; full rebuild on any caster/scroll change; no wrong-page PCF fallback; finalize always marks pages ready (stops black stair trails)
+20/10/2026 - Directional clipmap: always update (no light-cache skip); gizmo freeze no longer eats pose serial; fix unfinished-page shimmer + quantize pose hash
+20/10/2026 - Directional clipmap: rebuild caster list on ShadowPoseSerial (static gizmo moves update shadows); dirty-volume overflow forces full page rebuild
+20/10/2026 - Directional clipmap: camera scroll forces full page rebuild (was 2 pages/frame + CommitBake → coarse fallback, blocky wrong silhouettes after moving)
+20/10/2026 - Directional sun: removed SS contact shadows / wide min-depth (they blacked out sunlit exteriors); keep true per-tap soft PCF + mild caster thicken + denser Ultra clipmap
+20/10/2026 - Directional clipmap: conservative min-depth hard shadows + squared soft PCF; denser Ultra/High pages; light-plane caster thicken in page depth (seal wall-seam stair leaks)
+20/10/2026 - Directional clipmap shadows: true per-tap visibility PCF (was average-depth — caused wall-seam light bleed); ShadowBias wired into clipmap eval
+20/10/2026 - Directional sun shadows: capped world-unit receiver bias + light-dir offset (less wall-seam bleed); skip huge thin ground in sun-mask fit; ShadowBias editable on directional lights
+19/10/2026 - GPU BVH Hi-Z: safe hard prev-frame leaf occlusion (maxDim≤96, mip-1, dense sample; EnableGpuBvhHzb on)
+19/10/2026 - GPU BVH + prev-frame Hi-Z occlusion (soft two-pass leaf tests, shared vis history; EnableGpuBvhHzb default on)
+19/10/2026 - GPU BVH normal cones opt-in off by default (CPU build was move-path cliff); transform refit = AABB + dyn SSBO patch only
+19/10/2026 - GPU BVH Phase3: material/mesh radix sort after cull (default on); Phase5 CullParams focal; Phase4 tile resolve still opt-in off
+19/10/2026 - GPU BVH Phase2 perf: MultiViewCull default off; unique-VP-only dispatch; CSM keeps CPU caster path (no extra shadow cost)
+19/10/2026 - GPU BVH Phase2: multi-view cull dispatch (main + 4 CSM) reusing hot BVH; cascade output buffers
+19/10/2026 - GPU BVH Phase1: LDS workgroup emit compaction + normal-cone backface prune + sub-pixel leaf gate
+19/10/2026 - GPU BVH Phases 3–4 staged: material-sort + tile-resolve compute shaders (flags default off)
+19/10/2026 - GPU BVH cull: Wave32 subgroup-aggregated leaf emits + VGPR stack + strict parent frustum prune
+19/10/2026 - GPU BVH: static DEVICE_LOCAL forest (IsStatic) + dynamic refit; Wave32 multi-lane seed traversal (RDNA3)
+19/10/2026 - GPU BVH: topology-stable bottom-up AABB refit (skip full rebuild when only transforms move)
+19/10/2026 - FPS/VRAM plate: C:/NC: cull counts (culled / not culled) for active cull path
+19/10/2026 - Engine/Render Settings Culling: Instance Cull Mode dropdown (Cpu No Cull / Instance Cull / Gpu Bvh Cull) + Enable GPU BVH Cull; default Gpu Bvh Cull
 17/10/2026 - RT Trace Scale (0.25–1.0) replaces half-res toggles; 1.0 = raster/FSR render size for Full-RT + RT water
 17/10/2026 - RT Water hybrid SSR: sky/open misses use raster HDR or env (no TraceRay); TraceRay only for opaque near-miss / off-screen geo
 17/10/2026 - RT Water: hybrid SSR first (linear-depth march + scene HDR), TraceRay only on low-confidence/off-screen; toggle in Render Settings

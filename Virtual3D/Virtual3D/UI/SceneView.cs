@@ -76,6 +76,9 @@ namespace VirtualEditor.UI
         private SceneViewToolOverlay? _toolOverlay;
         private int _cachedOverlayFps = int.MinValue;
         private int _cachedOverlayViewFps = int.MinValue;
+        private int _cachedOverlayCulled = int.MinValue;
+        private int _cachedOverlayNotCulled = int.MinValue;
+        private bool _cachedOverlayHasCull;
         private string? _cachedFpsOverlayText;
 
         /// <summary>Show the top-left transform / snap tool strip (scene editor only).</summary>
@@ -1936,11 +1939,19 @@ namespace VirtualEditor.UI
 
             int fps = GameManager.FPS;
             int viewFps = Virtual3D.Draw.GameRenderer.SampleViewportFramesPerSecond();
-            if (_cachedOverlayFps != fps || _cachedOverlayViewFps != viewFps || _cachedFpsOverlayText == null)
+            bool hasCull = Virtual3D.Draw.GameRenderer.TryGetCullOverlayStats(out int culled, out int notCulled);
+            if (_cachedOverlayFps != fps || _cachedOverlayViewFps != viewFps || _cachedFpsOverlayText == null
+                || _cachedOverlayCulled != culled || _cachedOverlayNotCulled != notCulled || _cachedOverlayHasCull != hasCull)
             {
                 _cachedOverlayFps = fps;
                 _cachedOverlayViewFps = viewFps;
-                _cachedFpsOverlayText = string.Concat("FPS: ", fps.ToString(), "  View: ", viewFps.ToString());
+                _cachedOverlayCulled = culled;
+                _cachedOverlayNotCulled = notCulled;
+                _cachedOverlayHasCull = hasCull;
+                _cachedFpsOverlayText = hasCull
+                    ? string.Concat("FPS: ", fps.ToString(), "  View: ", viewFps.ToString(),
+                        "  C:", culled.ToString(), " NC:", notCulled.ToString())
+                    : string.Concat("FPS: ", fps.ToString(), "  View: ", viewFps.ToString());
             }
             string fpsText = _cachedFpsOverlayText;
             string? vramText = Virtual3D.Graphics.GpuVramMonitor.TryFormatOverlayLine();
@@ -2832,6 +2843,13 @@ namespace VirtualEditor.UI
 
             float step = WheelDollyUnits * GetEditorCameraSpeedScale();
             EditorCameraNode.Move(new Vector3(0f, 0f, -offset.Y * step), TransformSpace.Local);
+            // Same commit as WASD / pan / look. Wheel runs in ProcessInput after OnUpdate,
+            // so without this WorldMatrix stays stale until the next Render's
+            // UpdateAnimationMatrices — clipmap OriginD/scroll then sample the old pose
+            // against a new view and paint black depth slabs.
+            CommitEditorCameraPose();
+            _editorCamNavigating = true;
+            Virtual3D.Draw.GameRenderer.EditorViewportNavigating = true;
             CancelOrbitCamera();
             CancelFrameCameraAnimation();
             return true;

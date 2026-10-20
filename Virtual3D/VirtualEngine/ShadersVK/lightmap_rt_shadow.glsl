@@ -81,15 +81,14 @@ float LmDirectionalCsmShadow(vec3 worldPos, vec3 normal, vec3 lightDirection, RT
     if (entry.info.w < 0.5)
         return 1.0;
 
-    float cosTheta = clamp(dot(normal, lightDirection), 0.0, 1.0);
-    float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
-    float tanTheta = min(sinTheta / max(cosTheta, 0.001), 4.0);
     float viewDepth = -(view * vec4(worldPos, 1.0)).z;
     int cascade = LmCsmCascade(viewDepth, entry);
     vec4 params = LmCsmParams(entry, cascade);
     float worldTexel = max(params.x, 1e-4);
-    float normalOffset = worldTexel * (1.25 + 1.25 * tanTheta);
-    vec3 samplePos = worldPos + normal * normalOffset;
+    vec3 sampleOffset;
+    float bias;
+    CsmComputeReceiverBias(normal, lightDirection, worldTexel, max(params.y, 1e-7), params.z, sampleOffset, bias);
+    vec3 samplePos = worldPos + sampleOffset;
     vec4 lightSpace = LmCsmMatrix(entry, cascade) * vec4(samplePos, 1.0);
     vec3 projected = lightSpace.xyz / max(lightSpace.w, 0.00001);
     projected.xy = projected.xy * 0.5 + 0.5;
@@ -102,9 +101,6 @@ float LmDirectionalCsmShadow(vec3 worldPos, vec3 normal, vec3 lightDirection, RT
         || projected.z < 0.0 || projected.z > 1.0)
         return 1.0;
 
-    float bias = max(
-        worldTexel * (0.65 + 0.35 * tanTheta) * max(params.y, 1e-7),
-        1e-6);
     float depth = texture(lmShadowMaps2D[light.ShadowMapIdx], atlasUv).r;
     return projected.z - bias > depth ? 0.0 : 1.0;
 }

@@ -1,3 +1,4 @@
+10/2026 - GPU BVH frustum cull: flatten SceneBVH / instance AABBs to BDA buffers, hierarchical compute cull (96-byte plane push), vkCmdDrawIndexedIndirectCount, staggered culling.txt log
 10/2026 - FsrFrameGraph: native-max-efficiency frame owner (Off/Resizing/Ready/Dispatching); FSR upscale-only plugs in without taxing Off; HDR input + lazy upscale VRAM
 10/2026 - engineNotes.txt: agent-scanned guide for FrameDefer and other global helpers; phases include AfterPhysics, AfterAnimationMatrices, BeforePresent
 10/2026 - FrameDefer: schedule Once/Always lambdas at BeforeUpdate, AfterGraphUpdate, Before/After UI update & present, Before/After render, AfterPresent

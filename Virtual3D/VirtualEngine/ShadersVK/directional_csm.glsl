@@ -1,6 +1,8 @@
 #ifndef DIRECTIONAL_CSM_GLSL
 #define DIRECTIONAL_CSM_GLSL
 
+#include "csm_receiver_bias.glsl"
+
 struct DirectionalCsmEntry {
     mat4 cascadeViewProj0;
     mat4 cascadeViewProj1;

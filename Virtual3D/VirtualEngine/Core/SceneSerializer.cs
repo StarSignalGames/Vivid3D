@@ -211,6 +211,9 @@ namespace Virtual3D.Core
             public int GtaoQuality { get; set; } = 1;
             public bool GpuDrivenInstances { get; set; } = true;
             public bool EnableEditorGpuCull { get; set; } = true;
+            /// <summary><see cref="GameRenderer.InstanceCullMode"/> as int. Null = legacy scene (derive from flags).</summary>
+            public int? InstanceCullMode { get; set; }
+            public bool? EnableGpuBvhCull { get; set; }
             public bool MeshLodEnabled { get; set; } = true;
             public bool OdoEnabled { get; set; } = false;
             public float OdoTargetErrorPixels { get; set; } = 0.5f;
@@ -1237,6 +1240,8 @@ namespace Virtual3D.Core
                 GtaoQuality = GameRenderer.GtaoQuality,
                 GpuDrivenInstances = GameRenderer.GpuDrivenInstances,
                 EnableEditorGpuCull = GameRenderer.EnableEditorGpuCull,
+                InstanceCullMode = (int)GameRenderer.CullMode,
+                EnableGpuBvhCull = GameRenderer.CullMode == GameRenderer.InstanceCullMode.GpuBvhCull,
                 MeshLodEnabled = GameRenderer.MeshLodEnabled,
                 OdoEnabled = GameRenderer.OdoEnabled,
                 OdoTargetErrorPixels = GameRenderer.OdoTargetErrorPixels,
@@ -1735,7 +1740,15 @@ namespace Virtual3D.Core
                     GameRenderer.GtaoIntensity = Math.Clamp(scene.RenderSettings.GtaoIntensity, 0.0f, 4.0f);
                     GameRenderer.GtaoQuality = Math.Clamp(scene.RenderSettings.GtaoQuality, 0, 2);
                     GameRenderer.GpuDrivenInstances = scene.RenderSettings.GpuDrivenInstances;
-                    GameRenderer.EnableEditorGpuCull = scene.RenderSettings.EnableEditorGpuCull;
+                    if (scene.RenderSettings.InstanceCullMode is int cullMode
+                        && Enum.IsDefined(typeof(GameRenderer.InstanceCullMode), cullMode))
+                        GameRenderer.CullMode = (GameRenderer.InstanceCullMode)cullMode;
+                    else if (!scene.RenderSettings.EnableEditorGpuCull)
+                        GameRenderer.CullMode = GameRenderer.InstanceCullMode.CpuNoCull;
+                    else if (scene.RenderSettings.EnableGpuBvhCull == false)
+                        GameRenderer.CullMode = GameRenderer.InstanceCullMode.InstanceCull;
+                    else
+                        GameRenderer.CullMode = GameRenderer.InstanceCullMode.GpuBvhCull;
                     GameRenderer.MeshLodEnabled = scene.RenderSettings.MeshLodEnabled;
                     GameRenderer.OdoEnabled = scene.RenderSettings.OdoEnabled;
                     GameRenderer.OdoTargetErrorPixels = scene.RenderSettings.OdoTargetErrorPixels;
