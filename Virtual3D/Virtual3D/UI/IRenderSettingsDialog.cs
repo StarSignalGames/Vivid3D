@@ -54,6 +54,8 @@ namespace VirtualEditor.UI
         private ICheckbox _chkGpuDrivenInstances = null!;
         private EnumSelector _selectCullMode = null!;
         private ICheckbox _chkEnableGpuBvhCull = null!;
+        private ICheckbox _chkEnableOcclusionCulling = null!;
+        private ICheckbox _chkSoftShadowUmbraFloor = null!;
         private ICheckbox _chkShowViewportGrid = null!;
         // Classic Mesh LOD / ODO are globally retired (GameRenderer getters always false).
         // private ICheckbox _chkMeshLod = null!;
@@ -474,6 +476,19 @@ namespace VirtualEditor.UI
             _chkEnableIbl.OnValueChanged = v =>
             {
                 GameRenderer.EnableIBL = v;
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+
+            environment.AddChild(SectionLabel("Lighting"));
+            _chkSoftShadowUmbraFloor = AddCheckbox(
+                environment,
+                "Soft Shadow Umbra Floor",
+                GameRenderer.SoftShadowUmbraFloor);
+            _chkSoftShadowUmbraFloor.OnValueChanged = v =>
+            {
+                GameRenderer.SoftShadowUmbraFloor = v;
+                EngineSettings.Current.SoftShadowUmbraFloor = v;
                 MarkSceneRenderSettingsDirty();
                 InvalidateRenderer();
             };
@@ -1076,6 +1091,13 @@ namespace VirtualEditor.UI
                     _selectCullMode.SelectedValue = GameRenderer.CullMode;
                 MarkSceneRenderSettingsDirty();
             };
+            _chkEnableOcclusionCulling = AddCheckbox(performance, "Occlusion Culling (Hi-Z)", GameRenderer.EnableOcclusionCulling);
+            _chkEnableOcclusionCulling.OnValueChanged = v =>
+            {
+                GameRenderer.EnableOcclusionCulling = v;
+                EngineSettings.Current.EnableOcclusionCulling = v;
+                MarkSceneRenderSettingsDirty();
+            };
             // Editor always records a fresh command buffer, so this toggle has no effect here.
             // _chkDisableCommandCache = AddCheckbox(performance, "Disable Command Cache", GameRenderer.DisableCommandCache);
             // _chkDisableCommandCache.OnValueChanged = v => GameRenderer.DisableCommandCache = v;
@@ -1302,6 +1324,8 @@ namespace VirtualEditor.UI
                 _selectCullMode.SelectedValue = GameRenderer.CullMode;
             if (_chkEnableGpuBvhCull != null)
                 _chkEnableGpuBvhCull.IsChecked = GameRenderer.EnableGpuBvhCull;
+            if (_chkEnableOcclusionCulling != null)
+                _chkEnableOcclusionCulling.IsChecked = GameRenderer.EnableOcclusionCulling;
             _chkShowViewportGrid.IsChecked = EditorGlobals.ShowViewportGrid;
             // _chkMeshLod.IsChecked = GameRenderer.MeshLodEnabled;
             // _chkOdo.IsChecked = GameRenderer.OdoEnabled;
@@ -1326,6 +1350,8 @@ namespace VirtualEditor.UI
             if (!Equals(_selectEnvironmentType.SelectedValue, GameRenderer.ActiveEnvironmentType))
                 _selectEnvironmentType.SelectedValue = GameRenderer.ActiveEnvironmentType;
             _chkEnableIbl.IsChecked = GameRenderer.EnableIBL;
+            if (_chkSoftShadowUmbraFloor != null)
+                _chkSoftShadowUmbraFloor.IsChecked = GameRenderer.SoftShadowUmbraFloor;
             if (_hdrDropSlot != null
                 && !string.Equals(_hdrDropSlot.AssetPath, GameRenderer.EnvironmentHdrPath ?? "", StringComparison.OrdinalIgnoreCase))
                 _hdrDropSlot.AssetPath = GameRenderer.EnvironmentHdrPath ?? "";
@@ -1688,6 +1714,8 @@ namespace VirtualEditor.UI
             _txtRenderScale.SetValue(1f, notify: true);
             _selectEnvironmentType.SelectedValue = GameRenderer.ActiveEnvironmentType;
             _chkEnableIbl.IsChecked = GameRenderer.EnableIBL;
+            if (_chkSoftShadowUmbraFloor != null)
+                _chkSoftShadowUmbraFloor.IsChecked = GameRenderer.SoftShadowUmbraFloor;
             _environmentColorSwatch.Color = new Vector4(GameRenderer.EnvironmentColor, 1f);
 
             SyncFromRenderer();

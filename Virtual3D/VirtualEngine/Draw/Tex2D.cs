@@ -948,10 +948,24 @@ namespace Virtual3D.Draw
 
         public virtual void Dispose()
         {
+            try
+            {
+                ResourceLoadTrace.ClearTextureLive(
+                    Path ?? $"(procedural {Width}x{Height})",
+                    IsGuiPreview);
+            }
+            catch { /* ignore */ }
+
             VulkanTexture?.Dispose();
             VulkanTexture = null;
             HalTexture?.Dispose();
             HalTexture = null;
+            lock (_lock)
+            {
+                _pendingData = null;
+                _pendingFloatData = null;
+                _retainedPixelData = null;
+            }
         }
     }
 }

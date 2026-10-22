@@ -110,9 +110,84 @@ namespace Virtual3D.Core
         public static bool IsEngineVFSLoaded =>
             _engineContentBlob != null || !string.IsNullOrEmpty(_engineContentPath);
 
+        /// <summary>
+        /// Dispose owned model prototypes and drop the cache so a scene replace does not
+        /// keep mesh GPU/CPU from the previous graph.
+        /// </summary>
         public static void ClearModelCache()
         {
+            foreach (var kv in _modelCache)
+            {
+                try
+                {
+                    kv.Value?.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[ResourceManager] ClearModelCache dispose '{kv.Key}': {ex.Message}");
+                }
+            }
             _modelCache.Clear();
+        }
+
+        /// <summary>
+        /// Dispose and remove scene material textures from <see cref="_texCache"/> after a
+        /// graph replace. Keeps GUI preview entries (<c>\0gui</c>) and engine blank Tex2D
+        /// instances so HUD / fallbacks stay alive.
+        /// </summary>
+        public static void PurgeSceneTextureCache()
+        {
+            var keep = new HashSet<Tex2D>();
+            TryKeep(GameManager.BlankWhite);
+            TryKeep(GameManager.BlankNormal);
+            TryKeep(GameManager.BlankDepth);
+            TryKeep(GameManager.BlankFloorDepth);
+            TryKeep(GameManager.BlankBlack);
+            TryKeep(GameManager.BlankFlatTileDepth);
+            TryKeep(GameManager.DefaultMetallic);
+            TryKeep(GameManager.DefaultRoughness);
+            TryKeep(Tex2D.WhiteTexture);
+
+            void TryKeep(Tex2D? tex)
+            {
+                if (tex != null)
+                    keep.Add(tex);
+            }
+
+            int purged = 0;
+            foreach (var kv in _texCache)
+            {
+                string key = kv.Key;
+                Tex2D? tex = kv.Value;
+                if (tex == null)
+                {
+                    _texCache.TryRemove(key, out _);
+                    continue;
+                }
+
+                // GUI / HUD preview cache must survive scene swaps.
+                if (key.Contains("\0gui", StringComparison.Ordinal) || tex.IsGuiPreview)
+                    continue;
+
+                if (keep.Contains(tex))
+                    continue;
+
+                if (!_texCache.TryRemove(key, out var removed) || removed == null)
+                    continue;
+
+                try
+                {
+                    removed.Dispose();
+                    purged++;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[ResourceManager] PurgeSceneTextureCache dispose '{key}': {ex.Message}");
+                }
+            }
+
+            if (purged > 0)
+                Console.WriteLine($"[ResourceManager] PurgeSceneTextureCache: disposed {purged} scene texture(s).");
         }
 
         /// <summary>True when <paramref name="path"/> exists in engine.content (e.g. ShadersVK/foo.spv).</summary>

@@ -209,6 +209,18 @@ namespace VirtualEditor
         /// </summary>
         public static string? PendingSceneRestorePath { get; set; }
 
+        /// <summary>
+        /// Hub “Run With New Scene”: the next S3DEditor start skips last-scene restore and opens blank.
+        /// Does not erase <see cref="EditorConfig.LastScenePath"/>, so a later normal Run still reopens it.
+        /// </summary>
+        public static bool SkipNextSceneRestore { get; set; }
+
+        /// <summary>Last scene path kept across config saves while no scene is open.</summary>
+        private static string _keptLastScenePath = "";
+
+        /// <summary>File → New Scene clears the remembered scene. A blank hub launch does not.</summary>
+        private static bool _clearKeptLastScene;
+
         /// <summary>Scene View tool strip edge: 0 left, 1 right, 2 top, 3 bottom.</summary>
         public static int SceneToolEdge { get; set; }
         public static bool SceneToolCollapsed { get; set; }
@@ -646,7 +658,7 @@ namespace VirtualEditor
                     HdrUiBrightness = Virtual3D.Draw.HdrDisplay.UiBrightness,
                     UiLanguage = Loc.Current.ToIsoCode(),
                     PlayDisplayMode = PreferredPlayDisplayMode.ToString(),
-                    LastScenePath = CurrentScenePath ?? "",
+                    LastScenePath = ResolveLastScenePathForSave(),
                     SceneToolEdge = SceneToolEdge,
                     SceneToolCollapsed = SceneToolCollapsed,
                     ToolBarDock = ToolBarDock
@@ -719,6 +731,8 @@ namespace VirtualEditor
                             && Enum.TryParse(config.PlayDisplayMode, ignoreCase: true, out PlayDisplayMode playMode))
                             PreferredPlayDisplayMode = playMode;
 
+                        _keptLastScenePath = config.LastScenePath?.Trim() ?? "";
+                        _clearKeptLastScene = false;
                         if (!string.IsNullOrWhiteSpace(config.LastScenePath))
                         {
                             try
@@ -746,12 +760,32 @@ namespace VirtualEditor
                 ResourceManager.InitVFS(ProjectInfo.CurrentProjectPath);
         }
 
+        /// <summary>
+        /// Path written to editor_config. A blank scene keeps the previous file so the next normal
+        /// Run still restores it. File → New Scene sets <see cref="_clearKeptLastScene"/>.
+        /// </summary>
+        private static string ResolveLastScenePathForSave()
+        {
+            if (!string.IsNullOrWhiteSpace(CurrentScenePath))
+            {
+                _clearKeptLastScene = false;
+                _keptLastScenePath = CurrentScenePath;
+            }
+            else if (_clearKeptLastScene)
+            {
+                _keptLastScenePath = "";
+            }
+
+            return _keptLastScenePath;
+        }
+
         /// <summary>Remember the last opened/saved scene and flush editor_config.json.</summary>
         public static void RememberOpenScene(string? path)
         {
             if (string.IsNullOrWhiteSpace(path))
             {
                 CurrentScenePath = null;
+                _clearKeptLastScene = true;
                 SaveEditorConfig();
                 return;
             }

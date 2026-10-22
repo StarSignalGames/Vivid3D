@@ -130,8 +130,13 @@ namespace Virtual3D.Draw
         /// Drop GPU mesh atlases and per-mesh buffers after a scene is cleared or replaced
         /// so reloads do not leak packed geometry until the atlas overflows.
         /// </summary>
+        /// <summary>1.5s — infinite raster fence waits froze AMD drivers on Depot→NYBridge reload.</summary>
+        private const ulong SceneReloadFenceTimeoutNs = 1_500_000_000UL;
+
         public static void ReleaseSceneGpuResources()
         {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            Console.WriteLine("[GameRenderer] ReleaseSceneGpuResources: begin (drain + teardown)");
             lock (_instances)
             {
                 foreach (var r in _instances)
@@ -139,21 +144,33 @@ namespace Virtual3D.Draw
                     r.WaitForActiveRenderTask();
                     try
                     {
-                        r.RasterManager?.WaitForFrameGpuComplete(0);
-                        r.RasterManager?.WaitForFrameGpuComplete(1);
+                        // Bounded — ulong.MaxValue hung until TDR when a Depot fence never signaled.
+                        if (r.RasterManager != null)
+                        {
+                            if (!r.RasterManager.WaitForFrameGpuComplete(0, SceneReloadFenceTimeoutNs))
+                                Console.WriteLine("[GameRenderer] ReleaseSceneGpuResources: raster fence 0 timed out");
+                            if (!r.RasterManager.WaitForFrameGpuComplete(1, SceneReloadFenceTimeoutNs))
+                                Console.WriteLine("[GameRenderer] ReleaseSceneGpuResources: raster fence 1 timed out");
+                        }
                     }
-                    catch { /* device already lost / fence torn down */ }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[GameRenderer] ReleaseSceneGpuResources fence wait: {ex.Message}");
+                    }
                 }
             }
 
             var rt = VulkanRTManager.Current;
+            bool drained = false;
             if (rt != null)
             {
                 try { WaitForRenderTasksUsingRt(rt); }
-                catch { /* ignore */ }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[GameRenderer] ReleaseSceneGpuResources WaitForRenderTasks: {ex.Message}");
+                }
 
                 // Force device idle — skipping teardown on busy RT left AS/atlases across LoadScene (Shift+Esc TDR).
-                bool drained = false;
                 try { drained = rt.DrainForSceneReload(forceDeviceIdle: true); }
                 catch (Exception ex)
                 {
@@ -163,23 +180,31 @@ namespace Virtual3D.Draw
                 if (!drained)
                 {
                     Console.WriteLine(
-                        "[GameRenderer] ReleaseSceneGpuResources: RT still busy after force idle — skip AS teardown.");
-                    rt.EnvMapView = default;
-                    // Still drop raster atlases/particles so play geometry cannot outlive the graph.
-                    try { VulkanRasterManager.ResetAllGlobalMeshAtlases(); }
-                    catch { /* ignore */ }
-                    try { VulkanRasterManager.ResetAllParticleSystems(); }
-                    catch { /* ignore */ }
-                    return;
+                        "[GameRenderer] ReleaseSceneGpuResources: RT still busy after force idle — forcing AS/texture teardown.");
                 }
 
-                rt.ClearMeshCache();
+                // alreadyDrained: avoid a second DeviceWaitIdle inside ClearMeshCache.
+                try { rt.ClearMeshCache(alreadyDrained: drained); }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[GameRenderer] ReleaseSceneGpuResources ClearMeshCache: {ex.Message}");
+                }
                 // Scene reload disposes IBL cubes; never leave a freed view in the RT descriptor cache.
                 rt.EnvMapView = default;
             }
 
-            VulkanRasterManager.ResetAllGlobalMeshAtlases();
+            // GPU already drained above — skip per-atlas WaitForGpuIdle (was 3× DeviceWaitIdle).
+            VulkanRasterManager.ResetAllGlobalMeshAtlases(assumeGpuIdle: true);
             VulkanRasterManager.ResetAllParticleSystems();
+            try { VulkanRasterManager.ResetAllShadowMaps(assumeGpuIdle: true); }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GameRenderer] ReleaseSceneGpuResources shadows: {ex.Message}");
+            }
+
+            // Skip Hi-Z for a few frames after reload — prev-frame depth is gone.
+            VulkanRasterManager.BumpHiZBypassAll(12);
+            Console.WriteLine($"[GameRenderer] ReleaseSceneGpuResources: done in {sw.ElapsedMilliseconds} ms (drained={drained})");
         }
 
         /// <summary>
@@ -200,6 +225,11 @@ namespace Virtual3D.Draw
             GameGuiMsaaQuality = MsaaQuality.Off;
             GpuDrivenInstances = true;
             CullMode = InstanceCullMode.GpuBvhCull;
+            EnableOcclusionCulling = true;
+            MeshletsEnabled = true;
+            MeshletFlux = true;
+            MeshletTriangleThreshold = 2048;
+            MeshletErrorPixels = 1f;
             EnableVolumetricFog = false;
             VolumetricShadowContrast = 1.85f;
             VolumetricShadowSoftness = 0.72f;
@@ -644,6 +674,7 @@ namespace Virtual3D.Draw
         /// </summary>
         public static void NotifyCullModeChanged()
         {
+            BenchGpuTiming.NotifyCullModeChanged();
             lock (_instances)
             {
                 foreach (var r in _instances)
@@ -667,6 +698,21 @@ namespace Virtual3D.Draw
                 return false;
             culled = rm.LastCullCulled;
             notCulled = rm.LastCullNotCulled;
+            return true;
+        }
+
+        /// <summary>Source triangle count and the Flux cut's triangle count for the last cluster dispatch (drawn count lags a frame or two).</summary>
+        public static bool TryGetFluxTriStats(out int originalTris, out int afterTris)
+        {
+            originalTris = 0;
+            afterTris = 0;
+            if (!MeshletsEnabled || !MeshletFlux)
+                return false;
+            var rm = Current?.RasterManager;
+            if (rm == null || rm.LastFluxOriginalTris <= 0)
+                return false;
+            originalTris = rm.LastFluxOriginalTris;
+            afterTris = Math.Max(0, rm.LastFluxDrawnTris);
             return true;
         }
 
@@ -781,9 +827,29 @@ namespace Virtual3D.Draw
         public static bool EnableGpuBvhNormalCones { get; set; } = false;
 
         /// <summary>
-        /// Prev-frame Hi-Z on GPU BVH leaves (safe hard test; skips large/coarse AABBs).
+        /// Prev-frame Hi-Z occlusion on GPU BVH leaves and flat instance_cull depth reject.
+        /// Toggle off (Tools → Settings → Culling) to diagnose pop-in / disappearing meshes.
         /// </summary>
-        public static bool EnableGpuBvhHzb { get; set; } = true;
+        private static bool _enableOcclusionCulling = true;
+        public static bool EnableGpuBvhHzb
+        {
+            get => _enableOcclusionCulling;
+            set => EnableOcclusionCulling = value;
+        }
+
+        /// <summary>Same as <see cref="EnableGpuBvhHzb"/> — Hi-Z occlusion for cull paths.</summary>
+        public static bool EnableOcclusionCulling
+        {
+            get => _enableOcclusionCulling;
+            set
+            {
+                if (_enableOcclusionCulling == value)
+                    return;
+                _enableOcclusionCulling = value;
+                // Force a few frames of bypass so toggling mid-session cannot leave a stale reject.
+                VulkanRasterManager.BumpHiZBypassAll(8);
+            }
+        }
 
         /// <summary>
         /// Fallback atlas size for directional CSM when a light has no ShadowResolution
@@ -975,6 +1041,50 @@ namespace Virtual3D.Draw
 
         /// <summary>Effective ODO runtime toggle (same as <see cref="OdoEnabled"/>).</summary>
         public static bool OdoRuntimeEnabled => false;
+
+        static bool _meshletsEnabled = true;
+        static bool _meshletFlux = true;
+        static int _meshletThreshold = 2048;
+        static int _meshletRevision;
+
+        /// <summary>Draw rigid meshes above <see cref="MeshletTriangleThreshold"/> as meshlets. Skeletal meshes stay on the hardware path.</summary>
+        public static bool MeshletsEnabled
+        {
+            get => _meshletsEnabled;
+            set
+            {
+                if (_meshletsEnabled == value)
+                    return;
+                _meshletsEnabled = value;
+                _meshletRevision++;
+            }
+        }
+
+        /// <summary>When set, coarse cluster levels replace detail that is under a pixel. Off draws the original meshlets only.</summary>
+        public static bool MeshletFlux
+        {
+            get => _meshletFlux;
+            set => _meshletFlux = value;
+        }
+
+        /// <summary>Meshes with fewer triangles stay on the normal draw.</summary>
+        public static int MeshletTriangleThreshold
+        {
+            get => _meshletThreshold;
+            set
+            {
+                int clamped = Math.Clamp(value, 64, 5_000_000);
+                if (clamped == _meshletThreshold)
+                    return;
+                _meshletThreshold = clamped;
+                _meshletRevision++;
+            }
+        }
+
+        public static int MeshletStructureRevision => _meshletRevision;
+
+        /// <summary>Flux cut: parent error above this many pixels, cluster error at or under it.</summary>
+        public static float MeshletErrorPixels { get; set; } = 1f;
 
         /// <summary>Target on-screen geometric error in pixels before a cluster refines.</summary>
         public static float OdoTargetErrorPixels { get; set; } = 0.5f;
@@ -1393,6 +1503,12 @@ namespace Virtual3D.Draw
         public static EnvironmentType ActiveEnvironmentType { get; set; } = EnvironmentType.CubeMap;
         /// <summary>When false, meshes skip image-based lighting (irradiance / specular env) regardless of environment type.</summary>
         public static bool EnableIBL { get; set; } = true;
+
+        /// <summary>
+        /// When true, deep umbras keep ~12% of the light (old soft fill). Off by default —
+        /// fully occluded receivers go black unless another light / IBL hits them.
+        /// </summary>
+        public static bool SoftShadowUmbraFloor { get; set; } = false;
         /// <summary>Solid background color when <see cref="ActiveEnvironmentType"/> is <see cref="EnvironmentType.Color"/>.</summary>
         public static Vector3 EnvironmentColor { get; set; } = new Vector3(0.12f, 0.13f, 0.16f);
         /// <summary>
@@ -1519,7 +1635,12 @@ namespace Virtual3D.Draw
             if (ProjectInfo.Mode != EngineMode.Editor)
                 Wait();
             else if (IsRenderTaskInFlight)
-                return;
+            {
+                // Scene replace must not skip Bake (Depot frame may still be finishing).
+                // Wait it out instead of returning with an empty ECS / atlas.
+                Console.WriteLine("[GameRenderer] Bake: waiting for in-flight render before scene bake");
+                WaitForActiveRenderTask();
+            }
             // Never DeviceWaitIdle here — on a shared device with tool previews / FrameSync live
             // it permanently tanks editor cadence to ~4–8 FPS. Fence-wait our own submits only.
             if (rt != null && !SkipRaytracePass && ProjectInfo.Mode != EngineMode.Editor)
@@ -1768,6 +1889,7 @@ namespace Virtual3D.Draw
 
         private static int _viewportImageCount;
         private static long _viewportFpsWindowStart;
+        private static float _viewportFpsEma = -1f;
 
         /// <summary>Count one finished viewport image. The overlay samples this about once a second.</summary>
         public static void NoteViewportImage()
@@ -1782,9 +1904,14 @@ namespace Virtual3D.Draw
             if (_viewportFpsWindowStart == 0)
                 _viewportFpsWindowStart = now;
             double seconds = (now - _viewportFpsWindowStart) / (double)System.Diagnostics.Stopwatch.Frequency;
-            if (seconds >= 0.5)
+            if (seconds >= 0.35)
             {
-                ViewportFramesPerSecond = (int)Math.Round(_viewportImageCount / seconds);
+                float instant = (float)(_viewportImageCount / seconds);
+                // EMA so uncapped Mailbox micro-variance does not thrash the overlay 280↔340.
+                _viewportFpsEma = _viewportFpsEma < 0f
+                    ? instant
+                    : _viewportFpsEma * 0.65f + instant * 0.35f;
+                ViewportFramesPerSecond = (int)Math.Round(_viewportFpsEma);
                 _viewportImageCount = 0;
                 _viewportFpsWindowStart = now;
             }
@@ -1801,14 +1928,28 @@ namespace Virtual3D.Draw
             TryRender(rt, camera, graph);
         }
 
-        public void Wait()
+        public void Wait() => Wait(System.Threading.Timeout.InfiniteTimeSpan);
+
+        /// <summary>
+        /// Wait for the in-flight render task. Use a finite timeout for StopPlay / scene
+        /// reload — infinite Wait hung Shift+Esc when a play frame never completed.
+        /// </summary>
+        public void Wait(TimeSpan timeout)
         {
             if (_activeRenderTask == null)
                 return;
 
             try
             {
-                _activeRenderTask.Wait();
+                if (timeout == System.Threading.Timeout.InfiniteTimeSpan)
+                {
+                    _activeRenderTask.Wait();
+                }
+                else if (!_activeRenderTask.Wait(timeout))
+                {
+                    Console.WriteLine(
+                        $"[GameRenderer] Wait: render task timed out after {timeout.TotalMilliseconds:0} ms");
+                }
             }
             catch (Exception ex)
             {

@@ -7,6 +7,121 @@ Newest sections at the top. Keep entries short and concrete.
 
 
 ---------------------------------------------------------------------------
+Cluster meshlets / Flux (VulkanRasterManager / GameRenderer)
+---------------------------------------------------------------------------
+Rigid meshes at or above GameRenderer.MeshletTriangleThreshold. Skeletal stays
+on the hardware vis draw. Built once per mesh (object space) with meshoptimizer
+cluster LOD: 64 verts / 126 tris, partition 16, 50% simplify, absolute error.
+Sloppy simplify is not used (it opens cracks). Wireframe keeps the edges of the
+selected clusters (filled draw, interior discarded) so the cage follows the
+Flux cut. It does not fall back to the original index buffer. Shaded stays filled.
+
+  MeshletsEnabled   — mesh shader vis. Flux off writes every leaf meshlet of an
+                      instance the BVH kept straight into the draw list (CPU).
+                      One mesh-task draw is capped at 65535 workgroups, so the
+                      list is split and gl_DrawID selects the chunk.
+                      Per-cluster frustum and cone tests are off. Back-face cull on
+                      the cluster draw is commented out until winding is checked.
+  MeshletFlux     — also picks coarser parents at the settings error (default 1px).
+                      Object-space error is scaled by the instance matrix.
+                      A cluster and the coarser one that replaces it share one
+                      sphere (the simplified vertices, not a grown bound), so the
+                      cut does not leave a hole between levels.
+                      Simplify is permissive. Smooth coincident vertices weld, so a UV seam
+                      does not split. A hard edge (normals differ) stays protected.
+                      Each group locks every open edge, and a simplify that would open
+                      a new one is discarded, so neighboring clusters keep the same
+                      border at every distance. Shown error is half the geometric
+                      error, so a small sphere on screen uses the coarse clusters.
+                      Those clusters keep the original vertex normals, interpolated
+                      across the triangle.
+                      Sloppy simplify is not used. The viewport overlay shows
+                      Original Tris and After Flux Tris.
+  Scene file        — RenderSettings stores occlusion culling, meshlets enable,
+                      Flux, triangle threshold, and error pixels
+  Tools → Settings → Meshlets
+
+Those instances are removed from the hardware vis draw (BVH leaf index high bit,
+cull flag bit2, CPU indirect index count 0). CPU / no-cull must stay on the C#
+vis path when that happens — native vis does not emit the mesh shader. ODO and
+MeshLodEnabled stay retired.
+
+
+---------------------------------------------------------------------------
+Soft mesh hide / pooled projectiles (GraphNode / BakeToECS)
+---------------------------------------------------------------------------
+Do NOT toggle IsActive/IsVisible to hide pooled bolts — that sets StructureDirty
+→ ecs.Clear() + multi-frame GPU Bake (hold-fire FPS cliff).
+
+  GraphNode.SetSubtreeMeshComponentsEnabled(node, enabled)  // no StructureDirty
+  BakeToECS respects NodeComponent.IsEnabled (soft deactivate / re-arm EntityID)
+  Preferred park: keep meshes enabled, teleport to a far HoldingPose (frustum cull)
+
+Pooled weapon bolts (NegativePlus ItemProjectile) use HoldingPose + never AddRoot
+after prewarm.
+
+
+---------------------------------------------------------------------------
+GPU particles (ParticleSystemManager / PlayFX)
+---------------------------------------------------------------------------
+Billboards are GPU-sim + indirect draw. Hot path rules:
+
+  GpuParticleEmitterRegistry — generation-cached SnapshotSpan (no ToArray/frame)
+  RegisterEmitter resolves bindless textures on the game thread
+  UploadSpawnRequests — single heap staging pass (never stackalloc / re-Collect)
+  NeedsGpuSimulation — skip compute when no active emitters and alive==0
+  CurrentScene.PlayFX — pools AutoDestroy nodes per FX path (ClearPlayFxPool on Clear)
+
+Do not LoadTexture inside CollectActiveSpawnRequests.
+
+
+---------------------------------------------------------------------------
+Shadow pose serials (GameGraph / VsmClipmapBridge)
+---------------------------------------------------------------------------
+Caster pose commits split by MovementType:
+
+  GameGraph.ShadowDynamicPoseSerial  — Dynamic movers only
+  GameGraph.ShadowStaticPoseSerial   — Static movers (clipmaps ignore)
+  GameGraph.ShadowPoseSerial         — either (Hi-Z / BVH)
+
+Directional clipmaps: geometry epoch rebuilds the full object list; dynamic
+pose → RefreshVsmDynamics + dirty-volume page redraw; static pose does not
+update VSM Models (static shadows stay put until mesh/structure change or
+light scroll). Traditional spot maps invalidate on Dynamic pose only.
+NotifyShadowPoseChanged(MovementType).
+
+
+---------------------------------------------------------------------------
+Scene replace GPU free (ResourceManager / VulkanRT / GameRenderer)
+---------------------------------------------------------------------------
+On every scene load/New Scene, after roots are unbound:
+
+  GameRenderer.ReleaseSceneGpuResources()
+    → VulkanRTManager.ClearMeshCache (TLAS/BLAS + ClearTextureCache slots)
+    → raster atlas + particle + shadow map reset
+  ResourceManager.ClearModelCache()          // dispose owned ImportedModel prototypes
+  ResourceManager.PurgeSceneTextureCache()   // dispose non-GUI scene Tex2D
+  GameGraph.InvalidatePickStructure()        // drop ScenePick GPU mesh buffers
+
+After Bake: ResourceManager.ReleaseRetainedTextureCpuPixels().
+Do not purge textures while the previous graph is still live. Vulkan free is
+main-thread after idle — not GC finalizers.
+
+
+---------------------------------------------------------------------------
+IToolBar second row (Virtual3D.UI.IToolBar)
+---------------------------------------------------------------------------
+Optional second strip for centered chrome (e.g. play/pause).
+
+  toolbar.AddTool(cluster, row: 1);   // 0 = primary (default), 1 = second
+  tool.HorizontalAnchor = UIAnchorX.Center;  // center within that row
+  MeasureDockSpan() → 36 or 72 when HasSecondRow (top/bottom dock)
+
+Overflow "More" follows the row that has left-anchored tools. S3DEditor:
+Playback centered on row 0; Transform/Mode/Snap/Camera on row 1.
+
+
+---------------------------------------------------------------------------
 FsrFrameGraph (Virtual3D.Draw.FsrFrameGraph / FsrLifecycleState)
 ---------------------------------------------------------------------------
 FSR3 upscale-only stage ownership. Native (Off) is the hot path — no FSR

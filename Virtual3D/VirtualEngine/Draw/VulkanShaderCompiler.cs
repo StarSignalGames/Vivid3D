@@ -731,7 +731,7 @@ namespace Virtual3D.Draw
 
             // Use --target-env spirv1.6 for glslang; -I enables #include for shared headers
             string includeDir = Path.GetDirectoryName(src) ?? SHADER_DIR;
-            string args = $"--target-env spirv1.6 -I\"{includeDir}\" -V \"{src}\" -o \"{target}\"";
+            string args = $"--target-env spirv1.6 -R -I\"{includeDir}\" -V \"{src}\" -o \"{target}\"";
 
             var startInfo = new ProcessStartInfo
             {
@@ -802,7 +802,7 @@ namespace Virtual3D.Draw
                         defineArgs += $" -D{macro.Trim()}";
                 }
             }
-            string args = $"--target-env spirv1.6{includeArgs}{defineArgs} -V \"{src}\" -o \"{target}\"";
+            string args = $"--target-env spirv1.6 -R{includeArgs}{defineArgs} -V \"{src}\" -o \"{target}\"";
             
             var startInfo = new ProcessStartInfo
             {

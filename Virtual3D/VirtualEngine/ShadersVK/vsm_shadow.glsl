@@ -303,17 +303,25 @@ float ShadowVsm(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
     float soft = (ld.lightType == VSM_LIGHT_POINT)
         ? vsmPointSoftShadow(biasedWorldPos, ldSoft, virtualRes, receiverZ, bias, map)
         : vsm2DSoftShadow(biasedWorldPos, ldSoft, virtualRes, receiverZ, bias, map);
+    // Soft umbra floor: deferred packs bit 24 of push.uFroxelGridZ when enabled.
+    // Default 0 = fully black deep umbras (Tools → Settings → Lighting).
+#if defined(HAS_CLUSTER_PUSH_UMBRA)
+    float umbraFloor = ((push.uFroxelGridZ >> 24) & 1) != 0 ? 0.12 : 0.0;
+#else
+    float umbraFloor = 0.0;
+#endif
+
     if (soft >= 0.0)
-        return mix(0.12, 1.0, soft); // ambient floor in deep umbra
+        return mix(umbraFloor, 1.0, soft);
 
     if (ld.lightType == VSM_LIGHT_POINT) {
         float pcf = vsmPointHardPcf(biasedWorldPos, ld, virtualRes, receiverZ, bias, map);
         if (pcf >= 0.0)
-            return mix(0.12, 1.0, pcf);
-        return mix(0.12, 1.0, vsmPointShadowMain(biasedWorldPos, ld, virtualRes, receiverZ, bias));
+            return mix(umbraFloor, 1.0, pcf);
+        return mix(umbraFloor, 1.0, vsmPointShadowMain(biasedWorldPos, ld, virtualRes, receiverZ, bias));
     }
 
-    return mix(0.12, 1.0, vsmPcfAtlas(map.atlasUv, receiverZ, vsmGlobals, bias));
+    return mix(umbraFloor, 1.0, vsmPcfAtlas(map.atlasUv, receiverZ, vsmGlobals, bias));
 }
 
 #endif

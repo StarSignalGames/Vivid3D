@@ -1359,8 +1359,15 @@ namespace Virtual3D.UI
                 if (binder.Slider != null && GameUI.MouseLockedControl != binder.Slider && !isMixed && val != null)
                 {
                     var range = GetPropertyRange(binder.Property);
-                    float fVal = (float)Convert.ChangeType(binder.VectorIndex >= 0 ? GetVectorValue(val, binder.VectorIndex) : val, typeof(float));
-                    binder.Slider.Value = Math.Clamp((fVal - range.min) / (range.max - range.min), 0, 1);
+                    float span = range.max - range.min;
+                    if (span > 1e-6f)
+                    {
+                        float fVal = (float)Convert.ChangeType(binder.VectorIndex >= 0 ? GetVectorValue(val, binder.VectorIndex) : val, typeof(float));
+                        binder.Slider.Value = Math.Clamp((fVal - range.min) / span, 0, 1);
+                        binder.Slider.FillOrigin = range.min < 0f && range.max > 0f
+                            ? -range.min / span
+                            : null;
+                    }
                 }
 
                 // Update Modified Indicator (Always, even if focused)
@@ -4971,67 +4978,70 @@ namespace Virtual3D.UI
                 object? originalVal = null;
                 bool sliderDragCaptured = false;
 
-                if (propType == typeof(float) || (propType == typeof(int) && (min != 0 || max != 10)))
+                if (max > min)
                 {
-                    if (max > min)
+                    float span = max - min;
+                    slider = new ISlider
                     {
-                        slider = new ISlider { Size = new Vector2(valWidth - 60, 24), Value = Math.Clamp(((startValue ?? 0) - min) / (max - min), 0, 1) };
-                        slider.OnRightClick = () => ShowPropertyRangePopup(prop, slider, propType);
-                        // RenderScale rebuilds all Vulkan RTs — live slider writes mid-drag raced
-                        // Draw2D (destroyed UiStable ImageView → invalid CB / Debug crash).
-                        bool deferLiveGpuWrite = string.Equals(prop.Name, "RenderScale", StringComparison.Ordinal);
+                        Size = new Vector2(valWidth - 60, 24),
+                        Value = Math.Clamp(((startValue ?? 0) - min) / span, 0, 1),
+                        FillOrigin = min < 0f && max > 0f ? -min / span : null
+                    };
+                    slider.OnRightClick = () => ShowPropertyRangePopup(prop, slider, propType);
+                    // RenderScale rebuilds all Vulkan RTs — live slider writes mid-drag raced
+                    // Draw2D (destroyed UiStable ImageView → invalid CB / Debug crash).
+                    bool deferLiveGpuWrite = string.Equals(prop.Name, "RenderScale", StringComparison.Ordinal);
 
-                        slider.OnValueChanged = (v) => {
-                            // Only apply from real slider drags. Text typing also assigns
-                            // slider.Value for the thumb — that must not re-capture baselines
-                            // after live WritePropertyToAllTargets already ran.
-                            bool fromDrag = ReferenceEquals(GameUI.MouseLockedControl, slider);
-                            if (!fromDrag)
-                                return;
+                    slider.OnValueChanged = (v) => {
+                        // Only apply from real slider drags. Text typing also assigns
+                        // slider.Value for the thumb — that must not re-capture baselines
+                        // after live WritePropertyToAllTargets already ran.
+                        bool fromDrag = ReferenceEquals(GameUI.MouseLockedControl, slider);
+                        if (!fromDrag)
+                            return;
 
-                            if (!sliderDragCaptured)
-                            {
-                                originalVal = prop.GetValue(_target);
-                                CaptureMultiEditBaselines(prop);
-                                sliderDragCaptured = true;
-                            }
+                        if (!sliderDragCaptured)
+                        {
+                            originalVal = prop.GetValue(_target);
+                            CaptureMultiEditBaselines(prop);
+                            sliderDragCaptured = true;
+                        }
+                        float fval = min + v * (max - min);
+                        if (propType == typeof(int)) fval = MathF.Round(fval);
+
+                        // Ternary int/float promotes to float before boxing — cast through object.
+                        object finalVal = propType == typeof(int) ? (object)(int)fval : fval;
+                        if (!deferLiveGpuWrite)
+                            WritePropertyToAllTargets(prop, finalVal);
+                        input.SetValue(Convert.ToDouble(finalVal, System.Globalization.CultureInfo.InvariantCulture), notify: false);
+                    };
+
+                    slider.OnDragEnd = (v) => {
+                        if (deferLiveGpuWrite && sliderDragCaptured)
+                        {
                             float fval = min + v * (max - min);
                             if (propType == typeof(int)) fval = MathF.Round(fval);
-
-                            // Ternary int/float promotes to float before boxing — cast through object.
                             object finalVal = propType == typeof(int) ? (object)(int)fval : fval;
-                            if (!deferLiveGpuWrite)
-                                WritePropertyToAllTargets(prop, finalVal);
+                            WritePropertyToAllTargets(prop, finalVal);
                             input.SetValue(Convert.ToDouble(finalVal, System.Globalization.CultureInfo.InvariantCulture), notify: false);
-                        };
-
-                        slider.OnDragEnd = (v) => {
-                            if (deferLiveGpuWrite && sliderDragCaptured)
-                            {
-                                float fval = min + v * (max - min);
-                                if (propType == typeof(int)) fval = MathF.Round(fval);
-                                object finalVal = propType == typeof(int) ? (object)(int)fval : fval;
-                                WritePropertyToAllTargets(prop, finalVal);
-                                input.SetValue(Convert.ToDouble(finalVal, System.Globalization.CultureInfo.InvariantCulture), notify: false);
-                            }
-                            sliderDragCaptured = false;
-                            var currentVal = prop.GetValue(_target);
-                            if (ShouldCommitPropertyChange(prop, originalVal, currentVal))
-                            {
-                                var targetObjLocal = prop.TargetObject ?? _target;
-                                if (prop.Info != null)
-                                    PushPropertyChange(prop, targetObjLocal, originalVal, currentVal);
-                                else
-                                    prop.SetValue(_target, currentVal);
-
-                                originalVal = currentVal;
-                            }
+                        }
+                        sliderDragCaptured = false;
+                        var currentVal = prop.GetValue(_target);
+                        if (ShouldCommitPropertyChange(prop, originalVal, currentVal))
+                        {
+                            var targetObjLocal = prop.TargetObject ?? _target;
+                            if (prop.Info != null)
+                                PushPropertyChange(prop, targetObjLocal, originalVal, currentVal);
                             else
-                            {
-                                ClearMultiEditBaselines();
-                            }
-                        };
-                    }
+                                prop.SetValue(_target, currentVal);
+
+                            originalVal = currentVal;
+                        }
+                        else
+                        {
+                            ClearMultiEditBaselines();
+                        }
+                    };
                 }
 
                 input.OnFocusGained = (t) =>
@@ -5459,12 +5469,22 @@ namespace Virtual3D.UI
                 if (GameUI.ActiveContextMenu != null && GameUI.ActiveContextMenu.IsVisible)
                     GameUI.ActiveContextMenu.Close();
                 bool canPaste = prop.CanWrite && _propertyClipboard != null && _propertyClipboard.GetType() == prop.PropertyType;
+                bool canEditRange = prop.PropertyType == typeof(float) || prop.PropertyType == typeof(int);
                 var ctx = new IVerticalMenu();
                 ctx.AddItem(new IMenuItem(GameUI.L("Reset to Default"), () => ResetValue(prop)) { IsEnabled = prop.CanWrite });
                 ctx.AddSeparator();
                 ctx.AddItem(new IMenuItem(GameUI.L("Copy Value"), () => _propertyClipboard = prop.GetValue(_target)));
                 ctx.AddItem(new IMenuItem(GameUI.L("Paste Value"), () => PasteValue(prop)) { IsEnabled = canPaste });
                 ctx.AddItem(new IMenuItem(GameUI.L("Copy Property Name"), () => GameInput.ClipboardString = prop.Name));
+                if (canEditRange)
+                {
+                    ctx.AddSeparator();
+                    ctx.AddItem(new IMenuItem(GameUI.L("Edit Slider Range…"), () =>
+                    {
+                        if (prop.PropertyType != null)
+                            ShowPropertyRangePopup(prop, anchor, prop.PropertyType);
+                    }));
+                }
                 ctx.AddSeparator();
                 ctx.AddItem(new IMenuItem(GameUI.L(PropertyIsPinned(prop) ? "Unpin" : "Pin to Top"), () => TogglePinned(prop)));
                 ctx.AddSeparator();
@@ -5475,7 +5495,9 @@ namespace Virtual3D.UI
                 return;
             }
 
-            var menu = new IVBox { Size = new Vector2(140, 72), Padding = new Vector4(2), BackgroundColor = new Vector4(0.15f, 0.15f, 0.18f, 1.0f) };
+            bool canEditRangeLegacy = prop.PropertyType == typeof(float) || prop.PropertyType == typeof(int);
+            float menuH = canEditRangeLegacy ? 96f : 72f;
+            var menu = new IVBox { Size = new Vector2(140, menuH), Padding = new Vector4(2), BackgroundColor = new Vector4(0.15f, 0.15f, 0.18f, 1.0f) };
             menu.Position = anchor.GetAbsolutePosition() + new Vector2(20, 10);
             
             var resetBtn = new TextButton { Text = "Reset to Default", Size = new Vector2(136, 22), TextScale = 0.65f };
@@ -5499,6 +5521,16 @@ namespace Virtual3D.UI
             menu.AddChild(resetBtn);
             menu.AddChild(copyBtn);
             menu.AddChild(pasteBtn);
+
+            if (canEditRangeLegacy && prop.PropertyType != null)
+            {
+                var rangeBtn = new TextButton { Text = "Edit Slider Range…", Size = new Vector2(136, 22), TextScale = 0.65f };
+                rangeBtn.OnClick = () => {
+                    OwnerUI?.Roots.Remove(menu);
+                    ShowPropertyRangePopup(prop, anchor, prop.PropertyType);
+                };
+                menu.AddChild(rangeBtn);
+            }
 
             // Add to GameUI.Roots to overlay everything
             OwnerUI?.Roots.Add(menu);

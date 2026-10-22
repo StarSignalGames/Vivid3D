@@ -122,6 +122,8 @@ namespace Virtual3D.Core
             Profiler.EnableBaselineReporting = _prevBaselineReporting;
             Profiler.ResetSamples();
 
+            try { BenchGpuTiming.FlushNow(); } catch { }
+
             Console.WriteLine($"[EditorProfilerCapture] Done. Report: {path}");
 
             try

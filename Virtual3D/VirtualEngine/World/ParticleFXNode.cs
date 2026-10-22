@@ -524,9 +524,44 @@ namespace Virtual3D.World
                 }
                 if (!anyPlaying)
                 {
+                    // Weapon / impact one-shots: recycle into PlayFX pool (keep loaded layers).
+                    if (CurrentScene.TryRecyclePlayFx(this))
+                        return;
                     ClearEffects();
                     CurrentScene.Destroy(this);
                 }
+            }
+        }
+
+        /// <summary>True when spawned via <see cref="CurrentScene.PlayFX"/> and eligible for pooling.</summary>
+        internal bool IsPlayFxPooled { get; set; }
+
+        /// <summary>Park for PlayFX reuse: unregister GPU emitters, keep loaded FX layers.</summary>
+        internal void ParkForPlayFxPool()
+        {
+            _begunThisPlay = false;
+            Shutdown();
+            IsActive = false;
+            IsVisible = false;
+        }
+
+        /// <summary>Re-arm a pooled PlayFX node at a new world position without reloading the asset.</summary>
+        internal void ReactivateFromPlayFxPool(Vector3 worldPosition, ParticleSystemManager? particles)
+        {
+            LocalPosition = worldPosition;
+            IsActive = true;
+            IsVisible = true;
+            AutoDestroyWhenFinished = true;
+            IsPlayFxPooled = true;
+            if (!ReferenceEquals(_particles, particles))
+            {
+                BindParticleSystem(particles);
+            }
+            else
+            {
+                UpdateWorldTransform(Parent is GraphNode p ? p.WorldMatrix : Matrix4.Identity);
+                foreach (var fx in _effects)
+                    fx.SyncGpuEmitters();
             }
         }
 

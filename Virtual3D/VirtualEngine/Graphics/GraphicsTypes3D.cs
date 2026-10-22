@@ -163,6 +163,8 @@ namespace Virtual3D.Graphics
         public ulong SizeBytes;
         public GPUBufferUsageFlags Usage;
         public GPUMemoryUsage Memory;
+        /// <summary>Optional trace / debug label (not a Vulkan object name). Managed string — not blittable.</summary>
+        public string? DebugName;
     }
 
     [StructLayout(LayoutKind.Sequential)]

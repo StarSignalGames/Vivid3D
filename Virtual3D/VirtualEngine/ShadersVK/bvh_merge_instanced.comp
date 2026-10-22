@@ -1,0 +1,68 @@
+#version 450
+// Collapse consecutive same-mesh BVH draws (instanceCount=1 each) into one
+// DrawIndexedIndirect with InstanceCount=K. Culled instances stay packed;
+// firstInstance points at the start of each contiguous run (post material-sort).
+
+layout(local_size_x = 1) in;
+
+struct DrawCommand {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int  vertexOffset;
+    uint firstInstance;
+};
+
+layout(std430, set = 0, binding = 0) buffer Cmds { DrawCommand cmds[]; };
+layout(std430, set = 0, binding = 1) buffer Meta {
+    uint drawCount;
+    uint visibleInstances;
+    uint pad1;
+    uint pad2;
+};
+
+layout(push_constant) uniform P {
+    uint maxCmds;
+} pc;
+
+void main()
+{
+    uint n = min(drawCount, pc.maxCmds);
+    if (n == 0u)
+        return;
+
+    uint totalInst = 0u;
+    for (uint i = 0u; i < n; i++)
+        totalInst += max(cmds[i].instanceCount, 1u);
+    visibleInstances = totalInst;
+
+    uint outN = 0u;
+    uint i = 0u;
+    while (i < n)
+    {
+        DrawCommand base = cmds[i];
+        uint count = max(base.instanceCount, 1u);
+        uint first = base.firstInstance;
+        uint j = i + 1u;
+        while (j < n)
+        {
+            DrawCommand c = cmds[j];
+            if (c.indexCount != base.indexCount
+                || c.firstIndex != base.firstIndex
+                || c.vertexOffset != base.vertexOffset)
+                break;
+            count += max(c.instanceCount, 1u);
+            j++;
+        }
+        DrawCommand m;
+        m.indexCount = base.indexCount;
+        m.instanceCount = count;
+        m.firstIndex = base.firstIndex;
+        m.vertexOffset = base.vertexOffset;
+        m.firstInstance = first;
+        cmds[outN] = m;
+        outN++;
+        i = j;
+    }
+    drawCount = outN;
+}

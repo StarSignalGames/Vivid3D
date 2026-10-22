@@ -119,7 +119,8 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
     item[clusterIdx].count = 0;
 
     // Write phase
-    uint maxAssignments = uint(uGridSize.x * uGridSize.y * uGridSize.z * 256);
+    // Must match VulkanRasterManager.ClusterMaxLightsPerCluster.
+    uint maxAssignments = uint(uGridSize.x * uGridSize.y * uGridSize.z * 32);
     for (int i = 0; i < uLightCount; i++)
     {
         if (lightAffectsCluster(i, clusterMin, clusterMax))

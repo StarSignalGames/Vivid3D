@@ -29,6 +29,13 @@ namespace Virtual3D.UI
             }
         }
 
+        /// <summary>
+        /// When set (0–1), fill is drawn from this origin to <see cref="Value"/>
+        /// instead of from the left edge. Used for bipolar property ranges (min &lt; 0 &lt; max).
+        /// </summary>
+        [Browsable(false)]
+        public float? FillOrigin { get; set; }
+
         [Browsable(false)]
         public Action<float>? OnValueChanged;
         [Browsable(false)]
@@ -138,9 +145,7 @@ namespace Virtual3D.UI
                 if (trackW > 0.5f)
                     renderer.DrawRoundedRect(trackPos, new Vector2(trackW, trackH), track, trackRadius, BlendMode.Solid);
 
-                float fillW = Math.Clamp(trackW * Value, 0f, trackW);
-                if (fillW > 0.5f)
-                    renderer.DrawRoundedRect(trackPos, new Vector2(fillW, trackH), accent, Math.Min(trackRadius, fillW * 0.5f), BlendMode.Solid);
+                DrawFill(renderer, trackPos, trackW, trackH, trackRadius, accent);
 
                 float thumbR = 5f + _hotT;
                 float thumbD = thumbR * 2f;
@@ -171,13 +176,7 @@ namespace Virtual3D.UI
 
             Vector4 fillTop = Vector4.Lerp(theme.SliderFillTopColor, accent * new Vector4(0.78f, 0.78f, 0.78f, 1f) + new Vector4(0.08f, 0.08f, 0.10f, 0f), 0.82f);
             Vector4 fillBottom = Vector4.Lerp(theme.SliderFillBottomColor, accent * new Vector4(0.56f, 0.56f, 0.56f, 1f) + new Vector4(0.04f, 0.04f, 0.06f, 0f), 0.82f);
-            float fillWLegacy = Math.Clamp(trackWLegacy * Value, 0f, trackWLegacy);
-            if (fillWLegacy > 0.5f)
-            {
-                float fillRadius = Math.Min(trackRadiusLegacy, fillWLegacy * 0.5f);
-                renderer.DrawRoundedRectGradientVertical(trackPosLegacy, new Vector2(fillWLegacy, trackHLegacy), fillTop, fillBottom, fillRadius, BlendMode.Solid);
-                renderer.DrawRect(trackPosLegacy + new Vector2(1, 1), new Vector2(Math.Max(0f, fillWLegacy - 2), 1), new Vector4(1f, 1f, 1f, 0.12f), null, BlendMode.Alpha);
-            }
+            DrawFill(renderer, trackPosLegacy, trackWLegacy, trackHLegacy, trackRadiusLegacy, fillTop, fillBottom);
 
             float handleW = active ? 9f : 7f;
             float handleH = active ? 16f : 14f;
@@ -203,6 +202,43 @@ namespace Virtual3D.UI
             _isDragging = false;
             if (GameUI.MouseLockedControl == this)
                 GameUI.MouseLockedControl = null;
+        }
+
+        private void DrawFill(Draw2D renderer, Vector2 trackPos, float trackW, float trackH, float trackRadius, Vector4 color)
+        {
+            if (!TryGetFillSegment(trackW, out float fillX, out float fillW) || fillW <= 0.5f)
+                return;
+
+            float fillRadius = Math.Min(trackRadius, fillW * 0.5f);
+            var fillPos = new Vector2(trackPos.X + fillX, trackPos.Y);
+            renderer.DrawRoundedRect(fillPos, new Vector2(fillW, trackH), color, fillRadius, BlendMode.Solid);
+        }
+
+        private void DrawFill(Draw2D renderer, Vector2 trackPos, float trackW, float trackH, float trackRadius, Vector4 fillTop, Vector4 fillBottom)
+        {
+            if (!TryGetFillSegment(trackW, out float fillX, out float fillW) || fillW <= 0.5f)
+                return;
+
+            float fillRadius = Math.Min(trackRadius, fillW * 0.5f);
+            var fillPos = new Vector2(trackPos.X + fillX, trackPos.Y);
+            renderer.DrawRoundedRectGradientVertical(fillPos, new Vector2(fillW, trackH), fillTop, fillBottom, fillRadius, BlendMode.Solid);
+            renderer.DrawRect(fillPos + new Vector2(1, 1), new Vector2(Math.Max(0f, fillW - 2), 1), new Vector4(1f, 1f, 1f, 0.12f), null, BlendMode.Alpha);
+        }
+
+        private bool TryGetFillSegment(float trackW, out float fillX, out float fillW)
+        {
+            float end = Math.Clamp(trackW * Value, 0f, trackW);
+            if (FillOrigin is float originNorm)
+            {
+                float origin = Math.Clamp(trackW * originNorm, 0f, trackW);
+                fillX = Math.Min(origin, end);
+                fillW = Math.Abs(end - origin);
+                return fillW > 0.01f;
+            }
+
+            fillX = 0f;
+            fillW = end;
+            return fillW > 0.01f;
         }
 
         private static Vector4 ScaleColor(Vector4 color, float factor) =>

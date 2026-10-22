@@ -1199,5 +1199,7 @@
     "Exporting Project Audit":  "プロジェクト監査を書き出し中",
     "Preparing project audit...":  "プロジェクト監査を準備しています...",
     "A project audit export is already running.":  "プロジェクト監査の書き出しはすでに実行中です。",
-    "Project Audit":  "プロジェクト監査"
+    "Project Audit":  "プロジェクト監査",
+    "Run With New Scene":  "新規シーンで起動",
+    "Open without loading the last scene":  "前回のシーンを読み込まずに開く"
 }

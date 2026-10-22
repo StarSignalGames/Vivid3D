@@ -113,61 +113,33 @@ namespace Virtual3D.World
             return node;
         }
 
+        /// <summary>
+        /// UV sphere. Default ~1k tris; pass <paramref name="targetTriangleCount"/> (e.g. 20000)
+        /// for denser meshes (Benchmark scenes). Triangle count ≈ segments×rings×2.
+        /// </summary>
         public static GraphNode CreateSphere(float radius = 0.5f, int segments = 32, int rings = 16)
         {
-            List<Vertex> vertices = new List<Vertex>();
-            List<uint> indices = new List<uint>();
-
-            for (int r = 0; r <= rings; r++)
-            {
-                float phi = (float)Math.PI * r / rings;
-                float sinPhi = (float)Math.Sin(phi);
-                float cosPhi = (float)Math.Cos(phi);
-
-                for (int s = 0; s <= segments; s++)
-                {
-                    float theta = (float)(2.0 * Math.PI * s / segments);
-                    float sinTheta = (float)Math.Sin(theta);
-                    float cosTheta = (float)Math.Cos(theta);
-
-                    Vector3 normal = new Vector3(sinPhi * cosTheta, cosPhi, sinPhi * sinTheta);
-                    Vector3 position = normal * radius;
-                    Vector2 uv = new Vector2((float)s / segments, (float)r / rings);
-                    Vector3 tangent = new Vector3(-sinTheta, 0, cosTheta);
-                    tangent -= normal * Vector3.Dot(normal, tangent);
-                    float tanLenSq = tangent.LengthSquared;
-                    if (tanLenSq > 1e-10f)
-                        tangent /= MathF.Sqrt(tanLenSq);
-                    else
-                        tangent = MathF.Abs(normal.Y) < 0.999f
-                            ? Vector3.Normalize(Vector3.Cross(Vector3.UnitY, normal))
-                            : Vector3.UnitX;
-
-                    vertices.Add(new Vertex(position, normal, uv, tangent, Vector4.One));
-                }
-            }
-
-            for (int r = 0; r < rings; r++)
-            {
-                for (int s = 0; s < segments; s++)
-                {
-                    uint i0 = (uint)(r * (segments + 1) + s);
-                    uint i1 = i0 + 1;
-                    uint i2 = (uint)((r + 1) * (segments + 1) + s);
-                    uint i3 = i2 + 1;
-
-                    indices.Add(i0); indices.Add(i1); indices.Add(i2);
-                    indices.Add(i1); indices.Add(i3); indices.Add(i2);
-                }
-            }
-
             var node = new GraphNode();
             node.Name = "Sphere";
             node.ProceduralPrimitive = ProceduralPrimitiveType.Sphere;
             var meshComp = new StaticMeshComponent();
-            meshComp.Mesh = new Mesh(vertices.ToArray(), indices.ToArray());
+            meshComp.Mesh = Mesh.CreateUvSphere(radius, segments, rings);
             meshComp.Material = new MaterialPBR();
             node.AddComponent(meshComp);
+            return node;
+        }
+
+        /// <summary>
+        /// UV sphere sized to about <paramref name="targetTriangleCount"/> triangles
+        /// (Benchmark: 20 000 faces per sphere).
+        /// </summary>
+        public static GraphNode CreateSphereTargetFaces(float radius, int targetTriangleCount)
+        {
+            Mesh.ChooseUvSphereDivisions(targetTriangleCount, out int segments, out int rings);
+            var node = CreateSphere(radius, segments, rings);
+            // Dense spheres are not the low-poly editor primitive — clear so restore
+            // does not replace with the default 32×16 mesh on scene reload.
+            node.ProceduralPrimitive = ProceduralPrimitiveType.None;
             return node;
         }
         public static GraphNode CreatePlane(float size = 1.0f)

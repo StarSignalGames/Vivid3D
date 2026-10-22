@@ -92,6 +92,8 @@ void main() {
         for (uint d = 0u; d < push.dirtyCount && !dirtyHit; d++)
             dirtyHit = Overlaps(dirties[d], req);
     }
+    // forceStatic = full window wipe. Otherwise dirty volumes (prev+curr dynamic AABBs,
+    // plus any static set changes) mark only overlapped pages for clear+redraw.
     bool rebuild = alloc || push.forceStatic != 0u || dirtyHit;
     sNeedAlloc[i] = alloc ? 1u : 0u;
     sNeedStatic[i] = (!alloc && rebuild) ? 1u : 0u;
@@ -100,6 +102,15 @@ void main() {
     if (rebuild && push.dynamicCount > 0u) {
         for (uint d = 0u; d < push.dynamicCount && !hit; d++)
             hit = Overlaps(dynamics[d], req);
+    }
+    // dynamicMoved with no dirty volumes: still refresh pages that current dynamics cover.
+    if (!rebuild && push.dynamicMoved != 0u && idMatch && push.dynamicCount > 0u) {
+        for (uint d = 0u; d < push.dynamicCount && !hit; d++)
+            hit = Overlaps(dynamics[d], req);
+        if (hit) {
+            rebuild = true;
+            sNeedStatic[i] = 1u;
+        }
     }
     sNeedDynamic[i] = hit ? 1u : 0u;
     pages[i] = page;

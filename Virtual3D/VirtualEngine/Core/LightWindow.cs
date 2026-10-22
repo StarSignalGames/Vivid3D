@@ -31,6 +31,7 @@ namespace Virtual3D.Core
         private double _fpsTimer = 0;
         private int _fpsCount = 0;
         private int _currentFps = 0;
+        private float _fpsEma = -1f;
         public int FPS => _currentFps;
         private bool _titleDirtyCached;
         private string? _cachedWindowTitle;
@@ -520,15 +521,17 @@ namespace Virtual3D.Core
                 if (canEnd)
                     EndSplashInternal();
 
-                // FPS Calculation
+                // FPS Calculation (EMA — matches main update path)
                 _fpsTimer += args.Time;
                 _fpsCount++;
-                if (_fpsTimer >= 1.0)
+                if (_fpsTimer >= 0.5)
                 {
-                    _currentFps = _fpsCount;
+                    float instant = (float)(_fpsCount / _fpsTimer);
+                    _fpsEma = _fpsEma < 0f ? instant : _fpsEma * 0.7f + instant * 0.3f;
+                    _currentFps = (int)Math.Round(_fpsEma);
                     GameManager.FPS = _currentFps;
                     _fpsCount = 0;
-                    _fpsTimer -= 1.0;
+                    _fpsTimer = 0.0;
                 }
                 EditorPerfSample.OnFrame(args.Time, _currentFps);
                 EditorProfilerCapture.OnFrame(args.Time, _currentFps);
@@ -642,15 +645,17 @@ namespace Virtual3D.Core
             NotificationManager.LateFrame(args);
             GameInput.Update((float)args.Time);
 
-            // FPS Calculation
+            // FPS Calculation (EMA — raw 1s buckets jump wildly under uncapped Mailbox).
             _fpsTimer += args.Time;
             _fpsCount++;
-            if (_fpsTimer >= 1.0)
+            if (_fpsTimer >= 0.5)
             {
-                _currentFps = _fpsCount;
+                float instant = (float)(_fpsCount / _fpsTimer);
+                _fpsEma = _fpsEma < 0f ? instant : _fpsEma * 0.7f + instant * 0.3f;
+                _currentFps = (int)Math.Round(_fpsEma);
                 GameManager.FPS = _currentFps;
                 _fpsCount = 0;
-                _fpsTimer -= 1.0;
+                _fpsTimer = 0.0;
             }
             EditorPerfSample.OnFrame(args.Time, _currentFps);
             EditorProfilerCapture.OnFrame(args.Time, _currentFps);

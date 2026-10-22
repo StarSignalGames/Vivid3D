@@ -6,6 +6,6 @@ struct BvhCullParams {
     float occlBias;
     float focalPx;
     float screenH;
-    uint  flags;     // bit0 = subpixel, bit1 = HZB occlusion enable
+    uint  flags;     // bit0 = subpixel, bit1 = HZB occlusion, bit2 = meshlet draw (skip HW tris)
     uint  bypassHzb; // 1 = skip Hi-Z (camera move / cold start)
 };

@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using Virtual3D.Core;
 using Virtual3D.Graphics;
 using Virtual3D.Graphics.DX12;
 
@@ -375,7 +376,14 @@ namespace Virtual3D.Draw
             }
             Console.WriteLine($"[IBLProcessorDX12] HDR ready {hdr.Width}x{hdr.Height} format={hdr.HalTexture.Format}");
 
-            const int res = 1024;
+            // Match material TextureQuality (same tiers as Vulkan IBLProcessor).
+            int res = EngineSettings.Current.TextureQuality switch
+            {
+                TextureQuality.Low => 256,
+                TextureQuality.Mid => 512,
+                TextureQuality.High => 512,
+                _ => 1024
+            };
             uint mips = (uint)Math.Floor(Math.Log2(res)) + 1;
             var env = CreateCube((uint)res, mips, TextureUsage.Sampled | TextureUsage.Storage | TextureUsage.TransferSrc | TextureUsage.TransferDst);
             var envUav = CubeUav(env, 0);

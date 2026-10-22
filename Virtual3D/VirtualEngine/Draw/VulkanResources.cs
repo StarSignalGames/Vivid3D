@@ -299,8 +299,49 @@ namespace Virtual3D.Draw
         public uint MipLevels = 1;
         public ImageLayout PreferredLayout = ImageLayout.ShaderReadOnlyOptimal;
 
+        /// <summary>
+        /// Destroy owned GPU image/view/memory. Pass dummy handles to skip placeholders.
+        /// <see cref="Dispose"/> alone cannot free Vulkan objects without a device.
+        /// </summary>
+        public unsafe void Destroy(
+            Silk.NET.Vulkan.Vk vk,
+            Device device,
+            ImageView dummyView,
+            ImageView dummy2DView,
+            Image dummyImage,
+            Image dummy2DImage,
+            DeviceMemory dummyMemory,
+            DeviceMemory dummy2DMemory)
+        {
+            if (ImageView.Handle != 0
+                && ImageView.Handle != dummyView.Handle
+                && ImageView.Handle != dummy2DView.Handle)
+            {
+                vk.DestroyImageView(device, ImageView, null);
+            }
+            if (Image.Handle != 0
+                && Image.Handle != dummyImage.Handle
+                && Image.Handle != dummy2DImage.Handle)
+            {
+                vk.DestroyImage(device, Image, null);
+            }
+            if (Memory.Handle != 0
+                && Memory.Handle != dummyMemory.Handle
+                && Memory.Handle != dummy2DMemory.Handle)
+            {
+                vk.FreeMemory(device, Memory, null);
+            }
+            ImageView = default;
+            Image = default;
+            Memory = default;
+            Width = 0;
+            Height = 0;
+            MipLevels = 1;
+        }
+
         public void Dispose()
         {
+            // Vulkan destroy requires device + dummy skip list — use Destroy(...).
         }
     }
 
@@ -317,8 +358,20 @@ namespace Virtual3D.Draw
         public ImageView[] ColorFaceViews = new ImageView[6];
         public uint Size;
 
+        /// <summary>Clears handles after the owner called DestroyShadowCubemap.</summary>
         public void Dispose()
         {
+            CubeView = default;
+            ColorCubeView = default;
+            Image = default;
+            ColorImage = default;
+            Memory = default;
+            ColorMemory = default;
+            Size = 0;
+            for (int i = 0; i < FaceViews.Length; i++)
+                FaceViews[i] = default;
+            for (int i = 0; i < ColorFaceViews.Length; i++)
+                ColorFaceViews[i] = default;
         }
     }
 
@@ -329,8 +382,13 @@ namespace Virtual3D.Draw
         public ImageView DepthView;
         public uint Size;
 
+        /// <summary>Clears handles after the owner called DestroyShadow2DMap.</summary>
         public void Dispose()
         {
+            Image = default;
+            Memory = default;
+            DepthView = default;
+            Size = 0;
         }
     }
 }

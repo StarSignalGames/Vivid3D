@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace Virtual3D.Draw
 {
-    internal static class MeshOptNative
+    internal static unsafe class MeshOptNative
     {
         private const string DllName = "LFCAccelerator.dll";
 
@@ -11,8 +11,9 @@ namespace Virtual3D.Draw
         public const uint SimplifySparse = 1u << 1;
         public const uint SimplifyErrorAbsolute = 1u << 2;
         public const uint SimplifyPrune = 1u << 3;
-        public const uint SimplifyPermissive = 1u << 4;
-        public const uint SimplifyRegularize = 1u << 6;
+        public const uint SimplifyRegularize = 1u << 4;
+        public const uint SimplifyPermissive = 1u << 5;
+        public const uint SimplifyRegularizeLight = 1u << 6;
 
         public const byte SimplifyVertexLock = 1 << 0;
         public const byte SimplifyVertexProtect = 1 << 1;
@@ -232,6 +233,31 @@ namespace Virtual3D.Draw
             float coneWeight,
             float splitFactor);
 
+        // Array marshalling of the meshlet table can copy back a single element.
+        // The pointer entry writes the full table in place.
+        [DllImport(DllName, EntryPoint = "LF_MeshOpt_BuildMeshletsFlex", CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint LF_MeshOpt_BuildMeshletsFlexPtr(
+            Meshlet* meshlets,
+            uint* meshletVertices,
+            byte* meshletTriangles,
+            uint* indices,
+            uint indexCount,
+            float* vertexPositions,
+            uint vertexCount,
+            uint vertexPositionsStrideBytes,
+            uint maxVertices,
+            uint minTriangles,
+            uint maxTriangles,
+            float coneWeight,
+            float splitFactor);
+
+        [DllImport(DllName, EntryPoint = "LF_MeshOpt_OptimizeMeshlet", CallingConvention = CallingConvention.Cdecl)]
+        public static extern void LF_MeshOpt_OptimizeMeshletPtr(
+            uint* meshletVertices,
+            byte* meshletTriangles,
+            uint triangleCount,
+            uint vertexCount);
+
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         public static extern uint LF_MeshOpt_BuildMeshletsSpatial(
             [In, Out] Meshlet[] meshlets,
@@ -261,6 +287,13 @@ namespace Virtual3D.Draw
             byte[] triangles,
             uint[] indices,
             uint indexCount);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void LF_MeshOpt_OptimizeMeshlet(
+            uint[] meshletVertices,
+            byte[] meshletTriangles,
+            uint triangleCount,
+            uint vertexCount);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         public static extern uint LF_MeshOpt_PartitionClusters(

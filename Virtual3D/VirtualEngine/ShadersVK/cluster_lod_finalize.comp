@@ -1,0 +1,46 @@
+#version 450
+
+layout(local_size_x = 1) in;
+
+struct MeshTaskIndirect {
+    uint groupCountX;
+    uint groupCountY;
+    uint groupCountZ;
+};
+
+layout(std430, set = 0, binding = 6) readonly buffer Params {
+    vec4 planes[6];
+    vec4 camera;
+    float focalPx;
+    float pixelTarget;
+    uint flux;
+    uint jobCount;
+    uint maxVisible;
+    uint pad;
+} params;
+
+layout(std430, set = 0, binding = 7) buffer Indirect {
+    MeshTaskIndirect indirect[];
+};
+
+// One mesh-task draw can launch at most 65535 workgroups. Split the list so
+// gl_DrawID * 65535 + gl_WorkGroupID selects the cluster.
+void main() {
+    uint n = min(indirect[0].groupCountX, params.maxVisible);
+    const uint chunk = 65535u;
+    const uint maxDraws = 32u;
+    uint draws = n == 0u ? 0u : (n + chunk - 1u) / chunk;
+    for (uint d = 0u; d < maxDraws; d++) {
+        if (d < draws) {
+            uint base = d * chunk;
+            uint remain = n - base;
+            indirect[d].groupCountX = min(remain, chunk);
+            indirect[d].groupCountY = 1u;
+            indirect[d].groupCountZ = 1u;
+        } else {
+            indirect[d].groupCountX = 0u;
+            indirect[d].groupCountY = 0u;
+            indirect[d].groupCountZ = 0u;
+        }
+    }
+}

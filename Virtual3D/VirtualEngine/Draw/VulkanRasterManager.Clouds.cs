@@ -482,6 +482,17 @@ namespace Virtual3D.Draw
             if (CloudSettings.EpipolarShaftIntensity < 1e-3f)
                 return;
 
+            // Looking nearly straight up: shafts fill the screen with little readable
+            // structure and dominate GPU time (full-res march). Skip until pitch drops.
+            // invView maps camera -Z to world forward (same as GraphNode.Forward).
+            Vector3 camForward = -invView.Row2.Xyz;
+            if (camForward.LengthSquared > 1e-8f)
+            {
+                camForward.Normalize();
+                if (camForward.Y > 0.82f)
+                    return;
+            }
+
             EnsureCloudShafts();
             if (_cloudShafts == null || !_cloudShafts.Ready)
                 return;

@@ -1,3 +1,25 @@
+22/10/2026 - Meshlets: the distance cut is named Flux (settings, overlay, saved scenes)
+22/10/2026 - Meshlets: far Flux cut uses coarser clusters (error capped, tight sphere, half the geometric error on screen)
+22/10/2026 - Docs: productinfo.txt Possibilities — game types and rendering styles the feature set can combine
+22/10/2026 - Docs: productinfo.txt, a short engine and editor summary
+22/10/2026 - Docs: Updates Info and Virtual3D.mx include engine and editor changes since V1.0.365; Docs/latest.txt lists those features, then bug fixes
+21/10/2026 - Meshlets: viewport overlay shows Original Tris and After Flux Tris while Flux is on
+21/10/2026 - Scene save/load stores occlusion culling and meshlets (enable, Flux, triangle threshold, error pixels); New Scene resets them
+21/10/2026 - Meshlets: wireframe keeps selected-cluster edges (line mode drew nothing, shadows only); resolve descriptors update the current frame only
+21/10/2026 - Meshlets: wireframe draws the selected clusters as lines so the Flux cut is visible
+21/10/2026 - Hub: 3D Scene Editor “Run With New Scene” opens a blank scene and keeps the last scene for a normal Run
+21/10/2026 - meshoptimizer 1.1 → 1.3 (MESHOPTIMIZER_VERSION 1030); LFCAccelerator rebuilt for both editor outs
+20/10/2026 - GPU BVH: merge same-mesh leaves into multi-instance draws (Bench grids stop 10k×instanceCount=1); Vis/Resolve GPU stamps + low-rate docs/bench_gpu_timing.txt
+20/10/2026 - BakeToECS: soft mesh IsEnabled hide/re-arm EntityID (no StructureDirty); GraphNode.SetSubtreeMeshComponentsEnabled for pooled bolts
+20/10/2026 - GPU particles: cached emitter SnapshotSpan, game-thread texture resolve, heap single-pass spawn upload, NeedsGpuSimulation skip, PlayFX node pool, billboard early discard
+20/10/2026 - Lighting: Soft Shadow Umbra Floor toggle (Tools→Settings→Lighting); off by default = fully black umbras
+20/10/2026 - Culling: Occlusion Culling (Hi-Z) toggle in Tools→Settings→Culling (BVH + instance-cull Hi-Z)
+20/10/2026 - Memory compact: cluster lights/cluster×32, mesh atlas start/shrink, particles 1k grow/shrink, IBL Low=256, Latin font≤1024 no mips, named buffer trace + dispose clear
+20/10/2026 - Scene unload: purge Tex2D/model caches + RT texture slots + shadows on replace (Depot→NYBridge VRAM)
+20/10/2026 - InteractionAim: include static meshes so crate/wall tri-meshes occlude Use/hover (no pick-through to items inside)
+20/10/2026 - Properties sliders: RMB edits Min/Max on any float/int slider (row menu too); bipolar fill when range crosses 0
+20/10/2026 - IToolBar optional second row; S3DEditor: Play/Pause/Stop + play display on top row (centered), editing tools on row 2
+20/10/2026 - S3DEditor toolbar: removed Camera Mode dropdown (Freelook / Always Rotate)
 20/10/2026 - Directional clipmap rewrite: classic slope bias + ½-texel normal offset; full rebuild on any caster/scroll change; no wrong-page PCF fallback; finalize always marks pages ready (stops black stair trails)
 20/10/2026 - Directional clipmap: always update (no light-cache skip); gizmo freeze no longer eats pose serial; fix unfinished-page shimmer + quantize pose hash
 20/10/2026 - Directional clipmap: rebuild caster list on ShadowPoseSerial (static gizmo moves update shadows); dirty-volume overflow forces full page rebuild

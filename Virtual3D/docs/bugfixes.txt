@@ -1,3 +1,32 @@
+22/10/2026 - Meshlets: coarse groups lock the border they share, so a Flux cut stays closed at every distance
+22/10/2026 - Meshlets: coarse clusters light from the original vertex normals again. Flat face normals were shading every edge as a black seam
+21/10/2026 - Meshlets: Flux cut shares one sphere between a cluster and its replacement, so moving the camera no longer opens a hole
+21/10/2026 - Meshlets: Flux simplify now uses permissive collapses so a sphere builds coarser levels instead of keeping every leaf at any distance
+21/10/2026 - Meshlets: a mesh-task draw stops at 65535 workgroups, so only the far rows of a sphere grid appeared. The list is split across draws
+21/10/2026 - Meshlets: Flux off writes every leaf cluster on the CPU, and the mesh shader emits all 64 verts / 126 tris in one pass (back-face cull stays commented out)
+21/10/2026 - Meshlets: cluster vis no longer back-face culls, so reversed meshlet winding cannot hide the outside of a sphere
+21/10/2026 - Meshlets: Flux stays a real cut (off = every leaf meshlet, on = coarser clusters). The mesh shader waits until vertex positions are written before it emits triangles
+21/10/2026 - Meshlets: CPU / no-cull vis was recorded in native code, which never emits the mesh shader, so spheres vanished (shadows stayed). That path stays in C# while any meshlet draw is active
+21/10/2026 - Meshlets: per-cluster frustum was keeping only a near-side scrap; visible instances now draw the whole selected cut, and wireframe edges are recomputed from the vertex buffer
+21/10/2026 - Meshlets: cone cull was rejecting the visible side of every cluster, so a camera turn hid the whole sphere grid
+21/10/2026 - Meshlets: Flux off draws leaf meshlets at any distance (the 0.5px cut hid a whole sphere grid until the camera was on top of it)
+21/10/2026 - Meshlets: mesh shader kept clip positions in shared memory (reading mesh outputs failed SPIR-V validation and aborted editor boot)
+21/10/2026 - Meshlets: resolve descriptor update hit the other frame's set while it was still on the GPU (crash on camera move; spheres missing)
+21/10/2026 - Meshlets: drop sloppy simplify (it cracked spheres); cone test uses the apex; cluster id is a flat vary so shading matches the rasterized meshlet
+21/10/2026 - Meshlets: Flux off keeps a coarse cluster under 0.5px so a sphere grid does not pop in together; resolve binds the cluster buffers after upload (spheres were unlit)
+20/10/2026 - GpuInstanceGrid: scene-cache unique entities (no O(N) sort); transform-patch keeps grid offsets; one Invert/Transpose per base (not per slot)
+20/10/2026 - Directional clipmap: camera scroll remaps resident pages by world XY (no full ForcePageRebuild wipe) — Bench5 WASD hitch gone with sun shadows on
+20/10/2026 - Uncapped present: PreferUncappedPresent picks Immediate again (Mailbox/DWM was refresh-locking); particle other-slot GPU wait only when sim/scrub active
+20/10/2026 - FPS swing (everywhere): editor PresentPacingFramesBack=0; never enable present_wait with PreferUncappedPresent (ICD vblank vs Mailbox)
+20/10/2026 - Clouds: open-sky rays half step budget; skip epipolar shafts when looking up (camForward.Y>0.82)
+20/10/2026 - FPS jitter: never Immediate present (Mailbox→FifoRelaxed→Fifo); cloud empty steps fixed size; EMA on FPS/View overlay
+20/10/2026 - Skybox: SkyCoverage discard before Bruneton/froxel (look-down bridge no longer pays atmosphere on geo pixels)
+20/10/2026 - Weapon bolts: Launch/Park no longer toggles IsActive/IsVisible (StructureDirty ECS clear); park at HoldingPose; drop redundant UpdateWorldTransform
+20/10/2026 - Particles CollectActiveSpawnRequests: no stackalloc×192B re-Collect / LoadTexture on render thread (weapon fire crash + hitch)
+20/10/2026 - StopPlay/Shift+Esc soft restore: PreserveGpuResources keeps mesh/BLAS/texture caches (no ReleaseSceneGpuResources); SoftResetForPlayRestore drops TLAS only; skip render-settings InvalidateAllCaches + Prewarm + WaitForTexturesECS (NYBridge pause/TDR on GUI return)
+20/10/2026 - StopPlay/Shift+Esc: bound raster/render-task waits (1.5s); skip QueueWaitIdle when RT fences already signaled; second drain after restore is fence-only (NYBridge hang/TDR)
+20/10/2026 - Directional clipmap: MovementType.Static pose no longer ForcePageRebuilds all static pages; Dynamic moves dirty overlapped pages only (ShadowDynamicPoseSerial)
+20/10/2026 - Depot→NYBridge reload AMD TDR: Drain waits RT fences (was poll-only after suspend); bounded raster waits; no double DeviceWaitIdle; no atlas compact on load
 20/10/2026 - Moving mesh current↔previous flicker: transform-patch invalidates sibling ping-pong instance slot (idle frames were presenting two poses)
 20/10/2026 - Moving mesh flicker (current↔previous): bypass prev-frame Hi-Z while casters move / gizmo drag; FSR history reset during drag
 20/10/2026 - SceneView mouse-wheel dolly: CommitEditorCameraPose + navigate flag (matched WASD; stale WorldMatrix caused clipmap black slabs)

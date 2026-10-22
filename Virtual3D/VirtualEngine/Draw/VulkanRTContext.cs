@@ -283,7 +283,7 @@ namespace Virtual3D.Draw
                 {
                     // If no debugger, throw so it crashes with info     fr
                     throw new Exception(formatted); 
-                }
+                }   
             }
 
             return Vk.False;    
@@ -347,9 +347,11 @@ namespace Virtual3D.Draw
             SupportsUnifiedImageLayouts = _optionalFeatures.UnifiedImageLayouts;
             SupportsExtendedDynamicState3 = _optionalFeatures.SupportsExtendedDynamicState3;
             // Enabling VK_KHR_present_wait on the device makes some Windows ICDs pace
-            // QueuePresent to vblank even when WaitForPresent is never called.
+            // QueuePresent to vblank even when WaitForPresent is never called — never
+            // enable it alongside PreferUncappedPresent (Mailbox), or FPS swings constantly.
             SupportsPresentWait = _optionalFeatures.SupportsPresentWait
-                && Virtual3D.Vulkan.VulkanSwapchain.PresentPacingFramesBack > 0;
+                && Virtual3D.Vulkan.VulkanSwapchain.PresentPacingFramesBack > 0
+                && !Virtual3D.Vulkan.VulkanSwapchain.PreferUncappedPresent;
             SupportsMeshShaders = _optionalFeatures.SupportsMeshShaderPipeline;
             SupportsTaskShaders = _optionalFeatures.SupportsTaskMeshShaderPipeline;
             SupportsDepthClipEnable = _optionalFeatures.DepthClipEnable;

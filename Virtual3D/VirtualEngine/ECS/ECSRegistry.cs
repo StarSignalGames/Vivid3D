@@ -35,6 +35,9 @@ namespace Virtual3D.ECS
         public MovementType MovementType;
         public int BoneOffset;
         public SkeletalMeshComponent? SkeletalComp;
+        /// <summary>&gt;1 expands into a GPU instance grid at draw/shadow time (see <see cref="GpuInstanceGrid"/>).</summary>
+        public int GpuInstanceGridCount;
+        public float GpuInstanceSpacing;
     }
 
     public struct ELight

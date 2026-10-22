@@ -90,4 +90,10 @@ namespace Virtual3D.Draw
         public uint Digit;
         public uint MaxCmds;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GpuBvhMergePush
+    {
+        public uint MaxCmds;
+    }
 }

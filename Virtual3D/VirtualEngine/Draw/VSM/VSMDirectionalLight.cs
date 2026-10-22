@@ -28,6 +28,11 @@ namespace Virtual3D.Draw.VSM
         public bool DepthShifted { get; private set; }
         /// <summary>True when pages must be cleared/redrawn even if world indices match (e.g. light rotated).</summary>
         public bool ForcePageRebuild { get; private set; }
+        /// <summary>
+        /// Camera scrolled the clipmap window: remap physical pages by world XY before allocate
+        /// so only newly exposed edge pages clear+redraw (full wipe hitch on WASD).
+        /// </summary>
+        public bool NeedsScrollRemap { get; private set; }
         public uint FrameBudget { get; private set; } = VSMLimits.PagesPerLight;
         public bool RedrawPages { get; private set; }
 
@@ -118,6 +123,7 @@ namespace Virtual3D.Draw.VSM
 
         public bool Prepare(Vector3 orientation, Vector3 camera, bool staticChanged, bool dynamicMoved)
         {
+            NeedsScrollRemap = false;
             if (_layoutVersion != VSMLimits.ClipmapLayoutVersion)
             {
                 _layoutVersion = VSMLimits.ClipmapLayoutVersion;
@@ -161,36 +167,88 @@ namespace Virtual3D.Draw.VSM
                     depthShift = true;
             }
 
-            // Robust policy: any scroll, light change, or caster move fully clears+redraws
-            // the clipmap window. Dirty-volume partial updates left stale atlas ghosts
-            // (blocky black trails) when physical pages were reused.
-            bool castersMoved = staticChanged || dynamicMoved;
-            ForcePageRebuild = !Allocated || depthShift || dirChanged || scrolled || castersMoved;
-            bool full = ForcePageRebuild;
-            if (!full && Allocated)
-                return false;
-
-            if (scrolled || !_hasBaked || dirChanged)
+            // Pure camera scroll: keep baked light basis, slide the virtual window, and remap
+            // resident pages by world XY. Allocate then only clear+redraw newly exposed edges —
+            // ForcePageRebuild here was a full 256-page wipe every ~page of WASD (Bench hitch).
+            // Dir/depth/static changes still take the full rebuild path below (scroll amortize
+            // without remap used to CommitBake onto missing fine pages → blocky silhouettes).
+            if (scrolled && Allocated && _hasBaked && !dirChanged && !depthShift && !staticChanged)
             {
                 _anchorPageX = pageX;
                 _anchorPageY = pageY;
+                Orientation = _bakedOrientation;
+                Right = _bakedRight;
+                Up = _bakedUp;
+                OriginD = _bakedOriginD;
+                CenterR = _anchorPageX * page0;
+                CenterU = _anchorPageY * page0;
+                DepthShifted = false;
+                ForcePageRebuild = false;
+                NeedsScrollRemap = true;
+                FillRequests();
+                RedrawPages = true;
+                FrameBudget = (uint)VSMLimits.PagesPerLight;
+                return true;
             }
-            Orientation = snapped;
-            Right = right;
-            Up = up;
-            CenterR = _anchorPageX * page0;
-            CenterU = _anchorPageY * page0;
-            if (dirChanged || !_hasDepth || depthShift)
+
+            // Full clear+redraw for light/depth/window init or static instance set changes
+            // (geometry epoch). Dynamic movers use dirty volumes so only overlapped pages
+            // clear+redraw — MovementType.Static pose never reaches here as staticChanged.
+            ForcePageRebuild = !Allocated || depthShift || dirChanged || scrolled || staticChanged;
+            if (ForcePageRebuild)
             {
-                OriginD = Vector3.Dot(camera, snapped) - DepthRange * 0.5f;
-                _hasDepth = true;
+                if (scrolled || !_hasBaked || dirChanged)
+                {
+                    _anchorPageX = pageX;
+                    _anchorPageY = pageY;
+                }
+                Orientation = snapped;
+                Right = right;
+                Up = up;
+                CenterR = _anchorPageX * page0;
+                CenterU = _anchorPageY * page0;
+                if (dirChanged || !_hasDepth || depthShift)
+                {
+                    OriginD = Vector3.Dot(camera, snapped) - DepthRange * 0.5f;
+                    _hasDepth = true;
+                }
+                DepthShifted = depthShift || dirChanged;
+                ForcePageRebuild = true;
+                FillRequests();
+                RedrawPages = true;
+                FrameBudget = (uint)VSMLimits.PagesPerLight;
+                return true;
             }
-            DepthShifted = depthShift || dirChanged || scrolled;
-            ForcePageRebuild = true;
-            FillRequests();
-            RedrawPages = true;
-            FrameBudget = (uint)VSMLimits.PagesPerLight;
-            return true;
+
+            // Dynamic-only: keep baked light basis; allocate marks dirty pages from volumes.
+            if (dynamicMoved && Allocated)
+            {
+                if (_hasBaked)
+                {
+                    Orientation = _bakedOrientation;
+                    Right = _bakedRight;
+                    Up = _bakedUp;
+                    OriginD = _bakedOriginD;
+                    CenterR = _bakedCenterR;
+                    CenterU = _bakedCenterU;
+                }
+                else
+                {
+                    Orientation = snapped;
+                    Right = right;
+                    Up = up;
+                    CenterR = _anchorPageX * page0;
+                    CenterU = _anchorPageY * page0;
+                }
+                DepthShifted = false;
+                ForcePageRebuild = false;
+                FillRequests();
+                RedrawPages = true;
+                FrameBudget = (uint)VSMLimits.PagesPerLight;
+                return true;
+            }
+
+            return false;
         }
 
         /// <summary>GPU lighting constants must match the atlas — use baked basis until pages finish redrawing.</summary>
@@ -302,6 +360,86 @@ namespace Virtual3D.Draw.VSM
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// After a camera scroll, move physical atlas pages to the slots that now request the
+        /// same world XY. Toroidal slot indices shift on scroll, so without this every page
+        /// looks like a miss and allocate redraws the whole window.
+        /// </summary>
+        public unsafe void RemapPageTableToRequests(VSMPagePool pool)
+        {
+            NeedsScrollRemap = false;
+            if (PageTable?.MappedData == null || pool.FreeList?.MappedData == null)
+                return;
+
+            int pageCount = VSMLimits.PagesPerLight;
+            var oldPages = new VSMPageGpu[pageCount];
+            var newPages = new VSMPageGpu[pageCount];
+            fixed (VSMPageGpu* dst = oldPages)
+                System.Buffer.MemoryCopy(PageTable.MappedData, dst, (ulong)(pageCount * sizeof(VSMPageGpu)), (ulong)(pageCount * sizeof(VSMPageGpu)));
+
+            // Per-level: (worldX, worldY) → old physical+state. Linear scan is fine (64/level).
+            Span<bool> claimed = stackalloc bool[pageCount];
+            claimed.Clear();
+            for (int level = 0; level < VSMLimits.Levels; level++)
+            {
+                int begin = level * VSMLimits.PagesPerLevel;
+                int end = begin + VSMLimits.PagesPerLevel;
+                for (int slot = begin; slot < end; slot++)
+                {
+                    var req = _cpuRequests[slot];
+                    int found = -1;
+                    for (int old = begin; old < end; old++)
+                    {
+                        if (claimed[old])
+                            continue;
+                        var page = oldPages[old];
+                        if (page.Physical == VSMLimits.PhysicalNone)
+                            continue;
+                        if (page.WorldX == req.WorldX && page.WorldY == req.WorldY)
+                        {
+                            found = old;
+                            break;
+                        }
+                    }
+
+                    if (found >= 0)
+                    {
+                        claimed[found] = true;
+                        newPages[slot] = oldPages[found];
+                    }
+                    else
+                    {
+                        newPages[slot] = new VSMPageGpu
+                        {
+                            Physical = VSMLimits.PhysicalNone,
+                            State = VSMLimits.StateEmpty,
+                            WorldX = req.WorldX,
+                            WorldY = req.WorldY
+                        };
+                    }
+                }
+            }
+
+            // Return physicals that left the window so allocate can claim them for new edges.
+            int* freeCountPtr = (int*)((byte*)pool.FreeList.MappedData + VSMLimits.PhysicalPages * sizeof(uint));
+            uint* freeList = (uint*)pool.FreeList.MappedData;
+            int freeCount = *freeCountPtr;
+            for (int i = 0; i < pageCount; i++)
+            {
+                if (claimed[i])
+                    continue;
+                uint physical = oldPages[i].Physical;
+                if (physical == VSMLimits.PhysicalNone)
+                    continue;
+                if ((uint)freeCount >= (uint)VSMLimits.PhysicalPages)
+                    break;
+                freeList[freeCount++] = physical;
+            }
+            *freeCountPtr = freeCount;
+
+            Write(PageTable, newPages);
         }
 
         private static int Mod(int value)

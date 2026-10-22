@@ -570,18 +570,38 @@ namespace Virtual3D.Draw.Particles
             | ExtraTypeFlags
             | (SpawnInBox ? ParticleTypeFlags.SpawnBox : 0);
 
+        private bool _gpuTextureResolved;
+
         public void SetParticleImage(string path)
         {
             TexturePath = ResourceManager.NormalizePath(path ?? ParticleTextureGpu.DefaultPath);
             Texture = string.IsNullOrWhiteSpace(TexturePath) ? null : ResourceManager.LoadTexture(TexturePath);
             GpuTextureIndex = 0;
+            _gpuTextureResolved = false;
         }
 
+        /// <summary>
+        /// Resolve bindless slot once (game-thread Register / first use). Hot Collect must not
+        /// call <see cref="ResourceManager.LoadTexture"/> every frame — that was a fire-spam
+        /// hitch / crash source on the render thread.
+        /// </summary>
         public void EnsureGpuTexture(uint fallbackIndex)
         {
-            if (Texture == null && !string.IsNullOrWhiteSpace(TexturePath))
-                Texture = ResourceManager.LoadTexture(TexturePath);
-            GpuTextureIndex = ParticleTextureGpu.ResolveOrDefault(Texture, fallbackIndex);
+            if (_gpuTextureResolved)
+                return;
+            try
+            {
+                if (Texture == null && !string.IsNullOrWhiteSpace(TexturePath))
+                    Texture = ResourceManager.LoadTexture(TexturePath);
+                GpuTextureIndex = ParticleTextureGpu.ResolveOrDefault(Texture, fallbackIndex);
+                _gpuTextureResolved = true;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[Particles] EnsureGpuTexture '{TexturePath}': {ex.Message}");
+                GpuTextureIndex = fallbackIndex != 0 ? fallbackIndex : ParticleTextureGpu.DefaultGpuIndex;
+                _gpuTextureResolved = true;
+            }
         }
 
         public override ParticleSpawnRequest BuildSpawnRequest(float deltaTime)
@@ -801,18 +821,33 @@ namespace Virtual3D.Draw.Particles
 
         public override ParticleTypeFlags TypeFlags => ParticleTypeFlags.Ribbon;
 
+        private bool _gpuTextureResolved;
+
         public void SetParticleImage(string path)
         {
             TexturePath = ResourceManager.NormalizePath(path ?? ParticleTextureGpu.DefaultPath);
             Texture = string.IsNullOrWhiteSpace(TexturePath) ? null : ResourceManager.LoadTexture(TexturePath);
             GpuTextureIndex = 0;
+            _gpuTextureResolved = false;
         }
 
         public void EnsureGpuTexture(uint fallbackIndex)
         {
-            if (Texture == null && !string.IsNullOrWhiteSpace(TexturePath))
-                Texture = ResourceManager.LoadTexture(TexturePath);
-            GpuTextureIndex = ParticleTextureGpu.ResolveOrDefault(Texture, fallbackIndex);
+            if (_gpuTextureResolved)
+                return;
+            try
+            {
+                if (Texture == null && !string.IsNullOrWhiteSpace(TexturePath))
+                    Texture = ResourceManager.LoadTexture(TexturePath);
+                GpuTextureIndex = ParticleTextureGpu.ResolveOrDefault(Texture, fallbackIndex);
+                _gpuTextureResolved = true;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[Particles] Ribbon EnsureGpuTexture '{TexturePath}': {ex.Message}");
+                GpuTextureIndex = fallbackIndex != 0 ? fallbackIndex : ParticleTextureGpu.DefaultGpuIndex;
+                _gpuTextureResolved = true;
+            }
         }
 
         public override void ResetSpawnState(bool advanceSeed = true)
@@ -1924,6 +1959,11 @@ namespace Virtual3D.Draw.Particles
     public sealed class GpuParticleEmitterRegistry
     {
         private readonly List<GpuParticleEmitter> _emitters = new();
+        private readonly HashSet<GpuParticleEmitter> _membership = new();
+        private GpuParticleEmitter[] _snapshot = Array.Empty<GpuParticleEmitter>();
+        private int _snapshotCount;
+        private int _version;
+        private int _snapshotVersion = -1;
 
         public IReadOnlyList<GpuParticleEmitter> Emitters => _emitters;
         public int Count => _emitters.Count;
@@ -1941,47 +1981,112 @@ namespace Virtual3D.Draw.Particles
 
         public void Add(GpuParticleEmitter emitter)
         {
-            if (!_emitters.Contains(emitter))
-                _emitters.Add(emitter);
+            if (emitter == null || !_membership.Add(emitter))
+                return;
+            _emitters.Add(emitter);
+            _version++;
         }
 
-        public void Remove(GpuParticleEmitter emitter) => _emitters.Remove(emitter);
+        public void Remove(GpuParticleEmitter emitter)
+        {
+            if (emitter == null || !_membership.Remove(emitter))
+                return;
+            _emitters.Remove(emitter);
+            _version++;
+        }
 
-        public void Clear() => _emitters.Clear();
+        public void Clear()
+        {
+            if (_emitters.Count == 0)
+                return;
+            _emitters.Clear();
+            _membership.Clear();
+            _version++;
+            _snapshotCount = 0;
+            _snapshotVersion = _version;
+        }
 
         /// <summary>
-        /// Copy for overlapped render walks. Live foreach throws if the game thread
-        /// Register/Unregister mutates the list mid-record.
+        /// Stable snapshot for overlapped render walks. Rebuilds only when the registry
+        /// mutates (no per-frame <see cref="List{T}.ToArray"/> alloc).
         /// </summary>
-        public GpuParticleEmitter[] Snapshot() => _emitters.ToArray();
+        public ReadOnlySpan<GpuParticleEmitter> SnapshotSpan()
+        {
+            EnsureSnapshot();
+            return _snapshot.AsSpan(0, _snapshotCount);
+        }
+
+        /// <summary>Compatibility: returns a copy when callers need a durable array.</summary>
+        public GpuParticleEmitter[] Snapshot()
+        {
+            EnsureSnapshot();
+            if (_snapshotCount == 0)
+                return Array.Empty<GpuParticleEmitter>();
+            var copy = new GpuParticleEmitter[_snapshotCount];
+            Array.Copy(_snapshot, copy, _snapshotCount);
+            return copy;
+        }
+
+        private void EnsureSnapshot()
+        {
+            if (_snapshotVersion == _version)
+                return;
+            int n = _emitters.Count;
+            if (_snapshot.Length < n)
+                _snapshot = new GpuParticleEmitter[Math.Max(16, n * 2)];
+            for (int i = 0; i < n; i++)
+                _snapshot[i] = _emitters[i];
+            _snapshotCount = n;
+            _snapshotVersion = _version;
+        }
 
         public void FreezeRenderPoses()
         {
-            foreach (var emitter in Snapshot())
-                emitter.FreezeRenderPose();
+            var snap = SnapshotSpan();
+            for (int i = 0; i < snap.Length; i++)
+                snap[i].FreezeRenderPose();
         }
 
         public int CollectActiveSpawnRequests(Span<ParticleSpawnRequest> destination, float deltaTime)
         {
             int count = 0;
             uint fallbackTex = ParticleTextureGpu.DefaultGpuIndex;
-            foreach (var emitter in Snapshot())
+            var snap = SnapshotSpan();
+            for (int ei = 0; ei < snap.Length; ei++)
             {
-                // Afterburners stay uploaded while active for transform snap even at spawnCount=0.
-                // Burst afterburners set IsActive=false after the first spawn — skip them.
-                if (!emitter.IsActive)
+                var emitter = snap[ei];
+                if (emitter == null || !emitter.IsActive)
                     continue;
 
                 if ((uint)count >= (uint)destination.Length)
                     break;
 
-                // Resolve bindless texture slots so new particles bake the current image.
-                if (emitter is QuadParticleEmitter quad)
-                    quad.EnsureGpuTexture(fallbackTex);
-                else if (emitter is StreakParticleEmitter ribbon)
-                    ribbon.EnsureGpuTexture(fallbackTex);
+                // Texture should already be resolved on Register; cheap no-op if so.
+                try
+                {
+                    if (emitter is QuadParticleEmitter quad)
+                        quad.EnsureGpuTexture(fallbackTex);
+                    else if (emitter is StreakParticleEmitter ribbon)
+                        ribbon.EnsureGpuTexture(fallbackTex);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[Particles] Collect texture resolve: {ex.Message}");
+                    continue;
+                }
 
-                destination[count] = emitter.BuildSpawnRequest(deltaTime);
+                ParticleSpawnRequest req;
+                try
+                {
+                    req = emitter.BuildSpawnRequest(deltaTime);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[Particles] BuildSpawnRequest: {ex.Message}");
+                    continue;
+                }
+
+                destination[count] = req;
                 // Rain is immortal once filled — skip zero-count uploads so spawn/sim
                 // don't pay for three idle emitters every frame at the soft-cap.
                 if (destination[count].IdTypeMaxSpawn.W == 0

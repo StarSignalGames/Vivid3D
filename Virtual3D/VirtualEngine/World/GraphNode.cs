@@ -713,6 +713,27 @@ namespace Virtual3D.World
             ParticleFXNode.NotifyVisibilityChanged(node);
         }
 
+        /// <summary>
+        /// Enable/disable mesh components under <paramref name="node"/> without
+        /// <see cref="NotifySceneGraphStateChanged"/> (no StructureDirty / ECS clear).
+        /// Use for pooled projectiles / soft hide — BakeToECS respects <see cref="NodeComponent.IsEnabled"/>.
+        /// </summary>
+        public static void SetSubtreeMeshComponentsEnabled(GraphNode node, bool enabled)
+        {
+            if (node == null)
+                return;
+            foreach (var comp in node.Components)
+            {
+                if (comp is StaticMeshComponent or SkeletalMeshComponent or WaterComponent)
+                    comp.IsEnabled = enabled;
+            }
+            foreach (var child in node.GraphChildren)
+            {
+                if (child is GraphNode gn)
+                    SetSubtreeMeshComponentsEnabled(gn, enabled);
+            }
+        }
+
         private static void BustEffectiveVisibilityCacheRecursive(GraphNode node)
         {
             node._effVisSerial = int.MinValue;

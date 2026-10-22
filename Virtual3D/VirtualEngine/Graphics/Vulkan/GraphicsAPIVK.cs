@@ -374,7 +374,9 @@ namespace Virtual3D.Graphics.Vulkan
             var usage = VulkanConversions.ToVk(desc.Usage);
             if (usage == 0) usage = BufferUsageFlags.TransferSrcBit;
             var props = desc.Memory == GPUMemoryUsage.HostVisible ? MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit : MemoryPropertyFlags.DeviceLocalBit;
-            return new GPUBufferVK(new VulkanBuffer(Context.Vk, Context.Device, Context.PhysicalDevice, desc.SizeBytes, usage, props), GPUBufferUsage.Vertex, desc.Memory, desc.Usage);
+            return new GPUBufferVK(
+                new VulkanBuffer(Context.Vk, Context.Device, Context.PhysicalDevice, desc.SizeBytes, usage, props, desc.DebugName),
+                GPUBufferUsage.Vertex, desc.Memory, desc.Usage);
         }
 
         public override PipelineState Create2DPipeline(PipelineKind2D kind)

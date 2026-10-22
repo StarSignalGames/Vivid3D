@@ -198,15 +198,29 @@ namespace Virtual3D.Core
                 guiPreview ? "gpu gui-preview" : "gpu", section);
         }
 
+        /// <summary>Zero GPU/CPU ledger bytes for a disposed texture (keeps history events).</summary>
+        public static void ClearTextureLive(string? source, bool guiPreview = false)
+        {
+            if (string.IsNullOrWhiteSpace(source))
+                return;
+            string key = MakeTextureKey(source, guiPreview);
+            if (_textures.TryGetValue(key, out var row))
+            {
+                row.GpuBytes = 0;
+                row.CpuBytes = 0;
+            }
+        }
+
         /// <summary>
         /// Record a GPU buffer / render-target / pool allocation (real Vk memory size).
         /// When <paramref name="replaceLive"/> is true, updates a single live row keyed by name
         /// (grow-on-demand / recreate paths) instead of appending another lifetime entry.
         /// </summary>
-        public static void NoteGpuResource(string? name, long bytes, string? detail = null, bool replaceLive = false)
+        /// <returns>Dictionary key for later <see cref="ClearGpuResourceKey"/> on dispose.</returns>
+        public static string? NoteGpuResource(string? name, long bytes, string? detail = null, bool replaceLive = false)
         {
             if (bytes <= 0)
-                return;
+                return null;
 
             string section = CurrentSection;
             string label = string.IsNullOrWhiteSpace(name) ? $"gpu#{Interlocked.Increment(ref _gpuSeq)}" : name.Trim();
@@ -225,6 +239,7 @@ namespace Virtual3D.Core
 
             Enqueue(ResourceTraceKind.GpuResource, label, 0, 0, 0, bytes,
                 detail ?? (replaceLive ? "gpu-live" : "gpu-alloc"), section);
+            return key;
         }
 
         /// <summary>Upsert a named live GPU allocation (atlas grow, froxel upgrade, etc.).</summary>
@@ -237,6 +252,29 @@ namespace Virtual3D.Core
             if (string.IsNullOrWhiteSpace(name))
                 return;
             _gpuResources.TryRemove($"live:{name.Trim()}", out _);
+        }
+
+        /// <summary>Remove a specific allocation row by the key returned from <see cref="NoteGpuResource"/>.</summary>
+        public static void ClearGpuResourceKey(string? key)
+        {
+            if (string.IsNullOrWhiteSpace(key))
+                return;
+            _gpuResources.TryRemove(key, out _);
+        }
+
+        /// <summary>Drop all live GPU rows whose display name starts with <paramref name="namePrefix"/> (e.g. "rt.").</summary>
+        public static void ClearGpuResourcesByNamePrefix(string namePrefix)
+        {
+            if (string.IsNullOrEmpty(namePrefix))
+                return;
+            foreach (var key in _gpuResources.Keys)
+            {
+                if (_gpuResources.TryGetValue(key, out var row)
+                    && row.Name.StartsWith(namePrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    _gpuResources.TryRemove(key, out _);
+                }
+            }
         }
 
         public static void NoteModel(string? source, ImportedModel model, long diskBytes = 0)

@@ -1215,3 +1215,5 @@ Exporting Project Audit
 Preparing project audit...
 A project audit export is already running.
 Project Audit
+Run With New Scene
+Open without loading the last scene

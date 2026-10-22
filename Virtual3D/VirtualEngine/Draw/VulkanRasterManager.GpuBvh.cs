@@ -55,6 +55,14 @@ namespace Virtual3D.Draw
         private Virtual3D.Graphics.GPUBuffer?[] _bvhSortCulledPing = new Virtual3D.Graphics.GPUBuffer?[2];
         private bool _bvhSortReady;
 
+        // Collapse same-mesh instanceCount=1 draws into multi-instance draws (Bench grids).
+        private Virtual3D.Graphics.PipelineState _halBvhMergePipeline = null!;
+        private Pipeline _bvhMergePipeline;
+        private PipelineLayout _bvhMergePipelineLayout;
+        private DescriptorSetLayout _bvhMergeDescriptorSetLayout;
+        private readonly DescriptorSet[] _bvhMergeSets = new DescriptorSet[2];
+        private bool _bvhMergeReady;
+
         private readonly List<GpuBvhNode> _bvhNodeScratch = new();
         private readonly List<GpuBvhLeafDraw> _bvhLeafScratch = new();
         private readonly List<BoundingBox> _bvhBoundsScratch = new();
@@ -225,6 +233,7 @@ namespace Virtual3D.Draw
 
                 _bvhCullReady = true;
                 InitGpuBvhMaterialSortPipeline();
+                InitGpuBvhMergePipeline();
             }
             catch (Exception ex)
             {
@@ -304,7 +313,7 @@ namespace Virtual3D.Draw
         {
             unchecked
             {
-                ulong h = (ulong)(uint)instances.Count;
+                ulong h = (ulong)(uint)instances.Count ^ (ulong)(uint)GameRenderer.MeshletStructureRevision;
                 for (int n = 0; n < instances.Count; n++)
                 {
                     int i = instances[n];
@@ -402,6 +411,8 @@ namespace Virtual3D.Draw
                 uint indexCount = mesh != null && (int)meshIdx < _globalMeshIndexCounts.Count
                     ? _globalMeshIndexCounts[(int)meshIdx]
                     : 0u;
+                if (MeshDrawsAsClusterLod(mesh))
+                    indexCount |= ClusterLodIndexBit;
                 leavesOut.Add(new GpuBvhLeafDraw
                 {
                     IndexCount = indexCount,
@@ -903,7 +914,8 @@ namespace Virtual3D.Draw
             bool recordReadback)
         {
             BindBvhCullOutputs(frameIdx, indirect, count, culled);
-            Hal(cmd).FillBuffer(count, 0, 4, 0);
+            // drawCount + visibleInstances (+ pad) — merge writes both words.
+            Hal(cmd).FillBuffer(count, 0, 16, 0);
 
             VulkanSync.MemoryBarrier(_vk, cmd,
                 AccessFlags.TransferWriteBit | AccessFlags.HostWriteBit,
@@ -941,6 +953,56 @@ namespace Virtual3D.Draw
             uint groups = ((uint)_bvhSeedCount + (uint)BvhWaveSize - 1u) / (uint)BvhWaveSize;
             Hal(cmd).Dispatch(groups, 1, 1);
 
+            // Barrier before optional sort/merge (compute→compute). Final draw barrier after merge.
+            Span<BufferMemoryBarrier> mid = stackalloc BufferMemoryBarrier[3];
+            mid[0] = new BufferMemoryBarrier
+            {
+                SType = StructureType.BufferMemoryBarrier,
+                SrcAccessMask = AccessFlags.ShaderWriteBit,
+                DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit,
+                SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                Buffer = ((GPUBufferVK)culled).Inner.Buffer,
+                Offset = 0,
+                Size = Vk.WholeSize
+            };
+            mid[1] = new BufferMemoryBarrier
+            {
+                SType = StructureType.BufferMemoryBarrier,
+                SrcAccessMask = AccessFlags.ShaderWriteBit,
+                DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit,
+                SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                Buffer = ((GPUBufferVK)indirect).Inner.Buffer,
+                Offset = 0,
+                Size = Vk.WholeSize
+            };
+            mid[2] = new BufferMemoryBarrier
+            {
+                SType = StructureType.BufferMemoryBarrier,
+                SrcAccessMask = AccessFlags.ShaderWriteBit,
+                DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit,
+                SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                Buffer = ((GPUBufferVK)count).Inner.Buffer,
+                Offset = 0,
+                Size = Vk.WholeSize
+            };
+            VulkanSync.BufferBarriers(_vk, cmd, mid,
+                srcStageOverride: PipelineStageFlags2.ComputeShaderBit,
+                dstStageOverride: PipelineStageFlags2.ComputeShaderBit);
+
+            // Cascade / non-main views: no sort/merge — barrier for any consumer.
+            if (!recordReadback)
+                BarrierBvhCullOutputsForDraw(cmd, indirect, count, culled);
+        }
+
+        private void BarrierBvhCullOutputsForDraw(
+            CommandBuffer cmd,
+            Virtual3D.Graphics.GPUBuffer indirect,
+            Virtual3D.Graphics.GPUBuffer count,
+            Virtual3D.Graphics.GPUBuffer culled)
+        {
             Span<BufferMemoryBarrier> barriers = stackalloc BufferMemoryBarrier[3];
             barriers[0] = new BufferMemoryBarrier
             {
@@ -978,9 +1040,6 @@ namespace Virtual3D.Draw
             VulkanSync.BufferBarriers(_vk, cmd, barriers,
                 srcStageOverride: PipelineStageFlags2.ComputeShaderBit,
                 dstStageOverride: PipelineStageFlags2.DrawIndirectBit | PipelineStageFlags2.VertexAttributeInputBit | PipelineStageFlags2.TransferBit);
-
-            if (recordReadback)
-                RecordBvhCountReadback(cmd, frameIdx);
         }
 
         private void UploadBvhCullParams(Matrix4 vulkanProj)
@@ -996,8 +1055,10 @@ namespace Virtual3D.Draw
             uint flags = 0;
             if (GameRenderer.EnableGpuBvhSubpixelReject)
                 flags |= 1u;
-            if (GameRenderer.EnableGpuBvhHzb)
+            if (GameRenderer.EnableOcclusionCulling)
                 flags |= 2u;
+            if (GameRenderer.MeshletsEnabled && _clusterLodReady)
+                flags |= 4u;
             var parms = new GpuBvhCullParams
             {
                 PrevViewProj = _rt.PrevViewProj,
@@ -1007,7 +1068,7 @@ namespace Virtual3D.Draw
                 FocalPx = focal,
                 ScreenH = screenH,
                 Flags = flags,
-                BypassHzb = (_bypassHiZFrames > 0 || _minimalToolPreview) ? 1u : 0u
+                BypassHzb = (_bypassHiZFrames > 0 || _minimalToolPreview || !GameRenderer.EnableOcclusionCulling) ? 1u : 0u
             };
             unsafe
             {
@@ -1036,6 +1097,17 @@ namespace Virtual3D.Draw
 
             if (GameRenderer.EnableGpuBvhMaterialSort && _bvhSortReady)
                 DispatchGpuBvhMaterialSort(cmd, frameIdx);
+
+            // Same-mesh leaves → one DrawIndexedIndirect with InstanceCount=K (Bench grids).
+            if (_bvhMergeReady)
+                DispatchGpuBvhMergeInstanced(cmd, frameIdx);
+
+            BarrierBvhCullOutputsForDraw(
+                cmd,
+                _bvhIndirectBuffers[frameIdx]!,
+                _bvhCountBuffers[frameIdx]!,
+                _culledInstanceBuffers[frameIdx]!);
+            RecordBvhCountReadback(cmd, frameIdx);
 
             // Phase 2 — opt-in cascade cull only. Shadows run before VisBuffer and still use
             // CPU caster BVH; these outputs are unused unless a consume path is wired. When
@@ -1117,10 +1189,150 @@ namespace Virtual3D.Draw
             if (_bvhCountBuffers[frameIdx] == null || _bvhCountReadbackBuffers[frameIdx] == null)
                 return;
 
+            // word0 = drawCount (after merge), word1 = visibleInstances
             Hal(cmd).CopyBuffer(
                 _bvhCountBuffers[frameIdx]!,
                 _bvhCountReadbackBuffers[frameIdx]!,
-                0, 0, 4);
+                0, 0, 8);
+        }
+
+        private unsafe void InitGpuBvhMergePipeline()
+        {
+            _bvhMergeReady = false;
+            try
+            {
+                string src = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "bvh_merge_instanced.comp");
+                string spv = src + ".spv";
+                if (!File.Exists(spv) || File.GetLastWriteTimeUtc(spv) < File.GetLastWriteTimeUtc(src))
+                {
+                    if (!VulkanShaderCompiler.CompileShader(src, spv, out string error))
+                        throw new InvalidOperationException("bvh_merge_instanced.comp: " + error);
+                }
+
+                var bindings = stackalloc DescriptorSetLayoutBinding[2];
+                for (uint i = 0; i < 2; i++)
+                {
+                    bindings[i] = new DescriptorSetLayoutBinding
+                    {
+                        Binding = i,
+                        DescriptorType = DescriptorType.StorageBuffer,
+                        DescriptorCount = 1,
+                        StageFlags = ShaderStageFlags.ComputeBit
+                    };
+                }
+                var layoutInfo = new DescriptorSetLayoutCreateInfo
+                {
+                    SType = StructureType.DescriptorSetLayoutCreateInfo,
+                    BindingCount = 2,
+                    PBindings = bindings
+                };
+                _vk.CreateDescriptorSetLayout(_device, &layoutInfo, null, out _bvhMergeDescriptorSetLayout);
+
+                var pushRange = new PushConstantRange
+                {
+                    StageFlags = ShaderStageFlags.ComputeBit,
+                    Offset = 0,
+                    Size = (uint)sizeof(GpuBvhMergePush)
+                };
+                var setLayout = _bvhMergeDescriptorSetLayout;
+                var plInfo = new PipelineLayoutCreateInfo
+                {
+                    SType = StructureType.PipelineLayoutCreateInfo,
+                    SetLayoutCount = 1,
+                    PSetLayouts = &setLayout,
+                    PushConstantRangeCount = 1,
+                    PPushConstantRanges = &pushRange
+                };
+                _vk.CreatePipelineLayout(_device, &plInfo, null, out _bvhMergePipelineLayout);
+
+                _halBvhMergePipeline = CreateComputePipeline(
+                    VulkanShaderCompiler.LoadShaderBytes("bvh_merge_instanced.comp.spv"),
+                    new[] { _bvhMergeDescriptorSetLayout },
+                    new[]
+                    {
+                        new Virtual3D.Graphics.PushConstantRangeDesc
+                        {
+                            Stages = Virtual3D.Graphics.ShaderStage.Compute,
+                            Offset = 0,
+                            Size = (uint)sizeof(GpuBvhMergePush)
+                        }
+                    });
+                _bvhMergePipeline = ((PipelineStateVK)_halBvhMergePipeline).VkPipeline;
+
+                var setLayouts = stackalloc DescriptorSetLayout[2]
+                {
+                    _bvhMergeDescriptorSetLayout,
+                    _bvhMergeDescriptorSetLayout
+                };
+                var allocInfo = new DescriptorSetAllocateInfo
+                {
+                    SType = StructureType.DescriptorSetAllocateInfo,
+                    DescriptorPool = _descriptorPool,
+                    DescriptorSetCount = 2,
+                    PSetLayouts = setLayouts
+                };
+                fixed (DescriptorSet* sets = _bvhMergeSets)
+                {
+                    if (_vk.AllocateDescriptorSets(_device, &allocInfo, sets) != Result.Success)
+                        throw new Exception("Failed to allocate BVH merge descriptor sets.");
+                }
+
+                _bvhMergeReady = true;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GpuBvhMerge] Init failed (cull still works): {ex.Message}");
+                _bvhMergeReady = false;
+            }
+        }
+
+        private unsafe void DispatchGpuBvhMergeInstanced(CommandBuffer cmd, int frameIdx)
+        {
+            if (!_bvhMergeReady || _bvhMaxCommands <= 0
+                || _bvhIndirectBuffers[frameIdx] == null
+                || _bvhCountBuffers[frameIdx] == null)
+                return;
+
+            var b0 = new DescriptorBufferInfo
+            {
+                Buffer = ((GPUBufferVK)_bvhIndirectBuffers[frameIdx]!).Inner.Buffer,
+                Offset = 0,
+                Range = Vk.WholeSize
+            };
+            var b1 = new DescriptorBufferInfo
+            {
+                Buffer = ((GPUBufferVK)_bvhCountBuffers[frameIdx]!).Inner.Buffer,
+                Offset = 0,
+                Range = 16
+            };
+            var writes = stackalloc WriteDescriptorSet[2];
+            writes[0] = new WriteDescriptorSet
+            {
+                SType = StructureType.WriteDescriptorSet,
+                DstSet = _bvhMergeSets[frameIdx],
+                DstBinding = 0,
+                DescriptorCount = 1,
+                DescriptorType = DescriptorType.StorageBuffer,
+                PBufferInfo = &b0
+            };
+            writes[1] = new WriteDescriptorSet
+            {
+                SType = StructureType.WriteDescriptorSet,
+                DstSet = _bvhMergeSets[frameIdx],
+                DstBinding = 1,
+                DescriptorCount = 1,
+                DescriptorType = DescriptorType.StorageBuffer,
+                PBufferInfo = &b1
+            };
+            UpdateDeferredDescriptorSet(_bvhMergeSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(writes, 2));
+
+            Hal(cmd).BindComputePipeline(_halBvhMergePipeline);
+            var ds = _bvhMergeSets[frameIdx];
+            BindHalDescriptorSets(cmd, PipelineBindPoint.Compute, _halBvhMergePipeline, 0, 1, &ds);
+            var push = new GpuBvhMergePush { MaxCmds = (uint)_bvhMaxCommands };
+            Hal(cmd).PushConstants(_halBvhMergePipeline, Virtual3D.Graphics.ShaderStage.Compute, 0,
+                (uint)sizeof(GpuBvhMergePush), &push);
+            Hal(cmd).Dispatch(1, 1, 1);
         }
 
         private unsafe void InitGpuBvhMaterialSortPipeline()
@@ -1332,11 +1544,16 @@ namespace Virtual3D.Draw
                 var rb = _bvhCountReadbackBuffers[readSlot];
                 if (rb?.MappedData != null)
                 {
-                    uint rendered = *(uint*)rb.MappedData;
-                    _bvhLastRenderedCount = rendered;
-                    int total = Math.Max(_bvhTotalMeshes, (int)rendered);
-                    LastCullNotCulled = (int)rendered;
-                    LastCullCulled = Math.Max(0, total - (int)rendered);
+                    uint drawCount = *(uint*)rb.MappedData;
+                    uint visible = *((uint*)rb.MappedData + 1);
+                    // Pre-merge frames / failed merge: visibleInstances may be 0 — fall back to drawCount.
+                    if (visible == 0 && drawCount > 0)
+                        visible = drawCount;
+                    _bvhLastRenderedCount = visible;
+                    LastBvhDrawCount = (int)drawCount;
+                    int total = Math.Max(_bvhTotalMeshes, (int)visible);
+                    LastCullNotCulled = (int)visible;
+                    LastCullCulled = Math.Max(0, total - (int)visible);
                     LastCullTotal = total;
                 }
                 return;

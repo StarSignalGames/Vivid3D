@@ -79,7 +79,12 @@ namespace VirtualEditor.UI
         private int _cachedOverlayCulled = int.MinValue;
         private int _cachedOverlayNotCulled = int.MinValue;
         private bool _cachedOverlayHasCull;
+        private int _cachedOverlayFluxOrig = int.MinValue;
+        private int _cachedOverlayFluxAfter = int.MinValue;
+        private bool _cachedOverlayHasFlux;
         private string? _cachedFpsOverlayText;
+        private string? _cachedFluxOrigText;
+        private string? _cachedFluxAfterText;
 
         /// <summary>Show the top-left transform / snap tool strip (scene editor only).</summary>
         public bool ShowToolOverlay { get; set; }
@@ -1940,20 +1945,29 @@ namespace VirtualEditor.UI
             int fps = GameManager.FPS;
             int viewFps = Virtual3D.Draw.GameRenderer.SampleViewportFramesPerSecond();
             bool hasCull = Virtual3D.Draw.GameRenderer.TryGetCullOverlayStats(out int culled, out int notCulled);
+            bool hasFlux = Virtual3D.Draw.GameRenderer.TryGetFluxTriStats(out int fluxOrig, out int fluxAfter);
             if (_cachedOverlayFps != fps || _cachedOverlayViewFps != viewFps || _cachedFpsOverlayText == null
-                || _cachedOverlayCulled != culled || _cachedOverlayNotCulled != notCulled || _cachedOverlayHasCull != hasCull)
+                || _cachedOverlayCulled != culled || _cachedOverlayNotCulled != notCulled || _cachedOverlayHasCull != hasCull
+                || _cachedOverlayHasFlux != hasFlux || _cachedOverlayFluxOrig != fluxOrig || _cachedOverlayFluxAfter != fluxAfter)
             {
                 _cachedOverlayFps = fps;
                 _cachedOverlayViewFps = viewFps;
                 _cachedOverlayCulled = culled;
                 _cachedOverlayNotCulled = notCulled;
                 _cachedOverlayHasCull = hasCull;
+                _cachedOverlayHasFlux = hasFlux;
+                _cachedOverlayFluxOrig = fluxOrig;
+                _cachedOverlayFluxAfter = fluxAfter;
                 _cachedFpsOverlayText = hasCull
                     ? string.Concat("FPS: ", fps.ToString(), "  View: ", viewFps.ToString(),
                         "  C:", culled.ToString(), " NC:", notCulled.ToString())
                     : string.Concat("FPS: ", fps.ToString(), "  View: ", viewFps.ToString());
+                _cachedFluxOrigText = hasFlux ? string.Concat("Original Tris: ", fluxOrig.ToString()) : null;
+                _cachedFluxAfterText = hasFlux ? string.Concat("After Flux Tris: ", fluxAfter.ToString()) : null;
             }
             string fpsText = _cachedFpsOverlayText;
+            string? fluxOrigText = _cachedFluxOrigText;
+            string? fluxAfterText = _cachedFluxAfterText;
             string? vramText = Virtual3D.Graphics.GpuVramMonitor.TryFormatOverlayLine();
             const float textScale = 2.8f * 0.4f;
             const float lineGap = 2f;
@@ -1961,10 +1975,14 @@ namespace VirtualEditor.UI
             const float padY = 5f;
             const float margin = 10f;
             Vector2 fpsSize = font.MeasureString(fpsText, textScale);
+            Vector2 fluxOrigSize = fluxOrigText != null ? font.MeasureString(fluxOrigText, textScale) : Vector2.Zero;
+            Vector2 fluxAfterSize = fluxAfterText != null ? font.MeasureString(fluxAfterText, textScale) : Vector2.Zero;
             Vector2 vramSize = vramText != null ? font.MeasureString(vramText, textScale) : Vector2.Zero;
-            float contentW = MathF.Max(fpsSize.X, vramSize.X);
+            float contentW = MathF.Max(fpsSize.X, MathF.Max(fluxOrigSize.X, MathF.Max(fluxAfterSize.X, vramSize.X)));
             float lineH = MathF.Max(font.Height * textScale, fpsSize.Y);
-            float contentH = lineH + (vramText != null ? lineGap + lineH : 0f);
+            float contentH = lineH
+                + (fluxOrigText != null ? lineGap + lineH + lineGap + lineH : 0f)
+                + (vramText != null ? lineGap + lineH : 0f);
             float boxW = contentW + padX * 2f;
             float boxH = contentH + padY * 2f;
             float boxX = margin;
@@ -1978,11 +1996,17 @@ namespace VirtualEditor.UI
                 null,
                 BlendMode.Solid);
             font.DrawString(renderer, fpsText, new Vector2(boxX + padX, fpsBaseline), textScale, new Vector4(0, 1, 0, 1));
-            if (vramText != null)
+            float nextBaseline = fpsBaseline + lineH + lineGap;
+            if (fluxOrigText != null && fluxAfterText != null)
             {
-                float vramBaseline = fpsBaseline + lineH + lineGap;
-                font.DrawString(renderer, vramText, new Vector2(boxX + padX, vramBaseline), textScale, new Vector4(0.55f, 0.95f, 0.55f, 1f));
+                var fluxColor = new Vector4(0.75f, 1f, 0.55f, 1f);
+                font.DrawString(renderer, fluxOrigText, new Vector2(boxX + padX, nextBaseline), textScale, fluxColor);
+                nextBaseline += lineH + lineGap;
+                font.DrawString(renderer, fluxAfterText, new Vector2(boxX + padX, nextBaseline), textScale, fluxColor);
+                nextBaseline += lineH + lineGap;
             }
+            if (vramText != null)
+                font.DrawString(renderer, vramText, new Vector2(boxX + padX, nextBaseline), textScale, new Vector4(0.55f, 0.95f, 0.55f, 1f));
         }
 
         internal void UpdatePlayInputContext()

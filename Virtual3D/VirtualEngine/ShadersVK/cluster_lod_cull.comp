@@ -1,0 +1,110 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+// One thread per rigid instance. Selects a cluster cut and appends visible clusters.
+// Flux off: every leaf meshlet (full detail, still clustered).
+// Flux on: parentError > target && selfError <= target (coarser clusters when far).
+// The instance cull already dropped off-screen draws, so there is no second frustum test here.
+
+struct InstanceData {
+    mat4 model;
+    mat4 normalMatrix;
+    mat4 prevModel;
+    uint meshIndex;
+    uint materialIndex;
+    uint64_t vertexAddress;
+    uint64_t prevVertexAddress;
+    uint64_t flags;
+};
+
+struct ClusterJob {
+    uint instanceIndex;
+    uint clusterBegin;
+    uint leafCount;
+    uint totalCount;
+};
+
+struct ClusterGpu {
+    vec4 sphere;
+    vec4 cone;
+    vec4 apex;
+    float selfError;
+    float parentError;
+    uint vertexOffset;
+    uint vertexCount;
+    uint triOffset;
+    uint triCount;
+    uint pad0;
+    uint pad1;
+};
+
+struct ClusterCullParams {
+    vec4 planes[6];
+    vec4 camera;
+    float focalPx;
+    float pixelTarget;
+    uint flux;
+    uint jobCount;
+    uint maxVisible;
+    uint pad;
+};
+
+struct MeshTaskIndirect {
+    uint groupCountX;
+    uint groupCountY;
+    uint groupCountZ;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer Instances { InstanceData instances[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Jobs { ClusterJob jobs[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Clusters { ClusterGpu clusters[]; };
+layout(std430, set = 0, binding = 5) writeonly buffer Visible { uvec2 visible[]; };
+layout(std430, set = 0, binding = 6) readonly buffer Params { ClusterCullParams params; };
+layout(std430, set = 0, binding = 7) buffer Indirect {
+    MeshTaskIndirect cmds[32];
+    uint visibleTris;
+    uint visiblePad;
+};
+
+layout(local_size_x = 64) in;
+
+float Pixels(float error, float dist, float radius) {
+    float denom = max(dist - radius, max(params.camera.w, 1e-3));
+    return error / denom * params.focalPx;
+}
+
+void main() {
+    uint jobIndex = gl_GlobalInvocationID.x;
+    if (jobIndex >= params.jobCount)
+        return;
+
+    ClusterJob job = jobs[jobIndex];
+    bool flux = params.flux != 0u;
+    uint count = flux ? job.totalCount : job.leafCount;
+    float target = params.pixelTarget;
+    InstanceData inst = instances[job.instanceIndex];
+    mat4 model = inst.model;
+    float scale = max(length(model[0].xyz), max(length(model[1].xyz), length(model[2].xyz)));
+    vec3 cam = params.camera.xyz;
+
+    for (uint i = 0u; i < count; i++) {
+        ClusterGpu c = clusters[job.clusterBegin + i];
+        if (flux) {
+            // Self and parent errors use the spheres written for that cut.
+            // A child and the cluster that replaces it share one sphere, so one of them is always drawn.
+            vec3 selfCenter = (model * vec4(c.sphere.xyz, 1.0)).xyz;
+            float selfPx = Pixels(c.selfError * scale, length(selfCenter - cam), c.sphere.w * scale);
+            vec3 parentCenter = (model * vec4(c.apex.xyz, 1.0)).xyz;
+            float parentPx = Pixels(c.parentError * scale, length(parentCenter - cam), c.apex.w * scale);
+            if (!(parentPx > target && selfPx <= target))
+                continue;
+        }
+
+        uint slot = atomicAdd(cmds[0].groupCountX, 1u);
+        if (slot < params.maxVisible)
+        {
+            visible[slot] = uvec2(job.instanceIndex, job.clusterBegin + i);
+            atomicAdd(visibleTris, c.triCount);
+        }
+    }
+}

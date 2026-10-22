@@ -19,7 +19,8 @@ namespace VirtualEditor.UI
         Editor,
         Project,
         Scene,
-        Gui
+        Gui,
+        Meshlets
     }
 
     /// <summary>
@@ -39,6 +40,7 @@ namespace VirtualEditor.UI
         private readonly RenderSettingsSheet _render = new();
         private readonly GlobalSettingsSheet _global = new();
         private readonly GuiSettingsSheet _gui = new();
+        private readonly MeshletsSettingsSheet _meshlets = new();
         private bool _splitReady;
         private int _seenRenderRevision;
         private int _effectStamp = int.MinValue;
@@ -156,6 +158,7 @@ namespace VirtualEditor.UI
             _categories.ClearItems();
 
             AddGroup(Loc.T("Render"), SettingsPage.Render, _render, IPropertiesEditor.DiscoverCategories(_render));
+            AddGroup(Loc.T("Meshlets"), SettingsPage.Meshlets, _meshlets, IPropertiesEditor.DiscoverCategories(_meshlets));
             AddGroup(Loc.T("Global"), SettingsPage.Global, _global, IPropertiesEditor.DiscoverCategories(_global));
 
             var effects = EnumerateEffects().ToList();
@@ -343,6 +346,7 @@ namespace VirtualEditor.UI
         private string GroupTitle(SettingsPage page) => page switch
         {
             SettingsPage.Render => Loc.T("Render"),
+            SettingsPage.Meshlets => Loc.T("Meshlets"),
             SettingsPage.Global => Loc.T("Global"),
             SettingsPage.Engine => Loc.T("Engine"),
             SettingsPage.Editor => Loc.T("Editor"),
@@ -382,6 +386,9 @@ namespace VirtualEditor.UI
                 case SettingsPage.Render:
                     _editor.TargetObject = _render;
                     _seenRenderRevision = _render.Revision;
+                    break;
+                case SettingsPage.Meshlets:
+                    _editor.TargetObject = _meshlets;
                     break;
                 case SettingsPage.Global:
                     _editor.TargetObject = _global;

@@ -334,7 +334,14 @@ namespace Virtual3D.Draw
             
             if (hdr.VulkanTexture == null) { task.LoadFailed = true; return; }
 
-            int res = 1024;
+            // Match material TextureQuality so Low/Mid do not pay for a 1024³ HDR cube (~64 MB).
+            int res = EngineSettings.Current.TextureQuality switch
+            {
+                TextureQuality.Low => 256,
+                TextureQuality.Mid => 512,
+                TextureQuality.High => 512,
+                _ => 1024
+            };
             uint mips = (uint)Math.Floor(Math.Log2(res)) + 1;
             task.EnvMap = CreateVulkanImage(
                 (uint)res, (uint)res, mips, 6, Format.R16G16B16A16Sfloat,

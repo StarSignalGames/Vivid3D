@@ -120,8 +120,18 @@ void main()
     }
     else
     {
+        // Generic billboards (muzzle flash, sparks): discard empty texels before ROP.
+        // Additive stacks of large soft sprites are fill-rate bound — early-out is free FPS.
         vec4 tex = texture(uTextures[nonuniformEXT(vTexIndex)], vUV);
-        oColor = vColor * tex;
+        vec4 c = vColor * tex;
+        float a = c.a;
+        if (a < 0.004 && max(c.r, max(c.g, c.b)) < 0.004)
+        {
+            oColor = vec4(0.0);
+            outOverlayLinearDepth = kOverlayDepthClear;
+            return;
+        }
+        oColor = c;
     }
     outOverlayLinearDepth = (oColor.a > 1e-4)
         ? max(0.05, particleLinearViewDepth() - ((isMist || (vTypeFlags & (1u << 12)) != 0u) ? 0.55 : 0.0))

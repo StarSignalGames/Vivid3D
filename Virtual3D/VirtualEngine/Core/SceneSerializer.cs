@@ -214,6 +214,17 @@ namespace Virtual3D.Core
             /// <summary><see cref="GameRenderer.InstanceCullMode"/> as int. Null = legacy scene (derive from flags).</summary>
             public int? InstanceCullMode { get; set; }
             public bool? EnableGpuBvhCull { get; set; }
+            /// <summary>Prev-frame Hi-Z. Null = scene saved before this field existed.</summary>
+            public bool? EnableOcclusionCulling { get; set; }
+            /// <summary>Mesh-shader clusters for rigid meshes over the triangle threshold. Null = legacy scene.</summary>
+            public bool? MeshletsEnabled { get; set; }
+            /// <summary>Coarser cluster levels under the pixel-error target. Null = legacy scene.</summary>
+            public bool? MeshletFlux { get; set; }
+            /// <summary>Scenes saved when the cut was named Nanite. Not written.</summary>
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+            public bool? MeshletNanite { get; set; }
+            public int? MeshletTriangleThreshold { get; set; }
+            public float? MeshletErrorPixels { get; set; }
             public bool MeshLodEnabled { get; set; } = true;
             public bool OdoEnabled { get; set; } = false;
             public float OdoTargetErrorPixels { get; set; } = 0.5f;
@@ -405,6 +416,13 @@ namespace Virtual3D.Core
             /// Used by Project Audit so loading every <c>.scene</c> does not destroy Scene View.
             /// </summary>
             public bool GraphOnly { get; set; }
+
+            /// <summary>
+            /// StopPlay restore: reload graph nodes from the pre-play snapshot but keep mesh
+            /// atlases / texture / BLAS caches. Full <see cref="GameRenderer.ReleaseSceneGpuResources"/>
+            /// on NYBridge Shift+Esc was a multi-second pause then AMD TDR on the first editor frame.
+            /// </summary>
+            public bool PreserveGpuResources { get; set; }
         }
 
         public class DeferredReference
@@ -1242,6 +1260,11 @@ namespace Virtual3D.Core
                 EnableEditorGpuCull = GameRenderer.EnableEditorGpuCull,
                 InstanceCullMode = (int)GameRenderer.CullMode,
                 EnableGpuBvhCull = GameRenderer.CullMode == GameRenderer.InstanceCullMode.GpuBvhCull,
+                EnableOcclusionCulling = GameRenderer.EnableOcclusionCulling,
+                MeshletsEnabled = GameRenderer.MeshletsEnabled,
+                MeshletFlux = GameRenderer.MeshletFlux,
+                MeshletTriangleThreshold = GameRenderer.MeshletTriangleThreshold,
+                MeshletErrorPixels = GameRenderer.MeshletErrorPixels,
                 MeshLodEnabled = GameRenderer.MeshLodEnabled,
                 OdoEnabled = GameRenderer.OdoEnabled,
                 OdoTargetErrorPixels = GameRenderer.OdoTargetErrorPixels,
@@ -1709,8 +1732,12 @@ namespace Virtual3D.Core
                     graph.GuiTheme = guiTheme;
                 }
 
-                // Apply render settings (live editor/game load only — never for GraphOnly audits)
-                if (options?.GraphOnly != true && scene.RenderSettings != null)
+                // Apply render settings (live editor/game load only — never for GraphOnly audits).
+                // Play restore keeps the same scene settings — re-applying InvalidateAllCaches
+                // mid-StopPlay was another hang / DeviceLost source.
+                if (options?.GraphOnly != true
+                    && options?.PreserveGpuResources != true
+                    && scene.RenderSettings != null)
                 {
                     // Atlas VSM is forced off at runtime; restore the preference only so it round-trips.
                     // VSM permanently disabled — ignore scene flag (always store/load as off).
@@ -1749,6 +1776,18 @@ namespace Virtual3D.Core
                         GameRenderer.CullMode = GameRenderer.InstanceCullMode.InstanceCull;
                     else
                         GameRenderer.CullMode = GameRenderer.InstanceCullMode.GpuBvhCull;
+                    if (scene.RenderSettings.EnableOcclusionCulling is bool occlusion)
+                        GameRenderer.EnableOcclusionCulling = occlusion;
+                    if (scene.RenderSettings.MeshletsEnabled is bool meshlets)
+                        GameRenderer.MeshletsEnabled = meshlets;
+                    if (scene.RenderSettings.MeshletFlux is bool flux)
+                        GameRenderer.MeshletFlux = flux;
+                    else if (scene.RenderSettings.MeshletNanite is bool fluxLegacy)
+                        GameRenderer.MeshletFlux = fluxLegacy;
+                    if (scene.RenderSettings.MeshletTriangleThreshold is int meshletThreshold)
+                        GameRenderer.MeshletTriangleThreshold = meshletThreshold;
+                    if (scene.RenderSettings.MeshletErrorPixels is float meshletError)
+                        GameRenderer.MeshletErrorPixels = Math.Clamp(meshletError, 0.25f, 64f);
                     GameRenderer.MeshLodEnabled = scene.RenderSettings.MeshLodEnabled;
                     GameRenderer.OdoEnabled = scene.RenderSettings.OdoEnabled;
                     GameRenderer.OdoTargetErrorPixels = scene.RenderSettings.OdoTargetErrorPixels;
@@ -1928,7 +1967,7 @@ namespace Virtual3D.Core
                     // Notify after Bake (below) once the graph is built.
                 }
 
-                if (options?.GraphOnly != true)
+                if (options?.GraphOnly != true && options?.PreserveGpuResources != true)
                     ApplyPostProcesses(scene.PostProcesses, GameRenderer.PostProcesses, scene.RenderSettings?.EnableCinematicSSR);
 
                 graph.NavMesh = null;
@@ -1953,10 +1992,22 @@ namespace Virtual3D.Core
 
                 graph.Roots.Clear();
                 graph.InvalidateBVH();
+                graph.InvalidatePickStructure();
 
-                if (options?.GraphOnly != true)
+                if (options?.PreserveGpuResources == true)
+                {
+                    // Soft: drop TLAS + hold TraceRays. Keep BLAS/textures/atlases for the same scene.
+                    try { VulkanRTManager.Current?.SoftResetForPlayRestore(); }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[SceneSerializer] SoftResetForPlayRestore: {ex.Message}");
+                    }
+                }
+                else if (options?.GraphOnly != true)
                 {
                     GameRenderer.ReleaseSceneGpuResources();
+                    ResourceManager.ClearModelCache();
+                    ResourceManager.PurgeSceneTextureCache();
                     RuntimeGc.CollectAtTransition();
                 }
 
@@ -1997,23 +2048,35 @@ namespace Virtual3D.Core
                 graph.IsDirty = true;
                 graph.StructureDirty = true;
 
-                // Rebake renderer to compile pipelines (skipped for GraphOnly audits)
+                // Rebake renderer to compile pipelines (skipped for GraphOnly audits).
+                // Play restore: InvalidateCache only here — OnEditorPlayStopped Bakes once
+                // (avoids double Bake + WaitForTexturesECS stall on Shift+Esc).
                 if (options?.GraphOnly != true)
                 {
                     renderer?.InvalidateCache();
-                    renderer?.Bake(graph);
-                    if (renderer?.World != null)
-                        VulkanRTManager.Current?.WaitForTexturesECS(renderer.World);
-
-                    // Scene deserialize sets FxAssetPath (loads FX layers) but has no GPU particle
-                    // system yet. After Bake, bind + preview-play so afterburners/etc. render.
-                    BindParticleFxAfterSceneLoad(graph, renderer);
-
-                    // Safe to restart IBL now that mesh/texture import for this load is done.
-                    try { GameRenderer.OnSceneRenderSettingsApplied?.Invoke(); }
-                    catch (Exception ex)
+                    if (options?.PreserveGpuResources != true)
                     {
-                        Console.WriteLine($"[SceneSerializer] OnSceneRenderSettingsApplied: {ex.Message}");
+                        renderer?.Bake(graph);
+                        if (renderer?.World != null)
+                            VulkanRTManager.Current?.WaitForTexturesECS(renderer.World);
+
+                        // Drop CPU RGBA mirrors once GPU images exist — cuts Working Set before next load.
+                        ResourceManager.ReleaseRetainedTextureCpuPixels();
+
+                        // Do not compact the mesh atlas on load — WaitForGpuIdle + rebuild while
+                        // NYBridge is uploading races AMD drivers (Depot→NYBridge TDR). Atlas already
+                        // shrinks to MINIMAL on ReleaseSceneGpuResources; grow-on-demand covers the rest.
+
+                        // Scene deserialize sets FxAssetPath (loads FX layers) but has no GPU particle
+                        // system yet. After Bake, bind + preview-play so afterburners/etc. render.
+                        BindParticleFxAfterSceneLoad(graph, renderer);
+
+                        // Safe to restart IBL now that mesh/texture import for this load is done.
+                        try { GameRenderer.OnSceneRenderSettingsApplied?.Invoke(); }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine($"[SceneSerializer] OnSceneRenderSettingsApplied: {ex.Message}");
+                        }
                     }
                 }
 
@@ -2029,6 +2092,14 @@ namespace Virtual3D.Core
                 }
 
                 Console.WriteLine($"[SceneSerializer] Loaded scene successfully from: {filePath}");
+                try
+                {
+                    string hint = !string.IsNullOrEmpty(scene.SceneName)
+                        ? scene.SceneName
+                        : Path.GetFileName(filePath);
+                    BenchGpuTiming.NotifySceneChanged(hint);
+                }
+                catch { }
 
                 result = new LoadSceneResult
                 {
@@ -2654,6 +2725,11 @@ namespace Virtual3D.Core
             {
                 data.Properties["ModelPath"] = smc.ModelPath ?? "";
                 data.Properties["MeshIndex"] = smc.MeshIndex;
+                if (smc.GpuInstanceGridCount > 1)
+                {
+                    data.Properties["GpuInstanceGridCount"] = smc.GpuInstanceGridCount;
+                    data.Properties["GpuInstanceSpacing"] = smc.GpuInstanceSpacing;
+                }
                 bool hasCustomMaterial = HasPersistedCustomMaterial(smc.HasCustomMaterial, smc.Material);
                 smc.HasCustomMaterial = hasCustomMaterial;
                 data.Properties["HasCustomMaterial"] = hasCustomMaterial;
@@ -3684,6 +3760,9 @@ namespace Virtual3D.Core
                             string modelPath = GetPropString(data.Properties, "ModelPath");
                             int meshIdx = GetPropInt(data.Properties, "MeshIndex");
                             bool hasCustomMaterial = GetPropBool(data.Properties, "HasCustomMaterial");
+                            comp.GpuInstanceGridCount = Math.Max(1, GetPropInt(data.Properties, "GpuInstanceGridCount", 1));
+                            float spacing = GetPropFloat(data.Properties, "GpuInstanceSpacing", 2.5f);
+                            comp.GpuInstanceSpacing = spacing > 1e-4f ? spacing : 2.5f;
 
                             MaterialData? customMaterial = null;
                             if (data.Properties.TryGetValue("Material", out var matObj))
@@ -4246,7 +4325,11 @@ namespace Virtual3D.Core
         /// </summary>
         private static void PrewarmUniqueModels(List<NodeData> roots, SceneLoadOptions? options)
         {
-            if (options?.GraphOnly == true || roots == null || roots.Count == 0)
+            // Play soft-restore: mesh cache already warm — skip parallel Resolve (was seconds on NYBridge).
+            if (options?.GraphOnly == true
+                || options?.PreserveGpuResources == true
+                || roots == null
+                || roots.Count == 0)
                 return;
 
             var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

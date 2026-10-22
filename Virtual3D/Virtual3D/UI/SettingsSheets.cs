@@ -279,6 +279,19 @@ namespace VirtualEditor.UI
         [ShowInEditor, Category("Environment"), DisplayName("Image-Based Lighting")]
         public bool ImageBasedLighting { get => GameRenderer.EnableIBL; set { GameRenderer.EnableIBL = value; Touch(); } }
 
+        [ShowInEditor, Category("Lighting"), DisplayName("Soft Shadow Umbra Floor")]
+        [Description("When on, deep cast shadows keep ~12% of the light (old soft fill). Off = fully black umbras unless another light or IBL hits them.")]
+        public bool SoftShadowUmbraFloor
+        {
+            get => GameRenderer.SoftShadowUmbraFloor;
+            set
+            {
+                GameRenderer.SoftShadowUmbraFloor = value;
+                EngineSettings.Current.SoftShadowUmbraFloor = value;
+                Touch();
+            }
+        }
+
         [ShowInEditor, Category("Environment"), DisplayName("HDR Path")]
         public string EnvironmentHdrPath
         {
@@ -679,6 +692,19 @@ namespace VirtualEditor.UI
             }
         }
 
+        [ShowInEditor, Category("Culling"), DisplayName("Occlusion Culling")]
+        [Description("Prev-frame Hi-Z occlusion (GPU BVH leaves + instance cull). Off if meshes pop/disappear when dollying the camera.")]
+        public bool EnableOcclusionCulling
+        {
+            get => GameRenderer.EnableOcclusionCulling;
+            set
+            {
+                GameRenderer.EnableOcclusionCulling = value;
+                EngineSettings.Current.EnableOcclusionCulling = value;
+                TouchCull();
+            }
+        }
+
         [ShowInEditor, Category("Performance"), DisplayName("Upscaler")]
         public GameRenderer.UpScalingType Upscaler
         {
@@ -746,6 +772,34 @@ namespace VirtualEditor.UI
                 EditorGlobals.ShowViewportGrid = value;
                 EditorGlobals.SaveEditorConfig();
             }
+        }
+    }
+
+    /// <summary>Tools → Settings → Meshlets. Leaf meshlets, plus an optional Flux cut.</summary>
+    public sealed class MeshletsSettingsSheet
+    {
+        [ShowInEditor, Category("Meshlets"), DisplayName("Enable")]
+        [Description("Rigid meshes at or above the triangle threshold draw as meshlets (frustum and back-face cone). Skeletal meshes stay on the normal path.")]
+        public bool Enable
+        {
+            get => GameRenderer.MeshletsEnabled;
+            set => GameRenderer.MeshletsEnabled = value;
+        }
+
+        [ShowInEditor, Category("Meshlets"), DisplayName("Flux")]
+        [Description("Use coarser cluster levels when the extra error is under about a pixel. Off keeps the original meshlets and only culls them.")]
+        public bool Flux
+        {
+            get => GameRenderer.MeshletFlux;
+            set => GameRenderer.MeshletFlux = value;
+        }
+
+        [ShowInEditor, Category("Meshlets"), DisplayName("Triangle Threshold")]
+        [Description("Meshes with fewer triangles keep the normal hardware draw.")]
+        public int TriangleThreshold
+        {
+            get => GameRenderer.MeshletTriangleThreshold;
+            set => GameRenderer.MeshletTriangleThreshold = value;
         }
     }
 }

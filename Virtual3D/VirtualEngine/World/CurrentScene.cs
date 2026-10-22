@@ -53,6 +53,7 @@ namespace Virtual3D.World
 
         public static void Clear()
         {
+            ClearPlayFxPool();
             Graph = null;
             ActiveCamera = null;
             ParticleSystem = null;

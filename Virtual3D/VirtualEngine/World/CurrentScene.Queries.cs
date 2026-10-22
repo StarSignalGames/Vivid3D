@@ -179,6 +179,60 @@ namespace Virtual3D.World
             return root;
         }
 
+        private const int PlayFxPoolMaxPerPath = 24;
+        private static readonly Dictionary<string, Stack<ParticleFXNode>> PlayFxPool =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Drop pooled one-shot FX nodes (scene replace / New Scene).</summary>
+        public static void ClearPlayFxPool()
+        {
+            foreach (var kv in PlayFxPool)
+            {
+                while (kv.Value.Count > 0)
+                {
+                    var n = kv.Value.Pop();
+                    try { n.Shutdown(); } catch { /* ignore */ }
+                }
+            }
+            PlayFxPool.Clear();
+        }
+
+        /// <summary>
+        /// Return a finished AutoDestroy PlayFX node to the pool (keeps loaded FX layers).
+        /// </summary>
+        internal static bool TryRecyclePlayFx(ParticleFXNode node)
+        {
+            if (node == null || !node.IsPlayFxPooled || Graph == null)
+                return false;
+            string path = ResourceManager.NormalizePath(node.FxAssetPath ?? "");
+            if (string.IsNullOrWhiteSpace(path))
+                return false;
+
+            if (!PlayFxPool.TryGetValue(path, out var stack))
+            {
+                stack = new Stack<ParticleFXNode>(PlayFxPoolMaxPerPath);
+                PlayFxPool[path] = stack;
+            }
+            if (stack.Count >= PlayFxPoolMaxPerPath)
+                return false; // caller ClearEffects + Destroy
+
+            try { node.ParkForPlayFxPool(); }
+            catch { return false; }
+
+            if (node.Parent is GraphNode parent)
+            {
+                parent.RemoveChild(node);
+                node.SetGraphInternal(null);
+            }
+            else if (Graph.Roots.Contains(node))
+            {
+                Graph.RemoveRoot(node);
+            }
+
+            stack.Push(node);
+            return true;
+        }
+
         public static ParticleFXNode? PlayFX(string fxAssetPath, Vector3 worldPosition, bool autoBegin = true)
         {
             if (Graph == null || string.IsNullOrWhiteSpace(fxAssetPath)) return null;
@@ -189,24 +243,38 @@ namespace Virtual3D.World
                 return null;
             }
 
-            var node = new ParticleFXNode
+            string path = ResourceManager.NormalizePath(fxAssetPath);
+            var particles = ParticleSystem ?? GameRenderer.Current?.RasterManager?.ParticleSystem;
+
+            ParticleFXNode? node = null;
+            if (PlayFxPool.TryGetValue(path, out var stack) && stack.Count > 0)
             {
-                Name = ParticleFXNode.SuggestNodeName(fxAssetPath),
-                LocalPosition = worldPosition,
-                FxAssetPath = ResourceManager.NormalizePath(fxAssetPath),
-                AutoDestroyWhenFinished = true,
-                IsActive = true,
-                IsVisible = true
-            };
+                node = stack.Pop();
+                node.ReactivateFromPlayFxPool(worldPosition, particles);
+            }
+            else
+            {
+                node = new ParticleFXNode
+                {
+                    Name = ParticleFXNode.SuggestNodeName(path),
+                    LocalPosition = worldPosition,
+                    FxAssetPath = path,
+                    AutoDestroyWhenFinished = true,
+                    IsPlayFxPooled = true,
+                    IsActive = true,
+                    IsVisible = true
+                };
+            }
+
             Graph.AddRoot(node);
             // LocalPosition does not update WorldMatrix until this runs — without it,
             // GPU emitters spawn at the origin instead of worldPosition.
             node.UpdateWorldTransform(Matrix4.Identity);
-            // GameRenderer.Current is process-global and may temporarily point at an asset/tool
-            // preview. Use the particle system explicitly bound to the active scene.
-            node.BindParticleSystem(ParticleSystem ?? GameRenderer.Current?.RasterManager?.ParticleSystem);
-            // Binding loads the FX children. Re-run the hierarchy transform afterwards so every
-            // newly created GPU emitter receives this transient node's contact-point transform.
+            // Fresh node: bind loads FX layers. Pooled reuse keeps layers (Reactivate above).
+            if (node.Effects.Count == 0)
+                node.BindParticleSystem(particles);
+            node.IsPlayFxPooled = true;
+            // Binding / reuse: re-run hierarchy so GPU emitters get the contact-point transform.
             node.UpdateWorldTransform(Matrix4.Identity);
             foreach (var fx in node.Effects)
                 fx.SyncGpuEmitters();

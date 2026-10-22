@@ -1489,6 +1489,9 @@ namespace Virtual3D.Draw
 
         private void DisposeMainResources(bool preserveUiStable = false)
         {
+            // Drop stale rt.* memtrace rows before recreating targets (resize left ghosts).
+            try { ResourceLoadTrace.ClearGpuResourcesByNamePrefix("rt."); } catch { /* ignore */ }
+
             if (_mainSdrColorView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _mainSdrColorView, null);
             if (_mainSdrColorImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _mainSdrColorImage, null);
             if (_mainSdrColorMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _mainSdrColorMemory, null);
@@ -8043,21 +8046,7 @@ namespace Virtual3D.Draw
             _cameraDepthOfFieldPass?.Dispose();
             _cameraDepthOfFieldPass = null;
             _materialBuffer?.Dispose(); _geometryBuffer?.Dispose(); _sbtBuffer?.Dispose(); _boneBuffer?.Dispose(); _lightBuffer?.Dispose();
-            DetachSharedTex2DWrappersBeforeDestroy();
-            lock (_textureLock)
-            {
-                foreach (var tex in _vulkanTextures) 
-                { 
-                    if (tex.ImageView.Handle != 0 && tex.ImageView.Handle != _dummyView.Handle && tex.ImageView.Handle != _dummy2DView.Handle) 
-                        _ctx.Vk.DestroyImageView(_ctx.Device, tex.ImageView, null); 
-                    if (tex.Image.Handle != 0 && tex.Image.Handle != _dummyImage.Handle && tex.Image.Handle != _dummy2DImage.Handle) 
-                        _ctx.Vk.DestroyImage(_ctx.Device, tex.Image, null); 
-                    if (tex.Memory.Handle != 0 && tex.Memory.Handle != _dummyMemory.Handle && tex.Memory.Handle != _dummy2DMemory.Handle) 
-                        _ctx.Vk.FreeMemory(_ctx.Device, tex.Memory, null); 
-                }
-                _vulkanTextures.Clear();
-                _textureCache.Clear();
-            }
+            ClearTextureCache();
             foreach (var mesh in _meshCache.Values) DisposeImportedMesh(mesh);
             _meshCache.Clear();
             _blasPending.Clear();
@@ -8153,6 +8142,30 @@ namespace Virtual3D.Draw
             _rtTraceSuspended = true;
             _rtSuspendedByFenceTimeout = false;
             LastOutputIsHybrid = false;
+        }
+
+        /// <summary>
+        /// StopPlay soft restore: destroy TLAS + hold TraceRays without clearing BLAS/texture
+        /// caches (same scene comes right back). Full ClearMeshCache on NYBridge Shift+Esc
+        /// caused a long pause then DeviceLost on the first editor frame.
+        /// </summary>
+        public void SoftResetForPlayRestore()
+        {
+            SuspendTraceForReload();
+            try { _asManager.DestroyTLAS(); }
+            catch (Exception ex)
+            {
+                EngineDiagnostics.PrintEditor($"[VulkanRT] SoftResetForPlayRestore DestroyTLAS: {ex.Message}");
+            }
+
+            _hadRtGeometryLastRecord = false;
+            _rtHistoryValid = false;
+            for (int i = 0; i < _lastTlasHandles.Length; i++)
+                _lastTlasHandles[i] = 0;
+            for (int i = 0; i < _descriptorsDirty.Length; i++)
+                _descriptorsDirty[i] = true;
+
+            ArmPostReloadRtHold();
         }
 
         /// <summary>
@@ -8308,11 +8321,15 @@ namespace Virtual3D.Draw
                 EngineDiagnostics.PrintEditor($"[VulkanRT] DrainForSceneReload PP wait: {ex.Message}");
             }
 
-            bool ready = WaitAllSubmittedRtFences();
+            // WaitForRtFenceIfSubmitted only *polls* when suspended — that skipped waiting and
+            // jumped to DeviceWaitIdle while Depot TraceRays still owned the queue (AMD TDR).
+            // Always WaitForFences with a bounded timeout for submitted slots first.
+            bool ready = WaitSubmittedRtFencesBlocking(RtFenceTimeoutNs);
             if (!ready && forceDeviceIdle)
             {
                 try
                 {
+                    EngineDiagnostics.PrintEditor("[VulkanRT] DrainForSceneReload: RT fences timed out — SafeDeviceWaitIdle");
                     _ctx.SafeDeviceWaitIdle();
                     for (int i = 0; i < _rtFenceSubmitted.Length; i++)
                         _rtFenceSubmitted[i] = false;
@@ -8323,56 +8340,68 @@ namespace Virtual3D.Draw
                     EngineDiagnostics.PrintEditor($"[VulkanRT] DrainForSceneReload SafeDeviceWaitIdle: {ex.Message}");
                 }
             }
-            else if (ready)
-            {
-                try { _ctx.SafeWaitIdle(); }
-                catch (Exception ex)
-                {
-                    EngineDiagnostics.PrintEditor($"[VulkanRT] DrainForSceneReload SafeWaitIdle: {ex.Message}");
-                    if (forceDeviceIdle)
-                    {
-                        try
-                        {
-                            _ctx.SafeDeviceWaitIdle();
-                            for (int i = 0; i < _rtFenceSubmitted.Length; i++)
-                                _rtFenceSubmitted[i] = false;
-                            ready = true;
-                        }
-                        catch (Exception ex2)
-                        {
-                            EngineDiagnostics.PrintEditor($"[VulkanRT] DrainForSceneReload force idle: {ex2.Message}");
-                            ready = false;
-                        }
-                    }
-                    else
-                    {
-                        ready = false;
-                    }
-                }
-            }
+            // Do NOT QueueWaitIdle when fences already signaled — that hung Shift+Esc on
+            // NYBridge when VSM/FSR/raster still owned the queue with no fence the drain waits.
+            // Callers wait raster/FSR fences separately; forceDeviceIdle covers the stuck case.
 
             // Keep suspended until ClearMeshCache finishes AS teardown (caller clears there).
             return ready;
         }
 
-        /// <summary>Release imported GPU meshes so a scene reload does not leak VRAM.</summary>
-        public void ClearMeshCache()
+        /// <summary>
+        /// Block up to <paramref name="timeoutNs"/> on every submitted RT fence (ignores poll-only
+        /// suspended path). Used by scene-reload drain so AS teardown never races TraceRays.
+        /// </summary>
+        private bool WaitSubmittedRtFencesBlocking(ulong timeoutNs)
         {
-            // StopPlay must force device idle — aborting AS destroy left atlases/TLAS live across
-            // LoadSceneFromJson and DeviceLost on the next TraceRays.
-            if (!DrainForSceneReload(forceDeviceIdle: true))
+            bool ready = true;
+            for (int i = 0; i < _rtFenceSubmitted.Length; i++)
             {
-                EngineDiagnostics.PrintEditorWarning(
-                    "[VulkanRT] ClearMeshCache aborted — RT still busy after force idle; leaving AS/buffers.");
-                lock (_meshLock)
+                if (!_rtFenceSubmitted[i])
+                    continue;
+                var fence = _renderFences[i];
+                if (fence.Handle == 0)
                 {
-                    _blasPending.Clear();
-                    _blasPriority.Clear();
+                    _rtFenceSubmitted[i] = false;
+                    continue;
                 }
-                LastOutputIsHybrid = false;
-                _hadRtGeometryLastRecord = false;
-                _rtHistoryValid = false;
-                return;
+
+                var result = _ctx.Vk.WaitForFences(_ctx.Device, 1, &fence, true, timeoutNs);
+                if (result == Result.Success)
+                {
+                    _rtFenceSubmitted[i] = false;
+                }
+                else
+                {
+                    EngineDiagnostics.PrintEditor(
+                        $"[VulkanRT] Drain RT fence wait failed ({result}, frame {i}) — still in flight.");
+                    ready = false;
+                }
+            }
+            return ready;
+        }
+
+        /// <summary>Release imported GPU meshes and RT texture slots so a scene reload does not leak VRAM.</summary>
+        /// <param name="alreadyDrained">
+        /// True when the caller just ran <see cref="DrainForSceneReload"/> — skip a second
+        /// DeviceWaitIdle (Depot→NYBridge was double-idling and TDRing on AMD).
+        /// </param>
+        public void ClearMeshCache(bool alreadyDrained = false)
+        {
+            // StopPlay / LoadScene must force device idle. Even if drain reports busy, still tear
+            // down AS + textures — leaving Depot TLAS/slots while loading NYBridge OOMs 12GB cards.
+            if (!alreadyDrained)
+            {
+                if (!DrainForSceneReload(forceDeviceIdle: true))
+                {
+                    EngineDiagnostics.PrintEditorWarning(
+                        "[VulkanRT] ClearMeshCache: RT still busy after force idle — tearing down AS/textures anyway.");
+                    try { _ctx.SafeDeviceWaitIdle(); }
+                    catch (Exception ex)
+                    {
+                        EngineDiagnostics.PrintEditor($"[VulkanRT] ClearMeshCache final idle: {ex.Message}");
+                    }
+                }
             }
 
             try { DestroyParticleReflectionResources(); }
@@ -8396,12 +8425,46 @@ namespace Virtual3D.Draw
                 DisposeSkeletalInstance(inst);
             _skeletalInstanceCache.Clear();
 
+            ClearTextureCache();
+
             // Keep TraceRays off until BLAS rebuild settles (also covers initial scene open).
             ArmPostReloadRtHold();
             _hadRtGeometryLastRecord = false;
             _rtHistoryValid = false;
             for (int i = 0; i < _lastTlasHandles.Length; i++)
                 _lastTlasHandles[i] = 0;
+            for (int i = 0; i < _descriptorsDirty.Length; i++)
+                _descriptorsDirty[i] = true;
+        }
+
+        /// <summary>
+        /// Destroy all RT material texture slots (append-only across scenes otherwise).
+        /// Safe after device idle / drain; nulls shared Tex2D wrappers first.
+        /// </summary>
+        public void ClearTextureCache()
+        {
+            DetachSharedTex2DWrappersBeforeDestroy();
+            _pendingImports.Clear();
+            lock (_textureLock)
+            {
+                for (int i = 0; i < _vulkanTextures.Count; i++)
+                {
+                    try
+                    {
+                        _vulkanTextures[i]?.Destroy(
+                            _ctx.Vk, _ctx.Device,
+                            _dummyView, _dummy2DView,
+                            _dummyImage, _dummy2DImage,
+                            _dummyMemory, _dummy2DMemory);
+                    }
+                    catch (Exception ex)
+                    {
+                        EngineDiagnostics.PrintEditor($"[VulkanRT] ClearTextureCache slot {i}: {ex.Message}");
+                    }
+                }
+                _vulkanTextures.Clear();
+                _textureCache.Clear();
+            }
             for (int i = 0; i < _descriptorsDirty.Length; i++)
                 _descriptorsDirty[i] = true;
         }

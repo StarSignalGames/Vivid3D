@@ -2,7 +2,6 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_nonuniform_qualifier : require
 #include "rt_light.glsl"
-#include "vsm_shadow.glsl"
 #include "directional_csm.glsl"
 #include "vsm_directional_eval.glsl" // Robust clipmap bias + PCF (layout v10)
 #include "point_shadow_sample.glsl"
@@ -59,6 +58,17 @@ layout(push_constant) uniform Constants {
     layout(offset = 240) ivec3 uGridSize;
     layout(offset = 252) int uFroxelGridZ;
 } push;
+
+// After push so ShadowVsm can read SoftShadowUmbraFloor from bit 24 of uFroxelGridZ.
+#define HAS_CLUSTER_PUSH_UMBRA 1
+#include "vsm_shadow.glsl"
+
+float SoftUmbraFloorAmount() {
+    return ((push.uFroxelGridZ >> 24) & 1) != 0 ? 0.12 : 0.0;
+}
+float ApplySoftUmbraFloor(float vis) {
+    return mix(SoftUmbraFloorAmount(), 1.0, vis);
+}
 
 // Set 2, binding 0: Point light cubemap shadow maps
 layout(set = 2, binding = 0) uniform samplerCube uShadowMaps[16];
@@ -436,8 +446,8 @@ vec3 ShadowPoint(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
     float opaqueVis = zReceiver <= d ? 1.0 : 0.0;
     float edgeFade = 1.0 - smoothstep(shadowFar * 0.82, shadowFar, receiverDistance);
     opaqueVis = mix(1.0, opaqueVis, edgeFade);
-    // Keep a soft ambient floor in deep umbra (matches lightmap hybrid + IBL fill feel).
-    opaqueVis = mix(0.12, 1.0, opaqueVis);
+    // Optional soft floor (Tools → Settings → Lighting → Soft Shadow Umbra Floor).
+    opaqueVis = ApplySoftUmbraFloor(opaqueVis);
     if (opaqueVis <= 0.001)
         return vec3(0.0);
     // Split cubes keep the color map white. Sampling that 16-bit cube is a full extra fetch.
@@ -482,7 +492,7 @@ float Shadow2D(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
     float vis = SoftShadowMap2DPcss(
         uShadowMaps2D[nonuniformEXT(light.ShadowMapIdx)],
         projCoords, bias, texelSize, lightRadius, viewDepth);
-    return mix(0.12, 1.0, vis);
+    return ApplySoftUmbraFloor(vis);
 }
 
 vec3 ShadowForLight(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light, bool isPoint, float viewDepth) {

@@ -24,10 +24,16 @@ namespace Virtual3D.Draw.Particles
         private readonly VulkanRTContext _context;
 
         private readonly GpuParticleEmitterRegistry _emitterRegistry = new();
+        /// <summary>Heap staging for spawn upload — never stackalloc (192B × N blew stacks / crashed Collect).</summary>
+        private ParticleSpawnRequest[]? _spawnStaging;
 
-        private readonly uint _maxParticles;
+        private uint _maxParticles;
         private readonly uint _maxSpawnRequests;
-        private readonly uint _maxAliveIndices;
+        private uint _maxAliveIndices;
+        private const uint AbsoluteMaxParticles = 262_144u;
+        private const uint InitialParticleCapacity = 1_024u;
+        private const uint GrowParticleStep = 8_192u;
+        private int _particleShrinkCooldown;
 
         private int _readPingIndex;
         private int _writePingIndex;
@@ -263,8 +269,10 @@ namespace Virtual3D.Draw.Particles
         /// </summary>
         public bool HasCollidingEmittersConfigured()
         {
-            foreach (var emitter in _emitterRegistry.Snapshot())
+            var snap = _emitterRegistry.SnapshotSpan();
+            for (int i = 0; i < snap.Length; i++)
             {
+                var emitter = snap[i];
                 if (emitter is QuadParticleEmitter quad && quad.CollideWithScene)
                     return true;
             }
@@ -325,18 +333,18 @@ namespace Virtual3D.Draw.Particles
 
         public ParticleSystemManager(
             VulkanRTContext context,
-            uint maxParticles = 1_048_576,
-            uint maxSpawnRequests = 4096,
-            uint maxAliveIndices = 1_048_576)
+            uint maxParticles = InitialParticleCapacity,
+            uint maxSpawnRequests = 1024,
+            uint maxAliveIndices = InitialParticleCapacity)
         {
             _context = context;
             _vk = context.Vk;
             _device = context.Device;
             _physicalDevice = context.PhysicalDevice;
-            _maxParticles = maxParticles;
-            _maxSpawnRequests = maxSpawnRequests;
-            _maxAliveIndices = maxAliveIndices;
-            // GPU pools (~450 MB at maxP=262k) allocate on first emitter/scrub/pipeline use.
+            // Cap hint only — GPU pools allocate on first emitter/scrub/pipeline use.
+            _maxParticles = Math.Clamp(maxParticles, InitialParticleCapacity, AbsoluteMaxParticles);
+            _maxSpawnRequests = Math.Max(64u, maxSpawnRequests);
+            _maxAliveIndices = Math.Clamp(maxAliveIndices, InitialParticleCapacity, AbsoluteMaxParticles);
         }
 
         /// <summary>True once particle SSBOs / ribbon history have been created.</summary>
@@ -356,9 +364,30 @@ namespace Virtual3D.Draw.Particles
                 return;
             EnsureGpuResources();
             emitter.BindGpuPool(this);
+            // Resolve textures on the game thread before render Collect ever sees them.
+            uint fallback = ParticleTextureGpu.DefaultGpuIndex;
+            if (emitter is QuadParticleEmitter quad)
+                quad.EnsureGpuTexture(fallback);
+            else if (emitter is StreakParticleEmitter ribbon)
+                ribbon.EnsureGpuTexture(fallback);
             _emitterRegistry.Add(emitter);
         }
         public void UnregisterEmitter(GpuParticleEmitter emitter) => _emitterRegistry.Remove(emitter);
+
+        /// <summary>
+        /// True when spawn/sim/draw must run: active emitters, live GPU particles, or scrub overlay.
+        /// Inactive post-burst PlayFX nodes used to keep the full compute path hot every frame.
+        /// </summary>
+        public bool NeedsGpuSimulation()
+        {
+            if (!_pipelinesReady || !Enabled)
+                return false;
+            if (HasPinnedScrubParticles)
+                return true;
+            if (_emitterRegistry.HasActiveEmitter())
+                return true;
+            return ReadRawAliveCountHint() > 0;
+        }
 
         /// <summary>
         /// Drop every CPU emitter and kill live GPU particles. Call when the scene graph
@@ -384,6 +413,130 @@ namespace Virtual3D.Draw.Particles
             }
             ResetCounterBlockCpu();
             ForceNextSimStep();
+            // Free large pools when the scene drops all emitters — next RegisterEmitter reallocates.
+            ReleaseGpuPools(resetCapacityHint: true);
+        }
+
+        /// <summary>Dispose particle SSBOs and allow a smaller re-alloc on next use.</summary>
+        public void ReleaseGpuPools(bool resetCapacityHint = true)
+        {
+            if (!_gpuResourcesReady)
+                return;
+
+            for (int i = 0; i < 2; i++)
+            {
+                _particlePools[i]?.Dispose();
+                _particlePools[i] = null;
+                _spawnRequestBuffers[i]?.Dispose();
+                _spawnRequestBuffers[i] = null;
+                _aliveIndicesQuad[i]?.Dispose();
+                _aliveIndicesQuad[i] = null;
+                _simParamsBuffers[i]?.Dispose();
+                _simParamsBuffers[i] = null;
+            }
+
+            _indirectDrawBuffer?.Dispose();
+            _indirectDrawBuffer = null;
+            _counterBuffer?.Dispose();
+            _counterBuffer = null;
+            _aliveIndicesQuadRender?.Dispose();
+            _aliveIndicesQuadRender = null;
+            _aliveIndicesRibbon?.Dispose();
+            _aliveIndicesRibbon = null;
+            _aliveIndicesLightning?.Dispose();
+            _aliveIndicesLightning = null;
+            _aliveIndicesForceField?.Dispose();
+            _aliveIndicesForceField = null;
+            _aliveIndicesAfterburner?.Dispose();
+            _aliveIndicesAfterburner = null;
+            _deadIndices?.Dispose();
+            _deadIndices = null;
+            _ribbonHistory?.Dispose();
+            _ribbonHistory = null;
+
+            try
+            {
+                ResourceLoadTrace.ClearGpuResourceLive("particles.Poolsx2");
+                ResourceLoadTrace.ClearGpuResourceLive("particles.RibbonHistory");
+                ResourceLoadTrace.ClearGpuResourceLive("particles.DeadList");
+                ResourceLoadTrace.ClearGpuResourceLive("particles.AliveLists");
+            }
+            catch { /* ignore */ }
+
+            _gpuResourcesReady = false;
+            if (resetCapacityHint)
+            {
+                // Back to the compact start size — next scene grows on demand.
+                _maxParticles = InitialParticleCapacity;
+                _maxAliveIndices = InitialParticleCapacity;
+                _particleShrinkCooldown = 0;
+            }
+        }
+
+        /// <summary>
+        /// Grow or shrink particle pools from live free/alive counts. Hard-capped at <see cref="AbsoluteMaxParticles"/>.
+        /// </summary>
+        public unsafe void EnsureParticleCapacity(uint extraNeeded = 0)
+        {
+            EnsureGpuResources();
+            if (_counterBuffer?.MappedData == null)
+                return;
+
+            if (_particleShrinkCooldown > 0)
+                _particleShrinkCooldown--;
+
+            var counters = (ParticleCounterBlock*)_counterBuffer.MappedData;
+            int freeSlots = Math.Max(0, counters->DeadCount);
+            uint alive = counters->AliveTotalCount;
+            if (alive == 0)
+                alive = (uint)Math.Max(0, (int)_maxParticles - freeSlots);
+
+            uint want = (uint)Math.Max(0, (int)extraNeeded - freeSlots);
+            if (want > 0 || freeSlots < (int)Math.Max(64u, _maxParticles / 16))
+            {
+                if (_maxParticles >= AbsoluteMaxParticles)
+                    return;
+
+                uint next = Math.Min(AbsoluteMaxParticles, Math.Max(_maxParticles + GrowParticleStep, _maxParticles + want));
+                if (next <= _maxParticles)
+                    return;
+
+                Console.WriteLine($"[Particles] Growing pool {_maxParticles} → {next}");
+                ResizeParticlePools(next);
+                _particleShrinkCooldown = 120;
+                return;
+            }
+
+            // Shrink when sustained headroom is large (avoid thrash right after a burst).
+            if (_particleShrinkCooldown > 0 || _maxParticles <= InitialParticleCapacity)
+                return;
+            if (alive > _maxParticles / 8 || freeSlots < (int)(_maxParticles * 3 / 4))
+                return;
+
+            uint target = Math.Max(InitialParticleCapacity, AlignParticleCapacity(alive * 2));
+            if (target >= _maxParticles / 2)
+                return;
+
+            Console.WriteLine($"[Particles] Shrinking pool {_maxParticles} → {target} (alive≈{alive})");
+            ResizeParticlePools(target);
+            _particleShrinkCooldown = 180;
+        }
+
+        private static uint AlignParticleCapacity(uint n)
+        {
+            if (n <= InitialParticleCapacity)
+                return InitialParticleCapacity;
+            uint step = GrowParticleStep;
+            return ((n + step - 1) / step) * step;
+        }
+
+        private void ResizeParticlePools(uint next)
+        {
+            ReleaseGpuPools(resetCapacityHint: false);
+            _maxParticles = next;
+            _maxAliveIndices = next;
+            AllocateGlobalResources();
+            _gpuResourcesReady = true;
         }
 
         /// <summary>
@@ -635,8 +788,12 @@ namespace Virtual3D.Draw.Particles
         {
             if (!_pipelinesReady || !Enabled)
                 return;
-
+            // Keep graphics slot current even when we early-out (draw may still run).
             _inFlightSlot = inFlightSlot & 1;
+            if (!NeedsGpuSimulation())
+                return;
+
+            EnsureParticleCapacity();
 
             // Time-track modulation: every particle path ages/spawns from this dt.
             // Scrubbed one-shots are pinned and re-committed after sim — do not freeze
@@ -829,9 +986,10 @@ namespace Virtual3D.Draw.Particles
             var host = MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit;
             var deviceLocal = MemoryPropertyFlags.DeviceLocalBit;
 
+            // "particles.*" names skip VulkanBuffer's own Note — live rows come from NoteGpuResourceLive above.
             for (int i = 0; i < 2; i++)
             {
-                _particlePools[i] = new VulkanBuffer(_vk, _device, _physicalDevice, particleBytes, ssbo, host);
+                _particlePools[i] = new VulkanBuffer(_vk, _device, _physicalDevice, particleBytes, ssbo, host, "particles.Pool");
             }
 
             // Alive-list ping-pong starts with "write 0, read 1".
@@ -842,32 +1000,35 @@ namespace Virtual3D.Draw.Particles
                 _vk, _device, _physicalDevice,
                 Math.Max(MinBufferSize, ParticleIndirectOffsets.BufferSize),
                 ssbo | BufferUsageFlags.IndirectBufferBit,
-                host);
+                host,
+                "particles.Indirect");
 
             _counterBuffer = new VulkanBuffer(
                 _vk, _device, _physicalDevice,
                 Math.Max(MinBufferSize, (ulong)ParticleCounterBlock.SizeInBytes),
                 ssbo | BufferUsageFlags.TransferDstBit,
-                host);
+                host,
+                "particles.Counters");
 
-            _spawnRequestBuffers[0] = new VulkanBuffer(_vk, _device, _physicalDevice, spawnBytes, ssbo, host);
-            _spawnRequestBuffers[1] = new VulkanBuffer(_vk, _device, _physicalDevice, spawnBytes, ssbo, host);
-            _aliveIndicesQuad[0] = new VulkanBuffer(_vk, _device, _physicalDevice, aliveBytes, ssbo, host);
-            _aliveIndicesQuad[1] = new VulkanBuffer(_vk, _device, _physicalDevice, aliveBytes, ssbo, host);
-            _aliveIndicesQuadRender = new VulkanBuffer(_vk, _device, _physicalDevice, aliveBytes, ssbo, host);
-            _aliveIndicesRibbon = new VulkanBuffer(_vk, _device, _physicalDevice, aliveBytes, ssbo, host);
-            _aliveIndicesLightning = new VulkanBuffer(_vk, _device, _physicalDevice, aliveBytes, ssbo, host);
-            _aliveIndicesForceField = new VulkanBuffer(_vk, _device, _physicalDevice, aliveBytes, ssbo, host);
-            _aliveIndicesAfterburner = new VulkanBuffer(_vk, _device, _physicalDevice, aliveBytes, ssbo, host);
-            _deadIndices = new VulkanBuffer(_vk, _device, _physicalDevice, deadBytes, ssbo, host);
-            _ribbonHistory = new VulkanBuffer(_vk, _device, _physicalDevice, ribbonHistoryBytes, ssbo, deviceLocal);
+            _spawnRequestBuffers[0] = new VulkanBuffer(_vk, _device, _physicalDevice, spawnBytes, ssbo, host, "particles.Spawn");
+            _spawnRequestBuffers[1] = new VulkanBuffer(_vk, _device, _physicalDevice, spawnBytes, ssbo, host, "particles.Spawn");
+            _aliveIndicesQuad[0] = new VulkanBuffer(_vk, _device, _physicalDevice, aliveBytes, ssbo, host, "particles.Alive");
+            _aliveIndicesQuad[1] = new VulkanBuffer(_vk, _device, _physicalDevice, aliveBytes, ssbo, host, "particles.Alive");
+            _aliveIndicesQuadRender = new VulkanBuffer(_vk, _device, _physicalDevice, aliveBytes, ssbo, host, "particles.Alive");
+            _aliveIndicesRibbon = new VulkanBuffer(_vk, _device, _physicalDevice, aliveBytes, ssbo, host, "particles.Alive");
+            _aliveIndicesLightning = new VulkanBuffer(_vk, _device, _physicalDevice, aliveBytes, ssbo, host, "particles.Alive");
+            _aliveIndicesForceField = new VulkanBuffer(_vk, _device, _physicalDevice, aliveBytes, ssbo, host, "particles.Alive");
+            _aliveIndicesAfterburner = new VulkanBuffer(_vk, _device, _physicalDevice, aliveBytes, ssbo, host, "particles.Alive");
+            _deadIndices = new VulkanBuffer(_vk, _device, _physicalDevice, deadBytes, ssbo, host, "particles.DeadList");
+            _ribbonHistory = new VulkanBuffer(_vk, _device, _physicalDevice, ribbonHistoryBytes, ssbo, deviceLocal, "particles.RibbonHistory");
             for (int i = 0; i < 2; i++)
             {
                 _simParamsBuffers[i] = new VulkanBuffer(
                     _vk, _device, _physicalDevice,
                     Math.Max(MinBufferSize, (ulong)sizeof(ParticleSimParams)),
                     BufferUsageFlags.UniformBufferBit,
-                    host);
+                    host,
+                    "particles.SimParams");
             }
 
             WriteIndirectTemplates();
@@ -914,31 +1075,27 @@ namespace Virtual3D.Draw.Particles
 
         private int UploadSpawnRequests(float deltaTime)
         {
-            Span<ParticleSpawnRequest> staging = stackalloc ParticleSpawnRequest[(int)Math.Min(_maxSpawnRequests, 512)];
-            int totalWritten = 0;
+            // Idle registry (post-burst PlayFX waiting on AutoDestroy): skip Collect entirely.
+            if (!_emitterRegistry.HasActiveEmitter())
+                return 0;
 
-            while (totalWritten < _maxSpawnRequests)
+            int cap = (int)_maxSpawnRequests;
+            if (_spawnStaging == null || _spawnStaging.Length < cap)
+                _spawnStaging = new ParticleSpawnRequest[cap];
+
+            // Single pass — the old while+stackalloc loop re-invoked BuildSpawnRequest with
+            // the same dt (double rate-spawn) and could stack-overflow on 192B × 512.
+            int count = _emitterRegistry.CollectActiveSpawnRequests(_spawnStaging.AsSpan(0, cap), deltaTime);
+            if (count <= 0)
+                return 0;
+
+            fixed (ParticleSpawnRequest* src = _spawnStaging)
             {
-                int chunk = _emitterRegistry.CollectActiveSpawnRequests(staging, deltaTime);
-                if (chunk <= 0)
-                    break;
-
-                int remaining = (int)_maxSpawnRequests - totalWritten;
-                int toCopy = Math.Min(chunk, remaining);
-
-                fixed (ParticleSpawnRequest* src = staging)
-                {
-                    _spawnRequestBuffers[_inFlightSlot]!.CopyFromAt(src, (ulong)(totalWritten * ParticleSpawnRequest.SizeInBytes),
-                        (ulong)(toCopy * ParticleSpawnRequest.SizeInBytes));
-                }
-
-                totalWritten += toCopy;
-
-                if (chunk < staging.Length)
-                    break;
+                _spawnRequestBuffers[_inFlightSlot]!.CopyFromAt(
+                    src, 0, (ulong)(count * ParticleSpawnRequest.SizeInBytes));
             }
 
-            return totalWritten;
+            return count;
         }
 
         private void UploadSimParams(in ParticleSimParams simParams)
@@ -1204,9 +1361,10 @@ namespace Virtual3D.Draw.Particles
             // blend mode among active emitters (additive is the common jet look).
             bool anyAlpha = false;
             bool anyAdditive = false;
-            foreach (var emitter in _emitterRegistry.Snapshot())
+            var snap = _emitterRegistry.SnapshotSpan();
+            for (int i = 0; i < snap.Length; i++)
             {
-                if (emitter is not AfterburnerParticleEmitter ab)
+                if (snap[i] is not AfterburnerParticleEmitter ab)
                     continue;
                 if (ab.BlendMode == ParticleBlendMode.Alpha)
                     anyAlpha = true;
@@ -1255,9 +1413,10 @@ namespace Virtual3D.Draw.Particles
 
             bool bound = false;
             DescriptorSet* sets = stackalloc DescriptorSet[2];
-            foreach (var emitter in _emitterRegistry.Snapshot())
+            var snap = _emitterRegistry.SnapshotSpan();
+            for (int ei = 0; ei < snap.Length; ei++)
             {
-                if (emitter is not ForceFieldParticleEmitter field)
+                if (snap[ei] is not ForceFieldParticleEmitter field)
                     continue;
                 field.EnsureShieldMeshLoaded();
                 if (!field.IsMeshShieldVisible() || field.ShieldMesh == null)

@@ -18,7 +18,7 @@ namespace Virtual3D.UI
         public IPropertyRangePopup(string propertyLabel, float min, float max, float defaultMin, float defaultMax, bool hasOverride)
         {
             Title = "Edit Slider Range";
-            Size = new Vector2(280, 190);
+            Size = new Vector2(280, 210);
             ShowTitleBar = true;
             IsDraggable = true;
             IsResizable = false;
@@ -26,7 +26,7 @@ namespace Virtual3D.UI
             BackgroundColor = new Vector4(0.14f, 0.14f, 0.17f, 1.0f);
 
             var root = new IVBox { Padding = new Vector4(12, 8, 12, 12), Interval = 8, AutoSizeChildren = false };
-            root.Size = new Vector2(280, 160);
+            root.Size = new Vector2(280, 180);
             AddChild(root);
 
             root.AddChild(new TextLabel
@@ -37,12 +37,13 @@ namespace Virtual3D.UI
                 TextColor = new Vector4(0.85f, 0.88f, 0.95f, 1.0f)
             });
 
-            _minInput = AddField(root, "Min", min);
-            _maxInput = AddField(root, "Max", max);
+            // Min may be negative; Max is the positive end. Either side can be signed.
+            _minInput = AddField(root, "Min (−)", min);
+            _maxInput = AddField(root, "Max (+)", max);
 
             _hintLabel = new TextLabel
             {
-                Text = $"Default: {Format(defaultMin)} to {Format(defaultMax)}" + (hasOverride ? " (customized)" : ""),
+                Text = $"Default: {Format(defaultMin)} … {Format(defaultMax)}" + (hasOverride ? " (customized)" : ""),
                 Size = new Vector2(250, 18),
                 TextScale = 0.58f,
                 TextColor = new Vector4(0.65f, 0.68f, 0.75f, 1.0f)
@@ -73,14 +74,14 @@ namespace Virtual3D.UI
         {
             _minInput.SetValue(min, notify: false);
             _maxInput.SetValue(max, notify: false);
-            _hintLabel.Text = $"Default: {Format(defaultMin)} to {Format(defaultMax)}" + (hasOverride ? " (customized)" : "");
+            _hintLabel.Text = $"Default: {Format(defaultMin)} … {Format(defaultMax)}" + (hasOverride ? " (customized)" : "");
         }
 
         private NumberInput AddField(IVBox root, string label, float value)
         {
             var row = new IHBox { Size = new Vector2(250, 24), Interval = 8, AutoSizeChildren = false };
-            row.AddChild(new TextLabel { Text = label, Size = new Vector2(40, 24), TextScale = 0.68f });
-            var input = new NumberInput { Value = value, Size = new Vector2(190, 24), TextScale = 0.72f, Min = -1000000, Max = 1000000 };
+            row.AddChild(new TextLabel { Text = label, Size = new Vector2(58, 24), TextScale = 0.68f });
+            var input = new NumberInput { Value = value, Size = new Vector2(172, 24), TextScale = 0.72f, Min = -1000000, Max = 1000000 };
             row.AddChild(input);
             root.AddChild(row);
             return input;

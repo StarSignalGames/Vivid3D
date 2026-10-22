@@ -57,6 +57,12 @@ float SkyCoverage()
 
 void main()
 {
+    // Look-down at the bridge: most pixels are opaque. Discard BEFORE Bruneton /
+    // froxel — previously atmosphere ran on every geo pixel then discarded (fill tax).
+    float skyW = SkyCoverage();
+    if (skyW < 1e-4)
+        discard;
+
     vec3 ray = normalize(vRayDir);
     vec3 skyColor;
 
@@ -128,10 +134,6 @@ void main()
         }
     }
 #endif
-
-    float skyW = SkyCoverage();
-    if (skyW < 1e-4)
-        discard;
 
     // Alpha = sky fraction of MSAA samples still clear after opaque (mesh + terrain).
     // Blend: SrcAlpha / OneMinusSrcAlpha → lit*(1-skyW) + sky*skyW.

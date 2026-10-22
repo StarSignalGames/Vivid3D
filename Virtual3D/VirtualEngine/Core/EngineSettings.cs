@@ -363,6 +363,8 @@ namespace Virtual3D.Core
         private bool _multiThreadedGraphUpdate;
         private bool _multiThreadedRender;
         private GameRenderer.InstanceCullMode _instanceCullMode = GameRenderer.InstanceCullMode.GpuBvhCull;
+        private bool _enableOcclusionCulling = true;
+        private bool _softShadowUmbraFloor;
 
         [ShowInEditor]
         [Category("Graphics")]
@@ -679,6 +681,42 @@ namespace Virtual3D.Core
                     return;
                 _instanceCullMode = next;
                 GameRenderer.CullMode = next;
+                if (!_suppressNotify)
+                    Save();
+            }
+        }
+
+        [ShowInEditor]
+        [Category("Culling")]
+        [DisplayName("Occlusion Culling")]
+        [Description("Prev-frame Hi-Z occlusion. Disable to test disappearing meshes when moving the camera.")]
+        public bool EnableOcclusionCulling
+        {
+            get => _enableOcclusionCulling;
+            set
+            {
+                if (_enableOcclusionCulling == value)
+                    return;
+                _enableOcclusionCulling = value;
+                GameRenderer.EnableOcclusionCulling = value;
+                if (!_suppressNotify)
+                    Save();
+            }
+        }
+
+        [ShowInEditor]
+        [Category("Lighting")]
+        [DisplayName("Soft Shadow Umbra Floor")]
+        [Description("When on, deep cast shadows keep ~12% of the light. Off (default) = fully black umbras.")]
+        public bool SoftShadowUmbraFloor
+        {
+            get => _softShadowUmbraFloor;
+            set
+            {
+                if (_softShadowUmbraFloor == value)
+                    return;
+                _softShadowUmbraFloor = value;
+                GameRenderer.SoftShadowUmbraFloor = value;
                 if (!_suppressNotify)
                     Save();
             }
@@ -1249,6 +1287,7 @@ namespace Virtual3D.Core
             ApplyUpscaling();
             ApplyPostProcessing();
             ApplyCulling();
+            ApplyLighting();
             TryApplyResolution();
             Console.WriteLine(
                 $"[EngineSettings] First-run seed → Tex={Current._textureQuality}, Shader={Current._shaderQuality}, " +
@@ -1554,6 +1593,8 @@ namespace Virtual3D.Core
                 Current._multiThreadedGraphUpdate = false;
                 Current._multiThreadedRender = false;
                 Current._instanceCullMode = GameRenderer.InstanceCullMode.GpuBvhCull;
+                Current._enableOcclusionCulling = true;
+                Current._softShadowUmbraFloor = false;
 
                 string? json = TryReadJson(projectPath);
                 if (string.IsNullOrWhiteSpace(json))
@@ -1587,6 +1628,8 @@ namespace Virtual3D.Core
                 Current._multiThreadedGraphUpdate = dto.MultiThreadedGraphUpdate;
                 Current._multiThreadedRender = dto.MultiThreadedRender;
                 Current._instanceCullMode = NormalizeCullMode(dto.InstanceCullMode, dto.EnableGpuBvhCull);
+                Current._enableOcclusionCulling = dto.EnableOcclusionCulling ?? true;
+                Current._softShadowUmbraFloor = dto.SoftShadowUmbraFloor ?? false;
                 if (Current._graphicsPreset != GraphicsPreset.Custom
                     && !Current.MatchesGraphicsPreset(Current._graphicsPreset))
                     Current._graphicsPreset = GraphicsPreset.Custom;
@@ -1597,6 +1640,7 @@ namespace Virtual3D.Core
                     ApplyUpscaling();
                     ApplyPostProcessing();
                     ApplyCulling();
+                    ApplyLighting();
                 }
                 Console.WriteLine(
                     $"[EngineSettings] Loaded Preset={Current._graphicsPreset}, TextureQuality={Current._textureQuality}, ShaderQuality={Current._shaderQuality}, " +
@@ -1626,6 +1670,8 @@ namespace Virtual3D.Core
                 Current._multiThreadedGraphUpdate = false;
                 Current._multiThreadedRender = false;
                 Current._instanceCullMode = GameRenderer.InstanceCullMode.GpuBvhCull;
+                Current._enableOcclusionCulling = true;
+                Current._softShadowUmbraFloor = false;
                 ClampUnsupportedToGpu();
                 if (apply)
                 {
@@ -1633,6 +1679,7 @@ namespace Virtual3D.Core
                     ApplyUpscaling();
                     ApplyPostProcessing();
                     ApplyCulling();
+                    ApplyLighting();
                 }
             }
             finally
@@ -1673,7 +1720,9 @@ namespace Virtual3D.Core
                     MultiThreadedGraphUpdate = Current._multiThreadedGraphUpdate,
                     MultiThreadedRender = Current._multiThreadedRender,
                     InstanceCullMode = (int)Current._instanceCullMode,
-                    EnableGpuBvhCull = Current._instanceCullMode == GameRenderer.InstanceCullMode.GpuBvhCull
+                    EnableGpuBvhCull = Current._instanceCullMode == GameRenderer.InstanceCullMode.GpuBvhCull,
+                    EnableOcclusionCulling = Current._enableOcclusionCulling,
+                    SoftShadowUmbraFloor = Current._softShadowUmbraFloor
                 };
                 string json = JsonSerializer.Serialize(dto, JsonOptions);
                 File.WriteAllText(path, json);
@@ -1718,6 +1767,12 @@ namespace Virtual3D.Core
         private static void ApplyCulling()
         {
             GameRenderer.CullMode = Current._instanceCullMode;
+            GameRenderer.EnableOcclusionCulling = Current._enableOcclusionCulling;
+        }
+
+        private static void ApplyLighting()
+        {
+            GameRenderer.SoftShadowUmbraFloor = Current._softShadowUmbraFloor;
         }
 
         private static GameRenderer.InstanceCullMode NormalizeCullMode(int? mode, bool? enableGpuBvh)
@@ -1752,6 +1807,10 @@ namespace Virtual3D.Core
             public int? InstanceCullMode { get; set; }
             /// <summary>Legacy / companion flag for BVH enable.</summary>
             public bool? EnableGpuBvhCull { get; set; }
+            /// <summary>Prev-frame Hi-Z occlusion. Null = legacy file (default on).</summary>
+            public bool? EnableOcclusionCulling { get; set; }
+            /// <summary>Soft 12% umbra floor. Null = legacy (default off = hard black umbras).</summary>
+            public bool? SoftShadowUmbraFloor { get; set; }
         }
     }
 }

@@ -13,6 +13,7 @@ namespace Virtual3D.Draw
         private ulong _size;
         private void* _mappedData;
         private string? _debugName;
+        private string? _traceKey;
         public void* MappedData => _mappedData;
 
         public Silk.NET.Vulkan.Buffer Buffer => _buffer;
@@ -90,7 +91,7 @@ namespace Virtual3D.Draw
                 _mappedData = pData;
             }
 
-            // Trace large buffers. Growable named pools upsert; one-shot / AS append.
+            // Trace large buffers. Named growable pools upsert; dispose clears the row.
             if (memReqs.Size >= 256 * 1024)
             {
                 try
@@ -101,15 +102,9 @@ namespace Virtual3D.Draw
                     if (!(named && debugName!.StartsWith("particles.", StringComparison.Ordinal)))
                     {
                         string name = named ? debugName! : $"vk.Buffer {memReqs.Size}";
-                        bool live = named && (
-                            debugName!.StartsWith("atlas.", StringComparison.Ordinal)
-                            || debugName.StartsWith("froxel.", StringComparison.Ordinal)
-                            || debugName.StartsWith("vsm.", StringComparison.Ordinal)
-                            || debugName.StartsWith("ibl.", StringComparison.Ordinal)
-                            || debugName.StartsWith("cloud.", StringComparison.Ordinal)
-                            || debugName.StartsWith("atm.", StringComparison.Ordinal)
-                            || debugName.StartsWith("swapchain.", StringComparison.Ordinal));
-                        ResourceLoadTrace.NoteGpuResource(name, (long)memReqs.Size, hostOrDevice, replaceLive: live);
+                        // Named buffers replace a single live row; anonymous still get a unique key cleared on Dispose.
+                        bool live = named;
+                        _traceKey = ResourceLoadTrace.NoteGpuResource(name, (long)memReqs.Size, hostOrDevice, replaceLive: live);
                     }
                 }
                 catch { /* ignore */ }
@@ -165,9 +160,28 @@ namespace Virtual3D.Draw
 
         public void Dispose()
         {
+            try
+            {
+                if (!string.IsNullOrEmpty(_traceKey))
+                    ResourceLoadTrace.ClearGpuResourceKey(_traceKey);
+                else if (!string.IsNullOrEmpty(_debugName))
+                    ResourceLoadTrace.ClearGpuResourceLive(_debugName);
+            }
+            catch { /* ignore */ }
+            _traceKey = null;
+
             if (_mappedData != null) _vk.UnmapMemory(_device, _memory);
-            _vk.DestroyBuffer(_device, _buffer, null);
-            _vk.FreeMemory(_device, _memory, null);
+            _mappedData = null;
+            if (_buffer.Handle != 0)
+            {
+                _vk.DestroyBuffer(_device, _buffer, null);
+                _buffer = default;
+            }
+            if (_memory.Handle != 0)
+            {
+                _vk.FreeMemory(_device, _memory, null);
+                _memory = default;
+            }
         }
     }
 }

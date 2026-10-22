@@ -40,6 +40,12 @@ namespace Virtual3D.Draw
         /// </summary>
         public string OdoBuildStatus { get; set; } = "uninitialized";
 
+        /// <summary>Cluster meshlets plus optional Flux parents. Null until the raster path builds it.</summary>
+        public ClusterLodAsset? ClusterLod { get; set; }
+
+        /// <summary>Build was attempted and produced nothing. Not retried.</summary>
+        public bool ClusterLodFailed { get; set; }
+
         /// <summary>Editor overlays (viewport grid, etc.) must not cast or register for shadow maps.</summary>
         public bool ExcludeFromShadows { get; set; }
 
@@ -453,6 +459,80 @@ namespace Virtual3D.Draw
                 GL.DeleteVertexArray(_vao);
                 if (_visVao != 0) { GL.DeleteVertexArray(_visVao); GL.DeleteBuffer(_visInstanceVbo); }
             }
+        }
+
+        /// <summary>
+        /// Pick UV-sphere segments/rings so triangle count ≈ <paramref name="targetTriangleCount"/>.
+        /// Tris = segments × rings × 2.
+        /// </summary>
+        public static void ChooseUvSphereDivisions(int targetTriangleCount, out int segments, out int rings)
+        {
+            int tris = Math.Max(8, targetTriangleCount);
+            int side = (int)MathF.Ceiling(MathF.Sqrt(tris * 0.5f));
+            segments = Math.Max(3, side);
+            rings = Math.Max(3, side);
+        }
+
+        /// <summary>
+        /// UV sphere (lat/long). Triangle count = <paramref name="segments"/> × <paramref name="rings"/> × 2.
+        /// Use <see cref="ChooseUvSphereDivisions"/> for a target face count (e.g. 20 000).
+        /// </summary>
+        public static Mesh CreateUvSphere(float radius = 0.5f, int segments = 32, int rings = 16)
+        {
+            segments = Math.Max(3, segments);
+            rings = Math.Max(3, rings);
+            int vertCount = (rings + 1) * (segments + 1);
+            var vertices = new Vertex[vertCount];
+            int vi = 0;
+            for (int r = 0; r <= rings; r++)
+            {
+                float phi = MathF.PI * r / rings;
+                float sinPhi = MathF.Sin(phi);
+                float cosPhi = MathF.Cos(phi);
+                for (int s = 0; s <= segments; s++)
+                {
+                    float theta = 2f * MathF.PI * s / segments;
+                    float sinTheta = MathF.Sin(theta);
+                    float cosTheta = MathF.Cos(theta);
+                    Vector3 normal = new Vector3(sinPhi * cosTheta, cosPhi, sinPhi * sinTheta);
+                    Vector3 position = normal * radius;
+                    Vector2 uv = new Vector2((float)s / segments, (float)r / rings);
+                    Vector3 tangent = new Vector3(-sinTheta, 0f, cosTheta);
+                    tangent -= normal * Vector3.Dot(normal, tangent);
+                    float tanLenSq = tangent.LengthSquared;
+                    if (tanLenSq > 1e-10f)
+                        tangent /= MathF.Sqrt(tanLenSq);
+                    else
+                        tangent = MathF.Abs(normal.Y) < 0.999f
+                            ? Vector3.Normalize(Vector3.Cross(Vector3.UnitY, normal))
+                            : Vector3.UnitX;
+                    vertices[vi++] = new Vertex(position, normal, uv, tangent, Vector4.One);
+                }
+            }
+
+            var indices = new uint[rings * segments * 6];
+            int ii = 0;
+            for (int r = 0; r < rings; r++)
+            {
+                for (int s = 0; s < segments; s++)
+                {
+                    uint i0 = (uint)(r * (segments + 1) + s);
+                    uint i1 = i0 + 1;
+                    uint i2 = (uint)((r + 1) * (segments + 1) + s);
+                    uint i3 = i2 + 1;
+                    indices[ii++] = i0; indices[ii++] = i1; indices[ii++] = i2;
+                    indices[ii++] = i1; indices[ii++] = i3; indices[ii++] = i2;
+                }
+            }
+
+            return new Mesh(vertices, indices);
+        }
+
+        /// <summary>UV sphere with about <paramref name="targetTriangleCount"/> triangles.</summary>
+        public static Mesh CreateUvSphereTargetFaces(float radius, int targetTriangleCount)
+        {
+            ChooseUvSphereDivisions(targetTriangleCount, out int segments, out int rings);
+            return CreateUvSphere(radius, segments, rings);
         }
 
         // -----------------------------------------------------------------------

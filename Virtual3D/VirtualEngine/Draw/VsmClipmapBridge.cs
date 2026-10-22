@@ -16,7 +16,8 @@ namespace Virtual3D.Draw
         private readonly List<int> _vsmDynamicSlots = new();
         private readonly List<int> _vsmDynamicEntities = new();
         private uint _vsmCachedEpoch = uint.MaxValue;
-        private uint _vsmCachedPoseSerial = uint.MaxValue;
+        private uint _vsmCachedDynamicPoseSerial = uint.MaxValue;
+        private uint _vsmCachedStaticPoseSerial = uint.MaxValue;
 
         private VSMSystemManager? EnsureDirectionalClipmap()
         {
@@ -53,22 +54,27 @@ namespace Virtual3D.Draw
                 });
             }
 
-            // Geometry epoch = add/remove/mesh change. Pose serial = any caster transform
-            // (including MovementType.Static gizmo moves). Dynamics alone is not enough —
-            // static meshes kept stale Model matrices and their shadows never moved.
-            uint poseSerial = GameGraph.ShadowPoseSerial;
+            // Geometry epoch = add/remove/mesh change → rebuild static + dynamic lists.
+            // Dynamic pose → refresh dynamic Model/AABB only (dirty pages, no full static wipe).
+            // Static pose → intentionally ignored: MovementType.Static shadows never follow moves.
+            uint dynSerial = GameGraph.ShadowDynamicPoseSerial;
+            uint staticSerial = GameGraph.ShadowStaticPoseSerial;
             if (_vsmCachedEpoch != _shadowGeometryEpoch)
             {
                 RebuildVsmObjects(registry);
-                _vsmCachedPoseSerial = poseSerial;
+                _vsmCachedDynamicPoseSerial = dynSerial;
+                _vsmCachedStaticPoseSerial = staticSerial;
             }
-            else if (_vsmCachedPoseSerial != poseSerial)
+            else if (_vsmCachedDynamicPoseSerial != dynSerial)
             {
-                RebuildVsmObjects(registry);
-                _vsmCachedPoseSerial = poseSerial;
-            }
-            else
                 RefreshVsmDynamics(registry);
+                _vsmCachedDynamicPoseSerial = dynSerial;
+            }
+            else if (_vsmCachedStaticPoseSerial != staticSerial)
+            {
+                // Absorb the serial so we do not spin; leave _vsmObjects static Models alone.
+                _vsmCachedStaticPoseSerial = staticSerial;
+            }
 
             if (_vsmClipmapFailed)
                 return;
@@ -98,14 +104,7 @@ namespace Virtual3D.Draw
             for (int i = 0; i < _shadowCasterEntitiesScratch.Count && _vsmObjects.Count < VSMLimits.MaxInstances; i++)
             {
                 int entity = _shadowCasterEntitiesScratch[i];
-                if (!TryMakeVsmObject(registry, entity, out var obj))
-                    continue;
-                if (obj.IsDynamic)
-                {
-                    _vsmDynamicSlots.Add(_vsmObjects.Count);
-                    _vsmDynamicEntities.Add(entity);
-                }
-                _vsmObjects.Add(obj);
+                AppendVsmObjects(registry, entity);
             }
             _vsmCachedEpoch = _shadowGeometryEpoch;
         }
@@ -114,20 +113,45 @@ namespace Virtual3D.Draw
         {
             for (int i = 0; i < _vsmDynamicEntities.Count; i++)
             {
-                if (!TryMakeVsmObject(registry, _vsmDynamicEntities[i], out var obj))
+                if (!TryMakeVsmObject(registry, _vsmDynamicEntities[i], 0, out var obj))
                     continue;
                 _vsmObjects[_vsmDynamicSlots[i]] = obj;
             }
         }
 
-        private bool TryMakeVsmObject(ECSRegistry registry, int entity, out VSMSceneObject obj)
+        private void AppendVsmObjects(ECSRegistry registry, int entity)
+        {
+            ref var renderable = ref registry.Renderables[entity];
+            int gpuCount = Math.Max(1, renderable.GpuInstanceGridCount);
+            for (int gi = 0; gi < gpuCount && _vsmObjects.Count < VSMLimits.MaxInstances; gi++)
+            {
+                if (!TryMakeVsmObject(registry, entity, gi, out var obj))
+                    return;
+                if (obj.IsDynamic)
+                {
+                    _vsmDynamicSlots.Add(_vsmObjects.Count);
+                    _vsmDynamicEntities.Add(entity);
+                }
+                _vsmObjects.Add(obj);
+            }
+        }
+
+        private bool TryMakeVsmObject(ECSRegistry registry, int entity, int gridIndex, out VSMSceneObject obj)
         {
             obj = default;
             ref var renderable = ref registry.Renderables[entity];
             if (!IsRasterShadowCaster(renderable))
                 return false;
             var transform = registry.Transforms[entity];
-            var aabb = ResolveShadowCasterWorldAabb(renderable, transform);
+            int gpuCount = Math.Max(1, renderable.GpuInstanceGridCount);
+            float spacing = renderable.GpuInstanceSpacing > 1e-4f ? renderable.GpuInstanceSpacing : 2.5f;
+            Matrix4 model = gpuCount == 1
+                ? transform.WorldMatrix
+                : GpuInstanceGrid.WorldMatrix(transform.WorldMatrix, gridIndex, gpuCount, spacing);
+            // Per-instance AABB (full-grid AABB is only on the renderable for main-view cull).
+            var aabb = renderable.Mesh != null
+                ? renderable.Mesh.LocalAABB.Transform(model)
+                : ResolveShadowCasterWorldAabb(renderable, transform);
             float dx = aabb.Max.X - aabb.Min.X;
             float dy = aabb.Max.Y - aabb.Min.Y;
             float dz = aabb.Max.Z - aabb.Min.Z;
@@ -140,7 +164,7 @@ namespace Virtual3D.Draw
             bool dynamic = renderable.MovementType == MovementType.Dynamic;
             obj = new VSMSceneObject
             {
-                Model = transform.WorldMatrix,
+                Model = model,
                 BoundsMin = aabb.Min,
                 BoundsMax = aabb.Max,
                 IsStatic = !dynamic,

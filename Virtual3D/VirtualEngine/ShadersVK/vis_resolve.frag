@@ -108,6 +108,23 @@ layout(set = 0, binding = 6) uniform ResolveData {
 layout(std430, scalar, set = 0, binding = 7) readonly buffer OdoIndexBuffer { uint odoIndices[]; };
 layout(std430, scalar, set = 0, binding = 8) readonly buffer OdoClusterVertexBuffer { OdoClusterVertexData odoVertices[]; };
 
+struct ClodCluster {
+    vec4 sphere;
+    vec4 cone;
+    vec4 apex;
+    float selfError;
+    float parentError;
+    uint vertexOffset;
+    uint vertexCount;
+    uint triOffset;
+    uint triCount;
+    uint pad0;
+    uint pad1;
+};
+layout(std430, set = 0, binding = 9) readonly buffer ClodClusters { ClodCluster clodClusters[]; };
+layout(std430, set = 0, binding = 10) readonly buffer ClodVertexIds { uint clodVertexIds[]; };
+layout(std430, set = 0, binding = 11) readonly buffer ClodTris { uint clodTris[]; };
+
 layout(set = 1, binding = 0) uniform sampler2D uTextures[1024];
 
 layout(push_constant) uniform Constants {
@@ -229,6 +246,24 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
         i0 = odoIndices[clusterFirstIndex + 0u];
         i1 = odoIndices[clusterFirstIndex + 1u];
         i2 = odoIndices[clusterFirstIndex + 2u];
+    } else if ((vis.x & 0x40000000u) != 0u) {
+        uint instIdx = (vis.x & 0xFFFFFu) - 1u;
+        InstanceData instance = instances[instIdx];
+        materialIndex = instance.materialIndex;
+        mat = materials[materialIndex];
+        modelMat = instance.model;
+        normalMatrixMat = instance.normalMatrix;
+        prevModelMat = instance.prevModel;
+        vBuf = VertexBuffer(instance.vertexAddress);
+        instanceFlags = uint(instance.flags);
+
+        uint clusterIndex = primitiveID >> 8u;
+        uint localTri = primitiveID & 255u;
+        ClodCluster cluster = clodClusters[clusterIndex];
+        uint packed = clodTris[cluster.triOffset + localTri];
+        i0 = clodVertexIds[cluster.vertexOffset + (packed & 255u)];
+        i1 = clodVertexIds[cluster.vertexOffset + ((packed >> 8u) & 255u)];
+        i2 = clodVertexIds[cluster.vertexOffset + ((packed >> 16u) & 255u)];
     } else {
         uint instIdx = vis.x - 1u;
         InstanceData instance = instances[instIdx];

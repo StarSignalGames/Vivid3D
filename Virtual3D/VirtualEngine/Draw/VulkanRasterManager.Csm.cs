@@ -327,7 +327,8 @@ namespace Virtual3D.Draw
 
             ref var mask = ref _sunShadowMask[slot];
             bool hasDynamics = CsmSceneHasDynamicCasters(registry);
-            uint poseSerial = GameGraph.ShadowPoseSerial;
+            // Only Dynamic pose invalidates the dynamic composite; Static moves never rebuild.
+            uint poseSerial = GameGraph.ShadowDynamicPoseSerial;
             bool lightMatches = mask.Valid && Vector3.Dot(mask.LightDir, lightDir) >= 0.997f;
             bool rebuild = !lightMatches
                 || mask.GeometryEpoch != _shadowGeometryEpoch

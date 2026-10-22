@@ -204,3 +204,9 @@ LFC_API uint32_t __cdecl LF_MeshOpt_PartitionClusters(
     uint32_t vertex_count,
     uint32_t vertex_positions_stride_bytes,
     uint32_t target_partition_size);
+
+LFC_API void __cdecl LF_MeshOpt_OptimizeMeshlet(
+    uint32_t* meshlet_vertices,
+    uint8_t* meshlet_triangles,
+    uint32_t triangle_count,
+    uint32_t vertex_count);

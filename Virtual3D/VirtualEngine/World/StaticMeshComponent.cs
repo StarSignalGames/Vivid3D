@@ -54,6 +54,21 @@ namespace Virtual3D.World
         [Browsable(false)]
         public bool CastShadows { get; set; } = true;
 
+        /// <summary>
+        /// When &gt; 1, draw this mesh as a square XZ GPU instance grid (one ECS entity).
+        /// Used by Benchmark Bench6 so 10k spheres do not hit <c>MaxEntities</c>.
+        /// </summary>
+        [ShowInEditor]
+        [Category("GPU Instances")]
+        [DisplayName("Grid Count")]
+        public int GpuInstanceGridCount { get; set; } = 1;
+
+        /// <summary>XZ spacing between GPU instances when <see cref="GpuInstanceGridCount"/> &gt; 1.</summary>
+        [ShowInEditor]
+        [Category("GPU Instances")]
+        [DisplayName("Grid Spacing")]
+        public float GpuInstanceSpacing { get; set; } = 2.5f;
+
         public override void OnRender()
         {
             if (Mesh == null || Material == null || Owner == null) return;

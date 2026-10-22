@@ -69,5 +69,6 @@ void main() {
     bool isSkeletal = (instance.flags & 1u) != 0u;
     if (!isSkeletal && alpha < 0.5) discard;
 
-    outVisibility = uvec2(instIdx + 1u, uint(gl_PrimitiveID));
+    uint clusterTag = vInstanceID & 0x40000000u;
+    outVisibility = uvec2(clusterTag | (instIdx + 1u), uint(gl_PrimitiveID));
 }

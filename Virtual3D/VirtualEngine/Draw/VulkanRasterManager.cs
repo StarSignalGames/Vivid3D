@@ -195,6 +195,7 @@ namespace Virtual3D.Draw
         private int _appliedShadow2DViewportConvention;
         private uint _shadowGeometryEpoch = 0;
         private uint _shadowPoseSerialSeen = uint.MaxValue;
+        private uint _shadowHiZPoseSerialSeen = uint.MaxValue;
         private uint _shadowClassEpoch = uint.MaxValue;
         private bool _shadowClassTranslucent;
         private bool _shadowClassDynamic;
@@ -224,13 +225,23 @@ namespace Virtual3D.Draw
             WaterRefractEnd = 5,
             DeferredStart = 6,
             DeferredEnd = 7,
-            Count = 8
+            VisStart = 8,
+            VisEnd = 9,
+            ResolveStart = 10,
+            ResolveEnd = 11,
+            Count = 12
         }
 
         private QueryPool[] _sceneGpuQueryPools = new QueryPool[2];
         private bool _sceneGpuTimestampsReady;
         private float _sceneGpuTimestampPeriodNs;
         private bool[] _sceneGpuQueryPending = new bool[2];
+        public float LastGpuVisMs { get; private set; }
+        public float LastGpuResolveMs { get; private set; }
+        public float LastGpuDeferredMs { get; private set; }
+        public float LastGpuCsmMs { get; private set; }
+        /// <summary>BVH indirect draw count after instanced merge (≪ NC when merge works).</summary>
+        public int LastBvhDrawCount { get; private set; }
 
         private void EnsureSceneGpuTimestamps()
         {
@@ -284,6 +295,7 @@ namespace Virtual3D.Draw
                 return;
             var stage = stamp is SceneGpuStamp.CsmEnd or SceneGpuStamp.WaterReflectEnd
                 or SceneGpuStamp.WaterRefractEnd or SceneGpuStamp.DeferredEnd
+                or SceneGpuStamp.VisEnd or SceneGpuStamp.ResolveEnd
                 ? Virtual3D.Graphics.PipelineStageMask.AllCommands
                 : Virtual3D.Graphics.PipelineStageMask.TopOfPipe;
             Hal(cmd).WriteTimestamp(stage, (nint)(long)pool.Handle, (uint)stamp);
@@ -293,6 +305,15 @@ namespace Virtual3D.Draw
         {
             WriteSceneGpuStamp(cmd, start);
             WriteSceneGpuStamp(cmd, end);
+        }
+
+        private static float SceneGpuSpanMs(ulong* timestamps, SceneGpuStamp start, SceneGpuStamp end, float periodNs)
+        {
+            ulong a = timestamps[(int)start];
+            ulong b = timestamps[(int)end];
+            if (b <= a || periodNs <= 0f)
+                return 0f;
+            return (float)((b - a) * periodNs * 1e-6);
         }
 
         private unsafe void CaptureSceneGpuTimestamps(int frameIdx)
@@ -312,6 +333,23 @@ namespace Virtual3D.Draw
             _sceneGpuQueryPending[frameIdx] = false;
             if (result != Result.Success)
                 return;
+
+            LastGpuCsmMs = SceneGpuSpanMs(timestamps, SceneGpuStamp.CsmStart, SceneGpuStamp.CsmEnd, _sceneGpuTimestampPeriodNs);
+            LastGpuDeferredMs = SceneGpuSpanMs(timestamps, SceneGpuStamp.DeferredStart, SceneGpuStamp.DeferredEnd, _sceneGpuTimestampPeriodNs);
+            LastGpuVisMs = SceneGpuSpanMs(timestamps, SceneGpuStamp.VisStart, SceneGpuStamp.VisEnd, _sceneGpuTimestampPeriodNs);
+            LastGpuResolveMs = SceneGpuSpanMs(timestamps, SceneGpuStamp.ResolveStart, SceneGpuStamp.ResolveEnd, _sceneGpuTimestampPeriodNs);
+
+            float fps = GameRenderer.ViewportFramesPerSecond;
+            BenchGpuTiming.Tick(
+                fps,
+                LastCullCulled,
+                LastCullNotCulled,
+                LastBvhDrawCount,
+                _instanceVertexList.Count,
+                LastGpuVisMs,
+                LastGpuResolveMs,
+                LastGpuDeferredMs,
+                LastGpuCsmMs);
         }
 
         private Matrix4 _lastClusterView = Matrix4.Identity;
@@ -749,25 +787,21 @@ namespace Virtual3D.Draw
                 ? Virtual3D.Graphics.GPUMemoryUsage.HostVisible
                 : Virtual3D.Graphics.GPUMemoryUsage.DeviceLocal;
 
+            // MemDiag only here — VulkanBuffer notes the live ResourceLoadTrace row (avoids double-count).
             if (!string.IsNullOrEmpty(diagName) || size >= 256 * 1024)
             {
                 string hostOrDevice = memory == Virtual3D.Graphics.GPUMemoryUsage.HostVisible ? "HostVisible" : "DeviceLocal";
                 string name = string.IsNullOrEmpty(diagName) ? $"buffer.{size}" : diagName!;
-                bool live = !string.IsNullOrEmpty(diagName);
                 if (size >= 1024 * 1024)
                     MemDiag.Alloc(name, (long)size, $"{hostOrDevice} usage={halUsage}");
-                try
-                {
-                    ResourceLoadTrace.NoteGpuResource(name, (long)size, $"{hostOrDevice} usage={halUsage}", replaceLive: live);
-                }
-                catch { /* ignore */ }
             }
 
             return Graphics.CreateBuffer(new Virtual3D.Graphics.BufferDesc
             {
                 SizeBytes = size,
                 Usage = halUsage,
-                Memory = memory
+                Memory = memory,
+                DebugName = diagName
             });
         }
 
@@ -1111,9 +1145,11 @@ namespace Virtual3D.Draw
 
         private const int MAX_GLOBAL_VERTICES = 10000000;
         private const int MAX_GLOBAL_INDICES = 30000000;
-        /// <summary>Tool-preview atlas: enough for a character + floor, not a full scene.</summary>
-        private const int MINIMAL_GLOBAL_VERTICES = 262144;
-        private const int MINIMAL_GLOBAL_INDICES = 786432;
+        /// <summary>Start tiny; <see cref="EnsureGlobalMeshCapacity"/> doubles toward MAX_*.</summary>
+        private const int MINIMAL_GLOBAL_VERTICES = 65536;
+        private const int MINIMAL_GLOBAL_INDICES = 196608;
+        /// <summary>Max light indices reserved per cluster in the clustered cull SSBO / shader.</summary>
+        private const int ClusterMaxLightsPerCluster = 32;
 
         private int _maxGlobalVertices;
         private int _maxGlobalIndices;
@@ -2629,10 +2665,10 @@ namespace Virtual3D.Draw
             if (_particleSystem == null)
                 return false;
 
-            // Defer expensive particle GPU pools/pipelines until emitters or scrub overlays need them.
-            bool hasEmitters = _particleSystem.RegisteredEmitterCount > 0;
+            // Defer expensive particle GPU pools/pipelines until something actually needs sim/draw.
             bool hasScrub = _particleSystem.HasPinnedScrubParticles;
-            if (!hasEmitters && !hasScrub)
+            bool needsSim = _particleSystem.NeedsGpuSimulation();
+            if (!needsSim && !hasScrub)
                 return false;
 
             EnsureParticlePipelines();
@@ -2647,15 +2683,17 @@ namespace Virtual3D.Draw
             // Mesh instances come from the BakeToECS snapshot. Do not re-read the live
             // graph here — Update keeps thrusting on the game thread while this record
             // runs, which slides attached VFX along local Z relative to the baked mesh.
+            // Wait only when we will touch the shared pool — registered-but-idle emitters
+            // used to serialize dual-slot overlap every frame (FPS swing with no FX work).
             int otherSlot = (_frameIndex + 1) & 1;
             WaitForFrameGpuComplete(otherSlot);
             // Pin cinematic scrub overlays only after the fence — writing the shared pool
             // during seek raced in-flight draws and caused appear/disappear flicker.
             _particleSystem.PrepareScrubOverlayForDraw();
 
-            hasEmitters = _particleSystem.RegisteredEmitterCount > 0;
             hasScrub = _particleSystem.HasPinnedScrubParticles;
-            if (!hasEmitters && !hasScrub)
+            needsSim = _particleSystem.NeedsGpuSimulation();
+            if (!needsSim && !hasScrub)
                 return false;
 
             int particleSlot = _frameIndex;
@@ -2665,8 +2703,8 @@ namespace Virtual3D.Draw
                 particleSlot = _previewParticleSimSlot;
             }
 
-            // Scrub-only (no rain / active emitters): still draw the overlay; skip compute.
-            if (!hasEmitters)
+            // Scrub-only (no live/active particles): still draw the overlay; skip compute.
+            if (!needsSim)
             {
                 _particleSystem.BindGraphicsSlot(particleSlot);
                 return true;
@@ -2842,9 +2880,9 @@ namespace Virtual3D.Draw
             LogResolveStep($"03 rt.TextureDescriptorSetLayout={_rt?.TextureDescriptorSetLayout.Handle ?? 0}");
 
             // Descriptor Set Layout for Resolve Data (Set 0)
-            LogResolveStep("04 creating resolve descriptor set layout (9 bindings)");
-            var bindings = stackalloc DescriptorSetLayoutBinding[9];
-            for (int i = 0; i < 9; i++)
+            LogResolveStep("04 creating resolve descriptor set layout (12 bindings)");
+            var bindings = stackalloc DescriptorSetLayoutBinding[12];
+            for (int i = 0; i < 12; i++)
             {
                 bindings[i] = new DescriptorSetLayoutBinding
                 {
@@ -2857,7 +2895,7 @@ namespace Virtual3D.Draw
                 };
             }
 
-            var layoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 9, PBindings = bindings };
+            var layoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 12, PBindings = bindings };
             var resolveLayoutRes = _vk.CreateDescriptorSetLayout(_device, &layoutInfo, null, out _resolveDescriptorSetLayout);
             LogResolveStep($"05 resolve descriptor set layout result={resolveLayoutRes}, handle={_resolveDescriptorSetLayout.Handle}");
 
@@ -3108,9 +3146,9 @@ namespace Virtual3D.Draw
                 for (int i = 0; i < 2; i++)
                 {
                     _clusterAABBBuffers[i] = CreateBuffer((ulong)(totalClusters * 32), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit, "cluster.AABB");
-                    _lightIndexListBuffers[i] = CreateBuffer((ulong)(totalClusters * 256 * 4), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit, "cluster.LightIndexList");
+                    _lightIndexListBuffers[i] = CreateBuffer((ulong)(totalClusters * ClusterMaxLightsPerCluster * 4), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit, "cluster.LightIndexList");
                     _clusterLightListBuffers[i] = CreateBuffer((ulong)(totalClusters * 8), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit, "cluster.LightList");
-                    _globalCounterBuffers[i] = CreateBuffer(4, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit, MemoryPropertyFlags.DeviceLocalBit);
+                    _globalCounterBuffers[i] = CreateBuffer(4, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit, MemoryPropertyFlags.DeviceLocalBit, "cluster.GlobalCounter");
                 }
 
                 UpdateClusterDescriptorSet(0);
@@ -3372,15 +3410,15 @@ namespace Virtual3D.Draw
                 _vk.AllocateDescriptorSets(_device, &tempAllocInfo, tSets);
             }
 
-            // 6. Create Buffers (Double-Buffered)
+            // 6. Create Buffers (Double-Buffered) — compact light-index pool (ClusterMaxLightsPerCluster avg).
             totalClusters = _gridSize.X * _gridSize.Y * _gridSize.Z;
-            MemDiag.Note($"InitClusteredPipelines: grid={_gridSize.X}x{_gridSize.Y}x{_gridSize.Z} clusters={totalClusters} render={_rt.RenderWidth}x{_rt.RenderHeight} lightIndexListBytes={((long)totalClusters * 256L * 4L * 2L)} (x2 frames)");
+            MemDiag.Note($"InitClusteredPipelines: grid={_gridSize.X}x{_gridSize.Y}x{_gridSize.Z} clusters={totalClusters} render={_rt.RenderWidth}x{_rt.RenderHeight} lightIndexListBytes={((long)totalClusters * ClusterMaxLightsPerCluster * 4L * 2L)} (x2 frames, maxL/cluster={ClusterMaxLightsPerCluster})");
             for (int i = 0; i < 2; i++)
             {
                 _clusterAABBBuffers[i] = CreateBuffer((ulong)(totalClusters * 32), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit, "cluster.AABB");
-                _lightIndexListBuffers[i] = CreateBuffer((ulong)(totalClusters * 256 * 4), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit, "cluster.LightIndexList");
+                _lightIndexListBuffers[i] = CreateBuffer((ulong)(totalClusters * ClusterMaxLightsPerCluster * 4), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit, "cluster.LightIndexList");
                 _clusterLightListBuffers[i] = CreateBuffer((ulong)(totalClusters * 8), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit, "cluster.LightList");
-                _globalCounterBuffers[i] = CreateBuffer(4, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit, MemoryPropertyFlags.DeviceLocalBit);
+                _globalCounterBuffers[i] = CreateBuffer(4, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit, MemoryPropertyFlags.DeviceLocalBit, "cluster.GlobalCounter");
             }
             
             _lastWidth = _rt.RenderWidth;
@@ -3409,6 +3447,9 @@ namespace Virtual3D.Draw
                 return;
 
             long srcTicks = File.GetLastWriteTimeUtc(src).Ticks;
+            string vsmInc = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "vsm_shadow.glsl");
+            if (File.Exists(vsmInc))
+                srcTicks = Math.Max(srcTicks, File.GetLastWriteTimeUtc(vsmInc).Ticks);
             bool needLean = !File.Exists(lean) || File.GetLastWriteTimeUtc(lean).Ticks < srcTicks;
             bool needVol = !File.Exists(vol) || File.GetLastWriteTimeUtc(vol).Ticks < srcTicks;
             if (!needLean && !needVol)
@@ -3790,13 +3831,23 @@ namespace Virtual3D.Draw
         /// Drop packed atlas entries so a new/loaded scene can re-upload into the same GPU buffers.
         /// Call after GPU idle; in-flight draws must not still read the old packing.
         /// </summary>
-        public static void ResetAllGlobalMeshAtlases()
+        public static void ResetAllGlobalMeshAtlases(bool assumeGpuIdle = false)
         {
             VulkanRasterManager[] snapshot;
             lock (_instances)
                 snapshot = _instances.ToArray();
             foreach (var rm in snapshot)
-                rm.ResetGlobalMeshAtlas();
+                rm.ResetGlobalMeshAtlas(assumeGpuIdle);
+        }
+
+        /// <summary>Skip Hi-Z occlusion for a few frames (toggle / cold start / camera move).</summary>
+        public static void BumpHiZBypassAll(int frames = 8)
+        {
+            VulkanRasterManager[] snapshot;
+            lock (_instances)
+                snapshot = _instances.ToArray();
+            foreach (var rm in snapshot)
+                rm._bypassHiZFrames = Math.Max(rm._bypassHiZFrames, frames);
         }
 
         /// <summary>
@@ -3863,6 +3914,58 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
+        /// Destroy point/spot/CSM shadow maps so a scene with fewer lights does not keep
+        /// the previous scene's high-water VRAM. Recreated lazily on the next shadow pass.
+        /// </summary>
+        public static void ResetAllShadowMaps(bool assumeGpuIdle = false)
+        {
+            VulkanRasterManager[] snapshot;
+            lock (_instances)
+                snapshot = _instances.ToArray();
+            foreach (var rm in snapshot)
+                rm.ResetShadowMapsInstance(assumeGpuIdle);
+        }
+
+        private void ResetShadowMapsInstance(bool assumeGpuIdle = false)
+        {
+            if (!assumeGpuIdle)
+            {
+                try
+                {
+                    const ulong timeoutNs = 1_500_000_000UL;
+                    WaitForFrameGpuComplete(0, timeoutNs);
+                    WaitForFrameGpuComplete(1, timeoutNs);
+                }
+                catch { /* fences may not exist yet */ }
+            }
+
+            foreach (var cube in _shadowCubemaps)
+            {
+                try { DestroyShadowCubemap(cube); } catch { }
+            }
+            _shadowCubemaps.Clear();
+
+            foreach (var cube in _shadowStaticCubemaps)
+            {
+                try { DestroyShadowCubemap(cube); } catch { }
+            }
+            _shadowStaticCubemaps.Clear();
+
+            foreach (var map in _shadow2DMaps)
+            {
+                try { DestroyShadow2DMap(map); } catch { }
+            }
+            _shadow2DMaps.Clear();
+
+            foreach (var map in _csmStaticCacheMaps)
+            {
+                try { DestroyShadow2DMap(map); } catch { }
+            }
+            _csmStaticCacheMaps.Clear();
+            _csmStaticCacheLayouts.Clear();
+        }
+
+        /// <summary>
         /// Drop cinematic scrub particle overlays on every raster manager.
         /// Scrub pins must not survive into Play / MP4 export or they draw as
         /// stuck dark quads over wet ground until something else clears them.
@@ -3876,9 +3979,10 @@ namespace Virtual3D.Draw
                 rm.ParticleSystem?.ClearPinnedScrubParticles();
         }
 
-        public void ResetGlobalMeshAtlas()
+        public void ResetGlobalMeshAtlas(bool assumeGpuIdle = false)
         {
-            WaitForGpuIdle();
+            if (!assumeGpuIdle)
+                WaitForGpuIdle();
             lock (_globalMeshToIndex)
             {
                 ClearGlobalMeshAtlasCpu();
@@ -3892,7 +3996,91 @@ namespace Virtual3D.Draw
                 _forceResolveBufferRebuild = true;
                 _meshDataDirty = true;
                 _bypassHiZFrames = Math.Max(_bypassHiZFrames, 4);
+
+                // Shrink peak-grown atlas back to the minimal start size when the scene is cleared.
+                if (_maxGlobalVertices > MINIMAL_GLOBAL_VERTICES || _maxGlobalIndices > MINIMAL_GLOBAL_INDICES)
+                    ShrinkGlobalMeshAtlasToMinimal(assumeGpuIdle);
             }
+        }
+
+        private void ShrinkGlobalMeshAtlasToMinimal(bool assumeGpuIdle = false)
+            => ResizeGlobalMeshAtlas(MINIMAL_GLOBAL_VERTICES, MINIMAL_GLOBAL_INDICES, reupload: false, assumeGpuIdle: assumeGpuIdle);
+
+        /// <summary>
+        /// After scene bake, drop peak-grown atlas slack back toward used counts (floored at MINIMAL_*).
+        /// Call only when the GPU is idle (e.g. deferred AfterPresent) — never mid-Bake.
+        /// </summary>
+        public void CompactGlobalMeshAtlasIfOversized()
+        {
+            if (_globalVertexCount <= 0 && _globalIndexCount <= 0)
+            {
+                if (_maxGlobalVertices > MINIMAL_GLOBAL_VERTICES || _maxGlobalIndices > MINIMAL_GLOBAL_INDICES)
+                    ShrinkGlobalMeshAtlasToMinimal();
+                return;
+            }
+
+            int fitV = Math.Max(MINIMAL_GLOBAL_VERTICES, NextAtlasCapacity(MINIMAL_GLOBAL_VERTICES, _globalVertexCount));
+            int fitI = Math.Max(MINIMAL_GLOBAL_INDICES, NextAtlasCapacity(MINIMAL_GLOBAL_INDICES, _globalIndexCount));
+            // Only shrink when at least ~2× oversized to avoid thrash on tiny loads.
+            if (fitV >= _maxGlobalVertices / 2 && fitI >= _maxGlobalIndices / 2)
+                return;
+            if (fitV >= _maxGlobalVertices && fitI >= _maxGlobalIndices)
+                return;
+
+            Console.WriteLine(
+                $"[VulkanRaster] Compacting mesh atlas {_maxGlobalVertices:N0}/{_maxGlobalIndices:N0} → {fitV:N0}/{fitI:N0} (used {_globalVertexCount:N0}/{_globalIndexCount:N0})");
+            ResizeGlobalMeshAtlas(Math.Min(fitV, _maxGlobalVertices), Math.Min(fitI, _maxGlobalIndices), reupload: true);
+        }
+
+        private void ResizeGlobalMeshAtlas(int newV, int newI, bool reupload, bool assumeGpuIdle = false)
+        {
+            if (newV >= _maxGlobalVertices && newI >= _maxGlobalIndices && newV == _maxGlobalVertices && newI == _maxGlobalIndices)
+                return;
+
+            Virtual3D.Graphics.GPUBuffer? newVerts = null;
+            Virtual3D.Graphics.GPUBuffer? newIndices = null;
+            try
+            {
+                if (!assumeGpuIdle)
+                    WaitForGpuIdle();
+                newVerts = CreateBuffer(
+                    (ulong)newV * (ulong)sizeof(RTVertex),
+                    BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit | BufferUsageFlags.VertexBufferBit | BufferUsageFlags.ShaderDeviceAddressBit,
+                    MemoryPropertyFlags.DeviceLocalBit,
+                    "atlas.GlobalVertices");
+                newIndices = CreateBuffer(
+                    (ulong)newI * 4ul,
+                    BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit | BufferUsageFlags.IndexBufferBit | BufferUsageFlags.ShaderDeviceAddressBit,
+                    MemoryPropertyFlags.DeviceLocalBit,
+                    "atlas.GlobalIndices");
+            }
+            catch (Exception ex)
+            {
+                newVerts?.Dispose();
+                newIndices?.Dispose();
+                Console.WriteLine($"[VulkanRaster] Mesh atlas resize skipped: {ex.Message}");
+                return;
+            }
+
+            var live = reupload ? new List<Mesh>(_globalMeshes) : null;
+            _globalVertexBuffer?.Dispose();
+            _globalIndexBuffer?.Dispose();
+            _globalVertexBuffer = newVerts;
+            _globalIndexBuffer = newIndices;
+            _maxGlobalVertices = newV;
+            _maxGlobalIndices = newI;
+            ClearGlobalMeshAtlasCpu();
+
+            if (live != null)
+            {
+                foreach (var mesh in live)
+                    GetOrRegisterMeshGlobal(mesh);
+                _forceResolveBufferRebuild = true;
+                _meshDataDirty = true;
+                _bypassHiZFrames = Math.Max(_bypassHiZFrames, 4);
+            }
+
+            Console.WriteLine($"[VulkanRaster] Resized global mesh atlas to {newV:N0} verts / {newI:N0} indices.");
         }
 
         private void ClearGlobalMeshAtlasCpu()
@@ -4140,18 +4328,20 @@ namespace Virtual3D.Draw
 
             MemDiag.Checkpoint("RasterManager after mesh atlas buffers");
 
-            _meshDataBuffer = CreateBuffer(16, BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
+            _meshDataBuffer = CreateBuffer(16, BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit, "vis.MeshData");
+            // Start at InstancePoolMinCapacity; EnsureInstancePoolGpuCapacity grows with sizeof.
+            int inst0 = InstancePoolMinCapacity;
             for (int i = 0; i < 2; i++)
             {
-                _instanceDataBuffers[i]   = CreateBuffer(1024 * 128, BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
-                _instanceVertexBuffers[i] = CreateBuffer(1024 * 80,  BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
-                _culledInstanceBuffers[i] = CreateBuffer(1024 * 80,  BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
-                _indirectDrawBuffers[i]   = CreateBuffer(1024 * 20,  BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
-                _meshBoundsBuffers[i]     = CreateBuffer(1024 * 48,  BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
-                _meshletSphereBuffers[i]  = CreateBuffer(1024 * 16,  BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
-                _materialDataBuffers[i]   = CreateBuffer(1024 * 64,  BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
-                _resolveDataBuffers[i]    = CreateBuffer((uint)sizeof(ResolveData), BufferUsageFlags.UniformBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
-                _cullCounterBuffers[i]    = CreateBuffer(4, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+                _instanceDataBuffers[i]   = CreateBuffer((ulong)(inst0 * sizeof(InstanceData)), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit, "vis.InstanceData");
+                _instanceVertexBuffers[i] = CreateBuffer((ulong)(inst0 * sizeof(InstanceVertexData)), BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit, "vis.InstanceVertex");
+                _culledInstanceBuffers[i] = CreateBuffer((ulong)(inst0 * sizeof(CulledInstanceData)), BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit, "vis.CulledInstance");
+                _indirectDrawBuffers[i]   = CreateBuffer((ulong)(inst0 * 20), BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit, "vis.IndirectDraw");
+                _meshBoundsBuffers[i]     = CreateBuffer((ulong)(inst0 * 48), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit, "vis.MeshBounds");
+                _meshletSphereBuffers[i]  = CreateBuffer((ulong)(inst0 * 16), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit, "vis.MeshletSphere");
+                _materialDataBuffers[i]   = CreateBuffer((ulong)(inst0 * 64), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit, "vis.MaterialData");
+                _resolveDataBuffers[i]    = CreateBuffer((uint)sizeof(ResolveData), BufferUsageFlags.UniformBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit, "vis.ResolveData");
+                _cullCounterBuffers[i]    = CreateBuffer(4, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit, "vis.CullCounter");
             }
 
             InitPipeline();
@@ -4163,6 +4353,7 @@ namespace Virtual3D.Draw
             InitVisPipeline();
             InitCullPipeline();
             InitGpuBvhCullPipeline();
+            InitClusterLodPipeline();
             MemDiag.Checkpoint("RasterManager after InitCullPipeline");
             // ODO pipelines/descriptors are expensive and currently unused (OdoRuntimeEnabled=false).
             // Creating them still let UploadOdoFrameBuffers write ODO descriptor sets every frame and crash.
@@ -4186,10 +4377,10 @@ namespace Virtual3D.Draw
 
             if (!_minimalToolPreview || _enableParticles)
             {
-                // Tool previews (FX editor etc.) show one effect; scene views need rain headroom.
-                uint particleCap = _minimalToolPreview ? 32_768u : 262_144u;
-                MemDiag.Note($"RasterManager creating ParticleSystemManager maxParticles={particleCap} (GPU pools lazy)");
-                _particleSystem = new ParticleSystemManager(rt.Context, maxParticles: particleCap, maxSpawnRequests: 2048, maxAliveIndices: particleCap);
+                // Near-zero hint — GPU pools allocate lazy and grow/shrink on demand (hard cap 262k).
+                uint particleCap = _minimalToolPreview ? 1_024u : 1_024u;
+                MemDiag.Note($"RasterManager creating ParticleSystemManager maxParticles={particleCap} (GPU pools lazy, grow/shrink)");
+                _particleSystem = new ParticleSystemManager(rt.Context, maxParticles: particleCap, maxSpawnRequests: 1024, maxAliveIndices: particleCap);
                 MemDiag.Checkpoint("RasterManager after ParticleSystemManager");
                 _rainGpu = new RainWeatherGpu(rt);
                 // Create Build / GamePlayer never hit ShareRainGpu or SceneView Activate — without
@@ -4213,8 +4404,12 @@ namespace Virtual3D.Draw
 
         public void WaitForGpuIdle()
         {
-            WaitForFrameGpuComplete(0);
-            WaitForFrameGpuComplete(1);
+            // Bounded — infinite WaitFence hung AMD drivers during scene replace.
+            const ulong timeoutNs = 1_500_000_000UL;
+            if (!WaitForFrameGpuComplete(0, timeoutNs))
+                Console.WriteLine("[VulkanRaster] WaitForGpuIdle: render fence 0 timed out");
+            if (!WaitForFrameGpuComplete(1, timeoutNs))
+                Console.WriteLine("[VulkanRaster] WaitForGpuIdle: render fence 1 timed out");
             _rt.Context.SafeDeviceWaitIdle();
         }
 
@@ -5164,7 +5359,7 @@ namespace Virtual3D.Draw
                 // (Being / FX / material) must always bypass: cold-start Hi-Z is empty and
                 // large floor planes get rejected as blocky screen tiles until the user orbits
                 // (orbit is what normally sets BypassDepthFilter via view != _prevView).
-                BypassDepthFilter = (_bypassHiZFrames > 0 || _minimalToolPreview) ? 1u : 0u
+                BypassDepthFilter = (_bypassHiZFrames > 0 || _minimalToolPreview || !GameRenderer.EnableOcclusionCulling) ? 1u : 0u
             };
             for (int i = 0; i < 6; i++)
             {
@@ -5649,14 +5844,18 @@ namespace Virtual3D.Draw
                 bool bvhIndirectActive = UseGpuBvhCullPath() && _bvhCullReady && _bvhUploadedThisFrame;
                 // Native/Rust vis paths still issue DrawIndexedIndirect against the grouped
                 // command buffer — keep the C# IndirectCount path when GPU BVH cull is live.
-                bool nativeVis = !bvhIndirectActive && !useMsaa && !visWireframe && !hasOdoDraws
+                // Meshlet meshes are removed from the indexed draw (index count 0). The C++
+                // and Rust vis recorders never emit the cluster mesh shader, so CPU / no-cull
+                // (where BVH is off and native vis would otherwise win) left every sphere invisible.
+                bool nativeVis = !bvhIndirectActive && !_clusterLodDrawsInIndirect && !useMsaa && !visWireframe && !hasOdoDraws
                     && VirtualRenderNative.UsesNative(VirtualRenderNative.PassVisBuffer);
                 bool visRecordedByNative = nativeVis && TryRecordVisBufferNative(cmd, view, vulkanProj);
-                bool visRecordedByRust = !bvhIndirectActive && !visRecordedByNative && !_waterPlanarPassActive
+                bool visRecordedByRust = !bvhIndirectActive && !_clusterLodDrawsInIndirect && !visRecordedByNative && !_waterPlanarPassActive
                     && !useMsaa && !hasOdoDraws && !visWireframe && TryRecordVisBufferRust(cmd, view, vulkanProj);
 
                 if (!visRecordedByNative && !visRecordedByRust)
                 {
+                    DispatchClusterLodCull(cmd, view, vulkanProj);
                     BeginHalRendering(cmd, &renderingInfo);
 
                     var viewport = new Viewport(0, (float)ActiveRasterHeight, (float)ActiveRasterWidth, -(float)ActiveRasterHeight, 0, 1);
@@ -5722,6 +5921,8 @@ namespace Virtual3D.Draw
                     {
                         RecordOdoVisBufferDraws(cmd, view, vulkanProj);
                     }
+
+                    RecordClusterLodVis(cmd, push);
 
                     Hal(cmd).EndRendering();
                     // ODO GPU timestamps (TotalEnd) are now written in the compute command
@@ -6182,9 +6383,13 @@ namespace Virtual3D.Draw
         private const int HiZBypassFramesOnCameraMove = 1;
 
         private int[] _cachedStructureEntityIds = Array.Empty<int>();
+        /// <summary>Expanded instance slots last committed (may be ≫ unique entities for GpuInstanceGrid).</summary>
+        private int _cachedStructureInstanceCount;
         private readonly Dictionary<int, (Material? mat, Mesh? mesh, RenderKind renderKind)> _cachedStructureRenderables = new();
         private readonly Dictionary<int, Matrix4> _cachedStructureTransforms = new();
         private readonly List<int> _structureEntityScratch = new(1024);
+        /// <summary>Per expanded slot: grid index within GpuInstanceGrid (0 if single instance).</summary>
+        private readonly List<int> _instanceGridIndices = new(1024);
         private readonly List<int> _allRasterEntitiesScratch = new(8192);
         private ECSRegistry? _entityMeshSortRegistry;
         private Comparison<int>? _entityMeshSortComparison;
@@ -6198,7 +6403,7 @@ namespace Virtual3D.Draw
         private Matrix4 _lastResolveView = Matrix4.Identity;
         private bool _forceResolveBufferRebuild = true;
         private const int ResolveBufferBothFramesValid = 0b11;
-        private const int InstancePoolMinCapacity = 4096;
+        private const int InstancePoolMinCapacity = 256;
         private int _resolveBufferValidMask = 0;
 
         [Flags]
@@ -6272,6 +6477,7 @@ namespace Virtual3D.Draw
             _rasterDescriptorDirty[0] = RasterDescriptorDirty.Bloom | RasterDescriptorDirty.ClusteredG | RasterDescriptorDirty.Skybox | RasterDescriptorDirty.VRS;
             _rasterDescriptorDirty[1] = RasterDescriptorDirty.Bloom | RasterDescriptorDirty.ClusteredG | RasterDescriptorDirty.Skybox | RasterDescriptorDirty.VRS;
             _cachedStructureEntityIds = Array.Empty<int>();
+            _cachedStructureInstanceCount = 0;
             _cachedStructureRenderables.Clear();
             _cachedStructureTransforms.Clear();
             _resolveBufferValidMask = 0;
@@ -6400,6 +6606,7 @@ namespace Virtual3D.Draw
         {
             _instanceDataList.Clear();
             _instanceEntityIds.Clear();
+            _instanceGridIndices.Clear();
             _instanceVertexList.Clear();
             _noCullInstanceVertexList.Clear();
             _resolveMaterialList.Clear();
@@ -6474,6 +6681,10 @@ namespace Virtual3D.Draw
             for (int i = 0; i < _shadowCasterEntitiesScratch.Count; i++)
             {
                 int e = _shadowCasterEntitiesScratch[i];
+                // Static mobility: traditional maps keep the last baked pose (no per-gizmo wipe).
+                if (registry.Renderables[e].MovementType != MovementType.Dynamic)
+                    continue;
+
                 var world = registry.Transforms[e].WorldMatrix;
 
                 bool hasCache = _traditionalShadowCasterTransforms.TryGetValue(e, out var prev);
@@ -6874,19 +7085,27 @@ namespace Virtual3D.Draw
                 return false;
             }
 
+            if (_cachedMeshletRevision != GameRenderer.MeshletStructureRevision)
+                return false;
+
             if (_cachedStructureEntityIds.Length == 0 || _instanceEntityIds.Count == 0)
             {
                 return false;
             }
 
-            if (_instanceEntityIds.Count != _cachedStructureEntityIds.Length)
+            // Expanded slot count must match (grid size / pool size).
+            if (_instanceEntityIds.Count != _cachedStructureInstanceCount)
             {
                 return false;
             }
 
-            _structureEntityScratch.Clear();
-            _structureEntityScratch.AddRange(_instanceEntityIds);
-            _structureEntityScratch.Sort();
+            // Unique entities only — avoid O(N) sort of duplicate grid entity ids.
+            CollectUniqueInstanceEntityIds(_structureEntityScratch);
+            if (_structureEntityScratch.Count != _cachedStructureEntityIds.Length)
+            {
+                return false;
+            }
+
             for (int i = 0; i < _cachedStructureEntityIds.Length; i++)
             {
                 int entityIdx = _structureEntityScratch[i];
@@ -6920,6 +7139,40 @@ namespace Virtual3D.Draw
             }
 
             return true;
+        }
+
+        private void CollectUniqueInstanceEntityIds(List<int> dst)
+        {
+            dst.Clear();
+            for (int i = 0; i < _instanceEntityIds.Count; i++)
+            {
+                int e = _instanceEntityIds[i];
+                if (dst.Count == 0 || dst[dst.Count - 1] != e)
+                    dst.Add(e);
+            }
+            // Grid expands consecutive slots of the same entity; if multiple entities interleave,
+            // fall back to sort+unique.
+            bool needsSort = false;
+            for (int i = 1; i < dst.Count; i++)
+            {
+                if (dst[i] < dst[i - 1])
+                {
+                    needsSort = true;
+                    break;
+                }
+            }
+            if (!needsSort)
+                return;
+
+            dst.Clear();
+            var seen = new HashSet<int>();
+            for (int i = 0; i < _instanceEntityIds.Count; i++)
+            {
+                int e = _instanceEntityIds[i];
+                if (seen.Add(e))
+                    dst.Add(e);
+            }
+            dst.Sort();
         }
 
         private bool TrySceneStructureMatches(ECSRegistry registry, IReadOnlyList<int>? visibleEntities)
@@ -7006,9 +7259,10 @@ namespace Virtual3D.Draw
             if (!TrySceneStructureMatches(registry, visibleEntities))
                 return false;
 
-            for (int i = 0; i < _instanceEntityIds.Count; i++)
+            // Unique entities only (grid expands duplicate ids).
+            for (int i = 0; i < _cachedStructureEntityIds.Length; i++)
             {
-                int entityIdx = _instanceEntityIds[i];
+                int entityIdx = _cachedStructureEntityIds[i];
                 if (!_cachedStructureTransforms.TryGetValue(entityIdx, out var cachedTransform)
                     || registry.Transforms[entityIdx].WorldMatrix != cachedTransform)
                 {
@@ -7028,27 +7282,30 @@ namespace Virtual3D.Draw
             if (_instanceEntityIds.Count == 0)
             {
                 _cachedStructureEntityIds = Array.Empty<int>();
+                _cachedStructureInstanceCount = 0;
                 _forceResolveBufferRebuild = false;
+                _cachedMeshletRevision = GameRenderer.MeshletStructureRevision;
                 return;
             }
 
-            _structureEntityScratch.AddRange(_instanceEntityIds);
-            _structureEntityScratch.Sort();
+            _cachedStructureInstanceCount = _instanceEntityIds.Count;
+            CollectUniqueInstanceEntityIds(_structureEntityScratch);
             int n = _structureEntityScratch.Count;
             if (_cachedStructureEntityIds.Length != n)
                 _cachedStructureEntityIds = new int[n];
             for (int i = 0; i < n; i++)
                 _cachedStructureEntityIds[i] = _structureEntityScratch[i];
 
-            for (int i = 0; i < _instanceEntityIds.Count; i++)
+            for (int i = 0; i < n; i++)
             {
-                int entityIdx = _instanceEntityIds[i];
+                int entityIdx = _cachedStructureEntityIds[i];
                 ref var renderable = ref registry.Renderables[entityIdx];
                 _cachedStructureRenderables[entityIdx] = (renderable.Material, renderable.Mesh, renderable.RenderKind);
                 _cachedStructureTransforms[entityIdx] = registry.Transforms[entityIdx].WorldMatrix;
             }
 
             _forceResolveBufferRebuild = false;
+            _cachedMeshletRevision = GameRenderer.MeshletStructureRevision;
         }
 
         private void RefreshInstanceVertexListForView(Matrix4 view)
@@ -7137,18 +7394,18 @@ namespace Virtual3D.Draw
             ulong culledVertexBytes = Math.Max((ulong)(capacity * sizeof(CulledInstanceData)), 16);
 
             // Only the slot we are uploading. Disposing the in-flight ping-pong buffer is 0xC0000409.
-            EnsureBufferMinSize(ref _instanceDataBuffers[frameIdx], instanceBytes, BufferUsageFlags.StorageBufferBit);
-            EnsureBufferMinSize(ref _instanceVertexBuffers[frameIdx], vertexBytes, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit);
-            EnsureBufferMinSize(ref _noCullInstanceVertexBuffers[frameIdx], culledVertexBytes, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit);
+            EnsureBufferMinSize(ref _instanceDataBuffers[frameIdx], instanceBytes, BufferUsageFlags.StorageBufferBit, "vis.InstanceData");
+            EnsureBufferMinSize(ref _instanceVertexBuffers[frameIdx], vertexBytes, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit, "vis.InstanceVertex");
+            EnsureBufferMinSize(ref _noCullInstanceVertexBuffers[frameIdx], culledVertexBytes, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit, "vis.NoCullInstance");
         }
 
-        private void EnsureBufferMinSize(ref Virtual3D.Graphics.GPUBuffer? buffer, ulong minSize, BufferUsageFlags usage)
+        private void EnsureBufferMinSize(ref Virtual3D.Graphics.GPUBuffer? buffer, ulong minSize, BufferUsageFlags usage, string? diagName = null)
         {
             if (buffer != null && buffer.SizeBytes >= minSize)
                 return;
 
             buffer?.Dispose();
-            buffer = CreateBuffer(minSize, usage, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+            buffer = CreateBuffer(minSize, usage, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit, diagName);
         }
 
         private void UploadGpuCullIndirectCommands(int frameIdx)
@@ -7313,9 +7570,19 @@ namespace Virtual3D.Draw
             {
                 int entityIdx = _instanceEntityIds[i];
                 ref var renderable = ref registry.Renderables[entityIdx];
-                var model = registry.Transforms[entityIdx].WorldMatrix;
-                var prevModel = registry.Transforms[entityIdx].PrevMatrix;
-                var normalMatrix = model;
+                int gpuCount = Math.Max(1, renderable.GpuInstanceGridCount);
+                float gpuSpacing = renderable.GpuInstanceSpacing > 1e-4f ? renderable.GpuInstanceSpacing : 2.5f;
+                int gi = (uint)i < (uint)_instanceGridIndices.Count ? _instanceGridIndices[i] : 0;
+                var baseModel = registry.Transforms[entityIdx].WorldMatrix;
+                var basePrev = registry.Transforms[entityIdx].PrevMatrix;
+                var model = gpuCount == 1
+                    ? baseModel
+                    : GpuInstanceGrid.WorldMatrix(baseModel, gi, gpuCount, gpuSpacing);
+                var prevModel = gpuCount == 1
+                    ? basePrev
+                    : GpuInstanceGrid.WorldMatrix(basePrev, gi, gpuCount, gpuSpacing);
+                // Grid offsets are pure translation — same normal matrix as base.
+                var normalMatrix = baseModel;
                 normalMatrix.Invert();
                 normalMatrix.Transpose();
 
@@ -7669,6 +7936,7 @@ namespace Virtual3D.Draw
         {
             int regularInstanceCount = _instanceVertexList.Count;
 
+            _clusterLodDrawsInIndirect = false;
             _indirectCmdList.Clear();
             _meshBoundsList.Clear();
             _meshletSphereList.Clear();
@@ -7692,9 +7960,15 @@ namespace Virtual3D.Draw
                         uint meshIdx = _globalMeshToIndex[grpMesh];
                         var meshData = _globalMeshData[(int)meshIdx];
 
+                        uint indexCount = _globalMeshIndexCounts[(int)meshIdx];
+                        if (MeshDrawsAsClusterLod(grpMesh))
+                        {
+                            indexCount = 0;
+                            _clusterLodDrawsInIndirect = true;
+                        }
                         _indirectCmdList.Add(new DrawIndexedIndirectCommand
                         {
-                            IndexCount = _globalMeshIndexCounts[(int)meshIdx],
+                            IndexCount = indexCount,
                             InstanceCount = UseCpuInstanceCullPath() ? (uint)(j - grpStart) : 0,
                             FirstIndex = meshData.IndexOffset,
                             VertexOffset = 0,
@@ -8072,17 +8346,19 @@ namespace Virtual3D.Draw
                     }
                 }
 
-                var normalMatrix = model;
-                normalMatrix.Invert();
-                normalMatrix.Transpose();
-
-                var prevModel = registry.Transforms[entityIdx].PrevMatrix;
+                var baseModel = model;
+                var basePrev = registry.Transforms[entityIdx].PrevMatrix;
+                int gpuCount = Math.Max(1, renderable.GpuInstanceGridCount);
+                float gpuSpacing = renderable.GpuInstanceSpacing > 1e-4f ? renderable.GpuInstanceSpacing : 2.5f;
 
                 var odoEligibility = GetOdoEligibility(renderable);
                 if (odoEligibility == OdoEligibilityResult.Eligible)
                 {
+                    var normalMatrixOdo = baseModel;
+                    normalMatrixOdo.Invert();
+                    normalMatrixOdo.Transpose();
                     long odoCandidateStart = Stopwatch.GetTimestamp();
-                    AppendOdoCandidates(renderable, (uint)entityIdx, sourceMesh, mesh.TriangleCount, model, prevModel, normalMatrix, matIdx);
+                    AppendOdoCandidates(renderable, (uint)entityIdx, sourceMesh, mesh.TriangleCount, baseModel, basePrev, normalMatrixOdo, matIdx);
                     odoCandidateTicks += Stopwatch.GetTimestamp() - odoCandidateStart;
                     if (sourceMesh.OdoAsset is { IsValid: true })
                     {
@@ -8093,7 +8369,7 @@ namespace Virtual3D.Draw
                     continue;
                 }
                 RecordOdoEligibility(renderable, odoEligibility);
-                LastActiveTriangleCount += mesh.TriangleCount;
+                LastActiveTriangleCount += mesh.TriangleCount * gpuCount;
 
             if (!_globalMeshToIndex.TryGetValue(mesh, out uint meshIdx))
             {
@@ -8110,95 +8386,105 @@ namespace Virtual3D.Draw
                 if (!TryResolveVertexAddresses(renderable, mesh, out ulong vertexAddr, out ulong prevVertexAddr))
                     continue;
 
-                if (isNoCull)
+                ulong instFlags = PackInstanceFlags(in renderable);
+                // Grid offsets are pure XZ translation — inverse-transpose once for the base.
+                var normalMatrix = baseModel;
+                normalMatrix.Invert();
+                normalMatrix.Transpose();
+                for (int gi = 0; gi < gpuCount; gi++)
                 {
-                    // --- No-cull path: build CulledInstanceData directly, no GPU cull ---
-                    uint instIdx = (uint)_noCullInstanceVertexList.Count;
+                    model = gpuCount == 1
+                        ? baseModel
+                        : GpuInstanceGrid.WorldMatrix(baseModel, gi, gpuCount, gpuSpacing);
+                    var prevModel = gpuCount == 1
+                        ? basePrev
+                        : GpuInstanceGrid.WorldMatrix(basePrev, gi, gpuCount, gpuSpacing);
 
-                    // Flush previous no-cull group if mesh changed
-                    if (mesh != noCullGroupMesh)
+                    if (isNoCull)
                     {
-                        if (noCullGroupMesh != null && noCullInstCount > 0)
+                        // --- No-cull path: build CulledInstanceData directly, no GPU cull ---
+                        uint instIdx = (uint)_noCullInstanceVertexList.Count;
+
+                        // Flush previous no-cull group if mesh changed
+                        if (mesh != noCullGroupMesh)
                         {
-                            uint nCMeshIdx = _globalMeshToIndex[noCullGroupMesh];
-                            var nCMeshData = _globalMeshData[(int)nCMeshIdx];
-                            _noCullIndirectCmdList.Add(new DrawIndexedIndirectCommand
+                            if (noCullGroupMesh != null && noCullInstCount > 0)
                             {
-                                IndexCount    = _globalMeshIndexCounts[(int)nCMeshIdx],
-                                InstanceCount = (uint)noCullInstCount,
-                                FirstIndex    = nCMeshData.IndexOffset,
-                                VertexOffset  = 0,
-                                FirstInstance = (uint)noCullGrpStart
-                            });
+                                uint nCMeshIdx = _globalMeshToIndex[noCullGroupMesh];
+                                var nCMeshData = _globalMeshData[(int)nCMeshIdx];
+                                _noCullIndirectCmdList.Add(new DrawIndexedIndirectCommand
+                                {
+                                    IndexCount    = _globalMeshIndexCounts[(int)nCMeshIdx],
+                                    InstanceCount = (uint)noCullInstCount,
+                                    FirstIndex    = nCMeshData.IndexOffset,
+                                    VertexOffset  = 0,
+                                    FirstInstance = (uint)noCullGrpStart
+                                });
+                            }
+                            noCullGroupMesh = mesh;
+                            noCullGrpStart = (int)instIdx;
+                            noCullInstCount = 0;
                         }
-                        noCullGroupMesh = mesh;
-                        noCullGrpStart = (int)instIdx;
-                        noCullInstCount = 0;
+
+                        uint noCullDrawIdx = (uint)_noCullIndirectCmdList.Count;
+                        uint globalInstIdx = (uint)_instanceDataList.Count;
+                        _instanceDataList.Add(new InstanceData
+                        {
+                            Model = model,
+                            NormalMatrix = normalMatrix,
+                            PrevModel = prevModel,
+                            MeshIndex = meshIdx,
+                            MaterialIndex = matIdx,
+                            VertexAddress = vertexAddr,
+                            PrevVertexAddress = prevVertexAddr,
+                            Flags = instFlags
+                        });
+                        _instanceEntityIds.Add(entityIdx);
+                        _instanceGridIndices.Add(gi);
+
+                        uint noCullId = (noCullDrawIdx << 20) | (globalInstIdx & 0xFFFFF);
+                        _noCullInstanceVertexList.Add(new CulledInstanceData
+                        {
+                            ModelView = model,
+                            InstanceID = noCullId
+                        });
+                        noCullInstCount++;
                     }
-
-                    // InstanceID: encode mesh index in high bits for resolve shader
-                    uint noCullDrawIdx = (uint)_noCullIndirectCmdList.Count;
-                    uint noCullId = (noCullDrawIdx << 20) | (instIdx & 0xFFFFF);
-
-                    // Also add to _instanceDataList so the resolve shader can read material/mesh data
-                    uint globalInstIdx = (uint)_instanceDataList.Count;
-                    _instanceDataList.Add(new InstanceData
+                    else
                     {
-                        Model = model,
-                        NormalMatrix = normalMatrix,
-                        PrevModel = prevModel,
-                        MeshIndex = meshIdx,
-                        MaterialIndex = matIdx,
-                        VertexAddress = vertexAddr,
-                        PrevVertexAddress = prevVertexAddr,
-                        Flags = PackInstanceFlags(in renderable)
-                    });
-                    _instanceEntityIds.Add(entityIdx);
+                        // --- Standard culled path ---
+                        if (mesh != groupMesh || isNoCull != lastWasNoCull)
+                        {
+                            currentDrawIdx++;
+                            groupMesh = mesh;
+                            groupSkel = renderable.SkeletalComp;
+                        }
 
-                    // Re-encode ID using global instance index so resolve shader can look up material
-                    // We pack the no-cull draw group in high 12 bits, global instance index in low 20 bits
-                    noCullId = (noCullDrawIdx << 20) | (globalInstIdx & 0xFFFFF);
+                        uint instIdx = (uint)_instanceDataList.Count;
+                        _instanceDataList.Add(new InstanceData
+                        {
+                            Model = model,
+                            NormalMatrix = normalMatrix,
+                            PrevModel = prevModel,
+                            MeshIndex = meshIdx,
+                            MaterialIndex = matIdx,
+                            VertexAddress = vertexAddr,
+                            PrevVertexAddress = prevVertexAddr,
+                            Flags = instFlags
+                        });
+                        _instanceEntityIds.Add(entityIdx);
+                        _instanceGridIndices.Add(gi);
 
-                    _noCullInstanceVertexList.Add(new CulledInstanceData
-                    {
-                        ModelView = model, // World model matrix (vis shader multiplies by uViewProj itself)
-                        InstanceID = noCullId
-                    });
-                    noCullInstCount++;
-                }
-                else
-                {
-                    // --- Standard culled path ---
-                    if (mesh != groupMesh || isNoCull != lastWasNoCull)
-                    {
-                        currentDrawIdx++;
-                        groupMesh = mesh;
-                        groupSkel = renderable.SkeletalComp;
+                        uint drawIdx = (uint)currentDrawIdx;
+                        uint id = (drawIdx << 20) | (instIdx & 0xFFFFF);
+
+                        _instanceVertexList.Add(new InstanceVertexData
+                        {
+                            ModelView = model * view,
+                            PrevModel = prevModel,
+                            InstanceID = id
+                        });
                     }
-
-                    uint instIdx = (uint)_instanceDataList.Count;
-                    _instanceDataList.Add(new InstanceData
-                    {
-                        Model = model,
-                        NormalMatrix = normalMatrix,
-                        PrevModel = prevModel,
-                        MeshIndex = meshIdx,
-                        MaterialIndex = matIdx,
-                        VertexAddress = vertexAddr,
-                        PrevVertexAddress = prevVertexAddr,
-                        Flags = PackInstanceFlags(in renderable)
-                    });
-                    _instanceEntityIds.Add(entityIdx);
-
-                    uint drawIdx = (uint)currentDrawIdx;
-                    uint id = (drawIdx << 20) | (instIdx & 0xFFFFF);
-
-                    _instanceVertexList.Add(new InstanceVertexData
-                    {
-                        ModelView = model * view,
-                        PrevModel = prevModel,
-                        InstanceID = id
-                    });
                 }
 
                 lastWasNoCull = isNoCull;
@@ -8287,7 +8573,7 @@ namespace Virtual3D.Draw
 
         private void UpdateResolveDescriptorSet(int frameIdx)
         {
-            var bufferInfos = stackalloc DescriptorBufferInfo[9];
+            var bufferInfos = stackalloc DescriptorBufferInfo[12];
             var odoVisibleBuffer = _odoVisibleClusterBuffers[frameIdx] != null
                 ? ((GPUBufferVK)_odoVisibleClusterBuffers[frameIdx]!).Inner.Buffer
                 : ((GPUBufferVK)_meshDataBuffer!).Inner.Buffer;
@@ -8309,8 +8595,20 @@ namespace Virtual3D.Draw
             bufferInfos[6] = new DescriptorBufferInfo { Buffer = ((GPUBufferVK)_resolveDataBuffers[frameIdx]!).Inner.Buffer, Offset = 0, Range = (ulong)sizeof(ResolveData) };
             bufferInfos[7] = new DescriptorBufferInfo { Buffer = odoIndexBuffer, Offset = 0, Range = Vk.WholeSize };
             bufferInfos[8] = new DescriptorBufferInfo { Buffer = odoVertexBuffer, Offset = 0, Range = Vk.WholeSize };
+            var clodClusterBuffer = _clusterGpuBuffer != null
+                ? ((GPUBufferVK)_clusterGpuBuffer).Inner.Buffer
+                : ((GPUBufferVK)_meshDataBuffer!).Inner.Buffer;
+            var clodVertBuffer = _clusterVertBuffer != null
+                ? ((GPUBufferVK)_clusterVertBuffer).Inner.Buffer
+                : ((GPUBufferVK)_meshDataBuffer!).Inner.Buffer;
+            var clodTriBuffer = _clusterTriBuffer != null
+                ? ((GPUBufferVK)_clusterTriBuffer).Inner.Buffer
+                : ((GPUBufferVK)_meshDataBuffer!).Inner.Buffer;
+            bufferInfos[9] = new DescriptorBufferInfo { Buffer = clodClusterBuffer, Offset = 0, Range = Vk.WholeSize };
+            bufferInfos[10] = new DescriptorBufferInfo { Buffer = clodVertBuffer, Offset = 0, Range = Vk.WholeSize };
+            bufferInfos[11] = new DescriptorBufferInfo { Buffer = clodTriBuffer, Offset = 0, Range = Vk.WholeSize };
 
-            var bufferWrites = stackalloc WriteDescriptorSet[9];
+            var bufferWrites = stackalloc WriteDescriptorSet[12];
             for (int i = 0; i < 6; i++)
             {
                 bufferWrites[i] = new WriteDescriptorSet
@@ -8351,7 +8649,19 @@ namespace Virtual3D.Draw
                 DescriptorType = DescriptorType.StorageBuffer,
                 PBufferInfo = &bufferInfos[8]
             };
-            UpdateDeferredDescriptorSet(_resolveDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(bufferWrites, 9));
+            for (int i = 9; i < 12; i++)
+            {
+                bufferWrites[i] = new WriteDescriptorSet
+                {
+                    SType = StructureType.WriteDescriptorSet,
+                    DstSet = _resolveDescriptorSets[frameIdx],
+                    DstBinding = (uint)i,
+                    DescriptorCount = 1,
+                    DescriptorType = DescriptorType.StorageBuffer,
+                    PBufferInfo = &bufferInfos[i]
+                };
+            }
+            UpdateDeferredDescriptorSet(_resolveDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(bufferWrites, 12));
 
             var visInfo = new DescriptorImageInfo { ImageView = HalImageView(GBuffer.VisView), ImageLayout = ImageLayout.General };
             ImageView msaaVisView = _rt.HasSceneMsaa ? _rt.MainVisMsaaView : _dummyVisMsaaView;
@@ -9139,10 +9449,14 @@ namespace Virtual3D.Draw
                 _bypassHiZFrames = HiZBypassFramesOnCameraMove;
                 _prevView = view;
             }
+            // Hi-Z must invalidate for any caster move (including MovementType.Static);
+            // shadow maps themselves only care about ShadowDynamicPoseSerial.
             if (GameRenderer.FreezeTraditionalShadowCache
-                || _shadowPoseSerialSeen != GameGraph.ShadowPoseSerial)
+                || _shadowHiZPoseSerialSeen != GameGraph.ShadowPoseSerial)
             {
                 _bypassHiZFrames = Math.Max(_bypassHiZFrames, 2);
+                if (!GameRenderer.FreezeTraditionalShadowCache)
+                    _shadowHiZPoseSerialSeen = GameGraph.ShadowPoseSerial;
             }
 
             // Late-bound render-size changes (e.g. toggling TSR) are handled in
@@ -9405,11 +9719,14 @@ namespace Virtual3D.Draw
             TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout,
                 ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit);
 
+            WriteSceneGpuStamp(cmd, SceneGpuStamp.VisStart);
             RenderVisBufferECS(cmd, registry, visibleEntities, view, proj, vulkanProj, cullVulkanProj);
-
+            WriteSceneGpuStamp(cmd, SceneGpuStamp.VisEnd);
 
             // Resolve Pass
+            WriteSceneGpuStamp(cmd, SceneGpuStamp.ResolveStart);
             RenderResolveECS(cmd, registry, visibleEntities, view, proj, vulkanProj);
+            WriteSceneGpuStamp(cmd, SceneGpuStamp.ResolveEnd);
 
             // Terrain can finish before GTAO. GTAO is only sampled by deferred lighting —
             // keep VSM / clouds / volumetrics / bloom off the GTAO critical path (ACE-style
@@ -10673,9 +10990,6 @@ namespace Virtual3D.Draw
                     : ResolveShadowLodMesh(renderable.Mesh!, entityTransform.WorldMatrix, basePush.View, out _);
                 _rt.GetOrImportMesh(drawMesh);
 
-                var currentPush = basePush;
-                currentPush.Model = entityTransform.WorldMatrix;
-
                 // Dual-map filter: opaque depth vs translucent color vs skip-translucent for CSM/VSM.
                 bool isTranslucent = (renderable.Material is UserMaterial umFilter && umFilter.UsesAlphaBlend)
                     || (renderable.Material is MaterialPBR pbrTrans && pbrTrans.Transparent);
@@ -10693,8 +11007,6 @@ namespace Virtual3D.Draw
 
                 if (!TryResolveShadowDrawBuffers(renderable, drawMesh, out ulong vertexAddress, out indexCount, out firstIndex, out indexBufferHandle, out indexBufferOffset))
                     continue;
-
-                currentPush.VertexAddress = vertexAddress;
 
                 int albedoMapIdx = -1;
                 Vector4 albedoColor = Vector4.One;
@@ -10729,35 +11041,46 @@ namespace Virtual3D.Draw
                         translucentUserMat = userMat;
                     }
                 }
-                currentPush.AlbedoMapIdx = albedoMapIdx;
-                currentPush.AlbedoColor = albedoColor;
-                currentPush.TranslucentCaster = translucentCaster;
 
-                if (customShadowPipe != null && translucentUserMat != null)
+                int gpuCount = Math.Max(1, renderable.GpuInstanceGridCount);
+                float gpuSpacing = renderable.GpuInstanceSpacing > 1e-4f ? renderable.GpuInstanceSpacing : 2.5f;
+                for (int gi = 0; gi < gpuCount; gi++)
                 {
-                    var spvPath = ResolveUserMaterialSpvPath(translucentUserMat.VulkanShadowColorSpvPath);
-                    var matDS = customShadowPipe.DescriptorSets[_frameIndex];
-                    UpdateCustomDescriptorSetsForMaterial(_frameIndex, translucentUserMat, spvPath!, matDS);
-                    Hal(cmd).BindPipeline(customShadowPipe.HalPipeline);
-                    if (customShadowPipe.DescriptorSetLayout.Handle != 0)
+                    var currentPush = basePush;
+                    currentPush.Model = gpuCount == 1
+                        ? entityTransform.WorldMatrix
+                        : GpuInstanceGrid.WorldMatrix(entityTransform.WorldMatrix, gi, gpuCount, gpuSpacing);
+                    currentPush.VertexAddress = vertexAddress;
+                    currentPush.AlbedoMapIdx = albedoMapIdx;
+                    currentPush.AlbedoColor = albedoColor;
+                    currentPush.TranslucentCaster = translucentCaster;
+
+                    if (customShadowPipe != null && translucentUserMat != null)
                     {
-                        customDsScratch[0] = matDS;
-                        BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, customShadowPipe.HalPipeline, 0, 1, customDsScratch);
+                        var spvPath = ResolveUserMaterialSpvPath(translucentUserMat.VulkanShadowColorSpvPath);
+                        var matDS = customShadowPipe.DescriptorSets[_frameIndex];
+                        UpdateCustomDescriptorSetsForMaterial(_frameIndex, translucentUserMat, spvPath!, matDS);
+                        Hal(cmd).BindPipeline(customShadowPipe.HalPipeline);
+                        if (customShadowPipe.DescriptorSetLayout.Handle != 0)
+                        {
+                            customDsScratch[0] = matDS;
+                            BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, customShadowPipe.HalPipeline, 0, 1, customDsScratch);
+                        }
+                        Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(ShadowPushConstants), &currentPush);
+                        Hal(cmd).BindIndexBuffer(indexBufferHandle, indexBufferOffset, Virtual3D.Graphics.IndexType.UInt32);
+                        Hal(cmd).DrawIndexed(indexCount, 1, firstIndex, 0, 0);
+                        NotePointShadowDraw(indexCount);
+                        Hal(cmd).BindPipeline(_halShadowCubeTranslucentPipeline);
+                        var texDS = _rt.TextureDescriptorSet;
+                        BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowCubeTranslucentPipeline, 0, 1, &texDS);
                     }
-                    Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(ShadowPushConstants), &currentPush);
-                    Hal(cmd).BindIndexBuffer(indexBufferHandle, indexBufferOffset, Virtual3D.Graphics.IndexType.UInt32);
-                    Hal(cmd).DrawIndexed(indexCount, 1, firstIndex, 0, 0);
-                    NotePointShadowDraw(indexCount);
-                    Hal(cmd).BindPipeline(_halShadowCubeTranslucentPipeline);
-                    var texDS = _rt.TextureDescriptorSet;
-                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowCubeTranslucentPipeline, 0, 1, &texDS);
-                }
-                else
-                {
-                    Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(ShadowPushConstants), &currentPush);
-                    Hal(cmd).BindIndexBuffer(indexBufferHandle, indexBufferOffset, Virtual3D.Graphics.IndexType.UInt32);
-                    Hal(cmd).DrawIndexed(indexCount, 1, firstIndex, 0, 0);
-                    NotePointShadowDraw(indexCount);
+                    else
+                    {
+                        Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(ShadowPushConstants), &currentPush);
+                        Hal(cmd).BindIndexBuffer(indexBufferHandle, indexBufferOffset, Virtual3D.Graphics.IndexType.UInt32);
+                        Hal(cmd).DrawIndexed(indexCount, 1, firstIndex, 0, 0);
+                        NotePointShadowDraw(indexCount);
+                    }
                 }
             }
         }
@@ -11205,19 +11528,17 @@ namespace Virtual3D.Draw
             int pointShadowColorFacesSkipped = 0;
             bool csmGpuStamped = false;
 
-            // Traditional spot/dir maps cache by light params only. When casters move, force redraw
-            // (VSM points already handle this via DemandPagesForDynamicShadowCasters).
-            // Idle frames do not re-read every caster. A pose commit bumps ShadowPoseSerial;
-            // structure and material edits bump the geometry epoch.
-            if (_shadowPoseSerialSeen != GameGraph.ShadowPoseSerial)
+            // Traditional spot maps cache by light params only. Invalidate when Dynamic casters
+            // move (MovementType.Static pose is ignored — same policy as directional clipmaps).
+            // Structure / mesh edits bump the geometry epoch separately.
+            if (_shadowPoseSerialSeen != GameGraph.ShadowDynamicPoseSerial)
             {
                 // During gizmo drag FreezeTraditionalShadowCache skips the wipe. Do NOT advance
-                // _shadowPoseSerialSeen in that case — otherwise release never invalidates and
-                // directional clipmaps stay skipped forever (object move alone does nothing).
+                // the seen serial in that case — otherwise release never invalidates.
                 if (!GameRenderer.FreezeTraditionalShadowCache)
                 {
                     InvalidateTraditionalShadowMapsIfCastersMoved(registry);
-                    _shadowPoseSerialSeen = GameGraph.ShadowPoseSerial;
+                    _shadowPoseSerialSeen = GameGraph.ShadowDynamicPoseSerial;
                 }
             }
             if (_shadowClassEpoch != _shadowGeometryEpoch)
@@ -12011,17 +12332,24 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// Pack froxel Z + volumetric light count + shadow softness into FroxelGridZ for deferred.
-        /// bits 0-7 = froxel Z (≤128), 8-15 = lightCount, 16-23 = soft×255 — bit 31 stays clear
-        /// so signed GLSL shifts don't corrupt the soft byte.
+        /// Pack froxel Z + volumetric light count + shadow softness + umbra-floor flag into FroxelGridZ.
+        /// bits 0-7 = froxel Z (≤128), 8-15 = lightCount, 16-23 = soft×255,
+        /// bit 24 = SoftShadowUmbraFloor — bit 31 stays clear so signed GLSL shifts stay safe.
         /// </summary>
         private int PackVolumetricDeferredFroxelGridZ()
         {
+            int packed = 0;
             int froxelZ = (!_waterPlanarPassActive) ? EffectiveFroxelGridZ() : 0;
-            if (froxelZ <= 0) return 0;
-            int lightCount = Math.Clamp(_currentLightCount, 0, 255);
-            int softI = (int)(Math.Clamp(GameRenderer.VolumetricShadowSoftness, 0f, 1f) * 255f + 0.5f);
-            return (froxelZ & 0xFF) | ((lightCount & 0xFF) << 8) | ((softI & 0xFF) << 16);
+            if (froxelZ > 0)
+            {
+                int lightCount = Math.Clamp(_currentLightCount, 0, 255);
+                int softI = (int)(Math.Clamp(GameRenderer.VolumetricShadowSoftness, 0f, 1f) * 255f + 0.5f);
+                packed = (froxelZ & 0xFF) | ((lightCount & 0xFF) << 8) | ((softI & 0xFF) << 16);
+            }
+            // Always pack even when volumetric fog is off (froxelZ==0) so hard umbras work.
+            if (GameRenderer.SoftShadowUmbraFloor)
+                packed |= 1 << 24;
+            return packed;
         }
 
         private void InitVRSPipeline()
@@ -13346,6 +13674,7 @@ namespace Virtual3D.Draw
         public void Dispose()
         {
             Console.WriteLine("[VulkanRaster] Dispose begin");
+            DisposeClusterLod();
             // Drop static resolve hooks before destroying GPU objects (SceneView exit).
             ParticleTextureGpu.ResolveIndex = null;
             ParticleTextureGpu.DefaultGpuIndex = 0;

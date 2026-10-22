@@ -144,6 +144,10 @@ namespace Virtual3D.Draw.VSM
             foreach (var light in active)
             {
                 VSMDirectionalLight.Write(light.Requests!, light.RequestsCpu);
+                // Scroll: re-home physical pages onto the new toroidal slots before allocate
+                // so forceStatic stays 0 and only edge misses clear+redraw.
+                if (light.NeedsScrollRemap)
+                    light.RemapPageTableToRequests(_pool);
                 Zero(light.Counters!);
             }
             Barrier(cmd, PipelineStageFlags.HostBit, PipelineStageFlags.ComputeShaderBit, AccessFlags.HostWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);

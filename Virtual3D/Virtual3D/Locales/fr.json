@@ -1198,5 +1198,7 @@
     "Exporting Project Audit":  "Export de l'audit du projet",
     "Preparing project audit...":  "Preparation de l'audit du projet...",
     "A project audit export is already running.":  "Un export d'audit du projet est deja en cours.",
-    "Project Audit":  "Audit du projet"
+    "Project Audit":  "Audit du projet",
+    "Run With New Scene":  "Lancer avec une nouvelle scene",
+    "Open without loading the last scene":  "Ouvrir sans charger la derniere scene"
 }

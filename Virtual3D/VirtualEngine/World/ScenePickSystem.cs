@@ -1330,8 +1330,9 @@ namespace Virtual3D.World
                 if (node.IsOmittedFromScenePick)
                     return false;
 
-                // InteractionAim sets IncludeStaticMeshes=false to skip world statics (pier, ground).
-                // Still collide with static *interactables* (e.g. a docked boat with IsStatic + Interaction).
+                // When IncludeStaticMeshes is false, skip non-hover statics (legacy). InteractionAim
+                // includes statics so crate/wall tri-meshes can occlude items inside/behind them;
+                // NodeInteractionSystem only promotes IsAimHoverTarget hits to CurrentTarget.
                 if (!_includeStaticMeshes && node.IsStatic && !node.IsAimHoverTarget)
                     return false;
 

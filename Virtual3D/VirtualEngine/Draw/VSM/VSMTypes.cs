@@ -15,7 +15,8 @@ namespace Virtual3D.Draw.VSM
         public const int VirtualPerAxis = 8;
         public const int PagesPerLevel = VirtualPerAxis * VirtualPerAxis;
         public const int PagesPerLight = Levels * PagesPerLevel;
-        public const int MaxInstances = 4096;
+        /// <summary>Raised for Benchmark GPU-instance grids (Bench6 = 10k).</summary>
+        public const int MaxInstances = 16384;
         public const int MaxCommands = 65536;
         public const int Frames = 3;
         /// <summary>Legacy trickle budget; scroll/dir/depth always use <see cref="PagesPerLight"/>.</summary>

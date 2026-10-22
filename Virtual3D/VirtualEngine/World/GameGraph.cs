@@ -123,16 +123,17 @@ namespace Virtual3D.World
             };
 
             /// <summary>
-            /// Center-screen interaction aim — skips non-interactable static world meshes
-            /// (<see cref="IncludeStaticMeshes"/> = false) but Jolt still hits static nodes
-            /// with <see cref="GraphNode.IsAimHoverTarget"/> (Interaction / Carryable / Pickupable).
+            /// Center-screen interaction aim. Includes static physics meshes so walls / crate
+            /// tri-meshes occlude items behind them (<see cref="NodeInteractionSystem"/> treats
+            /// non-interactable hits as blockers). Static interactables
+            /// (<see cref="GraphNode.IsAimHoverTarget"/>) remain valid targets.
             /// Needs a physics body (Physics Type). Cube Interaction Collision also has a
             /// cheap AABB assist in <see cref="NodeInteractionSystem"/>.
             /// </summary>
             public static RayCastQuery InteractionAim => new()
             {
                 IncludeSkeletalMeshes = false,
-                IncludeStaticMeshes = false,
+                IncludeStaticMeshes = true,
                 RefreshAnimation = false,
                 RefreshSkeletalPickCache = false,
                 RebuildAcceleration = false
@@ -212,12 +213,35 @@ namespace Virtual3D.World
     public class GameGraph : IDisposable
     {
         /// <summary>
-        /// Bumped when a shadow caster is created or its world pose is committed.
-        /// The shadow pass compares this instead of reading every caster matrix each frame.
+        /// Bumped when any shadow caster pose is committed (static or dynamic).
+        /// Prefer <see cref="ShadowDynamicPoseSerial"/> / <see cref="ShadowStaticPoseSerial"/>
+        /// when the update policy differs by <see cref="MovementType"/>.
         /// </summary>
         public static uint ShadowPoseSerial { get; private set; }
 
-        internal static void NotifyShadowPoseChanged() => ShadowPoseSerial++;
+        /// <summary>
+        /// Bumped only for <see cref="MovementType.Dynamic"/> caster pose / create.
+        /// Directional clipmaps refresh dynamics from this without touching static pages.
+        /// </summary>
+        public static uint ShadowDynamicPoseSerial { get; private set; }
+
+        /// <summary>
+        /// Bumped for <see cref="MovementType.Static"/> caster pose / create.
+        /// Clipmaps intentionally ignore this — static shadows do not follow gizmo moves.
+        /// Geometry add/remove/mesh still goes through the shadow geometry epoch.
+        /// </summary>
+        public static uint ShadowStaticPoseSerial { get; private set; }
+
+        internal static void NotifyShadowPoseChanged() => NotifyShadowPoseChanged(MovementType.Dynamic);
+
+        internal static void NotifyShadowPoseChanged(MovementType movement)
+        {
+            ShadowPoseSerial++;
+            if (movement == MovementType.Dynamic)
+                ShadowDynamicPoseSerial++;
+            else
+                ShadowStaticPoseSerial++;
+        }
 
         public GameGraph()
         {
@@ -1804,6 +1828,15 @@ namespace Virtual3D.World
         _bvhNeedsRebuild = true;
     }
 
+    /// <summary>
+    /// Drop ScenePick GPU mesh buffers after roots are cleared/replaced so pick BLAS
+    /// from the previous scene does not linger until the next AddRoot.
+    /// </summary>
+    public void InvalidatePickStructure()
+    {
+        _scenePick?.InvalidateStructure();
+    }
+
     /// <summary>Call once at the start of each simulation tick before <see cref="Update"/>.</summary>
     public void BeginSimulationFrame()
     {
@@ -3192,7 +3225,9 @@ namespace Virtual3D.World
             for (int ri = 0; ri < renderableCount; ri++)
             {
                 NodeComponent component = renderables[ri];
-                if (component.Owner == null || !GraphNode.IsEffectivelyVisible(component.Owner))
+                if (!component.IsEnabled
+                    || component.Owner == null
+                    || !GraphNode.IsEffectivelyVisible(component.Owner))
                     continue;
                 if (component.EntityID >= 0)
                     liveRenderableEntities.Add(component.EntityID);
@@ -3220,71 +3255,134 @@ namespace Virtual3D.World
             StructureDirty = false;
         }
 
+        /// <summary>
+        /// Soft-hide renderables (pooled projectiles) without <see cref="StructureDirty"/> /
+        /// <c>ecs.Clear()</c>. Toggles <see cref="NodeComponent.IsEnabled"/> only.
+        /// </summary>
+        public static void SoftDeactivateRenderableEntity(NodeComponent component, ECSRegistry ecs)
+        {
+            int id = component.EntityID;
+            if (id < 0 || id >= ecs.EntityCount)
+                return;
+            if (!ecs.EntityActive[id])
+                return;
+            ecs.EntityActive[id] = false;
+            ecs.ComponentMask[id] = (byte)(ecs.ComponentMask[id] & ~ECSRegistry.MaskRenderable);
+        }
+
         /// <summary>Main-thread only: allocate ECS entity slots (CreateEntity is not thread-safe).</summary>
         private static void EnsureRenderableEcsEntity(NodeComponent component, ECSRegistry ecs, bool structureDirty)
         {
-            if (component.Owner == null || !GraphNode.IsEffectivelyVisible(component.Owner))
+            if (component.Owner == null || !component.IsEnabled
+                || !GraphNode.IsEffectivelyVisible(component.Owner))
+            {
+                SoftDeactivateRenderableEntity(component, ecs);
                 return;
+            }
 
             if (component is StaticMeshComponent smc)
             {
-                if (component.EntityID != -1 && ecs.EntityActive[component.EntityID])
+                if (component.EntityID != -1 && ecs.EntityActive[component.EntityID]
+                    && (ecs.ComponentMask[component.EntityID] & ECSRegistry.MaskRenderable) != 0)
                     return;
+
+                // Re-arm a parked projectile slot instead of CreateEntity (hold-fire churn).
+                if (component.EntityID >= 0 && component.EntityID < ecs.EntityCount
+                    && smc.Mesh != null && smc.Material != null)
+                {
+                    int id = component.EntityID;
+                    ecs.EntityActive[id] = true;
+                    ecs.AddTransform(id, smc.Owner.WorldMatrix);
+                    ecs.AddRenderable(id, smc.Mesh, smc.Material);
+                    FillStaticMeshRenderable(ref ecs.Renderables[id], smc, structureDirty);
+                    return;
+                }
 
                 component.EntityID = ecs.CreateEntity();
                 ecs.AddTransform(component.EntityID, smc.Owner.WorldMatrix);
                 ecs.AddRenderable(component.EntityID, smc.Mesh!, smc.Material!);
                 if (smc.CastShadows && smc.Owner.CastShadows)
-                    NotifyShadowPoseChanged();
-                ref var r = ref ecs.Renderables[component.EntityID];
-                r.RaytracedMaterial = smc.RaytracedMaterial;
-                r.RenderKind = smc.Owner.RenderKind;
-                r.UseODO = smc.Owner.UseODO;
-                r.EnvironmentMapping = smc.Owner.EnvironmentMapping;
-                r.IsSkeletal = false;
-                r.IsMoving = smc.Owner.Moving;
-                r.IsStatic = smc.Owner.IsStatic || smc.Owner.PhysicsType == PhysicsType.Terrain;
-                r.MovementType = smc.Owner.MovementType;
-                r.CastShadows = smc.CastShadows && smc.Owner.CastShadows;
-                if (smc.Mesh != null && (smc.Owner.HasMoved || structureDirty))
-                    r.WorldAABB = smc.Mesh.LocalAABB.Transform(smc.Owner.WorldMatrix);
+                    NotifyShadowPoseChanged(smc.Owner.MovementType);
+                FillStaticMeshRenderable(ref ecs.Renderables[component.EntityID], smc, structureDirty);
                 return;
             }
 
             if (component is SkeletalMeshComponent sk)
             {
-                if (component.EntityID != -1 && ecs.EntityActive[component.EntityID])
+                if (component.EntityID != -1 && ecs.EntityActive[component.EntityID]
+                    && (ecs.ComponentMask[component.EntityID] & ECSRegistry.MaskRenderable) != 0)
                     return;
 
                 GraphNode skRoot = MeshPickUtility.GetPickRoot(sk);
                 Matrix4 skWorld = skRoot.WorldMatrix;
+
+                if (component.EntityID >= 0 && component.EntityID < ecs.EntityCount
+                    && sk.Mesh != null && sk.Material != null)
+                {
+                    int id = component.EntityID;
+                    ecs.EntityActive[id] = true;
+                    ecs.AddTransform(id, skWorld);
+                    ecs.AddRenderable(id, sk.Mesh, sk.Material);
+                    FillSkeletalMeshRenderable(ref ecs.Renderables[id], sk, skRoot);
+                    return;
+                }
+
                 component.EntityID = ecs.CreateEntity();
                 ecs.AddTransform(component.EntityID, skWorld);
                 ecs.AddRenderable(component.EntityID, sk.Mesh!, sk.Material!);
                 if (skRoot.CastShadows)
-                    NotifyShadowPoseChanged();
-                ref var r = ref ecs.Renderables[component.EntityID];
-                r.RaytracedMaterial = sk.RaytracedMaterial;
-                r.RenderKind = skRoot.RenderKind;
-                r.UseODO = skRoot.UseODO;
-                r.EnvironmentMapping = skRoot.EnvironmentMapping;
-                r.IsSkeletal = true;
-                r.IsMoving = skRoot.Moving;
-                r.IsStatic = skRoot.IsStatic || skRoot.PhysicsType == PhysicsType.Terrain;
-                r.MovementType = skRoot.MovementType;
-                r.BoneOffset = sk.BoneOffset;
-                r.SkeletalComp = sk;
-                r.CastShadows = skRoot.CastShadows;
-                if (sk.Mesh != null)
-                    r.WorldAABB = MeshPickUtility.ComputeApproxWorldBoundsFromBones(sk, sk.Mesh);
+                    NotifyShadowPoseChanged(skRoot.MovementType);
+                FillSkeletalMeshRenderable(ref ecs.Renderables[component.EntityID], sk, skRoot);
             }
+        }
+
+        private static void FillStaticMeshRenderable(ref ERenderable r, StaticMeshComponent smc, bool structureDirty)
+        {
+            r.RaytracedMaterial = smc.RaytracedMaterial;
+            r.RenderKind = smc.Owner.RenderKind;
+            r.UseODO = smc.Owner.UseODO;
+            r.EnvironmentMapping = smc.Owner.EnvironmentMapping;
+            r.IsSkeletal = false;
+            r.IsMoving = smc.Owner.Moving;
+            r.IsStatic = smc.Owner.IsStatic || smc.Owner.PhysicsType == PhysicsType.Terrain;
+            r.MovementType = smc.Owner.MovementType;
+            r.CastShadows = smc.CastShadows && smc.Owner.CastShadows;
+            r.GpuInstanceGridCount = Math.Max(1, smc.GpuInstanceGridCount);
+            r.GpuInstanceSpacing = smc.GpuInstanceSpacing > 1e-4f ? smc.GpuInstanceSpacing : 2.5f;
+            if (smc.Mesh != null && (smc.Owner.HasMoved || structureDirty))
+            {
+                r.WorldAABB = r.GpuInstanceGridCount > 1
+                    ? GpuInstanceGrid.ExpandWorldAabb(smc.Mesh.LocalAABB, smc.Owner.WorldMatrix, r.GpuInstanceGridCount, r.GpuInstanceSpacing)
+                    : smc.Mesh.LocalAABB.Transform(smc.Owner.WorldMatrix);
+            }
+        }
+
+        private static void FillSkeletalMeshRenderable(ref ERenderable r, SkeletalMeshComponent sk, GraphNode skRoot)
+        {
+            r.RaytracedMaterial = sk.RaytracedMaterial;
+            r.RenderKind = skRoot.RenderKind;
+            r.UseODO = skRoot.UseODO;
+            r.EnvironmentMapping = skRoot.EnvironmentMapping;
+            r.IsSkeletal = true;
+            r.IsMoving = skRoot.Moving;
+            r.IsStatic = skRoot.IsStatic || skRoot.PhysicsType == PhysicsType.Terrain;
+            r.MovementType = skRoot.MovementType;
+            r.BoneOffset = sk.BoneOffset;
+            r.SkeletalComp = sk;
+            r.CastShadows = skRoot.CastShadows;
+            if (sk.Mesh != null)
+                r.WorldAABB = MeshPickUtility.ComputeApproxWorldBoundsFromBones(sk, sk.Mesh);
         }
 
         /// <summary>Thread-safe for distinct EntityIDs: refresh transform / material / AABB.</summary>
         private static void RefreshRenderableEcsEntity(NodeComponent component, ECSRegistry ecs, bool structureDirty)
         {
-            if (component.Owner == null || !GraphNode.IsEffectivelyVisible(component.Owner))
+            if (component.Owner == null || !component.IsEnabled
+                || !GraphNode.IsEffectivelyVisible(component.Owner))
+            {
+                SoftDeactivateRenderableEntity(component, ecs);
                 return;
+            }
             if (component.EntityID < 0 || !ecs.EntityActive[component.EntityID])
                 return;
 
@@ -3307,6 +3405,8 @@ namespace Virtual3D.World
                 r.IsStatic = smc.Owner.IsStatic || smc.Owner.PhysicsType == PhysicsType.Terrain;
                 r.SkeletalComp = null;
                 r.CastShadows = smc.CastShadows && smc.Owner.CastShadows;
+                r.GpuInstanceGridCount = Math.Max(1, smc.GpuInstanceGridCount);
+                r.GpuInstanceSpacing = smc.GpuInstanceSpacing > 1e-4f ? smc.GpuInstanceSpacing : 2.5f;
 
                 if (!smc.Owner.HasMoved && !structureDirty)
                     return;
@@ -3321,10 +3421,14 @@ namespace Virtual3D.World
                     transform.WorldMatrix = smc.Owner.WorldMatrix;
                     transform.IsDirty = true;
                     if (r.CastShadows && smc.Owner.HasMoved)
-                        NotifyShadowPoseChanged();
+                        NotifyShadowPoseChanged(smc.Owner.MovementType);
                 }
                 if (smc.Mesh != null && (smc.Owner.HasMoved || structureDirty))
-                    r.WorldAABB = smc.Mesh.LocalAABB.Transform(smc.Owner.WorldMatrix);
+                {
+                    r.WorldAABB = r.GpuInstanceGridCount > 1
+                        ? GpuInstanceGrid.ExpandWorldAabb(smc.Mesh.LocalAABB, smc.Owner.WorldMatrix, r.GpuInstanceGridCount, r.GpuInstanceSpacing)
+                        : smc.Mesh.LocalAABB.Transform(smc.Owner.WorldMatrix);
+                }
                 return;
             }
 
@@ -3340,7 +3444,7 @@ namespace Virtual3D.World
                     transform.WorldMatrix = skWorld;
                     transform.IsDirty = true;
                     if (skRoot.CastShadows)
-                        NotifyShadowPoseChanged();
+                        NotifyShadowPoseChanged(skRoot.MovementType);
                 }
                 ref var r = ref ecs.Renderables[component.EntityID];
                 r.Material = sk.Material;

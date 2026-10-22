@@ -85,7 +85,6 @@ namespace VirtualEditor.States
         private IButton? _btnRotateStep;
         private IGizmoStepPopup? _activeStepPopup;
         private EnumSelector? _spaceSelector;
-        private EnumSelector? _cameraModeSelector;
         private EnumSelector? _editorModeSelector;
         private EnumSelector? _selectModeSelector;
         private IButton? _btnPlay;
@@ -1497,7 +1496,7 @@ namespace VirtualEditor.States
             UI.MainMenu = _mainMenu;
 
 
-            // --- ToolBar (ToolClusters: Transform | Mode | Snap | Camera | Playback) ---
+            // --- ToolBar (row 0: centered Playback; row 1: Transform | Mode | Snap | Camera) ---
             _toolBar = new IToolBar { PaddingLeft = 8f, PaddingRight = 8f, Interval = 8f, CollapseOverflow = true, AllowEdgeDock = true };
             _toolBar.SetDockEdge((ToolBarDockEdge)EditorGlobals.ToolBarDock, notify: false);
             _toolBar.DockEdgeChanged = () =>
@@ -1507,8 +1506,65 @@ namespace VirtualEditor.States
                 ApplyChromeLayout();
             };
             _toolBar.FloatingChanged = ApplyChromeLayout;
-            _toolBar.Size = new Vector2(Window.ClientSize.X, 36);
+            _toolBar.Size = new Vector2(Window.ClientSize.X, IToolBar.RowHeight);
             _toolBar.Position = new Vector2(0, 24);
+
+            var playbackGroup = new ToolCluster(Loc.T("Playback"))
+            {
+                HorizontalAnchor = UIAnchorX.Center
+            };
+            _playbackGroup = playbackGroup;
+            _btnPlay = new IButton
+            {
+                Icon = ProceduralIcons.Play32,
+                IconOnly = true,
+                Size = new Vector2(28, 26),
+                TintIcon = false,
+                Tooltip = Loc.T("Play Scene"),
+                OnClick = StartPlay
+            };
+            playbackGroup.AddControl(_btnPlay);
+
+            _btnPause = new IButton
+            {
+                Icon = ProceduralIcons.Pause32,
+                IconOnly = true,
+                Size = new Vector2(28, 26),
+                TintIcon = false,
+                Tooltip = Loc.T("Pause / Resume (F1)"),
+                OnClick = TogglePausePlay
+            };
+            playbackGroup.AddControl(_btnPause);
+
+            _btnStop = new IButton
+            {
+                Icon = ProceduralIcons.Stop32,
+                IconOnly = true,
+                Size = new Vector2(28, 26),
+                TintIcon = false,
+                Tooltip = Loc.T("Stop Scene"),
+                OnClick = StopPlay
+            };
+            playbackGroup.AddControl(_btnStop);
+
+            _playDisplaySelector = new EnumSelector(typeof(PlayDisplayMode))
+            {
+                Size = new Vector2(90, 24),
+                Icon = ProceduralIcons.Window32,
+                ShowTypePrefix = false,
+                SelectedValue = EditorGlobals.PreferredPlayDisplayMode,
+                Tooltip = Loc.T("Play display (Full / Editor)")
+            };
+            _playDisplaySelector.OnValueChanged = _ =>
+            {
+                if (_playDisplaySelector.SelectedValue is PlayDisplayMode mode)
+                {
+                    EditorGlobals.PreferredPlayDisplayMode = mode;
+                    EditorGlobals.SaveEditorConfig();
+                }
+            };
+            playbackGroup.AddControl(_playDisplaySelector);
+            _toolBar.AddTool(playbackGroup, row: 0);
 
             var transformGroup = new ToolCluster(Loc.T("Transform"));
             _transformGroup = transformGroup;
@@ -1567,9 +1623,9 @@ namespace VirtualEditor.States
                 OnRightClick = () => IAlignGizmoPopup.ShowBelow(UI, _btnAlign!)
             };
             transformGroup.AddControl(_btnAlign);
-            _toolBar.AddTool(transformGroup);
+            _toolBar.AddTool(transformGroup, row: 1);
 
-            _toolBar.AddTool(new ToolDivider());
+            _toolBar.AddTool(new ToolDivider(), row: 1);
 
             var modeGroup = new ToolCluster(Loc.T("Mode"));
             _modeGroup = modeGroup;
@@ -1604,20 +1660,6 @@ namespace VirtualEditor.States
             };
             modeGroup.AddControl(_spaceSelector);
 
-            _cameraModeSelector = new EnumSelector(typeof(CameraMode))
-            {
-                Size = new Vector2(200, 24),
-                Icon = ProceduralIcons.Camera128,
-                SelectedValue = EditorGlobals.CameraMode,
-                Tooltip = Loc.T("Camera Mode. Freelook: hold RMB. Always Rotate: mouse turns the camera (Esc releases the cursor)."),
-                OnValueChanged = (val) =>
-                {
-                    if (val is CameraMode mode)
-                        EditorGlobals.CameraMode = mode;
-                }
-            };
-            modeGroup.AddControl(_cameraModeSelector);
-
             _selectModeSelector = new EnumSelector(typeof(SelectMode))
             {
                 Size = new Vector2(140, 24),
@@ -1637,9 +1679,9 @@ namespace VirtualEditor.States
             };
             EditorGlobals.CurrentSelectMode = SelectMode.Node;
             modeGroup.AddControl(_selectModeSelector);
-            _toolBar.AddTool(modeGroup);
+            _toolBar.AddTool(modeGroup, row: 1);
 
-            _toolBar.AddTool(new ToolDivider());
+            _toolBar.AddTool(new ToolDivider(), row: 1);
 
             var snapGroup = new ToolCluster(Loc.T("Snap"));
             _snapGroup = snapGroup;
@@ -1674,9 +1716,9 @@ namespace VirtualEditor.States
                 OnRightClick = () => ShowGizmoStepPopup(_btnRotateStep!, isRotation: true)
             };
             snapGroup.AddControl(_btnRotateStep);
-            _toolBar.AddTool(snapGroup);
+            _toolBar.AddTool(snapGroup, row: 1);
 
-            _toolBar.AddTool(new ToolDivider());
+            _toolBar.AddTool(new ToolDivider(), row: 1);
 
             var cameraGroup = new ToolCluster(Loc.T("Camera"));
             _cameraGroup = cameraGroup;
@@ -1694,66 +1736,11 @@ namespace VirtualEditor.States
                 UpdateActiveGameCameraFromSelection(idx);
             };
             cameraGroup.AddControl(_cameraSelector);
-            _toolBar.AddTool(cameraGroup);
-
-            var playbackGroup = new ToolCluster(Loc.T("Playback"))
-            {
-                HorizontalAnchor = UIAnchorX.Center
-            };
-            _playbackGroup = playbackGroup;
-            _btnPlay = new IButton
-            {
-                Icon = ProceduralIcons.Play32,
-                IconOnly = true,
-                Size = new Vector2(28, 26),
-                TintIcon = false,
-                Tooltip = Loc.T("Play Scene"),
-                OnClick = StartPlay
-            };
-            playbackGroup.AddControl(_btnPlay);
-
-            _btnPause = new IButton
-            {
-                Icon = ProceduralIcons.Pause32,
-                IconOnly = true,
-                Size = new Vector2(28, 26),
-                TintIcon = false,
-                Tooltip = Loc.T("Pause / Resume (F1)"),
-                OnClick = TogglePausePlay
-            };
-            playbackGroup.AddControl(_btnPause);
-
-            _btnStop = new IButton
-            {
-                Icon = ProceduralIcons.Stop32,
-                IconOnly = true,
-                Size = new Vector2(28, 26),
-                TintIcon = false,
-                Tooltip = Loc.T("Stop Scene"),
-                OnClick = StopPlay
-            };
-            playbackGroup.AddControl(_btnStop);
-
-            _playDisplaySelector = new EnumSelector(typeof(PlayDisplayMode))
-            {
-                Size = new Vector2(90, 24),
-                Icon = ProceduralIcons.Window32,
-                ShowTypePrefix = false,
-                SelectedValue = EditorGlobals.PreferredPlayDisplayMode,
-                Tooltip = Loc.T("Play display (Full / Editor)")
-            };
-            _playDisplaySelector.OnValueChanged = _ =>
-            {
-                if (_playDisplaySelector.SelectedValue is PlayDisplayMode mode)
-                {
-                    EditorGlobals.PreferredPlayDisplayMode = mode;
-                    EditorGlobals.SaveEditorConfig();
-                }
-            };
-            playbackGroup.AddControl(_playDisplaySelector);
-            _toolBar.AddTool(playbackGroup);
+            _toolBar.AddTool(cameraGroup, row: 1);
 
             UI.ToolBar = _toolBar;
+            // Second row grows MeasureDockSpan — refresh dock under the taller bar.
+            ApplyChromeLayout();
 
             _statusBar = new IEditorStatusBar
             {
@@ -1779,7 +1766,6 @@ namespace VirtualEditor.States
             float w = Window.ClientSize.X;
             float h = Window.ClientSize.Y;
             const float menuH = 24f;
-            const float barH = 36f;
 
             if (_mainMenu != null)
             {
@@ -1799,7 +1785,7 @@ namespace VirtualEditor.States
 
             if (_toolBar != null && _toolBar.IsVisible && !_toolBar.IsFloating)
             {
-                float thick = _toolBar.IsVertical ? _toolBar.MeasureDockSpan() : barH;
+                float thick = _toolBar.MeasureDockSpan();
                 switch (_toolBar.DockEdge)
                 {
                     case ToolBarDockEdge.Left:
@@ -1814,15 +1800,15 @@ namespace VirtualEditor.States
                         dockW = Math.Max(0f, w - thick);
                         break;
                     case ToolBarDockEdge.Bottom:
-                        _toolBar.Position = new Vector2(0f, h - StatusBarHeight - barH);
-                        _toolBar.Size = new Vector2(w, barH);
-                        dockH = Math.Max(0f, bodyH - barH);
+                        _toolBar.Position = new Vector2(0f, h - StatusBarHeight - thick);
+                        _toolBar.Size = new Vector2(w, thick);
+                        dockH = Math.Max(0f, bodyH - thick);
                         break;
                     default:
                         _toolBar.Position = new Vector2(0f, bodyTop);
-                        _toolBar.Size = new Vector2(w, barH);
-                        dockY = bodyTop + barH;
-                        dockH = Math.Max(0f, bodyH - barH);
+                        _toolBar.Size = new Vector2(w, thick);
+                        dockY = bodyTop + thick;
+                        dockH = Math.Max(0f, bodyH - thick);
                         break;
                 }
             }
@@ -1843,6 +1829,16 @@ namespace VirtualEditor.States
                 return;
 
             _triedRestoreLastScene = true;
+
+            if (EditorGlobals.SkipNextSceneRestore)
+            {
+                EditorGlobals.SkipNextSceneRestore = false;
+                EditorGlobals.CurrentScenePath = null;
+                HistoryManager.Clear();
+                HistoryManager.MarkSaved();
+                Console.WriteLine("[S3DEditor] Run With New Scene: skipping last-scene restore.");
+                return;
+            }
 
             string? path = EditorGlobals.PendingSceneRestorePath;
             EditorGlobals.PendingSceneRestorePath = null;
@@ -1917,6 +1913,8 @@ namespace VirtualEditor.States
 
             ParticleFXNode.UnbindAllInGraph(graph);
             graph.Roots.Clear();
+            graph.InvalidateBVH();
+            graph.InvalidatePickStructure();
 
             // Tools → Scene Settings (StartEvent, HUD, load UI, folders, etc.) must not
             // carry over from the previous scene — New Scene is a blank graph.
@@ -1925,6 +1923,8 @@ namespace VirtualEditor.States
             // Drop previous scene's PBR sky / clouds / fog / HDR so New Scene is neutral.
             GameRenderer.ResetSceneRenderSettingsToDefaults();
             GameRenderer.ReleaseSceneGpuResources();
+            ResourceManager.ClearModelCache();
+            ResourceManager.PurgeSceneTextureCache();
             // Force IBL restart — NotifySceneEnvironmentChanged can early-out when both
             // scenes resolve to the same empty/fallback HDR path and leave a PBR probe imprint.
             _sceneViewWindow?.RequestEnvironmentHdrReload();
@@ -2068,6 +2068,7 @@ namespace VirtualEditor.States
             if (_sceneLoadBusy || _editorDestroying || EditorGlobals.CurrentGraph == null || string.IsNullOrEmpty(path))
                 return;
 
+            Console.WriteLine($"[S3DEditor] LoadSceneFromPath: {path}");
             var ui = UI;
             var graph = EditorGlobals.CurrentGraph;
             var renderer = _sceneViewWindow?.GameRenderer;
@@ -2082,7 +2083,8 @@ namespace VirtualEditor.States
             // Stop any in-flight IBL bake before ReleaseSceneGpuResources / mesh import.
             _sceneViewWindow?.RequestEnvironmentHdrReload();
 
-            Virtual3D.Core.ResourceManager.ClearModelCache();
+            // Model/texture purge runs inside LoadSceneFromJson after roots are cleared and
+            // ReleaseSceneGpuResources — do not dispose caches while the old graph is still live.
             Virtual3D.IO.V3dSceneLoader.ClearFileAssetsCache();
             EditorGlobals.CurrentScenePath = Virtual3D.Core.ResourceManager.NormalizePath(path);
 
@@ -2551,6 +2553,12 @@ namespace VirtualEditor.States
                 ResumePlay();
         }
 
+        /// <summary>
+        /// Bounded fence waits for Shift+Esc / StartPlay. ulong.MaxValue hung until AMD TDR
+        /// when a play-frame fence never signaled (VSM/FSR/RT).
+        /// </summary>
+        private const ulong PlayTransitionFenceTimeoutNs = 1_500_000_000UL;
+
         private void StopPlay()
         {
             if (_fullPlayActive)
@@ -2559,48 +2567,55 @@ namespace VirtualEditor.States
             if (ProjectInfo.CurrentRunMode == RunMode.Stopped)
                 return;
 
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             ProjectInfo.CurrentRunMode = RunMode.Stopped;
 
-            // Suspend TraceRays first, drop play-spawned bolts, then drain GPU before Stop/reload
-            // mutates the graph or ClearMeshCache destroys live BLAS (Shift+Esc TDR).
+            // Suspend TraceRays + cancel FSR; light fence drain only (no DeviceWaitIdle —
+            // that hung Shift+Esc until TDR when VSM/RT were busy).
             try { VulkanRTManager.Current?.SuspendTraceForReload(); }
             catch { /* ignore */ }
             RemovePlaySpawnedProjectiles();
-            DrainGpuBeforePlayRestore();
+            DrainGpuBeforePlayRestore(forceDeviceIdle: false);
 
-            // Tear down physics, audio, events, conversations on the live play instances first.
             EditorGlobals.CinematicPreviewCameraActive = false;
             GameManager.AudioListenerCameraOverride = null;
             EditorGlobals.CurrentGraph?.Stop();
 
-            // Rebuild the graph from the pre-play snapshot so transforms, interactions,
-            // components, lights, sounds, spawns, etc. match the editor state before Play.
+            // Soft restore: reload graph from snapshot but keep mesh/BLAS/texture GPU caches.
+            // Full ReleaseSceneGpuResources on NYBridge was the multi-second pause + TDR.
             ApplyPlayRestorePoint();
 
-            // Scene reload / RT recreate can race a frame recorded against torn-down targets.
-            // Drain again, then hold TraceRays until BLAS rebuild settles (quick UI after
-            // Shift+Esc was DeviceLost while quarantine TraceRays + ScenePick submitted).
-            DrainGpuBeforePlayRestore();
             try { VulkanRTManager.Current?.BeginPostReloadRtHold(); }
             catch { /* ignore */ }
 
             _sceneViewWindow?.OnEditorPlayStopped();
             GlobalWindows.Properties?.ForceRefresh();
             UpdateToolbarHighlights();
+            Console.WriteLine($"[S3DEditor] StopPlay done in {sw.ElapsedMilliseconds} ms");
         }
 
-        private void DrainGpuBeforePlayRestore()
+        private void DrainGpuBeforePlayRestore(bool forceDeviceIdle = true)
         {
             try
             {
-                var renderer = _sceneViewWindow?.GameRenderer ?? GlobalWindows.SceneView?.GameRenderer;
-                renderer?.Wait();
+                var renderer = (_sceneViewWindow?.GameRenderer ?? GlobalWindows.SceneView?.GameRenderer) as GameRenderer;
+                try { renderer?.CancelFsrLifecycle(); }
+                catch { /* ignore */ }
+
+                try { renderer?.Wait(TimeSpan.FromMilliseconds(1500)); }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[S3DEditor] Play drain Wait: {ex.Message}");
+                }
+
                 try
                 {
                     if (renderer?.RasterManager is VulkanRasterManager vrm)
                     {
-                        vrm.WaitForFrameGpuComplete(0);
-                        vrm.WaitForFrameGpuComplete(1);
+                        if (!vrm.WaitForFrameGpuComplete(0, PlayTransitionFenceTimeoutNs))
+                            Console.WriteLine("[S3DEditor] Play drain: raster fence 0 timed out");
+                        if (!vrm.WaitForFrameGpuComplete(1, PlayTransitionFenceTimeoutNs))
+                            Console.WriteLine("[S3DEditor] Play drain: raster fence 1 timed out");
                     }
                 }
                 catch { /* ignore */ }
@@ -2609,16 +2624,19 @@ namespace VirtualEditor.States
                 if (rt != null)
                 {
                     GameRenderer.WaitForRenderTasksUsingRt(rt);
-                    if (!rt.DrainForSceneReload(forceDeviceIdle: true))
+                    try { GameRenderer.WaitForUpscalersUsingRt(rt); }
+                    catch { /* ignore */ }
+                    if (!rt.DrainForSceneReload(forceDeviceIdle: forceDeviceIdle))
                     {
                         Console.WriteLine(
-                            "[S3DEditor] StopPlay: RT still busy after force idle — restore may skip AS teardown.");
+                            "[S3DEditor] Play drain: RT still busy" +
+                            (forceDeviceIdle ? " after force idle — restore may skip AS teardown." : "."));
                     }
                 }
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[S3DEditor] StopPlay GPU drain: {ex.Message}");
+                Console.WriteLine($"[S3DEditor] Play GPU drain: {ex.Message}");
             }
         }
 
@@ -2707,7 +2725,8 @@ namespace VirtualEditor.States
                     graph,
                     json,
                     _sceneViewWindow?.GameRenderer,
-                    EditorGlobals.CurrentScenePath ?? "");
+                    EditorGlobals.CurrentScenePath ?? "",
+                    new SceneSerializer.SceneLoadOptions { PreserveGpuResources = true });
 
                 if (result != null)
                 {
@@ -2954,7 +2973,6 @@ namespace VirtualEditor.States
             if (_btnScale != null) _btnScale.IsSelected = (EditorGlobals.EditMode == ObjectEditMode.Scale);
             if (_btnAlign != null) _btnAlign.IsSelected = (EditorGlobals.EditMode == ObjectEditMode.Align);
             if (_spaceSelector != null) _spaceSelector.SelectedValue = EditorGlobals.SpaceMode;
-            if (_cameraModeSelector != null) _cameraModeSelector.SelectedValue = EditorGlobals.CameraMode;
             if (_editorModeSelector != null) _editorModeSelector.SelectedValue = EditorGlobals.CurrentEditorMode;
             if (_selectModeSelector != null) _selectModeSelector.SelectedValue = EditorGlobals.CurrentSelectMode;
             if (_btnTranslateStep != null) _btnTranslateStep.IsSelected = GizmoGlobals.TranslateStepMode;
@@ -3627,6 +3645,15 @@ namespace VirtualEditor.States
             catch (Exception ex)
             {
                 Console.WriteLine($"[S3DEditor] ReleaseSceneGpuResources: {ex.Message}");
+            }
+            try
+            {
+                ResourceManager.ClearModelCache();
+                ResourceManager.PurgeSceneTextureCache();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[S3DEditor] cache purge on exit: {ex.Message}");
             }
 
             if (_contentBrowser != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_contentBrowser); }

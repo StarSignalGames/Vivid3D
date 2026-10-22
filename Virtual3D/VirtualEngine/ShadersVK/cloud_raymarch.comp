@@ -241,7 +241,13 @@ void main()
 
     int steps = max(int(push.uMaxSteps + 0.5), 8);
     float marchLen = tExit - tEnter;
-    float stepSize = min(marchLen / float(steps), 40.0);
+    // Open-sky rays (look-up): depth ≈ far → long marches. Halve step budget and allow
+    // larger stepSize so GPU cost stays stable; ground-occluded rays keep full quality.
+    bool openSky = sceneDepth >= push.uFar * 0.98;
+    if (openSky)
+        steps = max(steps / 2, 8);
+    float maxStep = openSky ? 55.0 : 40.0;
+    float stepSize = min(marchLen / float(steps), maxStep);
     int actualSteps = int(clamp(ceil(marchLen / stepSize), 8.0, float(steps)));
     stepSize = marchLen / float(actualSteps);
     float t = tEnter + bn * stepSize;
@@ -307,10 +313,10 @@ void main()
             float w = dens * ds;
             meanDepth += t * w;
             meanW += w;
-            t += stepSize;
-        } else {
-            t += stepSize * 1.85;
         }
+        // Fixed step always — empty 1.85× skips made wavefront cost (and FPS) swing every frame
+        // as blue-noise/wind shifted which pixels marched dense vs empty.
+        t += stepSize;
     }
 
     float opacity = clamp(1.0 - T, 0.0, 1.0);

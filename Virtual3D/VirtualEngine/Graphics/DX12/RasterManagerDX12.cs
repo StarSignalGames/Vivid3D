@@ -19,7 +19,7 @@ namespace Virtual3D.Graphics.DX12
         private const int MaxLights = 16;
         private const int MaxShadowMaps = 16;
         private const int ClusterZ = 24;
-        private const int MaxLightsPerCluster = 256;
+        private const int MaxLightsPerCluster = 32; // Match VulkanRasterManager.ClusterMaxLightsPerCluster.
 
         // Explicit offsets match HLSL packoffset(cN). Do NOT use Sequential+Vector3 —
         // OpenTK / CLR padding can desync map indices from the shader and leave

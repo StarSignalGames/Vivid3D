@@ -18,7 +18,7 @@ namespace Virtual3D.Draw
 
         private const int LatinFirstChar = 32;
         private const int LatinCharCount = 224;
-        private const int LatinAtlasMaxSize = 4096;
+        private const int LatinAtlasMaxSize = 1024;
 
         // Unicode / CJK dynamic atlas path
         private readonly bool _unicodeMode;
@@ -117,7 +117,8 @@ namespace Virtual3D.Draw
                 rgba[i * 4 + 3] = bitmap[i];
             }
 
-            _fontTexture = new Tex2D(_bitmapWidth, _bitmapHeight, rgba);
+            // UI font atlas — no mip chain (was ~85 MB at 4096² with 13 mips).
+            _fontTexture = Tex2D.CreateUiIcon(_bitmapWidth, _bitmapHeight, rgba);
         }
 
         /// <summary>

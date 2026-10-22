@@ -18,11 +18,12 @@ namespace VirtualEditor
         {
             BaseTitle = ProductInfo.Title;
             Editor.ActiveWindow = this;
-            // Uncapped present (Mailbox/Immediate) but pace 1 frame back so UI doesn't
-            // spin at 250+ identical SDR blits while 3D updates at a lower rate (choppy orbit).
+            // Uncapped Mailbox. Do not enable present_wait pacing here — on Windows ICDs
+            // VK_KHR_present_wait paces QueuePresent to vblank even without WaitForPresent,
+            // which fights PreferUncappedPresent and makes FPS swing everywhere (not sky-only).
             ProjectInfo.Mode = EngineMode.Editor;
             Virtual3D.Vulkan.VulkanSwapchain.PreferUncappedPresent = true;
-            Virtual3D.Vulkan.VulkanSwapchain.PresentPacingFramesBack = 1;
+            Virtual3D.Vulkan.VulkanSwapchain.PresentPacingFramesBack = 0;
         }
 
         protected override void OnLoad()

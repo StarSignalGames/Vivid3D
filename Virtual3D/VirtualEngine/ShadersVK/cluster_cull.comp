@@ -100,7 +100,8 @@ void main() {
     item[clusterIdx].count = 0;
 
     // Write phase
-    uint maxAssignments = uint(push.uGridSize.x * push.uGridSize.y * push.uGridSize.z * 256);
+    // Must match VulkanRasterManager.ClusterMaxLightsPerCluster.
+    uint maxAssignments = uint(push.uGridSize.x * push.uGridSize.y * push.uGridSize.z * 32);
     for (int i = 0; i < push.uLightCount; i++) {
         if (lightAffectsCluster(i, clusterMin, clusterMax)) {
             uint slot = atomicAdd(item[clusterIdx].count, 1);

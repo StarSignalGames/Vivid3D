@@ -11,6 +11,9 @@ namespace Virtual3D.UI
 {
     public class IToolBar : UIControl
     {
+        /// <summary>Single-row height when docked top/bottom (also one band of a two-row bar).</summary>
+        public const float RowHeight = 36f;
+
         private Vector4? _backgroundColor;
         public Vector4 BackgroundColor
         {
@@ -35,6 +38,27 @@ namespace Virtual3D.UI
         public bool IsFloating { get; private set; }
         public bool IsVertical => !IsFloating && DockEdge is ToolBarDockEdge.Left or ToolBarDockEdge.Right;
 
+        private readonly Dictionary<UIControl, int> _toolRows = new();
+
+        /// <summary>True when any visible tool is assigned to row 1 (optional second strip).</summary>
+        public bool HasSecondRow
+        {
+            get
+            {
+                foreach (var child in Children)
+                {
+                    if (ReferenceEquals(child, _more) || !child.IsVisible)
+                        continue;
+                    if (GetToolRow(child) > 0)
+                        return true;
+                }
+                return false;
+            }
+        }
+
+        public int GetToolRow(UIControl tool)
+            => _toolRows.TryGetValue(tool, out int row) ? Math.Clamp(row, 0, 1) : 0;
+
         public void SetDockEdge(ToolBarDockEdge edge, bool notify = true)
         {
             if (edge == DockEdge)
@@ -46,11 +70,11 @@ namespace Virtual3D.UI
                 DockEdgeChanged?.Invoke();
         }
 
-        /// <summary>Height when docked top/bottom, width when docked left/right.</summary>
+        /// <summary>Height when docked top/bottom (1–2 rows), width when docked left/right.</summary>
         public float MeasureDockSpan()
         {
             if (!IsVertical)
-                return 36f;
+                return HasSecondRow ? RowHeight * 2f : RowHeight;
             ApplyClusterOrientation();
             float span = 48f;
             foreach (var child in Children)
@@ -74,8 +98,10 @@ namespace Virtual3D.UI
             BackgroundColor = Vector4.Zero; // Don't overwrite gradient
         }
 
-        public void AddTool(UIControl control)
+        /// <param name="row">0 = primary strip, 1 = optional second strip (e.g. centered playback).</param>
+        public void AddTool(UIControl control, int row = 0)
         {
+            _toolRows[control] = Math.Clamp(row, 0, 1);
             AddChild(control);
             LayoutTools();
         }
@@ -204,20 +230,44 @@ namespace Virtual3D.UI
                 return;
             }
 
-            // Group children by anchor
-            List<UIControl> leftGroup = new List<UIControl>();
-            List<UIControl> centerGroup = new List<UIControl>();
-            List<UIControl> rightGroup = new List<UIControl>();
+            bool twoRows = HasSecondRow;
+            float rowH = twoRows ? Size.Y * 0.5f : Size.Y;
 
+            CollectRowAnchors(0, out List<UIControl> left0, out List<UIControl> center0, out List<UIControl> right0);
+            CollectRowAnchors(1, out List<UIControl> left1, out List<UIControl> center1, out List<UIControl> right1);
+
+            // Overflow "More" follows the row that actually has left-anchored tools
+            // (playback-only top row has none; editing tools may sit on row 1).
+            bool overflowOnRow0 = left0.Count > 0 || !twoRows;
+            if (overflowOnRow0)
+                ApplyOverflowCollapse(left0, center0, right0);
+            else
+                ApplyOverflowCollapse(left1, center1, right1);
+
+            LayoutHorizontalRow(0f, rowH, left0, center0, right0, placeMore: overflowOnRow0);
+            if (twoRows)
+                LayoutHorizontalRow(rowH, rowH, left1, center1, right1, placeMore: !overflowOnRow0);
+        }
+
+        private void CollectRowAnchors(int row, out List<UIControl> left, out List<UIControl> center, out List<UIControl> right)
+        {
+            left = new List<UIControl>();
+            center = new List<UIControl>();
+            right = new List<UIControl>();
             foreach (var child in Children)
             {
                 if (ReferenceEquals(child, _more))
                     continue;
-                if (child.HorizontalAnchor == UIAnchorX.Center) centerGroup.Add(child);
-                else if (child.HorizontalAnchor == UIAnchorX.Right) rightGroup.Add(child);
-                else leftGroup.Add(child);
+                if (GetToolRow(child) != row)
+                    continue;
+                if (child.HorizontalAnchor == UIAnchorX.Center) center.Add(child);
+                else if (child.HorizontalAnchor == UIAnchorX.Right) right.Add(child);
+                else left.Add(child);
             }
+        }
 
+        private void ApplyOverflowCollapse(List<UIControl> leftGroup, List<UIControl> centerGroup, List<UIControl> rightGroup)
+        {
             if (CollapseOverflow && _flyout == null)
             {
                 for (int i = 0; i < _hiddenByOverflow.Count; i++)
@@ -257,41 +307,48 @@ namespace Virtual3D.UI
             {
                 _more.IsVisible = false;
             }
+        }
 
-            // Layout Left
+        private void LayoutHorizontalRow(
+            float rowTop,
+            float rowH,
+            List<UIControl> leftGroup,
+            List<UIControl> centerGroup,
+            List<UIControl> rightGroup,
+            bool placeMore)
+        {
             float curX = AllowEdgeDock ? DockGrip + 4f : PaddingLeft;
             float leftEnd = PaddingLeft;
             foreach (var child in leftGroup)
             {
                 if (!child.IsVisible)
                     continue;
-                float offset = 0;
-                _toolOffsets.TryGetValue(child, out offset);
+                _toolOffsets.TryGetValue(child, out float offset);
                 float childWidth = AutoSizeTools ? child.GetPreferredSize().X : child.Size.X;
-                float y = (Size.Y - child.Size.Y) * 0.5f - offset;
+                float y = rowTop + (rowH - child.Size.Y) * 0.5f - offset;
                 child.Position = new Vector2(curX, y);
                 if (AutoSizeTools) child.Size = new Vector2(childWidth, child.Size.Y);
                 leftEnd = curX + childWidth;
                 curX += childWidth + Interval;
             }
 
-            if (_more != null && _more.IsVisible)
+            if (placeMore && _more != null && _more.IsVisible)
             {
-                float y = (Size.Y - _more.Size.Y) * 0.5f;
+                float y = rowTop + (rowH - _more.Size.Y) * 0.5f;
                 _more.Position = new Vector2(curX, y);
                 leftEnd = curX + _more.Size.X;
             }
 
-            // Layout Right
             curX = Size.X - PaddingRight;
             float rightStart = Size.X - PaddingRight;
             for (int i = rightGroup.Count - 1; i >= 0; i--)
             {
                 var child = rightGroup[i];
-                float offset = 0;
-                _toolOffsets.TryGetValue(child, out offset);
+                if (!child.IsVisible)
+                    continue;
+                _toolOffsets.TryGetValue(child, out float offset);
                 float childWidth = AutoSizeTools ? child.GetPreferredSize().X : child.Size.X;
-                float y = (Size.Y - child.Size.Y) * 0.5f - offset;
+                float y = rowTop + (rowH - child.Size.Y) * 0.5f - offset;
                 curX -= childWidth;
                 child.Position = new Vector2(curX, y);
                 if (AutoSizeTools) child.Size = new Vector2(childWidth, child.Size.Y);
@@ -299,34 +356,48 @@ namespace Virtual3D.UI
                 curX -= Interval;
             }
 
-            // Layout Center as a block, clamped so it never overlaps left/right tools.
-            if (centerGroup.Count > 0)
+            if (centerGroup.Count == 0)
+                return;
+
+            float totalCenterWidth = 0f;
+            int visibleCenter = 0;
+            for (int i = 0; i < centerGroup.Count; i++)
             {
-                float totalCenterWidth = centerGroup.Sum(c => AutoSizeTools ? c.GetPreferredSize().X : c.Size.X)
-                    + (centerGroup.Count - 1) * Interval;
-                float idealStart = (Size.X - totalCenterWidth) * 0.5f;
-                float minStart = leftGroup.Count > 0 ? leftEnd + Interval : (AllowEdgeDock ? DockGrip + 4f : PaddingLeft);
-                float maxStart = rightGroup.Count > 0
-                    ? rightStart - Interval - totalCenterWidth
-                    : Size.X - PaddingRight - totalCenterWidth;
+                if (!centerGroup[i].IsVisible)
+                    continue;
+                totalCenterWidth += AutoSizeTools ? centerGroup[i].GetPreferredSize().X : centerGroup[i].Size.X;
+                if (visibleCenter > 0)
+                    totalCenterWidth += Interval;
+                visibleCenter++;
+            }
+            if (visibleCenter == 0)
+                return;
 
-                float startX = idealStart;
-                if (maxStart < minStart)
-                    startX = minStart; // Prefer clearing the left stack when space is tight
-                else
-                    startX = Math.Clamp(idealStart, minStart, maxStart);
+            float idealStart = (Size.X - totalCenterWidth) * 0.5f;
+            bool anyLeft = leftGroup.Any(c => c.IsVisible) || (placeMore && _more != null && _more.IsVisible);
+            bool anyRight = rightGroup.Any(c => c.IsVisible);
+            float minStart = anyLeft ? leftEnd + Interval : (AllowEdgeDock ? DockGrip + 4f : PaddingLeft);
+            float maxStart = anyRight
+                ? rightStart - Interval - totalCenterWidth
+                : Size.X - PaddingRight - totalCenterWidth;
 
-                curX = startX;
-                foreach (var child in centerGroup)
-                {
-                    float offset = 0;
-                    _toolOffsets.TryGetValue(child, out offset);
-                    float childWidth = AutoSizeTools ? child.GetPreferredSize().X : child.Size.X;
-                    float y = (Size.Y - child.Size.Y) * 0.5f - offset;
-                    child.Position = new Vector2(curX, y);
-                    if (AutoSizeTools) child.Size = new Vector2(childWidth, child.Size.Y);
-                    curX += childWidth + Interval;
-                }
+            float startX = idealStart;
+            if (maxStart < minStart)
+                startX = minStart;
+            else
+                startX = Math.Clamp(idealStart, minStart, maxStart);
+
+            curX = startX;
+            foreach (var child in centerGroup)
+            {
+                if (!child.IsVisible)
+                    continue;
+                _toolOffsets.TryGetValue(child, out float offset);
+                float childWidth = AutoSizeTools ? child.GetPreferredSize().X : child.Size.X;
+                float y = rowTop + (rowH - child.Size.Y) * 0.5f - offset;
+                child.Position = new Vector2(curX, y);
+                if (AutoSizeTools) child.Size = new Vector2(childWidth, child.Size.Y);
+                curX += childWidth + Interval;
             }
         }
 
@@ -499,7 +570,8 @@ namespace Virtual3D.UI
                 else
                     width += Math.Max(child.Size.X, 24f) + Interval;
             }
-            return new Vector2(Math.Clamp(width, 180f, 1200f), 36f);
+            float h = HasSecondRow ? RowHeight * 2f : RowHeight;
+            return new Vector2(Math.Clamp(width, 180f, 1200f), h);
         }
 
         /// <summary>Width of a left or right dock, measured as a stacked strip.</summary>
@@ -554,7 +626,7 @@ namespace Virtual3D.UI
             Vector2 host = OwnerUI.Size;
             float bodyTop = menu;
             float bodyH = Math.Max(0f, host.Y - menu - status);
-            const float barH = 36f;
+            float barH = HasSecondRow ? RowHeight * 2f : RowHeight;
             Vector2 pos;
             Vector2 size;
             switch (_pendingEdge)

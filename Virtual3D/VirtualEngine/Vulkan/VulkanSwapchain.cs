@@ -120,13 +120,20 @@ namespace Virtual3D.Vulkan
             if (!_ctx.Vk.TryGetDeviceExtension(_ctx.Instance, _ctx.Device, out _khrSwapchain))
                 throw new Exception("VK_KHR_swapchain not found.");
 
+            // PreferUncappedPresent already cleared SupportsPresentWait at device create;
+            // still refuse wiring if someone toggles pacing later while uncapped.
             if (PresentPacingFramesBack > 0
+                && !PreferUncappedPresent
                 && _ctx.SupportsPresentWait
                 && _ctx.Vk.TryGetDeviceExtension(_ctx.Instance, _ctx.Device, out KhrPresentWait pw))
             {
                 _khrPresentWait = pw;
                 _presentWaitEnabled = true;
                 Console.WriteLine($"[Vulkan] VK_KHR_present_wait wired on swapchain (pacing: {PresentPacingFramesBack} frame(s) back).");
+            }
+            else if (PreferUncappedPresent && PresentPacingFramesBack > 0)
+            {
+                Console.WriteLine("[Vulkan] present_wait pacing skipped (PreferUncappedPresent — ICD vblank pace fights Mailbox).");
             }
 
             // Let GLFW create the platform surface for the OpenTK window. This avoids
@@ -179,24 +186,30 @@ namespace Virtual3D.Vulkan
             var presentModes = stackalloc PresentModeKHR[(int)presentModeCount];
             _khrSurface.GetPhysicalDeviceSurfacePresentModes(_ctx.PhysicalDevice, _surface, &presentModeCount, presentModes);
 
-            // Default Fifo (vsync). PreferUncappedPresent selects Mailbox/Immediate when available
-            // (editor + GamePlayer set this before swapchain create).
+            // Default Fifo (vsync). PreferUncappedPresent: Immediate first (true uncapped).
+            // Mailbox is tear-free but DWM often presents at refresh — that hides GPU hitch,
+            // it does not fix it. FifoRelaxed, then Fifo as last resorts.
             PresentModeKHR presentMode = PresentModeKHR.FifoKhr;
             if (PreferUncappedPresent)
             {
                 bool immediateSupported = false;
                 bool mailboxSupported = false;
+                bool fifoRelaxedSupported = false;
                 for (int i = 0; i < presentModeCount; i++)
                 {
                     if (presentModes[i] == PresentModeKHR.ImmediateKhr)
                         immediateSupported = true;
                     else if (presentModes[i] == PresentModeKHR.MailboxKhr)
                         mailboxSupported = true;
+                    else if (presentModes[i] == PresentModeKHR.FifoRelaxedKhr)
+                        fifoRelaxedSupported = true;
                 }
-                if (mailboxSupported)
-                    presentMode = PresentModeKHR.MailboxKhr;
-                else if (immediateSupported)
+                if (immediateSupported)
                     presentMode = PresentModeKHR.ImmediateKhr;
+                else if (mailboxSupported)
+                    presentMode = PresentModeKHR.MailboxKhr;
+                else if (fifoRelaxedSupported)
+                    presentMode = PresentModeKHR.FifoRelaxedKhr;
             }
 
             Console.WriteLine($"[Vulkan] Swapchain present mode: {presentMode} (uncappedPrefer={PreferUncappedPresent})");
