@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 
 namespace Virtual3D.Draw
@@ -6,6 +8,34 @@ namespace Virtual3D.Draw
     internal static unsafe class MeshOptNative
     {
         private const string DllName = "LFCAccelerator.dll";
+
+        /// <summary>Why the native library did not load. Empty when the probe succeeded.</summary>
+        public static string LoadError { get; private set; } = "";
+
+        static MeshOptNative()
+        {
+            NativeLibrary.SetDllImportResolver(typeof(MeshOptNative).Assembly, ResolveLibrary);
+        }
+
+        static IntPtr ResolveLibrary(string libraryName, Assembly assembly, DllImportSearchPath? searchPath)
+        {
+            if (!libraryName.Contains("LFCAccelerator", StringComparison.OrdinalIgnoreCase))
+                return IntPtr.Zero;
+            string dir = AppContext.BaseDirectory;
+            string ffx = Path.Combine(dir, "amd_fidelityfx_vk.dll");
+            if (File.Exists(ffx))
+                NativeLibrary.TryLoad(ffx, out _);
+            string path = Path.Combine(dir, DllName);
+            if (!File.Exists(path))
+            {
+                LoadError = "missing " + path;
+                return IntPtr.Zero;
+            }
+            if (NativeLibrary.TryLoad(path, out IntPtr handle))
+                return handle;
+            LoadError = "could not load " + path;
+            return IntPtr.Zero;
+        }
 
         public const uint SimplifyLockBorder = 1u << 0;
         public const uint SimplifySparse = 1u << 1;
@@ -65,14 +95,12 @@ namespace Virtual3D.Draw
                     var pos = new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 };
                     _ = LF_MeshOpt_Simplify(dst, ib, 3, pos, 3, 12, 3, 0.01f, 0, ref err);
                     _available = true;
+                    LoadError = "";
                 }
-                catch (DllNotFoundException)
+                catch (Exception ex)
                 {
                     _available = false;
-                }
-                catch (EntryPointNotFoundException)
-                {
-                    _available = false;
+                    LoadError = ex.GetType().Name + ": " + ex.Message;
                 }
 
                 return _available.Value;

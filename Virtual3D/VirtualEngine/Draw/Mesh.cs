@@ -51,6 +51,10 @@ namespace Virtual3D.Draw
         internal int ClusterLodReadyStamp = -1;
         internal bool ClusterLodReadyFailed;
         internal int ClusterLodCookingStamp = -1;
+        /// <summary>1 while the background cook is running. 0 once it has finished or never started.</summary>
+        internal int ClusterLodCookActive;
+        /// <summary>Why the last cook produced nothing. Empty when it has not failed.</summary>
+        internal string ClusterLodFailReason = "";
 
         /// <summary>Build was attempted and produced nothing. Not retried until the cook stamp changes.</summary>
         public bool ClusterLodFailed { get; set; }

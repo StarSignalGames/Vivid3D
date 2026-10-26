@@ -53,6 +53,18 @@ layout(std430, set = 2, binding = 3) readonly buffer VertexIds { uint vertexIds[
 layout(std430, set = 2, binding = 4) readonly buffer PackedTris { uint packedTris[]; };
 layout(std430, set = 2, binding = 5) readonly buffer Visible { uvec2 visible[]; };
 
+struct MeshTaskIndirect {
+    uint groupCountX;
+    uint groupCountY;
+    uint groupCountZ;
+};
+
+layout(std430, set = 2, binding = 7) readonly buffer ListInfo {
+    MeshTaskIndirect cmds[32];
+    uint visibleTris;
+    uint listBase;
+};
+
 struct CullParams {
     vec4 planes[6];
     vec4 camera;
@@ -96,7 +108,7 @@ vec4 ClipAt(VertexBuffer vbuf, InstanceData inst, ClusterGpu cluster, uint local
 const uint ClusterChunk = 65535u;
 
 void main() {
-    uint slot = gl_WorkGroupID.x + uint(gl_DrawID) * ClusterChunk;
+    uint slot = listBase + gl_WorkGroupID.x + uint(gl_DrawID) * ClusterChunk;
     uvec2 vis = visible[slot];
     InstanceData inst = instances[vis.x];
     ClusterGpu cluster = clusters[vis.y];

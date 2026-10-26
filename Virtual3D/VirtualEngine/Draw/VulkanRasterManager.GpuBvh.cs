@@ -15,7 +15,9 @@ namespace Virtual3D.Draw
     public unsafe partial class VulkanRasterManager
     {
         private const int BvhWaveSize = 32;
-        private const int BvhMaxWaveSeeds = 128;
+        // 128 seeds left a 10k-leaf tree on four warps, so node fetches waited on
+        // each other. A wider frontier keeps the same bytes in flight together.
+        private const int BvhMaxWaveSeeds = 4096;
 
         private Pipeline _bvhCullPipeline;
         private PipelineLayout _bvhCullPipelineLayout;
@@ -52,6 +54,7 @@ namespace Virtual3D.Draw
         private readonly DescriptorSet[] _bvhSortSetsAtoB = new DescriptorSet[2];
         private readonly DescriptorSet[] _bvhSortSetsBtoA = new DescriptorSet[2];
         private Virtual3D.Graphics.GPUBuffer?[] _bvhSortIndirectPing = new Virtual3D.Graphics.GPUBuffer?[2];
+        private Virtual3D.Graphics.GPUBuffer?[] _bvhSortHistBuffers = new Virtual3D.Graphics.GPUBuffer?[2];
         private Virtual3D.Graphics.GPUBuffer?[] _bvhSortCulledPing = new Virtual3D.Graphics.GPUBuffer?[2];
         private bool _bvhSortReady;
 
@@ -106,6 +109,20 @@ namespace Virtual3D.Draw
         private int _bvhSeedCount;
         private bool _bvhCullReady;
         private bool _bvhUploadedThisFrame;
+        // Set from the transform patch when a matrix actually changes. 0 = camera-only frame.
+        private int _bvhStaticMatricesDirty;
+        private int _bvhDynMatricesDirty;
+        private int _bvhOutputsReadyMask;
+        private int _bvhVisPoseGeneration;
+        private int _bvhVisCacheMask;
+        private bool _bvhIndirectTransferReady;
+        private readonly ulong[] _bvhVisCacheKey = new ulong[2];
+        private readonly ulong[] _bvhVisPendingKey = new ulong[2];
+        private readonly int[] _bvhVisCacheConfirmed = new int[2];
+        private readonly int[] _bvhVisPendingValid = new int[2];
+        private Virtual3D.Graphics.GPUBuffer?[] _bvhVisCacheIndirect = new Virtual3D.Graphics.GPUBuffer?[2];
+        private Virtual3D.Graphics.GPUBuffer?[] _bvhVisCacheCount = new Virtual3D.Graphics.GPUBuffer?[2];
+        private Virtual3D.Graphics.GPUBuffer?[] _bvhVisCacheCulled = new Virtual3D.Graphics.GPUBuffer?[2];
         private uint _bvhLastRenderedCount;
         private int _bvhTotalMeshes;
         private GameRenderer.InstanceCullMode _bvhLastBuiltMode = (GameRenderer.InstanceCullMode)(-1);
@@ -215,7 +232,7 @@ namespace Virtual3D.Draw
                 for (int i = 0; i < 2; i++)
                 {
                     EnsureBvhBuffer(ref _bvhIndirectBuffers[i], (ulong)(64 * sizeof(DrawIndexedIndirectCommand)),
-                        BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit | BufferUsageFlags.TransferDstBit,
+                        BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit | BufferUsageFlags.TransferSrcBit | BufferUsageFlags.TransferDstBit,
                         "bvh.Indirect");
                     EnsureBvhBuffer(ref _bvhCountBuffers[i], 16,
                         BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit | BufferUsageFlags.TransferSrcBit | BufferUsageFlags.TransferDstBit,
@@ -381,6 +398,22 @@ namespace Virtual3D.Draw
             _bvhSrcPatchDynamicOnly = false;
             _bvhStaticNodeCount = 0;
             _bvhStaticLeafCount = 0;
+            _bvhOutputsReadyMask = 0;
+            InvalidateBvhVisCache();
+        }
+
+        /// <summary>
+        /// Drops the retained draw list. The next two matching culls rebuild it;
+        /// the second one is the occlusion result that later frames reuse.
+        /// </summary>
+        private void InvalidateBvhVisCache()
+        {
+            _bvhVisCacheMask = 0;
+            _bvhVisPoseGeneration++;
+            _bvhVisCacheConfirmed[0] = 0;
+            _bvhVisCacheConfirmed[1] = 0;
+            _bvhVisPendingValid[0] = 0;
+            _bvhVisPendingValid[1] = 0;
         }
 
         private void BuildPartitionForest(
@@ -635,14 +668,27 @@ namespace Virtual3D.Draw
             ulong staticKey = ComputeBvhPartitionTopologyKey(_bvhStaticInstScratch);
             ulong dynKey = ComputeBvhPartitionTopologyKey(_bvhDynInstScratch);
 
-            if (_bvhHasTopology
+            bool staticDirty = System.Threading.Interlocked.Exchange(ref _bvhStaticMatricesDirty, 0) != 0;
+            bool dynDirty = System.Threading.Interlocked.Exchange(ref _bvhDynMatricesDirty, 0) != 0;
+            if (staticDirty || dynDirty)
+                InvalidateBvhVisCache();
+            bool topologySame = _bvhHasTopology
                 && staticKey == _bvhStaticTopologyKey
                 && dynKey == _bvhDynTopologyKey
                 && _bvhNodeCount > 0
                 && _bvhParentScratch.Count == _bvhNodeCount
-                && _bvhLeafNodeByInstance.Length >= _instanceVertexList.Count)
+                && _bvhLeafNodeByInstance.Length >= _instanceVertexList.Count
+                && _bvhSrcInstanceScratch.Count == _instanceVertexList.Count
+                && _bvhBoundsScratch.Count == _instanceVertexList.Count;
+
+            // Nothing moved. The resident tree and instance matrices are still valid.
+            // Rebuilding them per camera frame was the cull cost that scaled with instance count.
+            if (topologySame && _bvhStaticGpuResident && !staticDirty && !dynDirty && _bvhDynInstScratch.Count == 0)
+                return;
+
+            if (topologySame && _bvhStaticGpuResident && !staticDirty && _bvhDynInstScratch.Count > 0)
             {
-                GatherBvhInstanceBoundsAndSrc();
+                PatchDynamicBvhSlots();
                 GpuBvhBuilder.RefitFromBounds(
                     _bvhBoundsScratch,
                     _bvhNodeScratch,
@@ -650,7 +696,6 @@ namespace Virtual3D.Draw
                     _bvhLeafNodeByInstance,
                     _bvhRefitVisitStamp,
                     ref _bvhRefitStampCounter);
-                // Cones off by default — transform path is AABB refit + dyn SSBO patch only.
                 if (GameRenderer.EnableGpuBvhNormalCones)
                     RebuildBvhNormalCones(fullRebuild: false);
                 _bvhDynNodesGpuDirty = true;
@@ -662,8 +707,36 @@ namespace Virtual3D.Draw
             RebuildGpuBvhFromInstancePool();
         }
 
+        private void PatchDynamicBvhSlots()
+        {
+            for (int n = 0; n < _bvhDynInstScratch.Count; n++)
+            {
+                int i = _bvhDynInstScratch[n];
+                if ((uint)i >= (uint)_instanceDataList.Count)
+                    continue;
+                uint meshIdx = _instanceDataList[i].MeshIndex;
+                Mesh? mesh = _globalMeshes.Count > (int)meshIdx ? _globalMeshes[(int)meshIdx] : null;
+                _bvhBoundsScratch[i] = mesh != null
+                    ? mesh.LocalAABB.Transform(_instanceDataList[i].Model)
+                    : new BoundingBox(Vector3.Zero, Vector3.Zero);
+                uint mat = _instanceDataList[i].MaterialIndex;
+                _bvhSrcInstanceScratch[i] = new CulledInstanceData
+                {
+                    ModelView = _instanceDataList[i].Model,
+                    InstanceID = (uint)i,
+                    Pad0 = (mat << 16) | (meshIdx & 0xFFFFu)
+                };
+            }
+        }
+
         private void UploadGpuBvhBuffers(int frameIdx)
         {
+            if (_bvhUploadedThisFrame && _bvhStaticGpuResident
+                && !_bvhNodesGpuDirty && !_bvhLeavesGpuDirty && !_bvhSrcGpuDirty
+                && !_bvhSeedsGpuDirty && !_bvhConesGpuDirty && !_bvhDynNodesGpuDirty
+                && (_bvhOutputsReadyMask & (1 << frameIdx)) != 0)
+                return;
+
             _bvhUploadedThisFrame = false;
             if (!_bvhCullReady || !UseGpuBvhCullPath() || _bvhLeafCount <= 0 || _bvhNodeCount <= 0)
                 return;
@@ -753,18 +826,31 @@ namespace Virtual3D.Draw
                 _bvhConesGpuDirty = false;
             }
 
-            ulong cmdBytes = Math.Max((ulong)(_bvhMaxCommands * sizeof(DrawIndexedIndirectCommand)), 64ul);
-            EnsureBvhBuffer(ref _bvhIndirectBuffers[frameIdx], cmdBytes, usageIndirect, "bvh.Indirect");
+            // Second half is the parallel merge scratch. Draws read only the compacted front.
+            // TransferSrc lets a settled frame copy the merged list aside and copy it back.
+            if (!_bvhIndirectTransferReady)
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    try { _bvhIndirectBuffers[i]?.Dispose(); } catch { }
+                    _bvhIndirectBuffers[i] = null;
+                }
+                _bvhIndirectTransferReady = true;
+            }
+            ulong cmdBytes = Math.Max((ulong)(_bvhMaxCommands * sizeof(DrawIndexedIndirectCommand)), 64ul) * 2ul;
+            var usageIndirectCopy = usageIndirect | BufferUsageFlags.TransferSrcBit;
+            EnsureBvhBuffer(ref _bvhIndirectBuffers[frameIdx], cmdBytes, usageIndirectCopy, "bvh.Indirect");
             EnsureBvhBuffer(ref _bvhCountBuffers[frameIdx], 16, usageCount, "bvh.Count");
 
             ulong culledBytes = Math.Max((ulong)_bvhMaxCommands * (ulong)sizeof(CulledInstanceData), 64ul);
             EnsureCulledInstanceBufferCapacity(frameIdx, _bvhMaxCommands);
             EnsureBvhBuffer(ref _culledInstanceBuffers[frameIdx], culledBytes,
-                BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit,
+                BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit | BufferUsageFlags.TransferSrcBit | BufferUsageFlags.TransferDstBit,
                 "bvh.CulledInstances");
 
             UpdateBvhCullDescriptorSet(frameIdx);
             UpdateBvhCullDescriptorSet(frameIdx ^ 1); // shared forests — keep both sets coherent
+            _bvhOutputsReadyMask |= 1 << frameIdx;
             _bvhUploadedThisFrame = true;
         }
 
@@ -1082,31 +1168,41 @@ namespace Virtual3D.Draw
             if (!_bvhCullReady || !_bvhUploadedThisFrame || _bvhLeafCount <= 0 || _bvhNodeCount <= 0 || _bvhSeedCount <= 0)
                 return;
 
-            EnsureCullVisibilityHistoryCapacity(Math.Max(_instanceVertexList.Count, 1024));
-            FlushCullVisibilityHistoryClear(cmd);
-            UpdateBvhCullDescriptorSet(frameIdx);
-            UploadBvhCullParams(viewProj);
+            // Settled view: the merged list from the confirming cull is still the draw.
+            ulong visKey = ComputeBvhVisCacheKey(viewProj);
+            bool reused = TryRestoreBvhVisCache(cmd, frameIdx, visKey);
+            if (!reused)
+            {
+                EnsureCullVisibilityHistoryCapacity(Math.Max(_instanceVertexList.Count, 1024));
+                FlushCullVisibilityHistoryClear(cmd);
+                UpdateBvhCullDescriptorSet(frameIdx);
+                UploadBvhCullParams(viewProj);
 
-            // View 0 — main camera (drives VisBuffer).
-            DispatchBvhCullOneView(
-                cmd, frameIdx, viewProj,
-                _bvhIndirectBuffers[frameIdx]!,
-                _bvhCountBuffers[frameIdx]!,
-                _culledInstanceBuffers[frameIdx]!,
-                recordReadback: true);
+                // View 0 — main camera (drives VisBuffer).
+                DispatchBvhCullOneView(
+                    cmd, frameIdx, viewProj,
+                    _bvhIndirectBuffers[frameIdx]!,
+                    _bvhCountBuffers[frameIdx]!,
+                    _culledInstanceBuffers[frameIdx]!,
+                    recordReadback: true);
 
-            if (GameRenderer.EnableGpuBvhMaterialSort && _bvhSortReady)
-                DispatchGpuBvhMaterialSort(cmd, frameIdx);
+                if (GameRenderer.EnableGpuBvhMaterialSort && _bvhSortReady)
+                    DispatchGpuBvhMaterialSort(cmd, frameIdx);
 
-            // Same-mesh leaves → one DrawIndexedIndirect with InstanceCount=K (Bench grids).
-            if (_bvhMergeReady)
-                DispatchGpuBvhMergeInstanced(cmd, frameIdx);
+                // Same-mesh leaves → one DrawIndexedIndirect with InstanceCount=K (Bench grids).
+                if (_bvhMergeReady)
+                    DispatchGpuBvhMergeInstanced(cmd, frameIdx);
 
-            BarrierBvhCullOutputsForDraw(
-                cmd,
-                _bvhIndirectBuffers[frameIdx]!,
-                _bvhCountBuffers[frameIdx]!,
-                _culledInstanceBuffers[frameIdx]!);
+                // Snapshot before Flux claim clears the instance tag and zeroes winning draws.
+                RememberBvhVisCache(cmd, frameIdx, visKey);
+
+                BarrierBvhCullOutputsForDraw(
+                    cmd,
+                    _bvhIndirectBuffers[frameIdx]!,
+                    _bvhCountBuffers[frameIdx]!,
+                    _culledInstanceBuffers[frameIdx]!);
+            }
+
             RecordBvhCountReadback(cmd, frameIdx);
 
             // Phase 2 — opt-in cascade cull only. Shadows run before VisBuffer and still use
@@ -1169,6 +1265,221 @@ namespace Virtual3D.Draw
                 _bvhIndirectBuffers[frameIdx]!,
                 _bvhCountBuffers[frameIdx]!,
                 _culledInstanceBuffers[frameIdx]!);
+        }
+
+        private static ulong MixBvhVis(ulong hash, ulong value)
+        {
+            hash ^= value;
+            return hash * 1099511628211ul;
+        }
+
+        /// <summary>
+        /// Quantized frustum plus the inputs that change who survives. A sub-degree
+        /// hold stays in the same cell; a real turn does not.
+        /// </summary>
+        private ulong ComputeBvhVisCacheKey(Matrix4 viewProj)
+        {
+            _bvhFrustum.Extract(viewProj);
+            ulong hash = 14695981039346656037ul;
+            for (int i = 0; i < 6; i++)
+            {
+                Vector4 p = _bvhFrustum.Planes[i];
+                hash = MixBvhVis(hash, (uint)(int)MathF.Round(p.X * 512f));
+                hash = MixBvhVis(hash, (uint)(int)MathF.Round(p.Y * 512f));
+                hash = MixBvhVis(hash, (uint)(int)MathF.Round(p.Z * 512f));
+                hash = MixBvhVis(hash, (uint)(int)MathF.Round(p.W * 512f));
+            }
+
+            hash = MixBvhVis(hash, (ulong)(uint)Math.Max(1, _rt.RenderWidth));
+            hash = MixBvhVis(hash, (ulong)(uint)Math.Max(1, _rt.RenderHeight));
+            hash = MixBvhVis(hash, (ulong)(uint)(_bypassHiZFrames > 0 || _minimalToolPreview || !GameRenderer.EnableOcclusionCulling ? 1 : 0));
+            uint flags = 0;
+            if (GameRenderer.EnableGpuBvhSubpixelReject)
+                flags |= 1u;
+            if (GameRenderer.EnableOcclusionCulling)
+                flags |= 2u;
+            if (GameRenderer.MeshletsEnabled && _clusterLodReady)
+                flags |= 4u;
+            if (GameRenderer.EnableGpuBvhMaterialSort)
+                flags |= 8u;
+            hash = MixBvhVis(hash, flags);
+            hash = MixBvhVis(hash, _bvhStaticTopologyKey);
+            hash = MixBvhVis(hash, _bvhDynTopologyKey);
+            hash = MixBvhVis(hash, (ulong)(uint)_bvhVisPoseGeneration);
+            hash = MixBvhVis(hash, (ulong)(uint)_bvhLeafCount);
+            hash = MixBvhVis(hash, (ulong)(uint)_bvhMaxCommands);
+            hash = MixBvhVis(hash, (ulong)(uint)_bvhSeedCount);
+            return hash;
+        }
+
+        private bool TryRestoreBvhVisCache(CommandBuffer cmd, int frameIdx, ulong visKey)
+        {
+            if ((uint)frameIdx > 1u)
+                return false;
+            if (_bvhVisCacheConfirmed[frameIdx] == 0 || (_bvhVisCacheMask & (1 << frameIdx)) == 0)
+                return false;
+            if (_bvhVisCacheKey[frameIdx] != visKey)
+                return false;
+
+            var indirect = _bvhIndirectBuffers[frameIdx];
+            var count = _bvhCountBuffers[frameIdx];
+            var culled = _culledInstanceBuffers[frameIdx];
+            var cachedIndirect = _bvhVisCacheIndirect[frameIdx];
+            var cachedCount = _bvhVisCacheCount[frameIdx];
+            var cachedCulled = _bvhVisCacheCulled[frameIdx];
+            if (indirect == null || count == null || culled == null
+                || cachedIndirect == null || cachedCount == null || cachedCulled == null)
+                return false;
+            if (cachedIndirect.SizeBytes < indirect.SizeBytes
+                || cachedCount.SizeBytes < 16
+                || cachedCulled.SizeBytes < culled.SizeBytes)
+                return false;
+
+            Hal(cmd).CopyBuffer(cachedIndirect, indirect, 0, 0, indirect.SizeBytes);
+            Hal(cmd).CopyBuffer(cachedCount, count, 0, 0, 16);
+            Hal(cmd).CopyBuffer(cachedCulled, culled, 0, 0, culled.SizeBytes);
+
+            Span<BufferMemoryBarrier> ready = stackalloc BufferMemoryBarrier[3];
+            ready[0] = BvhTransferWriteBarrier(((GPUBufferVK)indirect).Inner.Buffer);
+            ready[1] = BvhTransferWriteBarrier(((GPUBufferVK)count).Inner.Buffer);
+            ready[2] = BvhTransferWriteBarrier(((GPUBufferVK)culled).Inner.Buffer);
+            VulkanSync.BufferBarriers(_vk, cmd, ready,
+                srcStageOverride: PipelineStageFlags2.TransferBit,
+                dstStageOverride: PipelineStageFlags2.ComputeShaderBit | PipelineStageFlags2.DrawIndirectBit | PipelineStageFlags2.VertexAttributeInputBit | PipelineStageFlags2.TransferBit);
+            return true;
+        }
+
+        private static BufferMemoryBarrier BvhTransferWriteBarrier(Silk.NET.Vulkan.Buffer buffer)
+        {
+            return new BufferMemoryBarrier
+            {
+                SType = StructureType.BufferMemoryBarrier,
+                SrcAccessMask = AccessFlags.TransferWriteBit,
+                DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit | AccessFlags.IndirectCommandReadBit | AccessFlags.VertexAttributeReadBit | AccessFlags.TransferReadBit,
+                SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                Buffer = buffer,
+                Offset = 0,
+                Size = Vk.WholeSize
+            };
+        }
+
+        /// <summary>
+        /// Copies the pre-claim merged draws. The first matching cull is kept as pending
+        /// because occlusion may still be drawing last frame's visible set. The second
+        /// identical cull is the one later frames restore.
+        /// </summary>
+        private void RememberBvhVisCache(CommandBuffer cmd, int frameIdx, ulong visKey)
+        {
+            if ((uint)frameIdx > 1u)
+                return;
+            var indirect = _bvhIndirectBuffers[frameIdx];
+            var count = _bvhCountBuffers[frameIdx];
+            var culled = _culledInstanceBuffers[frameIdx];
+            if (indirect == null || count == null || culled == null)
+                return;
+
+            var copyUsage = BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferSrcBit | BufferUsageFlags.TransferDstBit;
+            EnsureBvhBuffer(ref _bvhVisCacheIndirect[frameIdx], indirect.SizeBytes,
+                copyUsage | BufferUsageFlags.IndirectBufferBit, "bvh.VisCache.Indirect");
+            EnsureBvhBuffer(ref _bvhVisCacheCount[frameIdx], 16,
+                copyUsage | BufferUsageFlags.IndirectBufferBit, "bvh.VisCache.Count");
+            EnsureBvhBuffer(ref _bvhVisCacheCulled[frameIdx], culled.SizeBytes,
+                copyUsage | BufferUsageFlags.VertexBufferBit, "bvh.VisCache.Culled");
+            if (_bvhVisCacheIndirect[frameIdx] == null || _bvhVisCacheCount[frameIdx] == null || _bvhVisCacheCulled[frameIdx] == null)
+                return;
+
+            Span<BufferMemoryBarrier> see = stackalloc BufferMemoryBarrier[3];
+            see[0] = new BufferMemoryBarrier
+            {
+                SType = StructureType.BufferMemoryBarrier,
+                SrcAccessMask = AccessFlags.ShaderWriteBit,
+                DstAccessMask = AccessFlags.TransferReadBit,
+                SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                Buffer = ((GPUBufferVK)indirect).Inner.Buffer,
+                Offset = 0,
+                Size = Vk.WholeSize
+            };
+            see[1] = new BufferMemoryBarrier
+            {
+                SType = StructureType.BufferMemoryBarrier,
+                SrcAccessMask = AccessFlags.ShaderWriteBit,
+                DstAccessMask = AccessFlags.TransferReadBit,
+                SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                Buffer = ((GPUBufferVK)count).Inner.Buffer,
+                Offset = 0,
+                Size = Vk.WholeSize
+            };
+            see[2] = new BufferMemoryBarrier
+            {
+                SType = StructureType.BufferMemoryBarrier,
+                SrcAccessMask = AccessFlags.ShaderWriteBit,
+                DstAccessMask = AccessFlags.TransferReadBit,
+                SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                Buffer = ((GPUBufferVK)culled).Inner.Buffer,
+                Offset = 0,
+                Size = Vk.WholeSize
+            };
+            VulkanSync.BufferBarriers(_vk, cmd, see,
+                srcStageOverride: PipelineStageFlags2.ComputeShaderBit,
+                dstStageOverride: PipelineStageFlags2.TransferBit);
+
+            Hal(cmd).CopyBuffer(indirect, _bvhVisCacheIndirect[frameIdx]!, 0, 0, indirect.SizeBytes);
+            Hal(cmd).CopyBuffer(count, _bvhVisCacheCount[frameIdx]!, 0, 0, 16);
+            Hal(cmd).CopyBuffer(culled, _bvhVisCacheCulled[frameIdx]!, 0, 0, culled.SizeBytes);
+
+            // Claim rewrites the live list. The copy has to finish reading it first.
+            Span<BufferMemoryBarrier> done = stackalloc BufferMemoryBarrier[3];
+            done[0] = new BufferMemoryBarrier
+            {
+                SType = StructureType.BufferMemoryBarrier,
+                SrcAccessMask = AccessFlags.TransferReadBit,
+                DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit,
+                SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                Buffer = ((GPUBufferVK)indirect).Inner.Buffer,
+                Offset = 0,
+                Size = Vk.WholeSize
+            };
+            done[1] = new BufferMemoryBarrier
+            {
+                SType = StructureType.BufferMemoryBarrier,
+                SrcAccessMask = AccessFlags.TransferReadBit,
+                DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit | AccessFlags.TransferReadBit,
+                SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                Buffer = ((GPUBufferVK)count).Inner.Buffer,
+                Offset = 0,
+                Size = Vk.WholeSize
+            };
+            done[2] = new BufferMemoryBarrier
+            {
+                SType = StructureType.BufferMemoryBarrier,
+                SrcAccessMask = AccessFlags.TransferReadBit,
+                DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.VertexAttributeReadBit,
+                SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                Buffer = ((GPUBufferVK)culled).Inner.Buffer,
+                Offset = 0,
+                Size = Vk.WholeSize
+            };
+            VulkanSync.BufferBarriers(_vk, cmd, done,
+                srcStageOverride: PipelineStageFlags2.TransferBit,
+                dstStageOverride: PipelineStageFlags2.ComputeShaderBit | PipelineStageFlags2.DrawIndirectBit | PipelineStageFlags2.VertexAttributeInputBit | PipelineStageFlags2.TransferBit);
+
+            bool occlusionSettled = _bypassHiZFrames <= 0 && !_minimalToolPreview && GameRenderer.EnableOcclusionCulling;
+            bool secondPass = _bvhVisPendingValid[frameIdx] != 0 && _bvhVisPendingKey[frameIdx] == visKey;
+            _bvhVisCacheKey[frameIdx] = visKey;
+            _bvhVisCacheMask |= 1 << frameIdx;
+            _bvhVisPendingKey[frameIdx] = visKey;
+            _bvhVisPendingValid[frameIdx] = 1;
+            // While the camera is moving, Hi-Z is bypassed and the list is frustum-only.
+            // Confirm that immediately. A trusted pyramid confirms on the second identical
+            // cull, after the one-frame grace has dropped newly hidden leaves.
+            _bvhVisCacheConfirmed[frameIdx] = (!occlusionSettled || secondPass) ? 1 : 0;
         }
 
         private static bool MatrixAlmostEqual(in Matrix4 a, in Matrix4 b)
@@ -1286,13 +1597,17 @@ namespace Virtual3D.Draw
             }
         }
 
-        private unsafe void DispatchGpuBvhMergeInstanced(CommandBuffer cmd, int frameIdx)
+        private unsafe void DispatchGpuBvhMergeInstanced(CommandBuffer cmd, int frameIdx, bool updateDescriptors = true)
         {
             if (!_bvhMergeReady || _bvhMaxCommands <= 0
                 || _bvhIndirectBuffers[frameIdx] == null
                 || _bvhCountBuffers[frameIdx] == null)
                 return;
 
+            // The set is already referenced by the first merge in this command buffer.
+            // Writing it again is invalid and was the device loss that dropped the cut.
+            if (updateDescriptors)
+            {
             var b0 = new DescriptorBufferInfo
             {
                 Buffer = ((GPUBufferVK)_bvhIndirectBuffers[frameIdx]!).Inner.Buffer,
@@ -1325,6 +1640,7 @@ namespace Virtual3D.Draw
                 PBufferInfo = &b1
             };
             UpdateDeferredDescriptorSet(_bvhMergeSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(writes, 2));
+            }
 
             Hal(cmd).BindComputePipeline(_halBvhMergePipeline);
             var ds = _bvhMergeSets[frameIdx];
@@ -1348,7 +1664,7 @@ namespace Virtual3D.Draw
                         throw new InvalidOperationException("bvh_indirect_material_sort.comp: " + error);
                 }
 
-                const uint bindingCount = 5;
+                const uint bindingCount = 6;
                 var bindings = stackalloc DescriptorSetLayoutBinding[(int)bindingCount];
                 for (uint i = 0; i < bindingCount; i++)
                 {
@@ -1444,13 +1760,15 @@ namespace Virtual3D.Draw
             var b2 = new DescriptorBufferInfo { Buffer = ((GPUBufferVK)outCmds).Inner.Buffer, Offset = 0, Range = Vk.WholeSize };
             var b3 = new DescriptorBufferInfo { Buffer = ((GPUBufferVK)outCulled).Inner.Buffer, Offset = 0, Range = Vk.WholeSize };
             var b4 = new DescriptorBufferInfo { Buffer = ((GPUBufferVK)_bvhCountBuffers[frameIdx]!).Inner.Buffer, Offset = 0, Range = 16 };
-            var writes = stackalloc WriteDescriptorSet[5];
+            var b5 = new DescriptorBufferInfo { Buffer = ((GPUBufferVK)_bvhSortHistBuffers[frameIdx]!).Inner.Buffer, Offset = 0, Range = Vk.WholeSize };
+            var writes = stackalloc WriteDescriptorSet[6];
             writes[0] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = set, DstBinding = 0, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &b0 };
             writes[1] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = set, DstBinding = 1, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &b1 };
             writes[2] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = set, DstBinding = 2, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &b2 };
             writes[3] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = set, DstBinding = 3, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &b3 };
             writes[4] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = set, DstBinding = 4, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &b4 };
-            UpdateDeferredDescriptorSet(set, new ReadOnlySpan<WriteDescriptorSet>(writes, 5));
+            writes[5] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = set, DstBinding = 5, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &b5 };
+            UpdateDeferredDescriptorSet(set, new ReadOnlySpan<WriteDescriptorSet>(writes, 6));
         }
 
         private unsafe void DispatchGpuBvhMaterialSort(CommandBuffer cmd, int frameIdx)
@@ -1464,6 +1782,8 @@ namespace Virtual3D.Draw
             EnsureBvhBuffer(ref _bvhSortIndirectPing[frameIdx], cmdBytes, usageIndirect, "bvh.Sort.IndirectPing");
             EnsureBvhBuffer(ref _bvhSortCulledPing[frameIdx], culledBytes,
                 BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit, "bvh.Sort.CulledPing");
+            EnsureBvhBuffer(ref _bvhSortHistBuffers[frameIdx], 256ul * 2ul * 4ul,
+                BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit, "bvh.Sort.Hist");
 
             Virtual3D.Graphics.GPUBuffer aCmds = _bvhIndirectBuffers[frameIdx]!;
             Virtual3D.Graphics.GPUBuffer aCulled = _culledInstanceBuffers[frameIdx]!;
@@ -1475,19 +1795,51 @@ namespace Virtual3D.Draw
             WriteBvhSortDescriptorSet(_bvhSortSetsBtoA[frameIdx], frameIdx, bCmds, bCulled, aCmds, aCulled);
 
             Hal(cmd).BindComputePipeline(_halBvhSortPipeline);
+            uint sortGroups = Math.Max(1u, ((uint)_bvhMaxCommands + 511u) / 512u);
+            var histBuf = _bvhSortHistBuffers[frameIdx]!;
             for (uint digit = 0; digit < 4; digit++)
             {
                 bool aToB = (digit & 1u) == 0u;
                 var ds = aToB ? _bvhSortSetsAtoB[frameIdx] : _bvhSortSetsBtoA[frameIdx];
-                var push = new GpuBvhMaterialSortPush
-                {
-                    Digit = digit,
-                    MaxCmds = (uint)_bvhMaxCommands
-                };
                 BindHalDescriptorSets(cmd, PipelineBindPoint.Compute, _halBvhSortPipeline, 0, 1, &ds);
-                Hal(cmd).PushConstants(_halBvhSortPipeline, Virtual3D.Graphics.ShaderStage.Compute, 0,
-                    (uint)sizeof(GpuBvhMaterialSortPush), &push);
-                Hal(cmd).Dispatch(1, 1, 1);
+
+                // Histogram must start at zero. Prefix then turns it into per-bin bases.
+                Hal(cmd).FillBuffer(histBuf, 0, 256ul * 4ul, 0);
+                Span<BufferMemoryBarrier> fillBar = stackalloc BufferMemoryBarrier[1];
+                fillBar[0] = new BufferMemoryBarrier
+                {
+                    SType = StructureType.BufferMemoryBarrier,
+                    SrcAccessMask = AccessFlags.TransferWriteBit,
+                    DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit,
+                    SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                    DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                    Buffer = ((GPUBufferVK)histBuf).Inner.Buffer,
+                    Offset = 0,
+                    Size = Vk.WholeSize
+                };
+                VulkanSync.BufferBarriers(_vk, cmd, fillBar,
+                    srcStageOverride: PipelineStageFlags2.TransferBit,
+                    dstStageOverride: PipelineStageFlags2.ComputeShaderBit);
+                fillBar[0].SrcAccessMask = AccessFlags.ShaderWriteBit;
+
+                uint phase0 = 0, phase1 = 1, phase2 = 2;
+                uint groups0 = sortGroups, groups1 = 1u, groups2 = sortGroups;
+                for (int phase = 0; phase < 3; phase++)
+                {
+                    uint groups = phase == 0 ? groups0 : phase == 1 ? groups1 : groups2;
+                    uint phaseId = phase == 0 ? phase0 : phase == 1 ? phase1 : phase2;
+                    var push = new GpuBvhMaterialSortPush
+                    {
+                        Digit = digit | (phaseId << 8),
+                        MaxCmds = (uint)_bvhMaxCommands
+                    };
+                    Hal(cmd).PushConstants(_halBvhSortPipeline, Virtual3D.Graphics.ShaderStage.Compute, 0,
+                        (uint)sizeof(GpuBvhMaterialSortPush), &push);
+                    Hal(cmd).Dispatch(groups, 1, 1);
+                    VulkanSync.BufferBarriers(_vk, cmd, fillBar,
+                        srcStageOverride: PipelineStageFlags2.ComputeShaderBit,
+                        dstStageOverride: PipelineStageFlags2.ComputeShaderBit);
+                }
 
                 Span<BufferMemoryBarrier> barriers = stackalloc BufferMemoryBarrier[2];
                 var outCmds = aToB ? bCmds : aCmds;
@@ -1608,11 +1960,19 @@ namespace Virtual3D.Draw
                 try { _bvhCountBuffers[i]?.Dispose(); } catch { }
                 try { _bvhCountReadbackBuffers[i]?.Dispose(); } catch { }
                 try { _bvhSortIndirectPing[i]?.Dispose(); } catch { }
+                try { _bvhSortHistBuffers[i]?.Dispose(); } catch { }
                 try { _bvhSortCulledPing[i]?.Dispose(); } catch { }
+                try { _bvhVisCacheIndirect[i]?.Dispose(); } catch { }
+                try { _bvhVisCacheCount[i]?.Dispose(); } catch { }
+                try { _bvhVisCacheCulled[i]?.Dispose(); } catch { }
                 _bvhIndirectBuffers[i] = null;
+                _bvhVisCacheIndirect[i] = null;
+                _bvhVisCacheCount[i] = null;
+                _bvhVisCacheCulled[i] = null;
                 _bvhCountBuffers[i] = null;
                 _bvhCountReadbackBuffers[i] = null;
                 _bvhSortIndirectPing[i] = null;
+                _bvhSortHistBuffers[i] = null;
                 _bvhSortCulledPing[i] = null;
             }
             if (_bvhCascadeIndirectBuffers != null)

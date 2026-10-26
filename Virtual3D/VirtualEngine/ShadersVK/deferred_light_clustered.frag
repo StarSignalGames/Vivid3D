@@ -495,18 +495,13 @@ float Shadow2D(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
     return ApplySoftUmbraFloor(vis);
 }
 
-vec3 ShadowForLight(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light, bool isPoint, float viewDepth) {
+vec3 ShadowForLight(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light, bool isPoint, float viewDepth, float fluxError) {
     if (light.ShadowMapIdx < 0) return vec3(1.0);
     if (light.Pad2 == 1) return vec3(ShadowVsm(fragWorldPos, N, L_world, light));
     // Pad2==3: directional clipmap VSM (active path). Pad2==2: legacy sun-mask CSM.
     // Pad2==3: directional clipmap. Pad2==2: legacy sun-mask CSM.
-    if (light.Pad2 == 3) {
-        // Level1.w is Flux error in world units per meter from the camera. 0 when Flux is off.
-        uint vsmSlot = uint(max(light.ShadowMapIdx, 0));
-        float perMeter = uVsmLights[vsmSlot * 8u + 5u].w;
-        float lodSlack = perMeter * length(fragWorldPos - push.uCamPos);
-        return vec3(EvaluateDirectionalVSM(vsmSlot, fragWorldPos, N, lodSlack));
-    }
+    if (light.Pad2 == 3)
+        return vec3(EvaluateDirectionalVSM(uint(max(light.ShadowMapIdx, 0)), fragWorldPos, N, fluxError));
     if (light.Pad2 == 2) return vec3(ShadowDirectionalCsm(fragWorldPos, N, L_world, light, viewDepth));
     if (isPoint)
         return ShadowPoint(fragWorldPos, N, L_world, light);
@@ -593,6 +588,8 @@ void main()
     // normal pixel after encode, leaving GamePlayer hemi-only while DX12 SceneView still
     // sampled baked probes.)
     bool skipEnv = velAO.z < 0.0;
+    // z is sign * (1 + this pixel's Flux geometric error). Leaves and full meshes are 0.
+    float fluxReceiverError = max(abs(velAO.z) - 1.0, 0.0);
 
     vec4 clip     = vec4(snc.x, snc.y, depth, 1.0);
     vec4 viewPos  = push.uInverseProjection * clip;
@@ -639,7 +636,7 @@ void main()
             L = normalize((push.uView * vec4(L_world, 0.0)).xyz);
             // Skip shadow and PBR for backfacing geometry — NdotL will be 0 anyway
             if (dot(N_vs, L) <= 0.0) continue;
-            vec3 shadow = ShadowForLight(vWorldPos, N, L_world, light, false, zLinear);
+            vec3 shadow = ShadowForLight(vWorldPos, N, L_world, light, false, zLinear, fluxReceiverError);
             // Cloud cookies modulate direct sun only (same place as CSM)
             shadow *= cloudShadow;
             radiance = light.Color.rgb * light.Intensity * shadow;
@@ -663,7 +660,7 @@ void main()
             if (coneAtten <= 0.0) continue;
 
             if (dot(N_vs, L) <= 0.0) continue;
-            vec3 shadow = ShadowForLight(vWorldPos, N, L_world, light, false, zLinear);
+            vec3 shadow = ShadowForLight(vWorldPos, N, L_world, light, false, zLinear, fluxReceiverError);
             radiance = light.Color.rgb * light.Intensity * distAtten * coneAtten * shadow;
 
         } else {
@@ -681,7 +678,7 @@ void main()
             // View matrix is rigid — world distance matches view distance.
             vec3 toLightW = light.Position - vWorldPos;
             L_world = toLightW / max(dist, 1e-6);
-            vec3 shadow = ShadowForLight(vWorldPos, N, L_world, light, true, zLinear);
+            vec3 shadow = ShadowForLight(vWorldPos, N, L_world, light, true, zLinear, fluxReceiverError);
             radiance = light.Color.rgb * light.Intensity * attenuation * shadow;
         }
 

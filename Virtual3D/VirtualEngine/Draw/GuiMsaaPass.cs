@@ -16,6 +16,8 @@ namespace Virtual3D.Draw
     {
         private static int _activeDepth;
         private static int _appliedSamples = 1;
+        private static int _retireSlot = -2;
+        private static int _retireSteps;
         private static int _width;
         private static int _height;
         private static Format _format = Format.Undefined;
@@ -47,11 +49,24 @@ namespace Virtual3D.Draw
             int samples = GameRenderer.ClampMsaaSampleCount(sampleCount);
             if (samples <= 1)
             {
-                // Free any prior MSAA targets when quality is Off (Test Project / menus).
-                if (_msaaColor != null || _resolveColor != null)
-                    DestroyResources();
+                // The previous present may still be resolving these images.
+                // Destroying them in this recording times the driver out.
+                // Drop them only after the swapchain has moved on a few frames.
+                if (_activeDepth <= 0 && (_msaaColor != null || _resolveColor != null))
+                {
+                    int slot = (int)GraphicsHal.API.CurrentFrameIndex;
+                    if (slot != _retireSlot)
+                    {
+                        _retireSlot = slot;
+                        _retireSteps++;
+                    }
+                    if (_retireSteps >= 3)
+                        DestroyResources();
+                }
                 return false;
             }
+            _retireSteps = 0;
+            _retireSlot = -2;
 
             if (_activeDepth > 0)
             {

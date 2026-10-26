@@ -45,6 +45,8 @@ layout(std430, set = 0, binding = 3) buffer Counters {
     uint dynamicCmdCount;
     uint overlapCount[256];
     uint drawnCount[256];
+    uint lodStaticCmdCount;
+    uint lodDynamicCmdCount;
 };
 layout(std430, set = 0, binding = 4) buffer Commands { VSMDrawCmd commands[]; };
 layout(std430, set = 0, binding = 5) buffer Refs { VSMDrawRef refs[]; };
@@ -98,22 +100,24 @@ void main() {
         uint pageIndex = pageList[p];
         VSMRequest req = requests[pageIndex];
         if (req.level < push.levelMin || req.level > push.levelMax) continue;
+        // One ring only. Drawing the caster into every coarser page as well
+        // quadrupled the shadow list on Bench5 and Bench6.
         if (req.level > finest) continue;
         if (!Overlaps(src, req)) continue;
         if (push.dynamicPass == 0u)
             atomicAdd(overlapCount[pageIndex], 1u);
+        uint indexCount = src.indexCount;
+        uint firstIndex = src.firstIndex;
+        // The page stays on the full mesh. A texel-sized cut filled some pages solid
+        // (one triangle covered the page) and left Ultra spheres with no shadow.
+        if (push.useRanges != 0u && src.pad0 != 0u && fluxWords[10] != 0u)
+            indexCount = 0u;
         uint slot = push.dynamicPass == 0u
             ? atomicAdd(staticCmdCount, 1u)
             : atomicAdd(dynamicCmdCount, 1u);
         if (slot >= push.maxCommands) continue;
         if (push.dynamicPass == 0u)
             atomicAdd(drawnCount[pageIndex], 1u);
-        uint indexCount = src.indexCount;
-        uint firstIndex = src.firstIndex;
-        // pad0 marks a Flux caster. When the view kept the cut (fluxWins at word 10),
-        // the indexed full mesh is skipped and the mesh shader draws those clusters.
-        if (push.useRanges != 0u && src.pad0 != 0u && fluxWords[10] != 0u)
-            indexCount = 0u;
         commands[slot].indexCount = indexCount;
         commands[slot].instanceCount = 1u;
         commands[slot].firstIndex = firstIndex;

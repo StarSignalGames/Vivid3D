@@ -1,9 +1,9 @@
 #version 450
-// Collapse consecutive same-mesh BVH draws (instanceCount=1 each) into one
-// DrawIndexedIndirect with InstanceCount=K. Culled instances stay packed;
-// firstInstance points at the start of each contiguous run (post material-sort).
+// Collapse consecutive same-mesh draws into one DrawIndexedIndirect.
+// Each thread owns a slice of the list. A run that crosses slices keeps
+// the count in shared memory, so one mesh of 10k draws is not a serial walk.
 
-layout(local_size_x = 1) in;
+layout(local_size_x = 256) in;
 
 struct DrawCommand {
     uint indexCount;
@@ -25,44 +25,103 @@ layout(push_constant) uniform P {
     uint maxCmds;
 } pc;
 
-void main()
-{
+shared uint shRunBase[256];
+shared uint shInst[256];
+shared uint shCont[256];
+shared uint shTotalRuns;
+
+bool SameMesh(DrawCommand a, DrawCommand b) {
+    return a.indexCount == b.indexCount
+        && a.firstIndex == b.firstIndex
+        && a.vertexOffset == b.vertexOffset;
+}
+
+void main() {
+    uint lid = gl_LocalInvocationID.x;
     uint n = min(drawCount, pc.maxCmds);
-    if (n == 0u)
+    if (n == 0u) {
+        if (lid == 0u) {
+            drawCount = 0u;
+            visibleInstances = 0u;
+        }
         return;
+    }
 
-    uint totalInst = 0u;
-    for (uint i = 0u; i < n; i++)
-        totalInst += max(cmds[i].instanceCount, 1u);
-    visibleInstances = totalInst;
+    uint chunk = (n + 255u) / 256u;
+    uint begin = lid * chunk;
+    uint end = min(begin + chunk, n);
 
-    uint outN = 0u;
-    uint i = 0u;
-    while (i < n)
-    {
+    uint inst = 0u;
+    uint runs = 0u;
+    bool oneKey = true;
+    DrawCommand firstItem;
+    bool has = begin < end;
+    if (has)
+        firstItem = cmds[begin];
+    for (uint k = begin; k < end; k++) {
+        inst += max(cmds[k].instanceCount, 1u);
+        if (k == 0u || !SameMesh(cmds[k], cmds[k - 1u]))
+            runs++;
+        if (has && !SameMesh(cmds[k], firstItem))
+            oneKey = false;
+    }
+    bool cont = has && begin > 0u && oneKey && SameMesh(firstItem, cmds[begin - 1u]);
+    shInst[lid] = inst;
+    shCont[lid] = cont ? 1u : 0u;
+    shRunBase[lid] = runs;
+    barrier();
+
+    if (lid == 0u) {
+        uint sum = 0u;
+        for (uint s = 0u; s < 256u; s++) {
+            uint c = shRunBase[s];
+            shRunBase[s] = sum;
+            sum += c;
+        }
+        shTotalRuns = sum;
+    }
+    barrier();
+
+    uint outBase = pc.maxCmds + shRunBase[lid];
+    uint local = 0u;
+    uint i = begin;
+    while (i < end) {
+        if (i > 0u && SameMesh(cmds[i], cmds[i - 1u])) {
+            i++;
+            continue;
+        }
         DrawCommand base = cmds[i];
-        uint count = max(base.instanceCount, 1u);
-        uint first = base.firstInstance;
-        uint j = i + 1u;
-        while (j < n)
-        {
-            DrawCommand c = cmds[j];
-            if (c.indexCount != base.indexCount
-                || c.firstIndex != base.firstIndex
-                || c.vertexOffset != base.vertexOffset)
-                break;
-            count += max(c.instanceCount, 1u);
+        uint count = 0u;
+        uint j = i;
+        while (j < end && SameMesh(cmds[j], base)) {
+            count += max(cmds[j].instanceCount, 1u);
             j++;
+        }
+        if (j == end) {
+            for (uint s = lid + 1u; s < 256u && shCont[s] != 0u; s++)
+                count += shInst[s];
         }
         DrawCommand m;
         m.indexCount = base.indexCount;
         m.instanceCount = count;
         m.firstIndex = base.firstIndex;
         m.vertexOffset = base.vertexOffset;
-        m.firstInstance = first;
-        cmds[outN] = m;
-        outN++;
+        m.firstInstance = base.firstInstance;
+        cmds[outBase + local] = m;
+        local++;
         i = j;
     }
-    drawCount = outN;
+    barrier();
+
+    if (lid == 0u) {
+        uint totalInst = 0u;
+        uint runsOut = shTotalRuns;
+        for (uint r = 0u; r < runsOut; r++) {
+            DrawCommand m = cmds[pc.maxCmds + r];
+            totalInst += m.instanceCount;
+            cmds[r] = m;
+        }
+        drawCount = runsOut;
+        visibleInstances = totalInst;
+    }
 }

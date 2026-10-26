@@ -1,8 +1,7 @@
 #version 450
-// Phase 3 — single-workgroup 8-bit digit radix pass for BVH indirect draws.
-// Permutes DrawCommand + CulledInstance together and rewrites firstInstance = dst slot.
-// Dispatch (1,1,1) with local_size 256; threads stride over all draws.
-// Key = CulledInstance.materialKey (pad0): (materialIndex << 16) | (meshIndex & 0xFFFF).
+// Group visible draws by material/mesh so the merge can collapse a run into one
+// instanced draw. Each workgroup reserves its bins with one atomic, then scatters
+// locally. One workgroup atomic-ing every draw serialized a 10k-instance scene.
 
 layout(local_size_x = 256) in;
 
@@ -27,54 +26,70 @@ layout(std430, set = 0, binding = 1) readonly buffer InCulled { CulledInstance i
 layout(std430, set = 0, binding = 2) buffer OutCmds { DrawCommand outCmds[]; };
 layout(std430, set = 0, binding = 3) buffer OutCulled { CulledInstance outCulled[]; };
 layout(std430, set = 0, binding = 4) readonly buffer Meta { uint drawCount; uint pad0; uint pad1; uint pad2; };
+layout(std430, set = 0, binding = 5) buffer Hist {
+    uint globalHist[256];
+    uint globalBase[256];
+};
 
 layout(push_constant) uniform P {
-    uint digit;   // 0..3
+    uint digit;   // low 8 = radix digit, high 8 = phase (0 hist, 1 prefix, 2 scatter)
     uint maxCmds;
 } pc;
 
-shared uint shHist[256];
-shared uint shBase[256];
+shared uint localHist[256];
+shared uint localBase[256];
 
-void main()
-{
-    uint lid = gl_LocalInvocationID.x;
+const uint CHUNK = 512u;
+
+void main() {
+    uint phase = pc.digit >> 8u;
+    uint digit = pc.digit & 255u;
     uint n = min(drawCount, pc.maxCmds);
+    uint lid = gl_LocalInvocationID.x;
+
+    if (phase == 1u) {
+        if (gl_GlobalInvocationID.x == 0u) {
+            uint sum = 0u;
+            for (uint i = 0u; i < 256u; i++) {
+                uint c = globalHist[i];
+                globalBase[i] = sum;
+                sum += c;
+            }
+        }
+        return;
+    }
+
+    uint begin = gl_WorkGroupID.x * CHUNK;
+    uint end = min(begin + CHUNK, n);
 
     if (lid < 256u)
-        shHist[lid] = 0u;
+        localHist[lid] = 0u;
     barrier();
 
-    for (uint id = lid; id < n; id += 256u)
-    {
+    for (uint id = begin + lid; id < end; id += 256u) {
         uint key = inCulled[id].materialKey;
-        uint bin = (key >> (pc.digit * 8u)) & 255u;
-        atomicAdd(shHist[bin], 1u);
+        uint bin = (key >> (digit * 8u)) & 255u;
+        atomicAdd(localHist[bin], 1u);
     }
     barrier();
 
-    // Exclusive prefix (lane 0) → bin bases.
-    if (lid == 0u)
-    {
-        uint sum = 0u;
-        for (uint i = 0u; i < 256u; i++)
-        {
-            uint c = shHist[i];
-            shBase[i] = sum;
-            sum += c;
-        }
+    if (phase == 0u) {
+        if (lid < 256u)
+            atomicAdd(globalHist[lid], localHist[lid]);
+        return;
+    }
+
+    if (lid == 0u) {
+        for (uint b = 0u; b < 256u; b++)
+            localBase[b] = localHist[b] > 0u ? atomicAdd(globalBase[b], localHist[b]) : 0u;
     }
     barrier();
 
-    // Stable-ish scatter: atomic bump per bin (order within bin not guaranteed across
-    // iterations; good enough for material/mesh batching).
-    for (uint id = lid; id < n; id += 256u)
-    {
+    for (uint id = begin + lid; id < end; id += 256u) {
         uint key = inCulled[id].materialKey;
-        uint bin = (key >> (pc.digit * 8u)) & 255u;
-        uint dst = atomicAdd(shBase[bin], 1u);
-        if (dst < n)
-        {
+        uint bin = (key >> (digit * 8u)) & 255u;
+        uint dst = atomicAdd(localBase[bin], 1u);
+        if (dst < n) {
             DrawCommand cmd = inCmds[id];
             cmd.firstInstance = dst;
             outCmds[dst] = cmd;

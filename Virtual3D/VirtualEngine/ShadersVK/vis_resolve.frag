@@ -7,6 +7,7 @@
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 #extension GL_GOOGLE_include_directive : require
 #include "specular_aa.glsl"
+#include "vis_barycentric.glsl"
 
 layout(location = 0) out vec4 outLitColor;
 layout(location = 1) out vec4 outAlbedoRough;
@@ -196,7 +197,7 @@ vec2 GetUV(vec2 pixelPos, vec2 res, mat4 invProj, vec3 v0vs, vec3 v1vs, vec3 v2v
     return uv0 * b0 + uv1 * b1 + uv2 * b2;
 }
 
-bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
+bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize, vec2 samplePx,
               out vec4 lit, out vec4 albedoRough, out vec4 normalMetallic,
               out vec4 velocityAO, out float linearDepth) {
     const uint kOdoVisTag = 0x80000000u;
@@ -206,6 +207,7 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
     normalMetallic = vec4(0.0);
     velocityAO = vec4(0.0);
     linearDepth = 0.0;
+    float fluxErr = 0.0;
 
     if (vis.x == 0u)
         return false;
@@ -260,6 +262,9 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
         uint clusterIndex = primitiveID >> 8u;
         uint localTri = primitiveID & 255u;
         ClodCluster cluster = clodClusters[clusterIndex];
+        float scale = max(length(modelMat[0].xyz), max(length(modelMat[1].xyz), length(modelMat[2].xyz)));
+        // Stored error is half the geometric move. The shadow map is the full mesh.
+        fluxErr = cluster.selfError * 2.0 * scale;
         uint packed = clodTris[cluster.triOffset + localTri];
         i0 = clodVertexIds[cluster.vertexOffset + (packed & 255u)];
         i1 = clodVertexIds[cluster.vertexOffset + ((packed >> 8u) & 255u)];
@@ -291,6 +296,7 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
     f16vec3 N;
     f16vec3 T;
     f16vec3 B;
+    vec3 orientN;
     vec2 duv_dx;
     vec2 duv_dy;
     vec2 vel;
@@ -317,22 +323,22 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
     vec3 v1vs = (modelView * vec4(v1.pos, 1.0)).xyz;
     vec3 v2vs = (modelView * vec4(v2.pos, 1.0)).xyz;
 
-    // View Ray reconstruction — use resolve render size (half or full), not vis buffer extent
+    // View-ray barycentrics. The screen-space derivative form shaded every
+    // ground pixel with a full clip projection and was the Bench6 drop.
     vec2 res = push.uScreenSize;
-    vec2 pixelPos = gl_FragCoord.xy;
+    vec2 pixelPos = gl_FragCoord.xy + samplePx;
     float derivScale = max(max(res.x, res.y) / max(float(visSize.x), 1.0), 1.0);
     vec2 snc = (pixelPos / res) * 2.0 - 1.0;
     snc.y = -snc.y;
-    
+
     vec4 target = resData.uInverseProjection * vec4(snc, 1.0, 1.0);
     vec3 viewRay = normalize(target.xyz / target.w);
 
-    // Ray-Triangle Plane Intersection
     vec3 e1 = v1vs - v0vs;
     vec3 e2 = v2vs - v0vs;
     vec3 triN = cross(e1, e2);
     float area = length(triN);
-    vec3 N_plane = triN / area;
+    vec3 N_plane = area > 1e-12 ? triN / area : vec3(0.0, 0.0, 1.0);
 
     float denom = dot(viewRay, N_plane);
     if (abs(denom) < 1e-6)
@@ -341,30 +347,30 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
     float t = dot(v0vs, N_plane) / denom;
     vec3 P = viewRay * t;
 
-    // 3D Barycentrics
-    float b1 = dot(cross(v2vs - P, v0vs - P), N_plane) / area;
-    float b2 = dot(cross(v0vs - P, v1vs - P), N_plane) / area;
+    float b1 = dot(cross(v2vs - P, v0vs - P), N_plane) / max(area, 1e-12);
+    float b2 = dot(cross(v0vs - P, v1vs - P), N_plane) / max(area, 1e-12);
     float b0 = 1.0 - b1 - b2;
+    bool baryOutside = b0 < -0.02 || b1 < -0.02 || b2 < -0.02
+        || b0 > 1.02 || b1 > 1.02 || b2 > 1.02;
 
     uv = v0.uv * b0 + v1.uv * b1 + v2.uv * b2;
     vec3 modelNormal = normalize(v0.normal * b0 + v1.normal * b1 + v2.normal * b2);
     vec3 modelTangent = normalize(v0.tangent * b0 + v1.tangent * b1 + v2.tangent * b2);
-    
-    // Transform normals to View Space
+
     mat3 normalMat = mat3(resData.uView) * mat3(normalMatrixMat);
     N = f16vec3(normalize(normalMat * modelNormal));
     T = f16vec3(normalize(normalMat * modelTangent));
+    vec3 nVs = vec3(N);
+    float rawAgree = area > 1e-12 ? dot(nVs, N_plane) : 1.0;
+    orientN = normalize(nVs);
+    N = f16vec3(orientN);
     B = f16vec3(normalize(cross(vec3(N), vec3(T))));
 
-    // --- Stable Analytic Derivatives for Mipmapping ---
-    float d_plane = dot(v0vs, N_plane);
-    vec2 uv_dx = GetUV(pixelPos + vec2(derivScale, 0.0), res, resData.uInverseProjection, v0vs, v1vs, v2vs, N_plane, area, v0.uv, v1.uv, v2.uv, d_plane);
-    vec2 uv_dy = GetUV(pixelPos + vec2(0.0, derivScale), res, resData.uInverseProjection, v0vs, v1vs, v2vs, N_plane, area, v0.uv, v1.uv, v2.uv, d_plane);
-    duv_dx = uv_dx - uv;
-    duv_dy = uv_dy - uv;
-    // GetUV already clamps barycentrics so offset rays cannot explode UVs into the
-    // coarsest mip. Do NOT clamp duv further — a tight kMaxDuv forced fine mips on
-    // every silhouette (white fringe + texture bandwidth / FPS cliff) with FSR off.
+    float dPlane = dot(v0vs, N_plane);
+    vec2 uvDx = GetUV(pixelPos + vec2(derivScale, 0.0), res, resData.uInverseProjection, v0vs, v1vs, v2vs, N_plane, max(area, 1e-12), v0.uv, v1.uv, v2.uv, dPlane);
+    vec2 uvDy = GetUV(pixelPos + vec2(0.0, derivScale), res, resData.uInverseProjection, v0vs, v1vs, v2vs, N_plane, max(area, 1e-12), v0.uv, v1.uv, v2.uv, dPlane);
+    duv_dx = uvDx - uv;
+    duv_dy = uvDy - uv;
     linearDepth = abs(P.z);
 
     // FSR/AMD convention: prevUV = currUV + MV  ⇒  MV = prevUV − currUV (UV space).
@@ -403,7 +409,31 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
         f16vec3 tangentNormal = f16vec3(textureGrad(uTextures[nonuniformEXT(mat.normalMapIdx)], uv, duv_dx, duv_dy).xyz) * 2.0hf - 1.0hf;
         if (length(tangentNormal) > 0.01hf) {
             N = normalize(TBN * tangentNormal);
+            if (dot(vec3(N), orientN) < 0.0)
+                N = -N;
         }
+    }
+
+    // Render → Normal check. Lighting is skipped so the color is the measurement.
+    // Magenta: the pixel is not inside the triangle the vis id names.
+    // Yellow: the vertex normal is more than 60° off this face.
+    // Otherwise: the world normal that lighting uses (red +X, green up, blue +Z).
+    if ((push.uEnableTileSkip & 8u) != 0u) {
+        bool outside = baryOutside;
+        vec3 col;
+        if (outside)
+            col = vec3(0.35, 0.0, 0.35);
+        else if (rawAgree < 0.5)
+            col = vec3(0.35, 0.35, 0.0);
+        else {
+            vec3 nWorld = transpose(mat3(resData.uView)) * normalize(vec3(N));
+            col = nWorld * 0.15 + vec3(0.15);
+        }
+        lit = vec4(col, 1.0);
+        albedoRough = vec4(col, 1.0);
+        normalMetallic = vec4(normalize(vec3(N)) * 0.5 + 0.5, -2.0);
+        velocityAO = vec4(vel, 1.0, 1.0);
+        return true;
     }
 
     f16vec4 albedo = f16vec4(pow(mat.albedoColor.rgb, vec3(2.2)), float16_t(mat.albedoColor.a));
@@ -485,12 +515,17 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
     // AO stays in 0..1. Moving meshes add 2 so the puddle pass can ignore them
     // without touching bridge pixels (those stay <= 1).
     float moving = ((instanceFlags & 4u) != 0u) ? 1.0 : 0.0;
-    velocityAO = vec4(vel, skipEnv, float(ao) + moving * 2.0);
+    // z magnitude is 1 + the Flux surface error (world units). Sign is the IBL skip flag.
+    float mag = 1.0 + max(fluxErr, 0.0);
+    velocityAO = vec4(vel, skipEnv > 0.5 ? -mag : mag, float(ao) + moving * 2.0);
     return true;
 }
 
 vec4 EncodeSkipEnvCoverage(vec4 velocityAO, float coverage)
 {
+    // ShadeVis already packed z as sign * (1 + Flux error). Leave that intact.
+    if (abs(velocityAO.z) > 1.01)
+        return velocityAO;
     float skip = velocityAO.z > 0.5 ? 1.0 : 0.0;
     velocityAO.z = (skip > 0.5 ? -1.0 : 1.0) * clamp(coverage, 0.0, 1.0);
     return velocityAO;
@@ -540,7 +575,7 @@ void main() {
         uvec2 vis = imageLoad(uVisBuffer, screenCoord).xy;
         vec4 lit, albedoRough, normalMetallic, velocityAO;
         float linearDepth;
-        if (!ShadeVis(vis, screenCoord, visSize, lit, albedoRough, normalMetallic, velocityAO, linearDepth))
+        if (!ShadeVis(vis, screenCoord, visSize, vec2(0.0), lit, albedoRough, normalMetallic, velocityAO, linearDepth))
             discard;
         outLitColor = lit;
         outAlbedoRough = albedoRough;
@@ -550,11 +585,12 @@ void main() {
         return;
     }
 
-    // MSAA: collect unique non-zero vis.x with sample-count weights (cap 8).
-    // Do NOT encode empty samples as sky coverage — those samples are often terrain
-    // (drawn later). Sky AA uses post-opaque MSAA depth clear fraction in skybox.frag.
+    // Each sample carries its own triangle. Matching only the instance id kept
+    // the first sample's triangle and shaded it at the pixel center, so a cable
+    // one pixel wide was painted with whichever edge the first sample hit.
     uvec2 uniqueVis[8];
     uint uniqueWeights[8];
+    int uniqueSample[8];
     int uniqueCount = 0;
 
     for (int s = 0; s < kMaxMsaa; ++s) {
@@ -565,7 +601,7 @@ void main() {
 
         int found = -1;
         for (int u = 0; u < uniqueCount; ++u) {
-            if (uniqueVis[u].x == vis.x) {
+            if (uniqueVis[u] == vis) {
                 found = u;
                 break;
             }
@@ -575,6 +611,7 @@ void main() {
         } else if (uniqueCount < 8) {
             uniqueVis[uniqueCount] = vis;
             uniqueWeights[uniqueCount] = 1u;
+            uniqueSample[uniqueCount] = s;
             uniqueCount++;
         }
     }
@@ -585,7 +622,7 @@ void main() {
     vec4 lit, albedoRough, normalMetallic, velocityAO;
     float linearDepth;
     if (uniqueCount == 1) {
-        if (!ShadeVis(uniqueVis[0], screenCoord, visSize, lit, albedoRough, normalMetallic, velocityAO, linearDepth))
+        if (!ShadeVis(uniqueVis[0], screenCoord, visSize, MsaaSampleOffset(uniqueSample[0], sampleCount), lit, albedoRough, normalMetallic, velocityAO, linearDepth))
             discard;
         outLitColor = lit;
         outAlbedoRough = albedoRough;
@@ -604,7 +641,7 @@ void main() {
 
     for (int u = 0; u < 8; ++u) {
         if (u >= uniqueCount) break;
-        if (!ShadeVis(uniqueVis[u], screenCoord, visSize, lit, albedoRough, normalMetallic, velocityAO, linearDepth))
+        if (!ShadeVis(uniqueVis[u], screenCoord, visSize, MsaaSampleOffset(uniqueSample[u], sampleCount), lit, albedoRough, normalMetallic, velocityAO, linearDepth))
             continue;
 
         float w = float(uniqueWeights[u]);

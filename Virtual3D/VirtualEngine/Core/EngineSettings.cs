@@ -933,14 +933,9 @@ namespace Virtual3D.Core
         {
             GameRenderer.SceneMsaaQuality = ToMsaa(Current._sceneAntiAliasing);
             GameRenderer.GameGuiMsaaQuality = ToMsaa(Current._guiAntiAliasing);
-            try
-            {
-                VulkanRTManager.Current?.EnsureSceneMsaaImages();
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[EngineSettings] EnsureSceneMsaaImages failed: {ex.Message}");
-            }
+            // Do not destroy the MSAA images here. This runs on the settings thread
+            // while a frame is still sampling them, and the driver times out.
+            // The render thread recreates them after that frame's fence (EnsureSceneMsaaVisPipelines).
         }
 
         /// <summary>

@@ -15,7 +15,13 @@ namespace Virtual3D.Draw
         private readonly List<VSMSceneObject> _vsmObjects = new();
         private readonly List<int> _vsmDynamicSlots = new();
         private readonly List<int> _vsmDynamicEntities = new();
+        private readonly List<int> _vsmStaticSlots = new();
+        private readonly List<int> _vsmStaticEntities = new();
+        private readonly List<int> _vsmStaticGrids = new();
         private uint _vsmCachedEpoch = uint.MaxValue;
+        private bool _vsmMarkReady;
+        private Matrix4 _vsmMarkView = Matrix4.Identity;
+        private Matrix4 _vsmMarkProj = Matrix4.Identity;
         private uint _vsmCachedDynamicPoseSerial = uint.MaxValue;
         private uint _vsmCachedStaticPoseSerial = uint.MaxValue;
         private bool _fluxShadowActive;
@@ -61,7 +67,8 @@ namespace Virtual3D.Draw
 
             // Geometry epoch = add/remove/mesh change → rebuild static + dynamic lists.
             // Dynamic pose → refresh dynamic Model/AABB only (dirty pages, no full static wipe).
-            // Static pose → intentionally ignored: MovementType.Static shadows never follow moves.
+            // Static pose (a door slide, a gizmo) → same dirty-page refresh. The closed door
+            // used to stay in the clipmap and keep the sun out of the room.
             uint dynSerial = GameGraph.ShadowDynamicPoseSerial;
             uint staticSerial = GameGraph.ShadowStaticPoseSerial;
             if (_vsmCachedEpoch != _shadowGeometryEpoch)
@@ -70,15 +77,19 @@ namespace Virtual3D.Draw
                 _vsmCachedDynamicPoseSerial = dynSerial;
                 _vsmCachedStaticPoseSerial = staticSerial;
             }
-            else if (_vsmCachedDynamicPoseSerial != dynSerial)
+            else
             {
-                RefreshVsmDynamics(registry);
-                _vsmCachedDynamicPoseSerial = dynSerial;
-            }
-            else if (_vsmCachedStaticPoseSerial != staticSerial)
-            {
-                // Absorb the serial so we do not spin; leave _vsmObjects static Models alone.
-                _vsmCachedStaticPoseSerial = staticSerial;
+                // Both can move in one frame. A dynamic player must not swallow the door.
+                if (_vsmCachedDynamicPoseSerial != dynSerial)
+                {
+                    RefreshVsmDynamics(registry);
+                    _vsmCachedDynamicPoseSerial = dynSerial;
+                }
+                if (_vsmCachedStaticPoseSerial != staticSerial)
+                {
+                    RefreshVsmStatics(registry);
+                    _vsmCachedStaticPoseSerial = staticSerial;
+                }
             }
 
             if (_vsmClipmapFailed)
@@ -101,12 +112,29 @@ namespace Virtual3D.Draw
             clip.PrepareFluxPageDraws = null;
             clip.DrawFluxPageClusters = null;
             clip.ForceFluxPageRebuild = FluxShadowPagesNeedRebuild();
+            // Receiver marking needs this frame's depth, which exists only on the Flux path
+            // that runs after the visibility pass. Flux off records shadows earlier, so it
+            // keeps the whole clipmap window. Sharing the mark left far spheres unfilled.
+            bool fluxDirectional = GameRenderer.MeshletsEnabled && GameRenderer.MeshletFlux;
+            clip.MarkFromReceivers = false;
+            if (fluxDirectional && _vsmMarkReady && _rt.MainDepthView.Handle != 0 && ActiveRasterWidth > 0 && ActiveRasterHeight > 0
+                && _mainDepthLayout == ImageLayout.ShaderReadOnlyOptimal)
+            {
+                clip.MarkFromReceivers = true;
+                clip.ReceiverDepth = _rt.MainDepthView;
+                clip.ReceiverSampler = _rt.NearestSampler;
+                clip.ReceiverInvView = _vsmMarkView.Inverted();
+                clip.ReceiverInvProj = _vsmMarkProj.Inverted();
+                clip.ReceiverWidth = (uint)ActiveRasterWidth;
+                clip.ReceiverHeight = (uint)ActiveRasterHeight;
+            }
             clip.ActiveCommand = cmd;
             clip.IndexBuffer = ((GPUBufferVK)_globalIndexBuffer).VkBuffer;
             clip.FrameSlot = _frameIndex % VSMLimits.Frames;
             try
             {
-                clip.UpdateAndRender(lights, _vsmObjects, _rt.CurrentCamPos);
+                Vector3 camForward = -_currentView.Row2.Xyz;
+                clip.UpdateAndRender(lights, _vsmObjects, _rt.CurrentCamPos, camForward);
             }
             catch (Exception ex)
             {
@@ -123,6 +151,9 @@ namespace Virtual3D.Draw
             _vsmObjects.Clear();
             _vsmDynamicSlots.Clear();
             _vsmDynamicEntities.Clear();
+            _vsmStaticSlots.Clear();
+            _vsmStaticEntities.Clear();
+            _vsmStaticGrids.Clear();
             EnsureShadowCasterEntityList(registry);
             for (int i = 0; i < _shadowCasterEntitiesScratch.Count && _vsmObjects.Count < VSMLimits.MaxInstances; i++)
             {
@@ -142,6 +173,16 @@ namespace Virtual3D.Draw
             }
         }
 
+        private void RefreshVsmStatics(ECSRegistry registry)
+        {
+            for (int i = 0; i < _vsmStaticEntities.Count; i++)
+            {
+                if (!TryMakeVsmObject(registry, _vsmStaticEntities[i], _vsmStaticGrids[i], out var obj))
+                    continue;
+                _vsmObjects[_vsmStaticSlots[i]] = obj;
+            }
+        }
+
         private void AppendVsmObjects(ECSRegistry registry, int entity)
         {
             ref var renderable = ref registry.Renderables[entity];
@@ -154,6 +195,12 @@ namespace Virtual3D.Draw
                 {
                     _vsmDynamicSlots.Add(_vsmObjects.Count);
                     _vsmDynamicEntities.Add(entity);
+                }
+                else
+                {
+                    _vsmStaticSlots.Add(_vsmObjects.Count);
+                    _vsmStaticEntities.Add(entity);
+                    _vsmStaticGrids.Add(gi);
                 }
                 _vsmObjects.Add(obj);
             }

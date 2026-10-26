@@ -7,6 +7,7 @@
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 #extension GL_GOOGLE_include_directive : require
 #include "specular_aa.glsl"
+#include "vis_barycentric.glsl"
 
 layout(location = 0) out vec4 outColor;
 
@@ -314,44 +315,46 @@ void main() {
 
     vec2 res = push.uScreenSize;
     vec2 pixelPos = gl_FragCoord.xy;
-    float derivScale = max(max(res.x, res.y) / max(float(visSize.x), 1.0), 1.0);
-    vec2 snc = (pixelPos / res) * 2.0 - 1.0;
-    snc.y = -snc.y;
+    vec2 pixelNdc = (pixelPos / res) * 2.0 - 1.0;
+    pixelNdc.y = -pixelNdc.y;
 
-    vec4 target = resData.uInverseProjection * vec4(snc, 1.0, 1.0);
-    vec3 viewRay = normalize(target.xyz / target.w);
-
-    vec3 e1 = v1vs - v0vs;
-    vec3 e2 = v2vs - v0vs;
-    vec3 triN = cross(e1, e2);
-    float area = length(triN);
-    vec3 N_plane = triN / area;
-
-    float denom = dot(viewRay, N_plane);
-    if (abs(denom) < 1e-6) discard;
-
-    float t = dot(v0vs, N_plane) / denom;
-    vec3 P = viewRay * t;
-
-    float b1 = dot(cross(v2vs - P, v0vs - P), N_plane) / area;
-    float b2 = dot(cross(v0vs - P, v1vs - P), N_plane) / area;
-    float b0 = 1.0 - b1 - b2;
+    vec4 c0 = resData.uProjection * vec4(v0vs, 1.0);
+    vec4 c1 = resData.uProjection * vec4(v1vs, 1.0);
+    vec4 c2 = resData.uProjection * vec4(v2vs, 1.0);
+    BarycentricDeriv bary = CalcFullBary(c0, c1, c2, pixelNdc, res);
+    bary.lambda = BaryOnTriangle(c0, c1, c2, pixelNdc, bary.lambda);
+    float b0 = bary.lambda.x;
+    float b1 = bary.lambda.y;
+    float b2 = bary.lambda.z;
 
     vec2 uv = v0.uv * b0 + v1.uv * b1 + v2.uv * b2;
-    vec3 modelNormal = normalize(v0.normal * b0 + v1.normal * b1 + v2.normal * b2);
-    vec3 modelTangent = normalize(v0.tangent * b0 + v1.tangent * b1 + v2.tangent * b2);
+    vec3 modelNormal = v0.normal * b0 + v1.normal * b1 + v2.normal * b2;
+    float normalLen = length(modelNormal);
+    if (normalLen < 1e-8)
+        modelNormal = v0.normal;
+    else
+        modelNormal = modelNormal / normalLen;
+    vec3 modelTangent = v0.tangent * b0 + v1.tangent * b1 + v2.tangent * b2;
+    if (dot(modelTangent, modelTangent) < 1e-8)
+        modelTangent = v0.tangent;
+    else
+        modelTangent = normalize(modelTangent);
 
     mat3 normalMat = mat3(resData.uView) * mat3(normalMatrixMat);
     vec3 N = normalize(normalMat * modelNormal);
     vec3 T = normalize(normalMat * modelTangent);
+    vec3 orientN = N;
     vec3 B = normalize(cross(N, T));
     mat3 vTBN = mat3(T, B, N);
 
-    float d_plane = dot(v0vs, N_plane);
-    vec2 uv_dx = GetUV(pixelPos + vec2(derivScale, 0.0), res, resData.uInverseProjection, v0vs, v1vs, v2vs, N_plane, area, v0.uv, v1.uv, v2.uv, d_plane);
-    vec2 uv_dy = GetUV(pixelPos + vec2(0.0, derivScale), res, resData.uInverseProjection, v0vs, v1vs, v2vs, N_plane, area, v0.uv, v1.uv, v2.uv, d_plane);
-    vec2 duv_dx = uv_dx - uv;
-    vec2 duv_dy = uv_dy - uv;
+    vec3 uvX = vec3(v0.uv.x, v1.uv.x, v2.uv.x);
+    vec3 uvY = vec3(v0.uv.y, v1.uv.y, v2.uv.y);
+    vec2 duv_dx = vec2(dot(uvX, bary.ddx), dot(uvY, bary.ddx));
+    vec2 duv_dy = vec2(dot(uvX, bary.ddy), dot(uvY, bary.ddy));
+    vec2 uvAcrossX = dFdx(uv);
+    vec2 uvAcrossY = dFdy(uv);
+    if (!GradOk(duv_dx)) duv_dx = uvAcrossX;
+    if (!GradOk(duv_dy)) duv_dy = uvAcrossY;
 
     if ((push.uEnableTileSkip & 4u) != 0u) {
         outColor = vec4(0.82, 0.85, 0.88, 1.0);
@@ -367,6 +370,8 @@ void main() {
         vec3 tangentNormal = textureGrad(uTextures[nonuniformEXT(mat.normalMapIdx)], uv, duv_dx, duv_dy).xyz * 2.0 - 1.0;
         if (length(tangentNormal) > 0.01) {
             N = normalize(vTBN * tangentNormal);
+            if (dot(N, orientN) < 0.0)
+                N = -N;
         }
     }
 

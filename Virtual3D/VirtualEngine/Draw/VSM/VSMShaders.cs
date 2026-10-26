@@ -11,6 +11,7 @@ namespace Virtual3D.Draw.VSM
         public const string DepthVert = "vsm_page_depth.vert";
         public const string DepthFrag = "vsm_page_depth.frag";
         public const string Evaluate = "vsm_directional_eval.glsl";
+        public const string Mark = "vsm_page_mark.comp";
 
         public static void CompileAll()
         {
@@ -19,6 +20,7 @@ namespace Virtual3D.Draw.VSM
             Compile(Finalize);
             Compile(DepthVert);
             Compile(DepthFrag);
+            Compile(Mark);
         }
 
         private static void Compile(string fileName)

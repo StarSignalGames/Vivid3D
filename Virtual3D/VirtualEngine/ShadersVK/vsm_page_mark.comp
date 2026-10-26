@@ -1,0 +1,69 @@
+#version 450
+
+// One thread per depth pixel. Marks the clipmap page the lighting shader would
+// sample, plus the neighbouring pages, so a scrolled edge is ready when the
+// receiver is on screen. Pages behind the camera stay empty.
+
+layout(std430, set = 0, binding = 0) buffer Marks { uint marks[]; };
+
+layout(set = 0, binding = 1) uniform sampler2D uDepth;
+
+layout(std430, set = 0, binding = 2) readonly buffer MarkParams {
+    mat4 invView;
+    mat4 invProj;
+    vec4 right;
+    vec4 up;
+    vec4 level0;
+    vec4 level1;
+    vec4 level2;
+    vec4 level3;
+    vec4 size;
+} push;
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void Mark(int level, int worldX, int worldY) {
+    vec4 info = level == 0 ? push.level0 : level == 1 ? push.level1 : level == 2 ? push.level2 : push.level3;
+    int originX = int(info.x);
+    int originY = int(info.y);
+    if (worldX < originX || worldY < originY || worldX >= originX + 8 || worldY >= originY + 8)
+        return;
+    uint localX = uint(worldX & 7);
+    uint localY = uint(worldY & 7);
+    atomicOr(marks[uint(level) * 64u + localY * 8u + localX], 1u);
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= int(push.size.x) || p.y >= int(push.size.y))
+        return;
+    float depth = texelFetch(uDepth, p, 0).r;
+    if (depth >= 1.0)
+        return;
+
+    vec2 snc = (vec2(p) + 0.5) / max(push.size.xy, vec2(1.0)) * 2.0 - 1.0;
+    snc.y = -snc.y;
+    vec4 viewPos = push.invProj * vec4(snc, depth, 1.0);
+    viewPos.xyz /= max(viewPos.w, 1e-6);
+    vec3 world = (push.invView * vec4(viewPos.xyz, 1.0)).xyz;
+    float r = dot(world, push.right.xyz);
+    float u = dot(world, push.up.xyz);
+
+    for (int level = 0; level < 4; level++) {
+        vec4 info = level == 0 ? push.level0 : level == 1 ? push.level1 : level == 2 ? push.level2 : push.level3;
+        float pageWorld = max(info.z, 1e-4);
+        int worldX = int(floor(r / pageWorld));
+        int worldY = int(floor(u / pageWorld));
+        int originX = int(info.x);
+        int originY = int(info.y);
+        if (worldX < originX || worldY < originY || worldX >= originX + 8 || worldY >= originY + 8)
+            continue;
+        // Two pages of slack. Ultra pages are a few units wide, so a one-page
+        // miss left spheres with no shadow.
+        for (int dy = -2; dy <= 2; dy++) {
+            for (int dx = -2; dx <= 2; dx++)
+                Mark(level, worldX + dx, worldY + dy);
+        }
+        return;
+    }
+}

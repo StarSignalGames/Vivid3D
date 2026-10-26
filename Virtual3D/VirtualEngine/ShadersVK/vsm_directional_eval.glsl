@@ -134,20 +134,22 @@ float EvaluateDirectionalVSM(uint lightIndex, vec3 worldPos, vec3 normal, float 
     float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
     float tanTheta = min(sinTheta / max(cosTheta, 1e-3), 8.0);
 
-    // Classic receiver bias: constant + slope-scaled, both in world units, then → NDC.
-    // Scales with clipmap level-0 texel so Ultra/Low stay consistent.
+    // Near texel, used only to keep the sample on the receiver.
     float worldTexel0 = pageWorld0 / pageRes;
-    // lodSlack is the Flux surface error at this receiver (pixels / focal * distance).
-    // The cached page keeps the full mesh. A coarser view is allowed to sit that far
-    // off it, which is the High Performance self-shadow. Quality stays near one pixel.
-    float slack = max(lodSlack, 0.0);
-    float biasWorld = userBias + worldTexel0 * (0.5 + tanTheta) + slack;
-    vec3 samplePos = worldPos + normal * (worldTexel0 * 0.5 + slack);
+    // lodSlack is this receiver's Flux geometric error in world units.
+    // Each coarser cut stores the max step, not the sum, so a High Performance
+    // facet sits further inside the full-mesh shadow than that one number.
+    // Three covers those steps. A leaf is zero, so a real shadow on the ground
+    // is not lifted. Do not also scale this by the clipmap level.
+    float slack = max(lodSlack, 0.0) * 3.0;
+    // Grazing decks used to scale this without a cap, then the coarser ring
+    // multiplied it again and a stop sign's shadow compared as lit.
+    float slopeTexels = min(0.5 + tanTheta, 6.0);
+    vec3 samplePos = worldPos + normal * (worldTexel0 * 0.5);
 
     float r = dot(samplePos, right);
     float u = dot(samplePos, upv);
     float depthRange = max(depth.y, 0.001);
-    float depthBiasNdc = max(biasWorld / depthRange, 1e-6);
 
     for (uint level = 0u; level < 4u; level++) {
         vec4 info = uVsmLights[base + 4u + level];
@@ -171,9 +173,10 @@ float EvaluateDirectionalVSM(uint lightIndex, vec3 worldPos, vec3 normal, float 
         if (receiver < 0.0 || receiver > 1.0)
             continue;
 
-        // Per-level bias: coarser pages need a proportional bump.
-        float levelScale = pageWorld / pageWorld0;
-        float bias = depthBiasNdc * max(levelScale, 1.0);
+        // This page's own texel. Do not scale the constant or the Flux slack
+        // by the level — that erased short shadows on the second ring.
+        float worldTexel = pageWorld / pageRes;
+        float bias = max((userBias + worldTexel * slopeTexels + slack) / depthRange, 1e-6);
 
         float visibility;
         if (softTier < 0.5) {

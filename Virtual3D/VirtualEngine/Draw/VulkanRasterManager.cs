@@ -340,6 +340,9 @@ namespace Virtual3D.Draw
             LastGpuResolveMs = SceneGpuSpanMs(timestamps, SceneGpuStamp.ResolveStart, SceneGpuStamp.ResolveEnd, _sceneGpuTimestampPeriodNs);
 
             float fps = GameRenderer.ViewportFramesPerSecond;
+            int fluxState = (GameRenderer.MeshletsEnabled ? 1 : 0)
+                | (GameRenderer.MeshletFlux ? 2 : 0)
+                | (_clusterLodReady ? 4 : 0);
             BenchGpuTiming.Tick(
                 fps,
                 LastCullCulled,
@@ -349,7 +352,12 @@ namespace Virtual3D.Draw
                 LastGpuVisMs,
                 LastGpuResolveMs,
                 LastGpuDeferredMs,
-                LastGpuCsmMs);
+                LastGpuCsmMs,
+                LastFluxOriginalTris,
+                LastFluxDrawnTris,
+                _clusterJobs.Count,
+                fluxState,
+                _fluxSkipNote);
         }
 
         private Matrix4 _lastClusterView = Matrix4.Identity;
@@ -3450,6 +3458,9 @@ namespace Virtual3D.Draw
             string vsmInc = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "vsm_shadow.glsl");
             if (File.Exists(vsmInc))
                 srcTicks = Math.Max(srcTicks, File.GetLastWriteTimeUtc(vsmInc).Ticks);
+            string vsmEval = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "vsm_directional_eval.glsl");
+            if (File.Exists(vsmEval))
+                srcTicks = Math.Max(srcTicks, File.GetLastWriteTimeUtc(vsmEval).Ticks);
             bool needLean = !File.Exists(lean) || File.GetLastWriteTimeUtc(lean).Ticks < srcTicks;
             bool needVol = !File.Exists(vol) || File.GetLastWriteTimeUtc(vol).Ticks < srcTicks;
             if (!needLean && !needVol)
@@ -4996,6 +5007,7 @@ namespace Virtual3D.Draw
                     DestroyMsaaDepthMinResolve();
                 UpdateResolveDescriptorSet(0);
                 UpdateResolveDescriptorSet(1);
+                SyncClusterVisSampleCount();
                 _rasterDescriptorDirty[0] |= RasterDescriptorDirty.Skybox;
                 _rasterDescriptorDirty[1] |= RasterDescriptorDirty.Skybox;
                 _pendingSceneMsaaPipelineRecreate = false;
@@ -5860,14 +5872,6 @@ namespace Virtual3D.Draw
                 {
                     DispatchClusterLodCull(cmd, view, vulkanProj);
                     ClaimClusterHardwareDraws(cmd);
-                    if (_fluxDirectionalDeferred && !_waterPlanarPassActive
-                        && _shadowRegistryThisFrame != null && _shadowLightIndicesThisFrame != null)
-                    {
-                        _fluxDirectionalDeferred = false;
-                        if (!_clusterDispatchThisFrame)
-                            WriteFluxWins(_frameIndex, 0);
-                        RenderDirectionalClipmaps(cmd, _shadowRegistryThisFrame, _shadowLightIndicesThisFrame);
-                    }
                     BeginHalRendering(cmd, &renderingInfo);
 
                     var viewport = new Viewport(0, (float)ActiveRasterHeight, (float)ActiveRasterWidth, -(float)ActiveRasterHeight, 0, 1);
@@ -5973,6 +5977,9 @@ namespace Virtual3D.Draw
                 // Depth transitioned to ShaderReadOnly for Resolve pass
                 TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);
             }
+            _vsmMarkView = view;
+            _vsmMarkProj = vulkanProj;
+            _vsmMarkReady = !useMsaa && _mainDepthLayout == ImageLayout.ShaderReadOnlyOptimal;
 
             // SYNC: Ensure Visibility Buffer writes are finished and visible to the Resolve pass (which reads it as a storage image)
             var visBarrier = new ImageMemoryBarrier
@@ -6374,7 +6381,8 @@ namespace Virtual3D.Draw
             {
                 _culledInstanceBuffers[frameIdx]?.Dispose();
                 _culledInstanceBuffers[frameIdx] = CreateBuffer(size,
-                    BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+                    BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit | BufferUsageFlags.TransferSrcBit | BufferUsageFlags.TransferDstBit,
+                    MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
             }
         }
 
@@ -7606,6 +7614,13 @@ namespace Virtual3D.Draw
                     return;
 
                 var inst = _instanceDataList[i];
+                if (inst.Model != model)
+                {
+                    if (IsBvhStaticInstance(inst.Flags))
+                        System.Threading.Interlocked.Exchange(ref _bvhStaticMatricesDirty, 1);
+                    else
+                        System.Threading.Interlocked.Exchange(ref _bvhDynMatricesDirty, 1);
+                }
                 inst.Model = model;
                 inst.NormalMatrix = normalMatrix;
                 inst.PrevModel = prevModel;
@@ -8769,6 +8784,9 @@ namespace Virtual3D.Draw
             }
 
             uint tileSkip = GameRenderer.ResolveTileSkip ? 1u : 0u;
+            bool normalCheck = GameRenderer.ViewportRenderMode == ViewportRenderMode.NormalCheck;
+            if (normalCheck)
+                tileSkip |= GameRenderer.ViewportNormalCheckResolveBit;
             bool odoWireframeTint = GameRenderer.OdoDebugWireframe && _odoVisWireframePipeline.Handle != 0;
             bool viewportWireframe = GameRenderer.ViewportRenderMode == ViewportRenderMode.Wireframe;
             // Hoisted so custom-material loop can reuse them.
@@ -8781,7 +8799,7 @@ namespace Virtual3D.Draw
             SetGraphicsDepthCullState(cmd, false, false, CullModeFlags.None);
             bool resolveByNative = VirtualRenderNative.UsesNative(VirtualRenderNative.PassResolve)
                 && TryRecordResolveNative(cmd, halfResResolve, passW, passH, visScale, tileSkip, odoWireframeTint, viewportWireframe);
-            bool resolveByRust = !resolveByNative && !_waterPlanarPassActive && !HasOdoCandidates && !viewportWireframe && GameRenderer.ViewportRenderMode != ViewportRenderMode.Shaded && TryRecordResolveRust(cmd, halfResResolve, passW, passH, visScale, tileSkip);
+            bool resolveByRust = !resolveByNative && !_waterPlanarPassActive && !HasOdoCandidates && !viewportWireframe && !normalCheck && GameRenderer.ViewportRenderMode != ViewportRenderMode.Shaded && TryRecordResolveRust(cmd, halfResResolve, passW, passH, visScale, tileSkip);
             if (!resolveByNative && !resolveByRust)
             {
                 BeginHalRendering(cmd, &renderingInfo);
@@ -9454,10 +9472,11 @@ namespace Virtual3D.Draw
 
             ProcessPendingPipelineBuilds();
 
-            // Bypass depth filter (Hi-Z culling) if camera is moving or rotating to prevent shimmering.
-            // Also when casters move with a static camera: prev-frame Hi-Z still has the mesh at
-            // its old depth, so the new pose fails occlusion and the moving node flickers
-            // between current/previous (rest of the scene looks fine).
+            // The depth pyramid is the previous frame, built after shading. While the camera
+            // moves it does not match the new view, so occlusion stays off for that frame.
+            // Leaves that were visible are still drawn on the first settled frame; the frame
+            // after that is the list later frames reuse. Casters that move with a static
+            // camera also bypass: the pyramid still has the mesh at its old depth.
             if (view != _prevView)
             {
                 _bypassHiZFrames = HiZBypassFramesOnCameraMove;
@@ -9593,6 +9612,7 @@ namespace Virtual3D.Draw
             _shadowRegistryThisFrame = registry;
             _clusterDispatchThisFrame = false;
             _fluxDirectionalDeferred = false;
+            _vsmMarkReady = false;
             _excludeLightmappedShadowCasters = false;
             _shadowCasterListFrame = -1;
             _earlyShadowSubmittedThisFrame = false;
@@ -9693,6 +9713,7 @@ namespace Virtual3D.Draw
 
             // Traditional shadows: either already submitted on the early CB (overlap with cluster),
             // or recorded here for tool previews / sync-disabled paths.
+            _vsmMarkReady = false;
             if (!_earlyShadowSubmittedThisFrame && !_minimalToolPreview && hasSceneGeo)
             {
                 _excludeLightmappedShadowCasters = false;
@@ -9743,7 +9764,8 @@ namespace Virtual3D.Draw
             if (_fluxDirectionalDeferred && _shadowRegistryThisFrame != null && _shadowLightIndicesThisFrame != null)
             {
                 _fluxDirectionalDeferred = false;
-                WriteFluxWins(_frameIndex, 0);
+                if (!_clusterDispatchThisFrame)
+                    WriteFluxWins(_frameIndex, 0);
                 RenderDirectionalClipmaps(cmd, _shadowRegistryThisFrame, _shadowLightIndicesThisFrame);
             }
 

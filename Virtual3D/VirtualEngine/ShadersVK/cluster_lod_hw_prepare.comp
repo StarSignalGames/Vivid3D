@@ -22,6 +22,10 @@ struct ClusterJob {
     uint clusterBegin;
     uint leafCount;
     uint totalCount;
+    uint originalTris;
+    uint selectedTris;
+    uint leafTris;
+    uint pad;
 };
 
 struct IndexedDraw {

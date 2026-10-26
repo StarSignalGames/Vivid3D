@@ -54,6 +54,7 @@ layout(std430, set = 0, binding = 9) readonly buffer FluxDirty {
     uint fluxPad2;
     DirtyBox fluxBoxes[];
 };
+layout(std430, set = 0, binding = 10) readonly buffer Marks { uint marks[]; };
 
 layout(push_constant) uniform Push {
     vec4 orientation;
@@ -145,6 +146,19 @@ void main() {
         }
     }
     sNeedDynamic[i] = hit ? 1u : 0u;
+    // Off-screen pages are not drawn. A page that still needs a redraw keeps state 2
+    // so the frame it becomes visible fills it, instead of showing a stale depth.
+    bool want = sNeedAlloc[i] != 0u || sNeedStatic[i] != 0u || sNeedDynamic[i] != 0u;
+    bool resident = page.physical != 0xFFFFFFFFu && page.worldX == req.worldX && page.worldY == req.worldY;
+    if (marks[i] == 0u) {
+        if (want && resident)
+            page.state = 2u;
+        sNeedAlloc[i] = 0u;
+        sNeedStatic[i] = 0u;
+        sNeedDynamic[i] = 0u;
+    } else if (page.state == 2u && resident) {
+        sNeedStatic[i] = 1u;
+    }
     pages[i] = page;
 
     barrier();

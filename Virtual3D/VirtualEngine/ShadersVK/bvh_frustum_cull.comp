@@ -6,7 +6,9 @@
 // =============================================================================
 // GPU BVH frustum cull + optional prev-frame Hi-Z (safe hard, leaf-only)
 // Hard-tests every leaf, but refuses coarse-mip / large-screen AABBs that caused
-// bridge-deck holes. Soft skip-wasVisible never raised C behind occluders.
+// bridge-deck holes. A leaf that was visible last frame is still drawn if this
+// pyramid says it is hidden; the bit is cleared so the next cull drops it. That
+// settled result is what the host caches.
 // =============================================================================
 
 #include "bvh_cull_params.glsl"
@@ -221,11 +223,11 @@ void WriteDrawSlot(uint slot, uint leafIndex)
     uint rawIndexCount = leaf.indexCount;
     bool clusterLod = (rawIndexCount & 0x80000000u) != 0u;
     uint indexCount = rawIndexCount & 0x7FFFFFFFu;
-    // Keep the real index count. The high bit on vertexOffset marks a Flux mesh.
-    // After the cut is known, those draws are cleared only when the cut is actually smaller.
+    // Keep the real index count. The high bit marks a Flux mesh. The low bits are
+    // the instance, so claim can drop only the meshes whose cut is actually smaller.
     int vertexOffset = leaf.vertexOffset;
     if (clusterLod && (cullParams.flags & 4u) != 0u)
-        vertexOffset = int(uint(vertexOffset) | 0x80000000u);
+        vertexOffset = int(0x80000000u | leaf.sourceInstance);
 
     cmds[slot].indexCount    = indexCount;
     cmds[slot].instanceCount = 1u;
@@ -285,10 +287,16 @@ bool TryAcceptLeaf(uint leafTableIdx, vec3 bmin, vec3 bmax)
         return false;
 
     bool hzbOn = (cullParams.flags & 2u) != 0u && cullParams.bypassHzb == 0u;
+    bool prevVisible = visHistory[srcInst] != 0u;
     if (hzbOn && IsAabbOccludedHzb(bmin, bmax))
     {
         visHistory[srcInst] = 0u;
-        return false;
+        // Last frame's depth can still cover an object that is on screen now.
+        // Draw it this frame and leave it out of the next cull, which is the one cached.
+        if (!prevVisible)
+            return false;
+        QueueLeaf(leafTableIdx);
+        return true;
     }
 
     visHistory[srcInst] = 1u;

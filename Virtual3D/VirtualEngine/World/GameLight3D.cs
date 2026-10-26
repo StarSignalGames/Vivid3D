@@ -14,11 +14,10 @@ namespace Virtual3D.World
 
     /// <summary>
     /// Per-light traditional shadow map resolution (spot / directional / point cube faces).
-    /// Ultra=8K, High=4K, Mid=2K, Low=1K, Retro=0.5K.
+    /// High=4K, Mid=2K, Low=1K, Retro=0.5K.
     /// </summary>
     public enum LightShadowQuality
     {
-        Ultra,
         High,
         Mid,
         Low,
@@ -57,7 +56,6 @@ namespace Virtual3D.World
 
         public static int ToPixels(LightShadowQuality quality) => quality switch
         {
-            LightShadowQuality.Ultra => UltraPixels,
             LightShadowQuality.High => HighPixels,
             LightShadowQuality.Mid => MidPixels,
             LightShadowQuality.Low => LowPixels,
@@ -144,7 +142,7 @@ namespace Virtual3D.World
 
         [ShowInEditor]
         [Category("Shadows")]
-        [Description("Shadow map resolution for this light (Point/Spot/Directional). Ultra=8K, High=4K, Mid=2K, Low=1K, Retro=0.5K.")]
+        [Description("Shadow map resolution for this light (Point/Spot/Directional). High=4K, Mid=2K, Low=1K, Retro=0.5K.")]
         public LightShadowQuality ShadowQuality
         {
             get => _shadowQuality;

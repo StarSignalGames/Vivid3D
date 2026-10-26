@@ -42,6 +42,19 @@ struct HwIndirect {
 layout(std430, set = 0, binding = 9) readonly buffer Hw { HwIndirect hw; };
 layout(std430, set = 0, binding = 10) buffer BvhCmds { DrawCommand cmds[]; };
 
+struct LodStamp {
+    uint hash;
+    uint seen;
+    vec4 bmin;
+    vec4 bmax;
+    uint win;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+};
+
+layout(std430, set = 0, binding = 12) readonly buffer Stamps { LodStamp stamps[]; };
+
 layout(push_constant) uniform ClaimPush { uint cmdCount; } pc;
 
 void main() {
@@ -49,9 +62,12 @@ void main() {
     if (i >= pc.cmdCount)
         return;
     int vo = cmds[i].vertexOffset;
-    if ((uint(vo) & 0x80000000u) == 0u)
+    uint packed = uint(vo);
+    if ((packed & 0x80000000u) == 0u)
         return;
-    cmds[i].vertexOffset = int(uint(vo) & 0x7FFFFFFFu);
-    if (hw.fluxWins != 0u)
+    uint instance = packed & 0x7FFFFFFFu;
+    cmds[i].vertexOffset = 0;
+    // 1: every Flux mesh took a coarser cut. 2: only the meshes marked on the stamp.
+    if (hw.fluxWins == 1u || (hw.fluxWins == 2u && stamps[instance].win != 0u))
         cmds[i].indexCount = 0u;
 }

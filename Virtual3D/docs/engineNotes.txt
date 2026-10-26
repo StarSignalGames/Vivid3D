@@ -22,7 +22,9 @@ Flux cut. It does not fall back to the original index buffer. Shaded stays fille
                       list is split and gl_DrawID selects the chunk.
                       Per-cluster frustum and cone tests are off. Back-face cull on
                       the cluster draw is commented out until winding is checked.
-  MeshletFlux     — also picks coarser parents at the settings error (default 1px).
+  MeshletFlux     — an instance whose world box misses the camera frustum is not
+                      a job, so it is not walked or drawn. The GPU repeats that test.
+                      Also picks coarser parents at the settings error (default 1px).
                       Object-space error is scaled by the instance matrix.
                       A cluster and the coarser one that replaces it share one
                       sphere (the simplified vertices, not a grown bound), so the
@@ -36,14 +38,15 @@ Flux cut. It does not fall back to the original index buffer. Shaded stays fille
                       removes the full mesh in that same pass.
                       A cut of at most 2 million triangles is an indexed hardware draw of
                       the Flux cut, so the vertex cache still applies. Near patches stay
-                      fine and far patches stay coarse. If the cut keeps more than half
-                      the triangles, it is not used and the normal indexed mesh draws.
+                      fine and far patches stay coarse. A mesh keeps that cut when it is
+                      coarser than its leaves. A mesh that is still on the leaves draws
+                      the normal indexed mesh. The overlay original is every rigid mesh.
                       Larger cuts stay on the mesh shader.
                       Directional clipmap tiles stay cached while the camera moves. A page
                       is redrawn when the clipmap scrolls it in, or when a mover dirties
                       it, with the same indexed mesh Flux off uses. The view keeps the
-                      Flux cut. Receiver bias grows with that cut's pixel error and the
-                      distance from the camera, so a coarse surface does not shadow itself.
+                      Flux cut. Receiver bias is that pixel's Flux geometric error, capped
+                      to a few texels of the page being sampled.
                       Point and spot lights are unchanged.
                       The quality step also sets how far the cook may move the surface
                       and the triangle count a mesh needs before it joins. Changing
@@ -111,14 +114,20 @@ Caster pose commits split by MovementType:
   GameGraph.ShadowPoseSerial         — either (Hi-Z / BVH)
 
 Directional clipmaps hold 65536 casters and 262144 page draws. A caster is
-drawn into the finest clipmap level that covers it, not every coarser page.
+drawn into the finest clipmap level that covers it and the next ring out.
+The near window is biased ahead of the camera, and each ring is twice the
+previous one from that light's own near size. Shadow quality is High, Mid,
+Low, or Retro. High is the sharpest near window.
+With Flux on, only pages sampled by an on-screen receiver are filled, after the
+depth buffer. Flux off fills the whole clipmap window. Both draw the full mesh.
 Directional clipmaps: geometry epoch rebuilds the full object list; dynamic
 pose → RefreshVsmDynamics + dirty-volume page redraw; static pose does not
 update VSM Models (static shadows stay put until mesh/structure change or
 light scroll). With Flux on, a redrawn page uses the same indexed mesh as Flux off,
 and a camera move leaves the cached pages alone. The view keeps the Flux cut.
-Receiver bias grows with the Flux pixel error and distance so a coarse surface
-does not shadow itself.
+Receiver bias is that pixel's Flux geometric error plus a few texels of the
+sampled page, in the depth compare only. GTAO darkens ambient only; a thin
+line against the sky counts open taps as unoccluded so it does not go black.
 Point and spot lights stay on the full mesh. Traditional spot maps
 invalidate on Dynamic pose only.
 NotifyShadowPoseChanged(MovementType).
@@ -223,7 +232,13 @@ overflow fallback; VGPR stack; hierarchical AABB parent prune. Normal cones
 (binding 7) are opt-in (EnableGpuBvhNormalCones, default OFF).
 Hi-Z: EnableGpuBvhHzb (default ON) — safe hard leaf test vs prev-frame pyramid
 (binding 9): maxDim≤96px, mip-1, dense ≤4×4 texels, reject off-screen UV.
-Camera-move still sets BypassHzb.
+Camera-move still sets BypassHzb for one frame. The pyramid is previous-frame
+depth, built after shading, so a moving view cannot trust it. A leaf that was
+visible is drawn anyway on the first trusted frame and cleared for the next.
+That second identical cull is cached per frame slot (merged indirect + culled
+instances, copied back before Flux claim). Same quantized frustum, pose
+generation, and cull flags reuse it: no walk, sort, or merge. Matrix edits and
+topology changes drop the cache. Dynamic movers still refit.
 
 Phase 2 (PERF-GATED): EnableGpuBvhMultiViewCull default OFF. Cascade cull outputs
 exist but CSM draws via CPU caster BVH (shadows run before VisBuffer). When the
@@ -231,9 +246,11 @@ flag is on, only unique cascade VPs that differ from the main camera are dispatc
 (today's CSM stores 4 identical matrices → zero extra work). Do not wire cascade
 consume into shadow update until distinct PSSM VPs + pre-shadow cull timing exist.
 
-Phase 3 (SHIPPED): EnableGpuBvhMaterialSort (default ON). After main cull, single-WG
-4×8-bit radix sorts DrawCommand + CulledInstance by (material<<16)|mesh; rewrites
-firstInstance. VisBuffer stays single-PSO; batches same mesh/material for VB locality.
+Phase 3 (SHIPPED): EnableGpuBvhMaterialSort (default ON). After main cull, a
+4×8-bit radix sorts DrawCommand + CulledInstance by (material<<16)|mesh across
+the instance list (histogram per group); rewrites firstInstance. VisBuffer stays
+single-PSO; batches same mesh/material for VB locality. Skipped when the retained
+draw list is restored.
 
 Phase 4 (STAGED): vis_resolve_tile.comp (rg32ui vis) + EnableComputeTileResolve
 (default OFF). Frag resolve remains production until MSAA/ODO/custom parity.

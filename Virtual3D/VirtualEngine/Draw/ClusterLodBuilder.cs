@@ -13,6 +13,8 @@ namespace Virtual3D.Draw
         public int Offset;
         public int Count;
         public int LeafCount;
+        /// <summary>Triangles in the leaf clusters. A coarser cut is below this.</summary>
+        public int LeafTris;
         public int CookStamp;
         public ClusterGpu[] Clusters = Array.Empty<ClusterGpu>();
         public uint[] VertexIds = Array.Empty<uint>();
@@ -149,8 +151,20 @@ namespace Virtual3D.Draw
                     }
                     // A group that cannot keep its border stays as it is. Unlocking it and
                     // simplifying anyway is what opened the cracks at distance.
-                    if (TryEmitLevel(nodes, group, positions, uvs, remap, vertexCount, locks, SimplifyRatio, 3, maxError, pending))
+                    // Half the triangles first. A border that will not survive that much
+                    // still collapses a smaller step, instead of staying full detail at every distance.
+                    bool emitted = TryEmitLevel(nodes, group, positions, uvs, remap, vertexCount, locks, SimplifyRatio, 3, maxError, pending);
+                    if (!emitted)
+                        emitted = TryEmitLevel(nodes, group, positions, uvs, remap, vertexCount, locks, 0.75f, 3, maxError, pending);
+                    if (emitted)
                         any = true;
+                    else
+                    {
+                        // A group that cannot collapse this pass has to stay in the pool.
+                        // Dropping it leaves that patch at full detail beside neighbors that did collapse.
+                        for (int k = 0; k < group.Count; k++)
+                            pending.Add(group[k]);
+                    }
                 }
 
                 if (!any)
@@ -555,10 +569,14 @@ namespace Virtual3D.Draw
                 };
             }
 
+            int leafTris = 0;
+            for (int i = 0; i < leafCount && i < clusters.Length; i++)
+                leafTris += (int)clusters[i].TriCount;
             return new ClusterLodAsset
             {
                 Count = clusters.Length,
                 LeafCount = leafCount,
+                LeafTris = leafTris,
                 Clusters = clusters,
                 VertexIds = vertIds.ToArray(),
                 PackedTris = tris.ToArray()

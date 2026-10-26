@@ -43,6 +43,10 @@ namespace Virtual3D.Draw
             public uint ClusterBegin;
             public uint LeafCount;
             public uint TotalCount;
+            public uint OriginalTris;
+            public uint SelectedTris;
+            public uint LeafTris;
+            public uint Pad;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -59,9 +63,15 @@ namespace Virtual3D.Draw
             public float ScreenW;
             public float ScreenH;
             public uint OriginalTris;
+            public uint MaxInstance;
+            /// <summary>Triangles of Flux meshes outside the view. Finalize subtracts them in full.</summary>
+            public uint RemovedTris;
         }
 
+        readonly Frustum _fluxJobFrustum = new();
+
         bool _clusterLodReady;
+        int _clusterVisSamples;
         DescriptorSetLayout _clusterLodSetLayout;
         DescriptorSet[] _clusterLodSets = new DescriptorSet[2];
         Virtual3D.Graphics.PipelineState? _halClusterCull;
@@ -169,9 +179,111 @@ namespace Virtual3D.Draw
         uint[] _clusterJobOfInst = Array.Empty<uint>();
         public int LastFluxOriginalTris { get; private set; }
         public int LastFluxDrawnTris { get; private set; }
+        string _fluxSkipNote = "";
         readonly bool[] _clusterTriStatsReady = new bool[2];
         /// <summary>Indexed vis draw had its index count cleared for at least one mesh. Native vis does not emit the mesh shader, so the C# vis path must run.</summary>
         bool _clusterLodDrawsInIndirect;
+
+        void SyncClusterVisSampleCount()
+        {
+            if (!_clusterLodReady || _halClusterVis == null || Graphics == null)
+                return;
+            int samples = Math.Max(1, _rt.SceneMsaaSamples);
+            if (samples == _clusterVisSamples)
+                return;
+
+            Virtual3D.Graphics.PipelineState? vis = null;
+            Virtual3D.Graphics.PipelineState? wire = null;
+            Virtual3D.Graphics.PipelineState? hw = null;
+            try
+            {
+                var dynamic = Virtual3D.Graphics.DynamicStateFlags.None;
+                if (_rt.Context.SupportsExtendedDynamicState)
+                {
+                    dynamic = Virtual3D.Graphics.DynamicStateFlags.DepthTest
+                        | Virtual3D.Graphics.DynamicStateFlags.DepthWrite
+                        | Virtual3D.Graphics.DynamicStateFlags.CullMode;
+                }
+                using var meshModule = Graphics.CreateShaderModule(VulkanShaderCompiler.LoadShaderBytes("cluster_lod_vis.mesh.spv"));
+                using var fragModule = Graphics.CreateShaderModule(VulkanShaderCompiler.LoadShaderBytes("cluster_lod_vis.frag.spv"));
+                using var wireMeshModule = Graphics.CreateShaderModule(VulkanShaderCompiler.LoadShaderBytes("cluster_lod_vis_wire.mesh.spv"));
+                using var wireModule = Graphics.CreateShaderModule(VulkanShaderCompiler.LoadShaderBytes("cluster_lod_vis_wire.frag.spv"));
+                var desc = new Virtual3D.Graphics.GraphicsPipelineDesc
+                {
+                    MS = meshModule,
+                    FS = fragModule,
+                    SetLayouts = WrapDescriptorLayouts(_resolveDescriptorSetLayout, _rt.TextureDescriptorSetLayout, _clusterLodSetLayout),
+                    PushConstants = new[]
+                    {
+                        new Virtual3D.Graphics.PushConstantRangeDesc
+                        {
+                            Stages = Virtual3D.Graphics.ShaderStage.AllGraphics,
+                            Offset = 0,
+                            Size = (uint)sizeof(VisPushConstants)
+                        }
+                    },
+                    ColorFormats = new[] { Virtual3D.Graphics.GPUFormat.R32G32Uint },
+                    DepthFormat = Virtual3D.Graphics.GPUFormat.D32Sfloat,
+                    HasDepth = true,
+                    Blend = Virtual3D.Graphics.BlendState.Opaque,
+                    Cull = Virtual3D.Graphics.CullMode.None,
+                    DepthCompare = Virtual3D.Graphics.CompareOp.Less,
+                    DepthTest = true,
+                    DepthWrite = true,
+                    Dynamic = dynamic,
+                    SampleCount = samples
+                };
+                vis = Graphics.CreateGraphicsPipeline(desc);
+                try
+                {
+                    desc.MS = wireMeshModule;
+                    desc.FS = wireModule;
+                    wire = Graphics.CreateGraphicsPipeline(desc);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("[ClusterLod] wireframe sample change failed: " + ex.Message);
+                }
+                if (_halClusterVisHw != null)
+                {
+                    using var hwVertModule = Graphics.CreateShaderModule(VulkanShaderCompiler.LoadShaderBytes("cluster_lod_vis_hw.vert.spv"));
+                    using var hwFragModule = Graphics.CreateShaderModule(VulkanShaderCompiler.LoadShaderBytes("cluster_lod_vis_hw.frag.spv"));
+                    desc.MS = null;
+                    desc.TS = null;
+                    desc.VS = hwVertModule;
+                    desc.FS = hwFragModule;
+                    hw = Graphics.CreateGraphicsPipeline(desc);
+                }
+
+                _halClusterVis?.Dispose();
+                _halClusterVisWireframe?.Dispose();
+                _halClusterVis = vis;
+                _halClusterVisWireframe = wire;
+                vis = null;
+                wire = null;
+                if (hw != null)
+                {
+                    _halClusterVisHw?.Dispose();
+                    _halClusterVisHw = hw;
+                    hw = null;
+                }
+                _clusterVisSamples = samples;
+            }
+            catch (Exception ex)
+            {
+                vis?.Dispose();
+                wire?.Dispose();
+                hw?.Dispose();
+                Console.WriteLine("[ClusterLod] sample change failed: " + ex.Message);
+                _halClusterVis?.Dispose();
+                _halClusterVisWireframe?.Dispose();
+                _halClusterVisHw?.Dispose();
+                _halClusterVis = null;
+                _halClusterVisWireframe = null;
+                _halClusterVisHw = null;
+                _clusterLodReady = false;
+            }
+        }
 
         void InitClusterLodPipeline()
         {
@@ -219,7 +331,16 @@ namespace Virtual3D.Draw
                     new[] { _clusterLodSetLayout });
                 _halClusterFinalize = CreateComputePipeline(
                     VulkanShaderCompiler.LoadShaderBytes("cluster_lod_finalize.comp.spv"),
-                    new[] { _clusterLodSetLayout });
+                    new[] { _clusterLodSetLayout },
+                    new[]
+                    {
+                        new Virtual3D.Graphics.PushConstantRangeDesc
+                        {
+                            Stages = Virtual3D.Graphics.ShaderStage.Compute,
+                            Offset = 0,
+                            Size = 4
+                        }
+                    });
                 _halClusterClaim = CreateComputePipeline(
                     VulkanShaderCompiler.LoadShaderBytes("cluster_lod_claim.comp.spv"),
                     new[] { _clusterLodSetLayout },
@@ -277,6 +398,7 @@ namespace Virtual3D.Draw
                     SampleCount = samples
                 };
                 _halClusterVis = Graphics.CreateGraphicsPipeline(clusterVisDesc);
+                _clusterVisSamples = samples;
                 _clusterLodReady = _halClusterCull != null && _halClusterFinalize != null && _halClusterVis != null
                     && _halClusterClaim != null;
                 if (_clusterLodReady)
@@ -335,6 +457,7 @@ namespace Virtual3D.Draw
         void DisposeClusterLod()
         {
             _clusterLodReady = false;
+            _clusterVisSamples = 0;
             _halClusterCull?.Dispose();
             _halClusterFinalize?.Dispose();
             _halClusterVis?.Dispose();
@@ -466,6 +589,11 @@ namespace Virtual3D.Draw
             if (cooked != null)
                 return InstallClusterLod(mesh, cooked, stamp);
 
+            // A cook that ended without a result used to leave the stamp set, so every
+            // later attempt returned here and the mesh stayed on the full draw.
+            if (mesh.ClusterLodCookingStamp == stamp && System.Threading.Volatile.Read(ref mesh.ClusterLodCookActive) == 0)
+                mesh.ClusterLodCookingStamp = -1;
+
             if (mesh.ClusterLodCookingStamp == stamp)
                 return null;
 
@@ -473,11 +601,23 @@ namespace Virtual3D.Draw
                 && !Virtual3D.Core.ProjectInfo.IsStandaloneGamePlayer)
             {
                 mesh.ClusterLodCookingStamp = stamp;
+                mesh.ClusterLodFailReason = "";
+                System.Threading.Interlocked.Exchange(ref mesh.ClusterLodCookActive, 1);
                 int triCount = mesh.TriangleCount;
-                Virtual3D.Core.EngineJobProgress.RunEditorAsync(
-                    "Flux " + triCount.ToString("N0") + " tris",
-                    () => CookClusterLod(mesh, stamp),
-                    "Clustering");
+                try
+                {
+                    Virtual3D.Core.EngineJobProgress.RunEditorAsync(
+                        "Flux " + triCount.ToString("N0") + " tris",
+                        () => CookClusterLod(mesh, stamp),
+                        "Clustering");
+                }
+                catch (Exception ex)
+                {
+                    System.Threading.Interlocked.Exchange(ref mesh.ClusterLodCookActive, 0);
+                    mesh.ClusterLodCookingStamp = -1;
+                    mesh.ClusterLodFailReason = ex.Message;
+                    Console.WriteLine("[ClusterLod] cook start failed for mesh " + mesh.MeshId + ": " + ex.Message);
+                }
                 return null;
             }
 
@@ -511,26 +651,40 @@ namespace Virtual3D.Draw
                 asset = ClusterLodBuilder.Build(mesh, (p, status) =>
                     Virtual3D.Core.EngineJobProgress.ReportCurrent(p, status));
                 if (asset == null || asset.LeafCount == 0 || asset.Clusters.Length == 0)
+                {
                     failed = true;
+                    if (mesh.Indices == null || mesh.Indices.Length < 3)
+                        mesh.ClusterLodFailReason = "no indices";
+                    else if (!MeshOptNative.IsAvailable)
+                        mesh.ClusterLodFailReason = MeshOptNative.LoadError.Length == 0
+                            ? "meshopt unavailable"
+                            : MeshOptNative.LoadError;
+                    else
+                        mesh.ClusterLodFailReason = "no clusters";
+                }
             }
             catch (Exception ex)
             {
                 Console.WriteLine("[ClusterLod] build failed for mesh " + mesh.MeshId + ": " + ex.Message);
+                mesh.ClusterLodFailReason = ex.Message;
                 failed = true;
             }
 
             lock (mesh.ClusterLodGate)
             {
-                if (mesh.ClusterLodCookingStamp != stamp)
-                    return;
-                mesh.ClusterLodReady = failed ? null : asset;
-                mesh.ClusterLodReadyFailed = failed;
-                mesh.ClusterLodReadyStamp = stamp;
+                if (mesh.ClusterLodCookingStamp == stamp)
+                {
+                    mesh.ClusterLodReady = failed ? null : asset;
+                    mesh.ClusterLodReadyFailed = failed;
+                    mesh.ClusterLodReadyStamp = stamp;
+                }
             }
+            System.Threading.Interlocked.Exchange(ref mesh.ClusterLodCookActive, 0);
         }
 
         ClusterLodAsset? InstallClusterLod(Mesh mesh, ClusterLodAsset asset, int stamp)
         {
+            VSM.FluxShadowLod.Build(mesh, asset.Clusters, asset.VertexIds, asset.PackedTris);
             asset.CookStamp = stamp;
             uint vertBase = (uint)_clusterVerts.Count;
             uint triBase = (uint)_clusterTris.Count;
@@ -613,8 +767,18 @@ namespace Virtual3D.Draw
             _clusterJobs.Clear();
             _fluxJobBounds.Clear();
             _fluxCurrAabb.Clear();
-            int originalTris = 0;
+            Matrix4 viewProj = view * vulkanProj;
+            _fluxJobFrustum.Extract(viewProj);
+            int sceneTris = 0;
+            int offScreenTris = 0;
             int leafTris = 0;
+            uint maxInstance = 0;
+            int below = 0, failed = 0, cooking = 0, installed = 0, maxTris = 0;
+            string failReason = "";
+            bool deferCut = false;
+            int threshold = GameRenderer.MeshletTriangleThreshold;
+            int stamp = GameRenderer.MeshletCookStamp;
+            Mesh? seenA = null, seenB = null;
             int regular = _instanceVertexList.Count;
             for (int i = 0; i < regular && i < _instanceDataList.Count; i++)
             {
@@ -622,21 +786,91 @@ namespace Virtual3D.Draw
                     continue;
                 uint meshIdx = _instanceDataList[i].MeshIndex;
                 Mesh? mesh = _globalMeshes.Count > (int)meshIdx ? _globalMeshes[(int)meshIdx] : null;
-                if (!MeshDrawsAsClusterLod(mesh, install: false) || mesh!.ClusterLod == null)
+                if (mesh == null)
+                    continue;
+                sceneTris += mesh.TriangleCount;
+                bool haveCut = mesh.ClusterLod != null && mesh.ClusterLodCookStamp == stamp && mesh.ClusterLod.LeafCount > 0;
+                if (haveCut && deferCut)
+                    continue;
+                if (!haveCut)
+                {
+                    int tris = mesh.TriangleCount;
+                    if (tris > maxTris)
+                        maxTris = tris;
+                    bool first = mesh != seenA && mesh != seenB;
+                    if (first)
+                    {
+                        if (seenA == null) seenA = mesh;
+                        else seenB = mesh;
+                    }
+                    if (tris < threshold)
+                    {
+                        if (first) below++;
+                        continue;
+                    }
+                    if (mesh.ClusterLodFailed && mesh.ClusterLodCookStamp == stamp)
+                    {
+                        if (first)
+                        {
+                            failed++;
+                            if (failReason.Length == 0)
+                                failReason = mesh.ClusterLodFailReason;
+                        }
+                        continue;
+                    }
+                    if (!first)
+                        continue;
+                    bool hadAsset = haveCut;
+                    var cookedNow = EnsureClusterLod(mesh, install: true);
+                    if (cookedNow != null && cookedNow.LeafCount > 0 && !hadAsset)
+                    {
+                        // The indexed mesh for this frame is already recorded. Installing the
+                        // cut on top of it draws both. The next rebuild marks those draws.
+                        installed++;
+                        deferCut = true;
+                        _forceResolveBufferRebuild = true;
+                        continue;
+                    }
+                    if (mesh.ClusterLodCookingStamp == stamp && mesh.ClusterLod == null)
+                        cooking++;
+                    else if (mesh.ClusterLodFailed)
+                    {
+                        failed++;
+                        if (failReason.Length == 0)
+                            failReason = mesh.ClusterLodFailReason;
+                    }
+                    continue;
+                }
+                if (!MeshDrawsAsClusterLod(mesh, install: false) || mesh.ClusterLod == null)
                     continue;
                 var asset = mesh.ClusterLod;
-                originalTris += mesh.TriangleCount;
-                int leaves = Math.Min(asset.LeafCount, asset.Clusters.Length);
-                for (int c = 0; c < leaves; c++)
-                    leafTris += (int)asset.Clusters[c].TriCount;
+                int meshLeaves = asset.LeafTris;
+                if (meshLeaves <= 0)
+                {
+                    int leaves = Math.Min(asset.LeafCount, asset.Clusters.Length);
+                    for (int c = 0; c < leaves; c++)
+                        meshLeaves += (int)asset.Clusters[c].TriCount;
+                    asset.LeafTris = meshLeaves;
+                }
+                var world = mesh.LocalAABB.Transform(_instanceDataList[i].Model);
+                // One workgroup per instance is the expensive part. An off-screen
+                // sphere never becomes a job, so it is not walked or drawn.
+                if (!_fluxJobFrustum.Intersects(world))
+                {
+                    offScreenTris += mesh.TriangleCount;
+                    continue;
+                }
+                leafTris += meshLeaves;
+                maxInstance = Math.Max(maxInstance, (uint)i + 1u);
                 _clusterJobs.Add(new ClusterJob
                 {
                     InstanceIndex = (uint)i,
                     ClusterBegin = (uint)asset.Offset,
                     LeafCount = (uint)asset.LeafCount,
-                    TotalCount = (uint)asset.Count
+                    TotalCount = (uint)asset.Count,
+                    OriginalTris = (uint)Math.Max(mesh.TriangleCount, 0),
+                    LeafTris = (uint)Math.Max(meshLeaves, 0)
                 });
-                var world = mesh.LocalAABB.Transform(_instanceDataList[i].Model);
                 var box = new FluxAabb
                 {
                     Instance = (uint)i,
@@ -648,13 +882,19 @@ namespace Virtual3D.Draw
                 if ((_instanceDataList[i].Flags & InstanceFlagShadowCaster) != 0)
                     _fluxCurrAabb.Add(box);
             }
+            _fluxSkipNote = _clusterJobs.Count > 0
+                ? "running"
+                : "below=" + below.ToString() + " fail=" + failed.ToString()
+                    + " cook=" + cooking.ToString() + " installed=" + installed.ToString()
+                    + " maxTris=" + maxTris.ToString() + " th=" + threshold.ToString()
+                    + (failReason.Length == 0 ? "" : " " + failReason);
             if (_clusterJobs.Count == 0)
             {
-                LastFluxOriginalTris = 0;
-                LastFluxDrawnTris = 0;
+                LastFluxOriginalTris = offScreenTris > 0 ? sceneTris : 0;
+                LastFluxDrawnTris = offScreenTris > 0 ? Math.Max(0, sceneTris - offScreenTris) : 0;
                 return;
             }
-            LastFluxOriginalTris = originalTris;
+            LastFluxOriginalTris = sceneTris;
 
             UploadClusterAtlas();
             if (_clusterGpuBuffer == null || _clusterVertBuffer == null || _clusterTriBuffer == null)
@@ -671,7 +911,7 @@ namespace Virtual3D.Draw
             var storage = BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit;
             var mem = MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit;
             EnsureBvhBuffer(ref _clusterJobBuffers[frame], (ulong)(_clusterJobs.Count * sizeof(ClusterJob)), storage, "clod.Jobs", mem);
-            EnsureBvhBuffer(ref _clusterVisibleBuffers[frame], (ulong)ClusterLodMaxVisible * 8ul, storage, "clod.Visible", mem);
+            EnsureBvhBuffer(ref _clusterVisibleBuffers[frame], (ulong)ClusterLodMaxVisible * 8ul * 2ul, storage, "clod.Visible", mem);
             EnsureBvhBuffer(ref _clusterIndirectBuffers[frame], ClusterLodIndirectAlloc,
                 BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit | BufferUsageFlags.TransferDstBit,
                 "clod.Indirect", mem);
@@ -687,15 +927,14 @@ namespace Virtual3D.Draw
             fixed (ClusterJob* p = jobs)
                 _clusterJobBuffers[frame]!.Write(0, p, (ulong)(jobs.Length * sizeof(ClusterJob)));
 
-            Matrix4 viewProj = view * vulkanProj;
             float znear = 0.05f;
             bool indexedCut = _halClusterExpand != null && _halClusterHwPrepare != null && _halClusterVisHw != null
                 && GameRenderer.ViewportRenderMode != ViewportRenderMode.Wireframe
                 && jobs.Length > 0 && jobs.Length <= ClusterHwMaxJobs;
-            uint maxInstance = 0;
+            uint highestInstance = 0;
             for (int j = 0; j < jobs.Length; j++)
-                maxInstance = Math.Max(maxInstance, jobs[j].InstanceIndex);
-            if (maxInstance >= ClusterHwMaxInstance)
+                highestInstance = Math.Max(highestInstance, jobs[j].InstanceIndex);
+            if (highestInstance >= ClusterHwMaxInstance)
                 indexedCut = false;
             if (indexedCut)
             {
@@ -727,7 +966,9 @@ namespace Virtual3D.Draw
                 Pad = indexedCut ? 1u : 0u,
                 ScreenW = Math.Max(1f, ActiveRasterWidth),
                 ScreenH = Math.Max(1f, ActiveRasterHeight),
-                OriginalTris = (uint)Math.Max(originalTris, 0)
+                OriginalTris = (uint)Math.Max(sceneTris, 0),
+                MaxInstance = maxInstance,
+                RemovedTris = (uint)Math.Max(offScreenTris, 0)
             };
             _clusterParamBuffers[frame]!.Write(0, &parms, (ulong)sizeof(ClusterCullParams));
             // Shadow pages must use this same camera. A coarser cell kept the previous cut
@@ -831,23 +1072,53 @@ namespace Virtual3D.Draw
             uint jobCols = jobRows <= 1u ? jobCount : jobChunk;
             Hal(cmd).Dispatch(jobCols, jobRows, 1);
 
-            var mid = new BufferMemoryBarrier
+            var jobBuf = (GPUBufferVK)_clusterJobBuffers[frame]!;
+            var visibleBuf = (GPUBufferVK)_clusterVisibleBuffers[frame]!;
+            var stampBuf = (GPUBufferVK)_fluxLodStamps[frame]!;
+            var hwBuf = (GPUBufferVK)_clusterHwIndirectBuffers[frame]!;
+            GPUBufferVK[] fluxBufs = { indirect, jobBuf, visibleBuf, stampBuf, hwBuf };
+            ulong[] fluxSizes =
             {
-                SType = StructureType.BufferMemoryBarrier,
-                SrcAccessMask = AccessFlags.ShaderWriteBit,
-                DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit,
-                SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
-                DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
-                Buffer = indirect.Inner.Buffer,
-                Offset = 0,
-                Size = ClusterLodIndirectAlloc
+                ClusterLodIndirectAlloc, jobBuf.SizeBytes, visibleBuf.SizeBytes,
+                stampBuf.SizeBytes, ClusterHwIndirectBytes
             };
-            VulkanSync.BufferBarriers(_vk, cmd, new ReadOnlySpan<BufferMemoryBarrier>(&mid, 1),
+            var fluxBars = stackalloc BufferMemoryBarrier[5];
+            for (int b = 0; b < 5; b++)
+            {
+                fluxBars[b] = new BufferMemoryBarrier
+                {
+                    SType = StructureType.BufferMemoryBarrier,
+                    SrcAccessMask = AccessFlags.ShaderWriteBit,
+                    DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit,
+                    SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                    DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                    Buffer = fluxBufs[b].Inner.Buffer,
+                    Offset = 0,
+                    Size = fluxSizes[b]
+                };
+            }
+            var fluxSpan = new ReadOnlySpan<BufferMemoryBarrier>(fluxBars, 5);
+            VulkanSync.BufferBarriers(_vk, cmd, fluxSpan,
                 srcStageOverride: PipelineStageFlags2.ComputeShaderBit,
                 dstStageOverride: PipelineStageFlags2.ComputeShaderBit);
-
             Hal(cmd).BindComputePipeline(_halClusterFinalize);
             BindHalDescriptorSets(cmd, PipelineBindPoint.Compute, _halClusterFinalize, 0, 1, &ds);
+            uint decideMode = 0;
+            Hal(cmd).PushConstants(_halClusterFinalize, Virtual3D.Graphics.ShaderStage.Compute, 0, 4, &decideMode);
+            Hal(cmd).Dispatch(1, 1, 1);
+
+            VulkanSync.BufferBarriers(_vk, cmd, fluxSpan,
+                srcStageOverride: PipelineStageFlags2.ComputeShaderBit,
+                dstStageOverride: PipelineStageFlags2.ComputeShaderBit);
+            uint compactMode = 1;
+            Hal(cmd).PushConstants(_halClusterFinalize, Virtual3D.Graphics.ShaderStage.Compute, 0, 4, &compactMode);
+            Hal(cmd).Dispatch((uint)((ClusterLodMaxVisible + 255) / 256), 1, 1);
+
+            VulkanSync.BufferBarriers(_vk, cmd, fluxSpan,
+                srcStageOverride: PipelineStageFlags2.ComputeShaderBit,
+                dstStageOverride: PipelineStageFlags2.ComputeShaderBit);
+            uint splitMode = 2;
+            Hal(cmd).PushConstants(_halClusterFinalize, Virtual3D.Graphics.ShaderStage.Compute, 0, 4, &splitMode);
             Hal(cmd).Dispatch(1, 1, 1);
 
             var hwIndirect = _clusterHwIndirectBuffers[frame] as GPUBufferVK;
@@ -981,7 +1252,7 @@ namespace Virtual3D.Draw
             if (buf?.MappedData == null || buf.SizeBytes < ClusterLodIndirectAlloc)
                 return LastFluxDrawnTris;
             uint tris = *(uint*)((byte*)buf.MappedData + ClusterMeshIndirectBytes);
-            if (tris > 50_000_000u)
+            if (tris > 1_000_000_000u)
                 return 0;
             return (int)tris;
         }
@@ -1071,7 +1342,7 @@ namespace Virtual3D.Draw
             for (int j = 0; j < _clusterJobs.Count; j++)
                 maxInstance = Math.Max(maxInstance, _clusterJobs[j].InstanceIndex + 1u);
             ulong boundBytes = (ulong)jobs * 32ul;
-            ulong stampBytes = (ulong)maxInstance * 48ul;
+            ulong stampBytes = (ulong)maxInstance * 64ul;
             const ulong dirtyBytes = 16ul + 4096ul * 32ul;
             bool stampNew = _fluxLodStamps[frame] == null || _fluxLodStamps[frame]!.SizeBytes < stampBytes;
             EnsureBvhBuffer(ref _fluxJobBoundBuffers[frame], boundBytes, storage, "clod.JobBounds", mem);
@@ -1181,7 +1452,8 @@ namespace Virtual3D.Draw
                 UpdateDeferredDescriptorSet(_clusterLodSets[frame], new ReadOnlySpan<WriteDescriptorSet>(writes, 2));
             }
 
-            var seeWins = new BufferMemoryBarrier
+            var seeWins = stackalloc BufferMemoryBarrier[2];
+            seeWins[0] = new BufferMemoryBarrier
             {
                 SType = StructureType.BufferMemoryBarrier,
                 SrcAccessMask = AccessFlags.ShaderWriteBit | AccessFlags.HostWriteBit,
@@ -1192,7 +1464,23 @@ namespace Virtual3D.Draw
                 Offset = 0,
                 Size = ClusterHwIndirectBytes
             };
-            VulkanSync.BufferBarriers(_vk, cmd, new ReadOnlySpan<BufferMemoryBarrier>(&seeWins, 1),
+            int seeCount = 1;
+            if (_fluxLodStamps[frame] != null)
+            {
+                seeWins[1] = new BufferMemoryBarrier
+                {
+                    SType = StructureType.BufferMemoryBarrier,
+                    SrcAccessMask = AccessFlags.ShaderWriteBit,
+                    DstAccessMask = AccessFlags.ShaderReadBit,
+                    SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                    DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                    Buffer = ((GPUBufferVK)_fluxLodStamps[frame]!).Inner.Buffer,
+                    Offset = 0,
+                    Size = Vk.WholeSize
+                };
+                seeCount = 2;
+            }
+            VulkanSync.BufferBarriers(_vk, cmd, new ReadOnlySpan<BufferMemoryBarrier>(seeWins, seeCount),
                 srcStageOverride: PipelineStageFlags2.ComputeShaderBit | PipelineStageFlags2.HostBit,
                 dstStageOverride: PipelineStageFlags2.ComputeShaderBit);
 
@@ -1203,7 +1491,42 @@ namespace Virtual3D.Draw
             Hal(cmd).PushConstants(_halClusterClaim, Virtual3D.Graphics.ShaderStage.Compute, 0, 4, &count);
             Hal(cmd).Dispatch((count + 255u) / 256u, 1, 1);
 
-            var done = new BufferMemoryBarrier
+            // The instance id lived in vertexOffset, so the first merge could not combine
+            // the grid. Claim has cleared that tag. Merge the indexed draws now, without
+            // touching the descriptor set the earlier merge already recorded.
+            if (_bvhMergeReady && _bvhCountBuffers[frame] != null)
+            {
+                var seeClaim = stackalloc BufferMemoryBarrier[2];
+                seeClaim[0] = new BufferMemoryBarrier
+                {
+                    SType = StructureType.BufferMemoryBarrier,
+                    SrcAccessMask = AccessFlags.ShaderWriteBit,
+                    DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit,
+                    SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                    DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                    Buffer = ((GPUBufferVK)_bvhIndirectBuffers[frame]!).Inner.Buffer,
+                    Offset = 0,
+                    Size = Vk.WholeSize
+                };
+                seeClaim[1] = new BufferMemoryBarrier
+                {
+                    SType = StructureType.BufferMemoryBarrier,
+                    SrcAccessMask = AccessFlags.ShaderWriteBit | AccessFlags.IndirectCommandReadBit | AccessFlags.TransferReadBit,
+                    DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit,
+                    SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                    DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                    Buffer = ((GPUBufferVK)_bvhCountBuffers[frame]!).Inner.Buffer,
+                    Offset = 0,
+                    Size = Vk.WholeSize
+                };
+                VulkanSync.BufferBarriers(_vk, cmd, new ReadOnlySpan<BufferMemoryBarrier>(seeClaim, 2),
+                    srcStageOverride: PipelineStageFlags2.ComputeShaderBit | PipelineStageFlags2.DrawIndirectBit | PipelineStageFlags2.TransferBit,
+                    dstStageOverride: PipelineStageFlags2.ComputeShaderBit);
+                DispatchGpuBvhMergeInstanced(cmd, frame, updateDescriptors: false);
+            }
+
+            var done = stackalloc BufferMemoryBarrier[2];
+            done[0] = new BufferMemoryBarrier
             {
                 SType = StructureType.BufferMemoryBarrier,
                 SrcAccessMask = AccessFlags.ShaderWriteBit,
@@ -1214,9 +1537,27 @@ namespace Virtual3D.Draw
                 Offset = 0,
                 Size = Vk.WholeSize
             };
-            VulkanSync.BufferBarriers(_vk, cmd, new ReadOnlySpan<BufferMemoryBarrier>(&done, 1),
+            int doneCount = 1;
+            if (_bvhCountBuffers[frame] != null)
+            {
+                done[1] = new BufferMemoryBarrier
+                {
+                    SType = StructureType.BufferMemoryBarrier,
+                    SrcAccessMask = AccessFlags.ShaderWriteBit,
+                    DstAccessMask = AccessFlags.IndirectCommandReadBit | AccessFlags.TransferReadBit,
+                    SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                    DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                    Buffer = ((GPUBufferVK)_bvhCountBuffers[frame]!).Inner.Buffer,
+                    Offset = 0,
+                    Size = Vk.WholeSize
+                };
+                doneCount = 2;
+            }
+            VulkanSync.BufferBarriers(_vk, cmd, new ReadOnlySpan<BufferMemoryBarrier>(done, doneCount),
                 srcStageOverride: PipelineStageFlags2.ComputeShaderBit,
-                dstStageOverride: PipelineStageFlags2.DrawIndirectBit);
+                dstStageOverride: PipelineStageFlags2.DrawIndirectBit | PipelineStageFlags2.TransferBit);
+            if (_bvhMergeReady)
+                RecordBvhCountReadback(cmd, frame);
         }
 
         int CollectViewFluxJobs()

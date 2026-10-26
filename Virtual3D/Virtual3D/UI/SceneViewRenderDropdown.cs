@@ -261,6 +261,7 @@ namespace VirtualEditor.UI
             AddShadingItem(Loc.T("Wireframe"), ViewportRenderMode.Wireframe);
             AddShadingItem(Loc.T("Shaded"), ViewportRenderMode.Shaded);
             AddShadingItem(Loc.T("Textured + Lit"), ViewportRenderMode.TexturedLit);
+            AddShadingItem(Loc.T("Normal check"), ViewportRenderMode.NormalCheck);
 
             _menu.AddSeparator();
 

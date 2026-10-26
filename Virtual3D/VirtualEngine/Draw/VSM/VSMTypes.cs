@@ -27,7 +27,11 @@ namespace Virtual3D.Draw.VSM
         public const int PageBudget = 2;
         public const float Level0Half = 32f;
         /// <summary>Bump when clipmap page sizing / coverage rules change so lights rebuild.</summary>
-        public const int ClipmapLayoutVersion = 11;
+        public const int ClipmapLayoutVersion = 16;
+        /// <summary>Counters: 4 header uints, 256 overlap, 256 drawn, then the page-texel draw counts.</summary>
+        public const uint CounterBytes = 16u + 256u * 8u + 16u;
+        public const uint LodStaticCountOffset = 16u + 256u * 8u;
+        public const uint LodDynamicCountOffset = LodStaticCountOffset + 4u;
 
         public const uint StateEmpty = 0;
         public const uint StateStaticCached = 1;
@@ -37,10 +41,10 @@ namespace Virtual3D.Draw.VSM
         /// <summary>
         /// Near clipmap half-extent from the light's Shadow Quality.
         /// Smaller = denser texels. Page resolution stays 128.
+        /// High is the sharpest window. A tighter Ultra window dropped casters, so that tier is gone.
         /// </summary>
         public static float Level0HalfFor(LightShadowQuality quality) => quality switch
         {
-            LightShadowQuality.Ultra => 12f,
             LightShadowQuality.High => 20f,
             LightShadowQuality.Mid => 32f,
             LightShadowQuality.Low => 48f,
@@ -49,14 +53,15 @@ namespace Virtual3D.Draw.VSM
         };
 
         /// <summary>
-        /// Page world size for a clipmap level. Level 0 uses the light's quality
-        /// half-extent (Ultra denser). Outer levels never shrink below Mid, so
-        /// Ultra/High stay sharp nearby without losing far coverage.
+        /// Page world size for a clipmap level. Each ring is twice the one inside
+        /// it, from this light's own near half-extent. Jumping High's second ring
+        /// out to the Mid half-extent made 16 m pages, and short shadows stopped
+        /// just past the near window.
         /// </summary>
         public static float PageWorldSize(int level, float level0Half = Level0Half)
         {
-            float half = level <= 0 ? level0Half : MathF.Max(level0Half, Level0Half);
-            return (2f * half * (1 << level)) / VirtualPerAxis;
+            int step = 1 << Math.Clamp(level, 0, 8);
+            return (2f * level0Half * step) / VirtualPerAxis;
         }
     }
 

@@ -61,6 +61,7 @@ namespace VirtualEditor.States
         private IMenuItem? _renderWireframeItem;
         private IMenuItem? _renderShadedItem;
         private IMenuItem? _renderTexturedItem;
+        private IMenuItem? _renderNormalCheckItem;
         private IVerticalMenu? _fileMenu;
         private IMenuItem? _recoverySceneMenuItem;
         private float _recoveryIdleSeconds;
@@ -1308,9 +1309,17 @@ namespace VirtualEditor.States
                 IsChecked = EditorGlobals.ViewportRenderMode == ViewportRenderMode.TexturedLit,
                 OnToggle = _ => SetViewportRenderMode(ViewportRenderMode.TexturedLit)
             };
+            _renderNormalCheckItem = new IMenuItem
+            {
+                Text = Loc.T("Normal check"),
+                IsCheckable = true,
+                IsChecked = EditorGlobals.ViewportRenderMode == ViewportRenderMode.NormalCheck,
+                OnToggle = _ => SetViewportRenderMode(ViewportRenderMode.NormalCheck)
+            };
             renderMenu.AddItem(_renderWireframeItem);
             renderMenu.AddItem(_renderShadedItem);
             renderMenu.AddItem(_renderTexturedItem);
+            renderMenu.AddItem(_renderNormalCheckItem);
             var renderTab = new IMenuItem(Loc.T("Render"), null) { SubMenu = renderMenu };
 
             // --- Tools Menu ---
@@ -4509,6 +4518,8 @@ namespace VirtualEditor.States
                 _renderShadedItem.IsChecked = mode == ViewportRenderMode.Shaded;
             if (_renderTexturedItem != null)
                 _renderTexturedItem.IsChecked = mode == ViewportRenderMode.TexturedLit;
+            if (_renderNormalCheckItem != null)
+                _renderNormalCheckItem.IsChecked = mode == ViewportRenderMode.NormalCheck;
         }
 
         /// <summary>Scene View render dropdown → Tools/Render Settings.</summary>

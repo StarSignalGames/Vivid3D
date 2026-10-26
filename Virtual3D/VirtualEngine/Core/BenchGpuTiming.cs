@@ -27,6 +27,11 @@ namespace Virtual3D.Core
         private static int _lastNc;
         private static int _lastDraws;
         private static int _lastPool;
+        private static int _fluxOrig;
+        private static int _fluxAfter;
+        private static int _fluxJobs;
+        private static int _fluxState;
+        private static string _fluxNote = "";
         private static string _lastScene = "";
         private static double _lastFlushSec = -999;
         private static float _flushedFps;
@@ -54,7 +59,12 @@ namespace Virtual3D.Core
             float visMs,
             float resolveMs,
             float deferredMs,
-            float csmMs)
+            float csmMs,
+            int fluxOrig = 0,
+            int fluxAfter = 0,
+            int fluxJobs = 0,
+            int fluxState = 0,
+            string? fluxNote = null)
         {
             _emaFps = Ema(_emaFps, fps);
             _emaVisMs = Ema(_emaVisMs, visMs);
@@ -65,6 +75,15 @@ namespace Virtual3D.Core
             _lastNc = notCulled;
             _lastDraws = bvhDrawCount;
             _lastPool = instancePool;
+            _fluxOrig = fluxOrig;
+            _fluxAfter = fluxAfter;
+            _fluxJobs = fluxJobs;
+            _fluxState = fluxState;
+            if (!string.IsNullOrEmpty(fluxNote) && !string.Equals(_fluxNote, fluxNote, StringComparison.Ordinal))
+            {
+                _fluxNote = fluxNote;
+                _forceFlush = true;
+            }
 
             double now = Environment.TickCount64 / 1000.0;
             bool intervalOk = (now - _lastFlushSec) >= FlushIntervalSec;
@@ -113,6 +132,7 @@ namespace Virtual3D.Core
                 sb.AppendLine($"GPU Resolve: {_emaResolveMs:F2} ms");
                 sb.AppendLine($"GPU Deferred: {_emaDeferredMs:F2} ms");
                 sb.AppendLine($"GPU CSM: {_emaCsmMs:F2} ms");
+                sb.AppendLine($"Flux: meshlets={(_fluxState & 1) != 0} cut={(_fluxState & 2) != 0} ready={(_fluxState & 4) != 0} jobs={_fluxJobs} orig={_fluxOrig} after={_fluxAfter} {_fluxNote}");
                 sb.AppendLine();
                 sb.AppendLine("Notes: Vis ≫ Resolve ⇒ triangle/draw bound. BVH draws ≪ NC ⇒ instanced merge OK.");
                 File.WriteAllText(LogPath, sb.ToString());

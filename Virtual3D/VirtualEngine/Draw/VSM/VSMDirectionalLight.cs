@@ -51,6 +51,11 @@ namespace Virtual3D.Draw.VSM
         private readonly VulkanBuffer?[] _dynamicPacked = new VulkanBuffer[VSMLimits.Frames];
         private readonly VulkanBuffer?[] _clearCommands = new VulkanBuffer[VSMLimits.Frames];
         private readonly VulkanBuffer?[] _counters = new VulkanBuffer[VSMLimits.Frames];
+        private readonly VulkanBuffer?[] _marks = new VulkanBuffer[VSMLimits.Frames];
+        private readonly VulkanBuffer?[] _staticLodCommands = new VulkanBuffer[VSMLimits.Frames];
+        private readonly VulkanBuffer?[] _dynamicLodCommands = new VulkanBuffer[VSMLimits.Frames];
+        private readonly VulkanBuffer?[] _staticLodRefs = new VulkanBuffer[VSMLimits.Frames];
+        private readonly VulkanBuffer?[] _dynamicLodRefs = new VulkanBuffer[VSMLimits.Frames];
         public VulkanBuffer? Requests => _requests[Frame];
         public VulkanBuffer? StaticPageList => _staticPageList[Frame];
         public VulkanBuffer? DynamicPageList => _dynamicPageList[Frame];
@@ -62,6 +67,11 @@ namespace Virtual3D.Draw.VSM
         public VulkanBuffer? DynamicPacked => _dynamicPacked[Frame];
         public VulkanBuffer? ClearCommands => _clearCommands[Frame];
         public VulkanBuffer? Counters => _counters[Frame];
+        public VulkanBuffer? Marks => _marks[Frame];
+        public VulkanBuffer? StaticLodCommands => _staticLodCommands[Frame];
+        public VulkanBuffer? DynamicLodCommands => _dynamicLodCommands[Frame];
+        public VulkanBuffer? StaticLodRefs => _staticLodRefs[Frame];
+        public VulkanBuffer? DynamicLodRefs => _dynamicLodRefs[Frame];
 
         private readonly VSMPageRequest[] _cpuRequests = new VSMPageRequest[VSMLimits.PagesPerLight];
         /// <summary>Basis last written into the page atlas — lighting must sample with this, not a newer gizmo pose.</summary>
@@ -101,7 +111,12 @@ namespace Virtual3D.Draw.VSM
                 _staticPacked[frame] = Create(vk, device, physical, packed);
                 _dynamicPacked[frame] = Create(vk, device, physical, packed);
                 _clearCommands[frame] = Create(vk, device, physical, 256u * 16u, BufferUsageFlags.IndirectBufferBit);
-                _counters[frame] = Create(vk, device, physical, 16u + 256u * 8u, BufferUsageFlags.IndirectBufferBit);
+                _counters[frame] = Create(vk, device, physical, VSMLimits.CounterBytes, BufferUsageFlags.IndirectBufferBit);
+                _marks[frame] = Create(vk, device, physical, 256u * 4u);
+                _staticLodCommands[frame] = Create(vk, device, physical, cmds, BufferUsageFlags.IndirectBufferBit);
+                _dynamicLodCommands[frame] = Create(vk, device, physical, cmds, BufferUsageFlags.IndirectBufferBit);
+                _staticLodRefs[frame] = Create(vk, device, physical, refs);
+                _dynamicLodRefs[frame] = Create(vk, device, physical, refs);
             }
 
             var blank = new VSMPageGpu[VSMLimits.PagesPerLight];
@@ -125,7 +140,7 @@ namespace Virtual3D.Draw.VSM
             DepthShifted = true;
         }
 
-        public bool Prepare(Vector3 orientation, Vector3 camera, bool staticChanged, bool dynamicMoved)
+        public bool Prepare(Vector3 orientation, Vector3 camera, Vector3 cameraForward, bool staticChanged, bool dynamicMoved)
         {
             NeedsScrollRemap = false;
             if (_layoutVersion != VSMLimits.ClipmapLayoutVersion)
@@ -151,8 +166,13 @@ namespace Virtual3D.Draw.VSM
             Vector3 scrollRight = dirChanged ? right : (_hasBaked ? _bakedRight : right);
             Vector3 scrollUp = dirChanged ? up : (_hasBaked ? _bakedUp : up);
             float page0 = VSMLimits.PageWorldSize(0, Level0Half);
-            float camR = Vector3.Dot(camera, scrollRight);
-            float camU = Vector3.Dot(camera, scrollUp);
+            // Sharp pages sit on the road ahead of the camera. Centering them on
+            // the camera itself left only ~15 m of forward coverage on High.
+            Vector3 focus = camera;
+            if (cameraForward.LengthSquared > 1e-6f)
+                focus += Vector3.Normalize(cameraForward) * (Level0Half * 0.5f);
+            float camR = Vector3.Dot(focus, scrollRight);
+            float camU = Vector3.Dot(focus, scrollUp);
             int pageX = (int)MathF.Floor(camR / page0);
             int pageY = (int)MathF.Floor(camU / page0);
             // Scroll when the camera leaves the 1-page hysteresis band around the anchor.
@@ -195,9 +215,9 @@ namespace Virtual3D.Draw.VSM
                 return true;
             }
 
-            // Full clear+redraw for light/depth/window init or static instance set changes
-            // (geometry epoch). Dynamic movers use dirty volumes so only overlapped pages
-            // clear+redraw — MovementType.Static pose never reaches here as staticChanged.
+            // Full clear+redraw for light/depth/window init or a caster added/removed.
+            // A moved caster, static or dynamic, uses dirty volumes so only the pages
+            // it covers are cleared. A static door used to miss this and keep its old shadow.
             ForcePageRebuild = !Allocated || depthShift || dirChanged || scrolled || staticChanged;
             if (ForcePageRebuild)
             {

@@ -3848,10 +3848,19 @@ namespace Virtual3D.Core
                             comp.OuterAngle = GetPropFloat(data.Properties, "OuterAngle", legacySpotAngle > 0 ? legacySpotAngle : 35.0f);
                             comp.CastShadows = GetPropBool(data.Properties, "CastShadows", true);
                             comp.HasSpecular = GetPropBool(data.Properties, "HasSpecular", true);
-                            if (data.Properties.TryGetValue("ShadowQuality", out var qualityObj)
-                                && Enum.TryParse(qualityObj?.ToString(), ignoreCase: true, out LightShadowQuality quality))
+                            if (data.Properties.TryGetValue("ShadowQuality", out var qualityObj))
                             {
-                                comp.ShadowQuality = quality;
+                                string qualityName = qualityObj?.ToString() ?? "";
+                                // Ultra was removed from the light. Saved scenes load as High.
+                                if (qualityName.Equals("Ultra", StringComparison.OrdinalIgnoreCase))
+                                    comp.ShadowQuality = LightShadowQuality.High;
+                                else if (Enum.TryParse(qualityName, ignoreCase: true, out LightShadowQuality quality))
+                                    comp.ShadowQuality = quality;
+                                else
+                                {
+                                    int legacyRes = GetPropInt(data.Properties, "ShadowResolution", LightShadowQualityUtil.MidPixels);
+                                    comp.ShadowResolution = legacyRes;
+                                }
                             }
                             else
                             {

@@ -1,3 +1,8 @@
+26/10/2026 - Flux: a mesh outside the camera frustum is not a cluster job, so it is not walked or drawn. After Flux Tris counts only what remains on screen
+26/10/2026 - GPU BVH cull: a settled view keeps the merged draw list and copies it back, so the walk, sort, and merge do not run again. The frame the camera stops still draws what was visible; the next frame stores the occlusion result
+26/10/2026 - Flux LOD: a mesh keeps its cut as soon as the cut is coarser than the full leaves. Original tris stays the rigid scene total
+26/10/2026 - Light Shadow Quality: Ultra removed. High, Mid, Low, and Retro remain. Saved Ultra lights load as High
+26/10/2026 - Directional shadows: only pages an on-screen receiver samples are drawn, and a new page keeps a mesh sized to its own texel
 22/10/2026 - Directional shadows: static and dynamic clipmap tiles draw the camera Flux cut, so the silhouette matches the mesh on screen
 22/10/2026 - Flux LOD: a simple scene keeps the normal mesh unless the cut drops at least half the triangles, and that smaller cut is an indexed draw
 22/10/2026 - Flux LOD: settings replace the meshlet sliders with High Performance, Performance, Quality, and High Quality

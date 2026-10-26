@@ -1,12 +1,13 @@
 === Bench GPU timing (EMA, low-rate) ===
-Time: 2026-10-26 08:07:13
+Time: 2026-10-26 18:15:01
 Scene: Bench6
 Mode: Editor | Play=False
-FPS: 92.8
-Cull C: 2674  NC: 7327  BVH draws: 2  Pool: 10001
-GPU Vis: 7.64 ms
-GPU Resolve: 0.22 ms
-GPU Deferred: 0.35 ms
+FPS: 19.0
+Cull C: 32  NC: 9969  BVH draws: 3  Pool: 10001
+GPU Vis: 46.74 ms
+GPU Resolve: 0.31 ms
+GPU Deferred: 0.14 ms
 GPU CSM: 0.00 ms
+Flux: meshlets=False cut=True ready=True jobs=9999 orig=200000002 after=9869015 running
 
 Notes: Vis ≫ Resolve ⇒ triangle/draw bound. BVH draws ≪ NC ⇒ instanced merge OK.

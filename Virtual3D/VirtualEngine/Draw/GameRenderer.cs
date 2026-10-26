@@ -15,7 +15,8 @@ namespace Virtual3D.Draw
     {
         Wireframe = 0,
         Shaded = 1,
-        TexturedLit = 2
+        TexturedLit = 2,
+        NormalCheck = 3
     }
 
     /// <summary>Tools → Settings → Flux LOD. Each value fixes the cook and the on-screen error.</summary>
@@ -1176,6 +1177,9 @@ namespace Virtual3D.Draw
 
         /// <summary>Resolve push bit: full-scene viewport wireframe tint (Render menu).</summary>
         public const uint ViewportWireframeResolveBit = 4u;
+
+        /// <summary>Resolve push bit: color the view by where the cable normal comes from.</summary>
+        public const uint ViewportNormalCheckResolveBit = 8u;
 
         private static ViewportRenderMode _viewportRenderMode = ViewportRenderMode.TexturedLit;
 

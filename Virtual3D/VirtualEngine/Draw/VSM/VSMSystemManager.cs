@@ -59,8 +59,28 @@ namespace Virtual3D.Draw.VSM
         private readonly DescriptorSet[] _staticDepthSets = new DescriptorSet[VSMLimits.Frames * 16];
         private readonly DescriptorSet[] _dynamicDepthSets = new DescriptorSet[VSMLimits.Frames * 16];
         private ulong _staticHash;
+        private ulong _staticGeomHash;
         private ulong _dynamicHash;
         private DescriptorSet _lightingSet;
+        public bool MarkFromReceivers;
+        public ImageView ReceiverDepth;
+        public Sampler ReceiverSampler;
+        public Matrix4 ReceiverInvView = Matrix4.Identity;
+        public Matrix4 ReceiverInvProj = Matrix4.Identity;
+        public uint ReceiverWidth;
+        public uint ReceiverHeight;
+        private VulkanBuffer? _lodIndices;
+        private VulkanBuffer? _lodRanges;
+        private int _lodGeneration = -1;
+        private Pipeline _markPipeline;
+        private PipelineLayout _markLayout;
+        private DescriptorSetLayout _markSetLayout;
+        private DescriptorPool _markPool;
+        private readonly DescriptorSet[] _markSets = new DescriptorSet[VSMLimits.Frames * 16];
+        private bool _markReady;
+        private readonly VulkanBuffer?[] _markParamSlots = new VulkanBuffer[VSMLimits.Frames * 16];
+        private readonly DescriptorSet[] _staticLodDepthSets = new DescriptorSet[VSMLimits.Frames * 16];
+        private readonly DescriptorSet[] _dynamicLodDepthSets = new DescriptorSet[VSMLimits.Frames * 16];
 
         public VSMSystemManager(Vk vk, Device device, PhysicalDevice physical, VulkanRTContext ctx)
         {
@@ -71,12 +91,13 @@ namespace Virtual3D.Draw.VSM
             _culler = new VSMComputeCuller(vk, device);
         }
 
-        public void UpdateAndRender(IReadOnlyList<DirectionalLightData> lights, IReadOnlyList<VSMSceneObject> sceneObjects, Vector3 camera)
+        public void UpdateAndRender(IReadOnlyList<DirectionalLightData> lights, IReadOnlyList<VSMSceneObject> sceneObjects, Vector3 camera, Vector3 cameraForward)
         {
             if (ActiveCommand.Handle == 0 || IndexBuffer.Handle == 0 || lights == null || sceneObjects == null)
                 return;
 
             ulong staticHash = 14695981039346656037ul;
+            ulong staticGeom = 14695981039346656037ul;
             ulong dynamicHash = 14695981039346656037ul;
             int staticCount = 0;
             int dynamicCount = 0;
@@ -92,10 +113,15 @@ namespace Virtual3D.Draw.VSM
                 {
                     staticCount++;
                     staticHash = Mix(staticHash, obj);
+                    staticGeom = MixGeometry(staticGeom, obj);
                 }
             }
 
-            bool staticChanged = staticHash != _staticHash;
+            // A new mesh or a removed caster rebuilds the window. A static door
+            // slide only moves the model, so it takes the same dirty pages as a
+            // dynamic caster. Folding that into staticChanged wiped every page.
+            bool staticChanged = staticGeom != _staticGeomHash;
+            bool staticPoseMoved = !staticChanged && staticHash != _staticHash;
             bool dynamicMoved = dynamicHash != _dynamicHash;
             EnsureGpu();
             var active = new List<VSMDirectionalLight>(lights.Count);
@@ -115,7 +141,7 @@ namespace Virtual3D.Draw.VSM
                 context.Light.SoftQuality = data.SoftQuality;
                 context.Light.ShadowBias = data.ShadowBias > 1e-6f ? data.ShadowBias : 0.005f;
                 context.Light.FluxErrorPerMeter = data.FluxErrorPerMeter;
-                bool needPages = context.Light.Prepare(data.Orientation, camera, staticChanged, dynamicMoved);
+                bool needPages = context.Light.Prepare(data.Orientation, camera, cameraForward, staticChanged, dynamicMoved || staticPoseMoved);
                 // Lighting samples the atlas with the baked basis so a newer gizmo pose cannot
                 // fight stale page depths mid-drag (that was the rotate flicker).
                 WriteAt(_pool.LightingLights, data.LightId * Marshal.SizeOf<VSMLightGpu>(), context.Light.ToGpuBaked());
@@ -146,7 +172,7 @@ namespace Virtual3D.Draw.VSM
             }
             VSMDirectionalLight.Write(_staticInstances[FrameSlot]!, staticCpu);
             VSMDirectionalLight.Write(_dynamicInstances[FrameSlot]!, dynamicCpu);
-            bool dirtyOverflow = BuildDirtyVolumes(staticCpu, staticCount, dynamicCpu, dynamicCount, staticChanged);
+            bool dirtyOverflow = BuildDirtyVolumes(staticCpu, staticCount, dynamicCpu, dynamicCount, staticChanged || staticPoseMoved);
             bool redraw = false;
             for (int i = 0; i < active.Count; i++)
             {
@@ -158,6 +184,7 @@ namespace Virtual3D.Draw.VSM
             if (!redraw && (_dirtyList.Count == 0 || dirtyOverflow))
             {
                 _staticHash = staticHash;
+                _staticGeomHash = staticGeom;
                 _dynamicHash = dynamicHash;
                 return;
             }
@@ -165,6 +192,7 @@ namespace Virtual3D.Draw.VSM
                 VSMDirectionalLight.Write(_dirtyVolumes[FrameSlot]!, _dirtyList.ToArray());
 
             var cmd = ActiveCommand;
+            EnsureLodGpu();
             foreach (var light in active)
             {
                 VSMDirectionalLight.Write(light.Requests!, light.RequestsCpu);
@@ -173,9 +201,17 @@ namespace Virtual3D.Draw.VSM
                 if (light.NeedsScrollRemap)
                     light.RemapPageTableToRequests(_pool);
                 Zero(light.Counters!);
+                FillMarks(light.Marks!);
             }
             Barrier(cmd, PipelineStageFlags.HostBit | PipelineStageFlags.ComputeShaderBit, PipelineStageFlags.ComputeShaderBit,
                 AccessFlags.HostWriteBit | AccessFlags.ShaderWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
+            if (MarkFromReceivers)
+            {
+                foreach (var light in active)
+                    MarkReceivers(cmd, light);
+                Barrier(cmd, PipelineStageFlags.ComputeShaderBit, PipelineStageFlags.ComputeShaderBit,
+                    AccessFlags.ShaderWriteBit, AccessFlags.ShaderReadBit);
+            }
             if (BindFluxShadowIndices != null)
             {
                 try
@@ -204,19 +240,19 @@ namespace Virtual3D.Draw.VSM
                 uint useRanges = FluxRangesActive && FluxRangeBuffer != null ? 1u : 0u;
                 if (staticCount > 0)
                 {
-                    _culler.Cull(cmd, light, _pool, _staticInstances[FrameSlot]!, (uint)staticCount, false, 3u, 3u, ranges, 0, useRanges);
+                    _culler.Cull(cmd, light, _pool, _staticInstances[FrameSlot]!, (uint)staticCount, false, 3u, 3u, ranges, 0, useRanges, _lodRanges!);
                     Barrier(cmd, PipelineStageFlags.ComputeShaderBit, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
-                    _culler.Cull(cmd, light, _pool, _staticInstances[FrameSlot]!, (uint)staticCount, false, 0u, 2u, ranges, 0, useRanges);
+                    _culler.Cull(cmd, light, _pool, _staticInstances[FrameSlot]!, (uint)staticCount, false, 0u, 2u, ranges, 0, useRanges, _lodRanges!);
                 }
                 if (dynamicCount > 0)
-                    _culler.Cull(cmd, light, _pool, _dynamicInstances[FrameSlot]!, (uint)dynamicCount, true, 0u, 3u, ranges, (uint)staticCount, useRanges);
+                    _culler.Cull(cmd, light, _pool, _dynamicInstances[FrameSlot]!, (uint)dynamicCount, true, 0u, 3u, ranges, (uint)staticCount, useRanges, _lodRanges!);
                 light.Allocated = true;
                 Barrier(cmd, PipelineStageFlags.ComputeShaderBit, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
             }
 
             PrepareFluxPageDraws?.Invoke(cmd, active);
-            Barrier(cmd, PipelineStageFlags.ComputeShaderBit | PipelineStageFlags.TransferBit, PipelineStageFlags.DrawIndirectBit | PipelineStageFlags.VertexShaderBit | PipelineStageFlags.VertexInputBit,
-                AccessFlags.ShaderWriteBit | AccessFlags.TransferWriteBit, AccessFlags.IndirectCommandReadBit | AccessFlags.ShaderReadBit | AccessFlags.IndexReadBit);
+            Barrier(cmd, PipelineStageFlags.ComputeShaderBit | PipelineStageFlags.TransferBit | PipelineStageFlags.HostBit, PipelineStageFlags.DrawIndirectBit | PipelineStageFlags.VertexShaderBit | PipelineStageFlags.VertexInputBit,
+                AccessFlags.ShaderWriteBit | AccessFlags.TransferWriteBit | AccessFlags.HostWriteBit, AccessFlags.IndirectCommandReadBit | AccessFlags.ShaderReadBit | AccessFlags.IndexReadBit);
             DrawPages(cmd, active);
             // Late fragment tests only support depth/stencil attachment access — not SHADER_READ.
             Barrier(cmd, PipelineStageFlags.LateFragmentTestsBit, PipelineStageFlags.ComputeShaderBit,
@@ -247,6 +283,7 @@ namespace Virtual3D.Draw.VSM
                 _pool.Layout = ImageLayout.ShaderReadOnlyOptimal;
             }
             _staticHash = staticHash;
+            _staticGeomHash = staticGeom;
             _dynamicHash = dynamicHash;
             _prevStatic.Clear();
             for (int i = 0; i < staticCount; i++)
@@ -306,6 +343,8 @@ namespace Virtual3D.Draw.VSM
                 int depthSlot = FrameSlot * 16 + light.LightId;
                 WriteDepthSet(_staticDepthSets[depthSlot], light, _staticInstances[FrameSlot]!, light.StaticRefs!);
                 WriteDepthSet(_dynamicDepthSets[depthSlot], light, _dynamicInstances[FrameSlot]!, light.DynamicRefs!);
+                WriteDepthSet(_staticLodDepthSets[depthSlot], light, _staticInstances[FrameSlot]!, light.StaticLodRefs!);
+                WriteDepthSet(_dynamicLodDepthSets[depthSlot], light, _dynamicInstances[FrameSlot]!, light.DynamicLodRefs!);
             }
             RenderAtlas(cmd, AttachmentLoadOp.Load, active, clearOnly: false);
         }
@@ -337,10 +376,11 @@ namespace Virtual3D.Draw.VSM
                 var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D(w, h));
                 _vk.CmdSetViewport(cmd, 0, 1, &viewport);
                 _vk.CmdSetScissor(cmd, 0, 1, &scissor);
-                _vk.CmdBindIndexBuffer(cmd, IndexBuffer, 0, IndexType.Uint32);
                 foreach (var light in active)
                 {
-                    var staticSet = _staticDepthSets[FrameSlot * 16 + light.LightId];
+                    int depthSlot = FrameSlot * 16 + light.LightId;
+                    _vk.CmdBindIndexBuffer(cmd, IndexBuffer, 0, IndexType.Uint32);
+                    var staticSet = _staticDepthSets[depthSlot];
                     _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _depthLayout, 0, 1, &staticSet, 0, null);
                     var clearPush = DepthPush(light, 0);
                     _vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _clearPipeline);
@@ -352,9 +392,19 @@ namespace Virtual3D.Draw.VSM
                     _vk.CmdPushConstants(cmd, _depthLayout, ShaderStageFlags.VertexBit, 0, (uint)sizeof(VSMDepthPush), &drawPush);
                     _vk.CmdSetDepthBias(cmd, 1.5f, 0f, 2.5f);
                     _vk.CmdDrawIndexedIndirectCount(cmd, light.StaticCommands!.Buffer, 0, light.Counters!.Buffer, 8, VSMLimits.MaxCommands, 20);
-                    var dynamicSet = _dynamicDepthSets[FrameSlot * 16 + light.LightId];
+                    var dynamicSet = _dynamicDepthSets[depthSlot];
                     _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _depthLayout, 0, 1, &dynamicSet, 0, null);
                     _vk.CmdDrawIndexedIndirectCount(cmd, light.DynamicCommands!.Buffer, 0, light.Counters!.Buffer, 12, VSMLimits.MaxCommands, 20);
+                    if (_lodIndices != null)
+                    {
+                        _vk.CmdBindIndexBuffer(cmd, _lodIndices.Buffer, 0, IndexType.Uint32);
+                        var staticLod = _staticLodDepthSets[depthSlot];
+                        _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _depthLayout, 0, 1, &staticLod, 0, null);
+                        _vk.CmdDrawIndexedIndirectCount(cmd, light.StaticLodCommands!.Buffer, 0, light.Counters!.Buffer, VSMLimits.LodStaticCountOffset, VSMLimits.MaxCommands, 20);
+                        var dynamicLod = _dynamicLodDepthSets[depthSlot];
+                        _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _depthLayout, 0, 1, &dynamicLod, 0, null);
+                        _vk.CmdDrawIndexedIndirectCount(cmd, light.DynamicLodCommands!.Buffer, 0, light.Counters!.Buffer, VSMLimits.LodDynamicCountOffset, VSMLimits.MaxCommands, 20);
+                    }
                     DrawFluxPageClusters?.Invoke(cmd, light);
                 }
             }
@@ -502,7 +552,7 @@ namespace Virtual3D.Draw.VSM
                 PBindings = bindings
             };
             _vk.CreateDescriptorSetLayout(_device, &layoutInfo, null, out _depthSetLayout);
-            const int depthSets = VSMLimits.Frames * 16 * 2;
+            const int depthSets = VSMLimits.Frames * 16 * 4;
             var poolSize = new DescriptorPoolSize { Type = DescriptorType.StorageBuffer, DescriptorCount = (uint)(depthSets * 4) };
             var poolInfo = new DescriptorPoolCreateInfo
             {
@@ -524,10 +574,13 @@ namespace Virtual3D.Draw.VSM
             };
             var sets = stackalloc DescriptorSet[depthSets];
             _vk.AllocateDescriptorSets(_device, &alloc, sets);
-            for (int i = 0; i < VSMLimits.Frames * 16; i++)
+            int depthStride = VSMLimits.Frames * 16;
+            for (int i = 0; i < depthStride; i++)
             {
                 _staticDepthSets[i] = sets[i];
-                _dynamicDepthSets[i] = sets[i + VSMLimits.Frames * 16];
+                _dynamicDepthSets[i] = sets[i + depthStride];
+                _staticLodDepthSets[i] = sets[i + depthStride * 2];
+                _dynamicLodDepthSets[i] = sets[i + depthStride * 3];
             }
             var push = new PushConstantRange { StageFlags = ShaderStageFlags.VertexBit, Offset = 0, Size = (uint)sizeof(VSMDepthPush) };
             var pipeLayout = new PipelineLayoutCreateInfo
@@ -720,15 +773,21 @@ namespace Virtual3D.Draw.VSM
                 VertexAddress = obj.VertexAddress,
                 IndexCount = obj.IndexCount,
                 FirstIndex = obj.FirstIndex,
-                Pad0 = obj.FluxCaster
+                Pad0 = obj.FluxCaster,
+                Pad1 = FluxShadowLod.TrySlot(obj.SourceMesh, out int lodSlot) ? (uint)lodSlot : uint.MaxValue
             };
+        }
+
+        private static ulong MixGeometry(ulong hash, in VSMSceneObject obj)
+        {
+            hash = Mix(hash, obj.VertexAddress);
+            hash = Mix(hash, obj.IndexCount);
+            return Mix(hash, obj.FirstIndex);
         }
 
         private static ulong Mix(ulong hash, in VSMSceneObject obj)
         {
-            hash = Mix(hash, obj.VertexAddress);
-            hash = Mix(hash, obj.IndexCount);
-            hash = Mix(hash, obj.FirstIndex);
+            hash = MixGeometry(hash, obj);
             // Quantize so float noise from AABB rebuilds does not thrash staticChanged
             // every frame (that cleared+redrew pages forever → shimmer).
             hash = Mix(hash, Quantize(obj.BoundsMin.X, 0.001f));
@@ -750,6 +809,217 @@ namespace Virtual3D.Draw.VSM
             hash = Mix(hash, Quantize(obj.Model.M42, 0.001f));
             hash = Mix(hash, Quantize(obj.Model.M43, 0.001f));
             return hash;
+        }
+
+        private void FillMarks(VulkanBuffer marks)
+        {
+            if (marks.MappedData == null)
+                return;
+            var ones = new Span<uint>(marks.MappedData, 256);
+            ones.Fill(1u);
+        }
+
+        private void EnsureLodGpu()
+        {
+            if (_lodRanges != null && _lodGeneration == FluxShadowLod.Generation)
+                return;
+            _lodGeneration = FluxShadowLod.Generation;
+            int rangeCount = FluxShadowLod.MaxSlots * FluxShadowLod.Tiers;
+            if (_lodRanges == null)
+                _lodRanges = Host((ulong)rangeCount * 8ul);
+            var first = new uint[rangeCount];
+            var count = new uint[rangeCount];
+            FluxShadowLod.CopyRanges(first, count);
+            var packed = new uint[rangeCount * 2];
+            for (int i = 0; i < rangeCount; i++)
+            {
+                packed[i * 2] = first[i];
+                packed[i * 2 + 1] = count[i];
+            }
+            if (_lodRanges.MappedData != null)
+            {
+                fixed (uint* src = packed)
+                    System.Buffer.MemoryCopy(src, _lodRanges.MappedData, _lodRanges.Size, (ulong)(packed.Length * 4));
+            }
+
+            int indexCount = FluxShadowLod.Indices.Count;
+            ulong bytes = (ulong)Math.Max(indexCount, 1) * 4ul;
+            if (_lodIndices == null || _lodIndices.Size < bytes)
+            {
+                _lodIndices?.Dispose();
+                _lodIndices = new VulkanBuffer(_vk, _device, _physical, bytes,
+                    BufferUsageFlags.IndexBufferBit | BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit,
+                    MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit, "vsm.lod");
+            }
+            if (indexCount > 0 && _lodIndices.MappedData != null)
+            {
+                var src = new uint[indexCount];
+                for (int i = 0; i < indexCount; i++)
+                    src[i] = FluxShadowLod.Indices[i];
+                fixed (uint* p = src)
+                    System.Buffer.MemoryCopy(p, _lodIndices.MappedData, _lodIndices.Size, bytes);
+            }
+        }
+
+        private void MarkReceivers(CommandBuffer cmd, VSMDirectionalLight light)
+        {
+            if (!EnsureMarkPipeline() || ReceiverDepth.Handle == 0 || light.Marks == null)
+                return;
+            var gpu = light.ToGpuCurrent();
+            var push = new VSMMarkPush
+            {
+                InvView = ReceiverInvView,
+                InvProj = ReceiverInvProj,
+                Right = gpu.Right,
+                Up = gpu.Up,
+                Level0 = gpu.Level0,
+                Level1 = gpu.Level1,
+                Level2 = gpu.Level2,
+                Level3 = gpu.Level3,
+                Size = new Vector4(ReceiverWidth, ReceiverHeight, 0f, 0f)
+            };
+            int paramSlot = FrameSlot * 16 + light.LightId;
+            if (_markParamSlots[paramSlot] == null)
+                _markParamSlots[paramSlot] = Host((ulong)sizeof(VSMMarkPush));
+            var markParams = _markParamSlots[paramSlot]!;
+            if (markParams.MappedData != null)
+                System.Runtime.CompilerServices.Unsafe.Write(markParams.MappedData, push);
+            _vk.CmdFillBuffer(cmd, light.Marks.Buffer, 0, 256ul * 4ul, 0);
+            Barrier(cmd, PipelineStageFlags.TransferBit | PipelineStageFlags.HostBit, PipelineStageFlags.ComputeShaderBit,
+                AccessFlags.TransferWriteBit | AccessFlags.HostWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
+            int slot = FrameSlot * 16 + light.LightId;
+            var set = _markSets[slot];
+            var buf = new DescriptorBufferInfo { Buffer = light.Marks.Buffer, Offset = 0, Range = Vk.WholeSize };
+            var image = new DescriptorImageInfo
+            {
+                Sampler = ReceiverSampler,
+                ImageView = ReceiverDepth,
+                ImageLayout = ImageLayout.ShaderReadOnlyOptimal
+            };
+            var paramsInfo = new DescriptorBufferInfo { Buffer = markParams.Buffer, Offset = 0, Range = Vk.WholeSize };
+            var writes = stackalloc WriteDescriptorSet[3];
+            writes[0] = BufferWrite(set, 0, &buf);
+            writes[1] = new WriteDescriptorSet
+            {
+                SType = StructureType.WriteDescriptorSet,
+                DstSet = set,
+                DstBinding = 1,
+                DescriptorCount = 1,
+                DescriptorType = DescriptorType.CombinedImageSampler,
+                PImageInfo = &image
+            };
+            writes[2] = BufferWrite(set, 2, &paramsInfo);
+            _vk.UpdateDescriptorSets(_device, 3, writes, 0, null);
+            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _markPipeline);
+            _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _markLayout, 0, 1, &set, 0, null);
+            uint gx = (ReceiverWidth + 7u) / 8u;
+            uint gy = (ReceiverHeight + 7u) / 8u;
+            if (gx > 0 && gy > 0)
+                _vk.CmdDispatch(cmd, gx, gy, 1);
+        }
+
+        private bool EnsureMarkPipeline()
+        {
+            if (_markReady)
+                return _markPipeline.Handle != 0;
+            _markReady = true;
+            try
+            {
+                VSMShaders.CompileAll();
+                var bindings = stackalloc DescriptorSetLayoutBinding[3];
+                bindings[0] = new DescriptorSetLayoutBinding
+                {
+                    Binding = 0,
+                    DescriptorType = DescriptorType.StorageBuffer,
+                    DescriptorCount = 1,
+                    StageFlags = ShaderStageFlags.ComputeBit
+                };
+                bindings[1] = new DescriptorSetLayoutBinding
+                {
+                    Binding = 1,
+                    DescriptorType = DescriptorType.CombinedImageSampler,
+                    DescriptorCount = 1,
+                    StageFlags = ShaderStageFlags.ComputeBit
+                };
+                bindings[2] = new DescriptorSetLayoutBinding
+                {
+                    Binding = 2,
+                    DescriptorType = DescriptorType.StorageBuffer,
+                    DescriptorCount = 1,
+                    StageFlags = ShaderStageFlags.ComputeBit
+                };
+                var layoutInfo = new DescriptorSetLayoutCreateInfo
+                {
+                    SType = StructureType.DescriptorSetLayoutCreateInfo,
+                    BindingCount = 3,
+                    PBindings = bindings
+                };
+                if (_vk.CreateDescriptorSetLayout(_device, &layoutInfo, null, out _markSetLayout) != Result.Success)
+                    return false;
+                const int sets = VSMLimits.Frames * 16;
+                var sizes = stackalloc DescriptorPoolSize[2];
+                sizes[0] = new DescriptorPoolSize { Type = DescriptorType.StorageBuffer, DescriptorCount = (uint)(sets * 2) };
+                sizes[1] = new DescriptorPoolSize { Type = DescriptorType.CombinedImageSampler, DescriptorCount = (uint)sets };
+                var poolInfo = new DescriptorPoolCreateInfo
+                {
+                    SType = StructureType.DescriptorPoolCreateInfo,
+                    MaxSets = (uint)sets,
+                    PoolSizeCount = 2,
+                    PPoolSizes = sizes
+                };
+                if (_vk.CreateDescriptorPool(_device, &poolInfo, null, out _markPool) != Result.Success)
+                    return false;
+                var layouts = stackalloc DescriptorSetLayout[sets];
+                for (int i = 0; i < sets; i++)
+                    layouts[i] = _markSetLayout;
+                var alloc = new DescriptorSetAllocateInfo
+                {
+                    SType = StructureType.DescriptorSetAllocateInfo,
+                    DescriptorPool = _markPool,
+                    DescriptorSetCount = (uint)sets,
+                    PSetLayouts = layouts
+                };
+                fixed (DescriptorSet* dst = _markSets)
+                {
+                    if (_vk.AllocateDescriptorSets(_device, &alloc, dst) != Result.Success)
+                        return false;
+                }
+                var setLayout = _markSetLayout;
+                var pipeLayout = new PipelineLayoutCreateInfo
+                {
+                    SType = StructureType.PipelineLayoutCreateInfo,
+                    SetLayoutCount = 1,
+                    PSetLayouts = &setLayout
+                };
+                if (_vk.CreatePipelineLayout(_device, &pipeLayout, null, out _markLayout) != Result.Success)
+                    return false;
+                var code = VulkanShaderCompiler.LoadShaderBytes("vsm_page_mark.comp.spv");
+                var module = Module(code);
+                var entry = Silk.NET.Core.Native.SilkMarshal.StringToPtr("main");
+                var stage = new PipelineShaderStageCreateInfo
+                {
+                    SType = StructureType.PipelineShaderStageCreateInfo,
+                    Stage = ShaderStageFlags.ComputeBit,
+                    Module = module,
+                    PName = (byte*)entry
+                };
+                var info = new ComputePipelineCreateInfo
+                {
+                    SType = StructureType.ComputePipelineCreateInfo,
+                    Stage = stage,
+                    Layout = _markLayout
+                };
+                if (_vk.CreateComputePipelines(_device, default, 1, &info, null, out _markPipeline) != Result.Success)
+                    _markPipeline = default;
+                _vk.DestroyShaderModule(_device, module, null);
+                Silk.NET.Core.Native.SilkMarshal.Free(entry);
+                return _markPipeline.Handle != 0;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[VSM] Page mark skipped: " + ex.Message);
+                return false;
+            }
         }
 
         private static float Quantize(float value, float step)
@@ -776,5 +1046,19 @@ namespace Virtual3D.Draw.VSM
         public uint Pad0;
         public uint Pad1;
         public uint Pad2;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VSMMarkPush
+    {
+        public Matrix4 InvView;
+        public Matrix4 InvProj;
+        public Vector4 Right;
+        public Vector4 Up;
+        public Vector4 Level0;
+        public Vector4 Level1;
+        public Vector4 Level2;
+        public Vector4 Level3;
+        public Vector4 Size;
     }
 }

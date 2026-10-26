@@ -1,3 +1,4 @@
+10/2026 - Render menu Normal check: magenta means the pixel is off the vis triangle, yellow means the vertex normal is more than 60° off the face, otherwise the color is the world normal lighting uses
 10/2026 - Meshlets + Flux: meshoptimizer cluster LOD, mesh-shader vis, Settings → Meshlets Enable / Flux / triangle threshold
 10/2026 - StaticMeshComponent GpuInstanceGridCount/Spacing: one ECS entity expands to XZ GPU instance grid (Bench6 / MaxEntities-safe)
 10/2026 - Mesh.CreateUvSphere / CreateUvSphereTargetFaces + PrefabGen.CreateSphereTargetFaces (Benchmark 20k-face spheres)

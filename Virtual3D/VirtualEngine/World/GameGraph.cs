@@ -227,8 +227,8 @@ namespace Virtual3D.World
 
         /// <summary>
         /// Bumped for <see cref="MovementType.Static"/> caster pose / create.
-        /// Clipmaps intentionally ignore this — static shadows do not follow gizmo moves.
-        /// Geometry add/remove/mesh still goes through the shadow geometry epoch.
+        /// Clipmaps refresh that caster's pages. Geometry add/remove/mesh still
+        /// goes through the shadow geometry epoch.
         /// </summary>
         public static uint ShadowStaticPoseSerial { get; private set; }
 
