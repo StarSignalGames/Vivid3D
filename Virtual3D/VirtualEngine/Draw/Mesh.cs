@@ -43,7 +43,16 @@ namespace Virtual3D.Draw
         /// <summary>Cluster meshlets plus optional Flux parents. Null until the raster path builds it.</summary>
         public ClusterLodAsset? ClusterLod { get; set; }
 
-        /// <summary>Build was attempted and produced nothing. Not retried.</summary>
+        /// <summary><see cref="GameRenderer.MeshletCookStamp"/> this mesh was last cooked or failed for.</summary>
+        public int ClusterLodCookStamp { get; set; } = -1;
+
+        internal readonly object ClusterLodGate = new();
+        internal ClusterLodAsset? ClusterLodReady;
+        internal int ClusterLodReadyStamp = -1;
+        internal bool ClusterLodReadyFailed;
+        internal int ClusterLodCookingStamp = -1;
+
+        /// <summary>Build was attempted and produced nothing. Not retried until the cook stamp changes.</summary>
         public bool ClusterLodFailed { get; set; }
 
         /// <summary>Editor overlays (viewport grid, etc.) must not cast or register for shadow maps.</summary>

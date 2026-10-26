@@ -40,11 +40,11 @@ namespace Virtual3D.Draw.VSM
             if (_ready)
                 return;
             VSMShaders.CompileAll();
-            _allocateSetLayout = Layout(9);
-            _cullSetLayout = Layout(7);
+            _allocateSetLayout = Layout(10);
+            _cullSetLayout = Layout(8);
             _finalizeSetLayout = Layout(4);
             const int slots = VSMLimits.Frames * 16;
-            var poolSize = new DescriptorPoolSize { Type = DescriptorType.StorageBuffer, DescriptorCount = (uint)(slots * (9 + 7 + 7 + 4)) };
+            var poolSize = new DescriptorPoolSize { Type = DescriptorType.StorageBuffer, DescriptorCount = (uint)(slots * (10 + 8 + 8 + 4)) };
             var poolInfo = new DescriptorPoolCreateInfo
             {
                 SType = StructureType.DescriptorPoolCreateInfo,
@@ -66,13 +66,13 @@ namespace Virtual3D.Draw.VSM
             _ready = true;
         }
 
-        public void Allocate(CommandBuffer cmd, VSMDirectionalLight light, VSMPagePool pool, VulkanBuffer dynamics, VulkanBuffer dirty, uint dynamicCount, uint dynamicMoved, uint forceStatic, uint dirtyCount)
+        public void Allocate(CommandBuffer cmd, VSMDirectionalLight light, VSMPagePool pool, VulkanBuffer dynamics, VulkanBuffer dirty, VulkanBuffer fluxDirty, uint dynamicCount, uint dynamicMoved, uint forceStatic, uint dirtyCount)
         {
             Ensure();
             Write(_allocateSets[Slot(light)], new[]
             {
                 light.PageTable!, light.Requests!, pool.FreeList, light.Counters!,
-                light.StaticPageList!, light.DynamicPageList!, dynamics, light.ClearCommands!, dirty
+                light.StaticPageList!, light.DynamicPageList!, dynamics, light.ClearCommands!, dirty, fluxDirty
             });
             _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _allocate);
             var set = _allocateSets[Slot(light)];
@@ -93,7 +93,7 @@ namespace Virtual3D.Draw.VSM
             _vk.CmdDispatch(cmd, 1, 1, 1);
         }
 
-        public void Cull(CommandBuffer cmd, VSMDirectionalLight light, VSMPagePool pool, VulkanBuffer instances, uint instanceCount, bool dynamicPass, uint levelMin, uint levelMax)
+        public void Cull(CommandBuffer cmd, VSMDirectionalLight light, VSMPagePool pool, VulkanBuffer instances, uint instanceCount, bool dynamicPass, uint levelMin, uint levelMax, VulkanBuffer fluxRanges, uint rangeBase, uint useRanges)
         {
             Ensure();
             var cullSets = dynamicPass ? _cullDynamicSets : _cullStaticSets;
@@ -105,7 +105,8 @@ namespace Virtual3D.Draw.VSM
                 light.Counters!,
                 dynamicPass ? light.DynamicCommands! : light.StaticCommands!,
                 dynamicPass ? light.DynamicRefs! : light.StaticRefs!,
-                dynamicPass ? light.DynamicPacked! : light.StaticPacked!
+                dynamicPass ? light.DynamicPacked! : light.StaticPacked!,
+                fluxRanges
             });
             _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _cull);
             var set = cullSets[Slot(light)];
@@ -118,7 +119,9 @@ namespace Virtual3D.Draw.VSM
                 DynamicPass = dynamicPass ? 1u : 0u,
                 MaxCommands = VSMLimits.MaxCommands,
                 LevelMin = levelMin,
-                LevelMax = levelMax
+                LevelMax = levelMax,
+                RangeBase = rangeBase,
+                UseRanges = useRanges
             };
             _vk.CmdPushConstants(cmd, _cullLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(VSMCullPush), &push);
             _vk.CmdDispatch(cmd, (instanceCount + 63u) / 64u, 1, 1);
@@ -278,5 +281,7 @@ namespace Virtual3D.Draw.VSM
         public uint MaxCommands;
         public uint LevelMin;
         public uint LevelMax;
+        public uint RangeBase;
+        public uint UseRanges;
     }
 }

@@ -1,0 +1,57 @@
+#version 450
+
+// Flux meshes are marked with the high bit of vertexOffset and still hold their
+// real index count. Drop that draw only when the cut is worth taking.
+layout(local_size_x = 256) in;
+
+struct DrawCommand {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+
+struct IndexedDraw {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+
+struct HwIndirect {
+    uint vertexCount;
+    uint instanceCount;
+    uint firstVertex;
+    uint firstInstance;
+    uint dispatchX;
+    uint dispatchY;
+    uint dispatchZ;
+    uint clusterCount;
+    uint expandCursor;
+    uint drawCount;
+    uint fluxWins;
+    uint jobCount;
+    uint jobTris[256];
+    uint jobBase[256];
+    uint jobCursor[256];
+    IndexedDraw draws[256];
+};
+
+layout(std430, set = 0, binding = 9) readonly buffer Hw { HwIndirect hw; };
+layout(std430, set = 0, binding = 10) buffer BvhCmds { DrawCommand cmds[]; };
+
+layout(push_constant) uniform ClaimPush { uint cmdCount; } pc;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= pc.cmdCount)
+        return;
+    int vo = cmds[i].vertexOffset;
+    if ((uint(vo) & 0x80000000u) == 0u)
+        return;
+    cmds[i].vertexOffset = int(uint(vo) & 0x7FFFFFFFu);
+    if (hw.fluxWins != 0u)
+        cmds[i].indexCount = 0u;
+}

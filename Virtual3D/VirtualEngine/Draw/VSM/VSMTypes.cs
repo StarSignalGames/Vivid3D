@@ -15,15 +15,19 @@ namespace Virtual3D.Draw.VSM
         public const int VirtualPerAxis = 8;
         public const int PagesPerLevel = VirtualPerAxis * VirtualPerAxis;
         public const int PagesPerLight = Levels * PagesPerLevel;
-        /// <summary>Raised for Benchmark GPU-instance grids (Bench6 = 10k).</summary>
-        public const int MaxInstances = 16384;
-        public const int MaxCommands = 65536;
+        /// <summary>Caster list. Bench6 is 10k; headroom is for denser scenes than one fixed grid.</summary>
+        public const int MaxInstances = 65536;
+        /// <summary>
+        /// One draw is one caster in one page. A caster is recorded only in the finest
+        /// clipmap level that covers it, so this stays ahead of a full-window rebuild.
+        /// </summary>
+        public const int MaxCommands = 262144;
         public const int Frames = 3;
         /// <summary>Legacy trickle budget; scroll/dir/depth always use <see cref="PagesPerLight"/>.</summary>
         public const int PageBudget = 2;
         public const float Level0Half = 32f;
         /// <summary>Bump when clipmap page sizing / coverage rules change so lights rebuild.</summary>
-        public const int ClipmapLayoutVersion = 10;
+        public const int ClipmapLayoutVersion = 11;
 
         public const uint StateEmpty = 0;
         public const uint StateStaticCached = 1;
@@ -66,6 +70,8 @@ namespace Virtual3D.Draw.VSM
         public SoftShadowsQuality SoftQuality;
         /// <summary>Receiver bias in world units (default 0.005). Packed into Level0.w for the lighting shader.</summary>
         public float ShadowBias;
+        /// <summary>Flux pixel error divided by focal pixels. 0 when Flux is off. Packed into Level1.w.</summary>
+        public float FluxErrorPerMeter;
     }
 
     public struct VSMSceneObject
@@ -78,6 +84,9 @@ namespace Virtual3D.Draw.VSM
         public ulong VertexAddress;
         public uint IndexCount;
         public uint FirstIndex;
+        public Mesh? SourceMesh;
+        /// <summary>1 when the view draws this mesh through Flux. Shadows use that cut.</summary>
+        public uint FluxCaster;
     }
 
     [StructLayout(LayoutKind.Sequential)]

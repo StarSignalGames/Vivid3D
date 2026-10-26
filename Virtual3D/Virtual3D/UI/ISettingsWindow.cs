@@ -158,7 +158,7 @@ namespace VirtualEditor.UI
             _categories.ClearItems();
 
             AddGroup(Loc.T("Render"), SettingsPage.Render, _render, IPropertiesEditor.DiscoverCategories(_render));
-            AddGroup(Loc.T("Meshlets"), SettingsPage.Meshlets, _meshlets, IPropertiesEditor.DiscoverCategories(_meshlets));
+            AddGroup(Loc.T("Flux LOD"), SettingsPage.Meshlets, _meshlets, IPropertiesEditor.DiscoverCategories(_meshlets));
             AddGroup(Loc.T("Global"), SettingsPage.Global, _global, IPropertiesEditor.DiscoverCategories(_global));
 
             var effects = EnumerateEffects().ToList();
@@ -346,7 +346,7 @@ namespace VirtualEditor.UI
         private string GroupTitle(SettingsPage page) => page switch
         {
             SettingsPage.Render => Loc.T("Render"),
-            SettingsPage.Meshlets => Loc.T("Meshlets"),
+            SettingsPage.Meshlets => Loc.T("Flux LOD"),
             SettingsPage.Global => Loc.T("Global"),
             SettingsPage.Engine => Loc.T("Engine"),
             SettingsPage.Editor => Loc.T("Editor"),

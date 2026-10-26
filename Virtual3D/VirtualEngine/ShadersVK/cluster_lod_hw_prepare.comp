@@ -1,0 +1,99 @@
+#version 450
+
+// One workgroup. Counts selected triangles per instance, then writes one indexed draw each.
+layout(local_size_x = 256) in;
+
+struct ClusterGpu {
+    vec4 sphere;
+    vec4 cone;
+    vec4 apex;
+    float selfError;
+    float parentError;
+    uint vertexOffset;
+    uint vertexCount;
+    uint triOffset;
+    uint triCount;
+    uint pad0;
+    uint pad1;
+};
+
+struct ClusterJob {
+    uint instanceIndex;
+    uint clusterBegin;
+    uint leafCount;
+    uint totalCount;
+};
+
+struct IndexedDraw {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+
+struct HwIndirect {
+    uint vertexCount;
+    uint instanceCount;
+    uint firstVertex;
+    uint firstInstance;
+    uint dispatchX;
+    uint dispatchY;
+    uint dispatchZ;
+    uint clusterCount;
+    uint expandCursor;
+    uint drawCount;
+    uint fluxWins;
+    uint jobCount;
+    uint jobTris[256];
+    uint jobBase[256];
+    uint jobCursor[256];
+    IndexedDraw draws[256];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer Jobs { ClusterJob jobs[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Clusters { ClusterGpu clusters[]; };
+layout(std430, set = 0, binding = 5) readonly buffer Visible { uvec2 visible[]; };
+layout(std430, set = 0, binding = 9) buffer Hw { HwIndirect hw; };
+
+uint JobOf(uint instanceIndex) {
+    uint n = min(hw.jobCount, 256u);
+    for (uint j = 0u; j < n; j++) {
+        if (jobs[j].instanceIndex == instanceIndex)
+            return j;
+    }
+    return 0xFFFFFFFFu;
+}
+
+void main() {
+    if (hw.dispatchX == 0u)
+        return;
+
+    uint lane = gl_LocalInvocationID.x;
+    for (uint slot = lane; slot < hw.clusterCount; slot += 256u) {
+        uvec2 vis = visible[slot];
+        uint tris = min(clusters[vis.y].triCount, 126u);
+        uint job = JobOf(vis.x);
+        if (tris == 0u || job == 0xFFFFFFFFu)
+            continue;
+        atomicAdd(hw.jobTris[job], tris);
+    }
+
+    memoryBarrierBuffer();
+    barrier();
+    if (lane != 0u)
+        return;
+
+    uint base = 0u;
+    uint n = min(hw.jobCount, 256u);
+    for (uint j = 0u; j < n; j++) {
+        uint tris = hw.jobTris[j];
+        hw.jobBase[j] = base;
+        hw.draws[j].indexCount = tris * 3u;
+        hw.draws[j].instanceCount = tris > 0u ? 1u : 0u;
+        hw.draws[j].firstIndex = base * 3u;
+        hw.draws[j].vertexOffset = 0;
+        hw.draws[j].firstInstance = jobs[j].instanceIndex;
+        base += tris;
+    }
+}

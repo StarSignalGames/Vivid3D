@@ -775,31 +775,23 @@ namespace VirtualEditor.UI
         }
     }
 
-    /// <summary>Tools → Settings → Meshlets. Leaf meshlets, plus an optional Flux cut.</summary>
+    /// <summary>Tools → Settings → Flux LOD. One quality step sets the cook and the on-screen error.</summary>
     public sealed class MeshletsSettingsSheet
     {
-        [ShowInEditor, Category("Meshlets"), DisplayName("Enable")]
-        [Description("Rigid meshes at or above the triangle threshold draw as meshlets (frustum and back-face cone). Skeletal meshes stay on the normal path.")]
+        [ShowInEditor, Category("Flux LOD"), DisplayName("Enable")]
+        [Description("Rigid meshes above the quality step's triangle count draw as a Flux cut. Skeletal meshes stay on the normal path.")]
         public bool Enable
         {
             get => GameRenderer.MeshletsEnabled;
             set => GameRenderer.MeshletsEnabled = value;
         }
 
-        [ShowInEditor, Category("Meshlets"), DisplayName("Flux")]
-        [Description("Use coarser cluster levels when the extra error is under about a pixel. Off keeps the original meshlets and only culls them.")]
-        public bool Flux
+        [ShowInEditor, Category("Flux LOD"), DisplayName("Quality")]
+        [Description("High Performance: 4 px, surface may move 20%, meshes over 8192 tris. Performance: 2 px, 10%, 4096. Quality: 1 px, 5%, 2048. High Quality: 0.5 px, 2%, 1024. A coarser step recooks.")]
+        public FluxLodQuality Quality
         {
-            get => GameRenderer.MeshletFlux;
-            set => GameRenderer.MeshletFlux = value;
-        }
-
-        [ShowInEditor, Category("Meshlets"), DisplayName("Triangle Threshold")]
-        [Description("Meshes with fewer triangles keep the normal hardware draw.")]
-        public int TriangleThreshold
-        {
-            get => GameRenderer.MeshletTriangleThreshold;
-            set => GameRenderer.MeshletTriangleThreshold = value;
+            get => GameRenderer.LodQuality;
+            set => GameRenderer.LodQuality = value;
         }
     }
 }

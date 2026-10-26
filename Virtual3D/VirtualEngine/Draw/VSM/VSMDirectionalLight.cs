@@ -24,6 +24,8 @@ namespace Virtual3D.Draw.VSM
         public SoftShadowsQuality SoftQuality { get; set; } = SoftShadowsQuality.Mid;
         /// <summary>Receiver bias in world units; uploaded as Level0.w for EvaluateDirectionalVSM.</summary>
         public float ShadowBias { get; set; } = 0.005f;
+        /// <summary>Flux world error per meter of camera distance. 0 keeps the Quality-tight bias.</summary>
+        public float FluxErrorPerMeter { get; set; }
         public bool Allocated { get; set; }
         public bool DepthShifted { get; private set; }
         /// <summary>True when pages must be cleared/redrawn even if world indices match (e.g. light rotated).</summary>
@@ -84,7 +86,9 @@ namespace Virtual3D.Draw.VSM
             PageTable = Create(vk, device, physical, (ulong)(VSMLimits.PagesPerLight * 16));
             ulong cmds = (ulong)VSMLimits.MaxCommands * 20u;
             ulong refs = (ulong)VSMLimits.MaxCommands * 8u;
-            ulong packed = (ulong)VSMLimits.MaxCommands * 128u;
+            // The depth shader reads the instance buffer by slot. This binding stays
+            // only so the cull set layout does not shift.
+            ulong packed = 256u;
             for (int frame = 0; frame < VSMLimits.Frames; frame++)
             {
                 _requests[frame] = Create(vk, device, physical, (ulong)(VSMLimits.PagesPerLight * 32));
@@ -301,6 +305,7 @@ namespace Virtual3D.Draw.VSM
             // Level0.w was unused half-page; carry ShadowBias for the lighting shader.
             gpu.Level0.W = ShadowBias > 1e-6f ? ShadowBias : 0.005f;
             gpu.Level1 = LevelVectorAt(1, centerR, centerU);
+            gpu.Level1.W = MathF.Max(FluxErrorPerMeter, 0f);
             gpu.Level2 = LevelVectorAt(2, centerR, centerU);
             gpu.Level3 = LevelVectorAt(3, centerR, centerU);
             return gpu;

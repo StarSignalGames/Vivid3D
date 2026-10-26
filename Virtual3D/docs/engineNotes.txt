@@ -27,8 +27,30 @@ Flux cut. It does not fall back to the original index buffer. Shaded stays fille
                       A cluster and the coarser one that replaces it share one
                       sphere (the simplified vertices, not a grown bound), so the
                       cut does not leave a hole between levels.
-                      Simplify is permissive. Smooth coincident vertices weld, so a UV seam
-                      does not split. A hard edge (normals differ) stays protected.
+                      The on-screen budget comes from the Flux LOD quality step.
+                      The cull is one workgroup per instance, and the threads stride
+                      that instance's clusters. One thread per mesh does not keep up
+                      with a single large bridge. In the editor the cook is a job with a
+                      progress bar. Until it finishes, that mesh stays on the hardware draw.
+                      The finished cook is applied in the next draw-list rebuild, which
+                      removes the full mesh in that same pass.
+                      A cut of at most 2 million triangles is an indexed hardware draw of
+                      the Flux cut, so the vertex cache still applies. Near patches stay
+                      fine and far patches stay coarse. If the cut keeps more than half
+                      the triangles, it is not used and the normal indexed mesh draws.
+                      Larger cuts stay on the mesh shader.
+                      Directional clipmap tiles stay cached while the camera moves. A page
+                      is redrawn when the clipmap scrolls it in, or when a mover dirties
+                      it, with the same indexed mesh Flux off uses. The view keeps the
+                      Flux cut. Receiver bias grows with that cut's pixel error and the
+                      distance from the camera, so a coarse surface does not shadow itself.
+                      Point and spot lights are unchanged.
+                      The quality step also sets how far the cook may move the surface
+                      and the triangle count a mesh needs before it joins. Changing
+                      that collapse bumps MeshletCookStamp and rebuilds the cluster atlas.
+                      Simplify is permissive. A UV seam is not locked (that opens a crack).
+                      Its UVs are part of the error, so a coarse patch cannot smear one
+                      chart across the surface. A hard edge (normals differ) stays protected.
                       Each group locks every open edge, and a simplify that would open
                       a new one is discarded, so neighboring clusters keep the same
                       border at every distance. Shown error is half the geometric
@@ -37,9 +59,13 @@ Flux cut. It does not fall back to the original index buffer. Shaded stays fille
                       across the triangle.
                       Sloppy simplify is not used. The viewport overlay shows
                       Original Tris and After Flux Tris.
-  Scene file        — RenderSettings stores occlusion culling, meshlets enable,
-                      Flux, triangle threshold, and error pixels
-  Tools → Settings → Meshlets
+  Scene file        — RenderSettings stores occlusion culling, Flux LOD enable,
+                      and the quality step (High Performance, Performance, Quality,
+                      High Quality)
+  Tools → Settings → Flux LOD
+                      Enable, and Quality. Quality is 1 px / 5% / 2048 tris.
+                      Performance is 2 px / 10% / 4096. High Performance is
+                      4 px / 20% / 8192. High Quality is 0.5 px / 2% / 1024.
 
 Those instances are removed from the hardware vis draw (BVH leaf index high bit,
 cull flag bit2, CPU indirect index count 0). CPU / no-cull must stay on the C#
@@ -84,10 +110,17 @@ Caster pose commits split by MovementType:
   GameGraph.ShadowStaticPoseSerial   — Static movers (clipmaps ignore)
   GameGraph.ShadowPoseSerial         — either (Hi-Z / BVH)
 
+Directional clipmaps hold 65536 casters and 262144 page draws. A caster is
+drawn into the finest clipmap level that covers it, not every coarser page.
 Directional clipmaps: geometry epoch rebuilds the full object list; dynamic
 pose → RefreshVsmDynamics + dirty-volume page redraw; static pose does not
 update VSM Models (static shadows stay put until mesh/structure change or
-light scroll). Traditional spot maps invalidate on Dynamic pose only.
+light scroll). With Flux on, a redrawn page uses the same indexed mesh as Flux off,
+and a camera move leaves the cached pages alone. The view keeps the Flux cut.
+Receiver bias grows with the Flux pixel error and distance so a coarse surface
+does not shadow itself.
+Point and spot lights stay on the full mesh. Traditional spot maps
+invalidate on Dynamic pose only.
 NotifyShadowPoseChanged(MovementType).
 
 

@@ -46,6 +46,14 @@ layout(std430, set = 0, binding = 5) buffer DynamicPages { uint dynamicPages[]; 
 layout(std430, set = 0, binding = 6) readonly buffer Dynamics { VSMInstance dynamics[]; };
 layout(std430, set = 0, binding = 7) buffer ClearCmds { uvec4 clearCmds[]; };
 layout(std430, set = 0, binding = 8) readonly buffer DirtyVolumes { VSMInstance dirties[]; };
+struct DirtyBox { vec4 bmin; vec4 bmax; };
+layout(std430, set = 0, binding = 9) readonly buffer FluxDirty {
+    uint fluxDirtyCount;
+    uint fluxPad0;
+    uint fluxPad1;
+    uint fluxPad2;
+    DirtyBox fluxBoxes[];
+};
 
 layout(push_constant) uniform Push {
     vec4 orientation;
@@ -81,6 +89,20 @@ bool Overlaps(VSMInstance inst, VSMRequest req) {
         && abs(u - req.centerU) <= req.halfExtent + eu + margin;
 }
 
+bool OverlapsBox(vec3 bmin, vec3 bmax, VSMRequest req) {
+    vec3 c = (bmin + bmax) * 0.5;
+    vec3 e = abs(bmax - bmin) * 0.5;
+    vec3 right = push.right.xyz;
+    vec3 upv = push.up.xyz;
+    float r = dot(c, right);
+    float u = dot(c, upv);
+    float er = abs(right.x) * e.x + abs(right.y) * e.y + abs(right.z) * e.z;
+    float eu = abs(upv.x) * e.x + abs(upv.y) * e.y + abs(upv.z) * e.z;
+    float margin = req.pageWorld;
+    return abs(r - req.centerR) <= req.halfExtent + er + margin
+        && abs(u - req.centerU) <= req.halfExtent + eu + margin;
+}
+
 void main() {
     uint i = gl_LocalInvocationID.x;
     VSMPage page = pages[i];
@@ -91,6 +113,16 @@ void main() {
     if (idMatch && push.forceStatic == 0u && push.dirtyCount > 0u) {
         for (uint d = 0u; d < push.dirtyCount && !dirtyHit; d++)
             dirtyHit = Overlaps(dirties[d], req);
+    }
+    // Flux cut changes are a handful of casters. Overflow means the list was
+    // truncated, so the resident pages redraw instead of keeping a stale cut.
+    if (!dirtyHit && idMatch && push.forceStatic == 0u && fluxDirtyCount > 0u) {
+        if (fluxDirtyCount > 4096u)
+            dirtyHit = true;
+        else {
+            for (uint d = 0u; d < fluxDirtyCount && !dirtyHit; d++)
+                dirtyHit = OverlapsBox(fluxBoxes[d].bmin.xyz, fluxBoxes[d].bmax.xyz, req);
+        }
     }
     // forceStatic = full window wipe. Otherwise dirty volumes (prev+curr dynamic AABBs,
     // plus any static set changes) mark only overlapped pages for clear+redraw.

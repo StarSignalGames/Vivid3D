@@ -1,8 +1,9 @@
 #version 450
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 
-// One thread per rigid instance. Selects a cluster cut and appends visible clusters.
-// Flux off: every leaf meshlet (full detail, still clustered).
+// One workgroup per rigid instance. Threads stride that instance's clusters.
+// A single thread walking a whole bridge is slower than drawing every triangle.
+// Flux off: every leaf meshlet (full detail, still clustered). The CPU writes that list.
 // Flux on: parentError > target && selfError <= target (coarser clusters when far).
 // The instance cull already dropped off-screen draws, so there is no second frustum test here.
 
@@ -22,6 +23,18 @@ struct ClusterJob {
     uint clusterBegin;
     uint leafCount;
     uint totalCount;
+};
+
+struct LodStamp {
+    uint hash;
+    uint seen;
+    vec4 bmin;
+    vec4 bmax;
+};
+
+struct DirtyBox {
+    vec4 bmin;
+    vec4 bmax;
 };
 
 struct ClusterGpu {
@@ -65,8 +78,26 @@ layout(std430, set = 0, binding = 7) buffer Indirect {
     uint visibleTris;
     uint visiblePad;
 };
+layout(std430, set = 0, binding = 11) readonly buffer JobBounds { vec4 jobBounds[]; };
+layout(std430, set = 0, binding = 12) buffer Stamps { LodStamp stamps[]; };
+layout(std430, set = 0, binding = 13) buffer Dirty {
+    uint dirtyCount;
+    uint dirtyPad0;
+    uint dirtyPad1;
+    uint dirtyPad2;
+    DirtyBox dirtyBoxes[];
+};
 
-layout(local_size_x = 64) in;
+layout(local_size_x = 128) in;
+
+shared uint shXor;
+shared uint shCount;
+
+void EmitDirty(vec4 bmin, vec4 bmax) {
+    uint slot = atomicAdd(dirtyCount, 1u);
+    if (slot < 4096u)
+        dirtyBoxes[slot] = DirtyBox(bmin, bmax);
+}
 
 float Pixels(float error, float dist, float radius) {
     float denom = max(dist - radius, max(params.camera.w, 1e-3));
@@ -74,7 +105,8 @@ float Pixels(float error, float dist, float radius) {
 }
 
 void main() {
-    uint jobIndex = gl_GlobalInvocationID.x;
+    // Dispatch Y holds the next block of instances. X stops at the device workgroup limit.
+    uint jobIndex = gl_WorkGroupID.x + gl_WorkGroupID.y * 65535u;
     if (jobIndex >= params.jobCount)
         return;
 
@@ -86,8 +118,13 @@ void main() {
     mat4 model = inst.model;
     float scale = max(length(model[0].xyz), max(length(model[1].xyz), length(model[2].xyz)));
     vec3 cam = params.camera.xyz;
+    if (gl_LocalInvocationID.x == 0u) {
+        shXor = 0u;
+        shCount = 0u;
+    }
+    barrier();
 
-    for (uint i = 0u; i < count; i++) {
+    for (uint i = gl_LocalInvocationID.x; i < count; i += 128u) {
         ClusterGpu c = clusters[job.clusterBegin + i];
         if (flux) {
             // Self and parent errors use the spheres written for that cut.
@@ -106,5 +143,22 @@ void main() {
             visible[slot] = uvec2(job.instanceIndex, job.clusterBegin + i);
             atomicAdd(visibleTris, c.triCount);
         }
+        atomicXor(shXor, (job.clusterBegin + i) * 0x9E3779B9u);
+        atomicAdd(shCount, 1u);
     }
+    barrier();
+    // A caster whose cut changed only redraws the pages it covers. The whole
+    // atlas stays put while the camera is still, and while other casters do not flip.
+    if (gl_LocalInvocationID.x != 0u || !flux || (inst.flags & 16ul) == 0ul)
+        return;
+    uint hash = shXor ^ (shCount * 0x85ebca6bu);
+    vec4 bmin = jobBounds[jobIndex * 2u];
+    vec4 bmax = jobBounds[jobIndex * 2u + 1u];
+    LodStamp prev = stamps[job.instanceIndex];
+    if (prev.seen != 0u && prev.hash == hash)
+        return;
+    if (prev.seen != 0u && (any(notEqual(prev.bmin, bmin)) || any(notEqual(prev.bmax, bmax))))
+        EmitDirty(prev.bmin, prev.bmax);
+    EmitDirty(bmin, bmax);
+    stamps[job.instanceIndex] = LodStamp(hash, 1u, bmin, bmax);
 }

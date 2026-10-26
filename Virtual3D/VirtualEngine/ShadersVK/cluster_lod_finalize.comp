@@ -17,16 +17,120 @@ layout(std430, set = 0, binding = 6) readonly buffer Params {
     uint jobCount;
     uint maxVisible;
     uint pad;
+    float screenW;
+    float screenH;
+    uint originalTris;
 } params;
 
-layout(std430, set = 0, binding = 7) buffer Indirect {
-    MeshTaskIndirect indirect[];
+struct IndirectBlock {
+    MeshTaskIndirect cmds[32];
+    uint visibleTris;
+    uint visiblePad;
 };
 
-// One mesh-task draw can launch at most 65535 workgroups. Split the list so
-// gl_DrawID * 65535 + gl_WorkGroupID selects the cluster.
+layout(std430, set = 0, binding = 7) buffer Indirect {
+    IndirectBlock block;
+};
+
+// First 16 bytes are a draw command. The next 12 are a dispatch command.
+struct IndexedDraw {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+
+struct HwIndirect {
+    uint vertexCount;
+    uint instanceCount;
+    uint firstVertex;
+    uint firstInstance;
+    uint dispatchX;
+    uint dispatchY;
+    uint dispatchZ;
+    uint clusterCount;
+    uint expandCursor;
+    uint drawCount;
+    uint fluxWins;
+    uint jobCount;
+    uint jobTris[256];
+    uint jobBase[256];
+    uint jobCursor[256];
+    IndexedDraw draws[256];
+};
+
+layout(std430, set = 0, binding = 9) buffer Hw {
+    HwIndirect hw;
+};
+
+// Under this many selected triangles the hardware vertex shader draws the cut.
+// Above it, the mesh shader stays (a large instance grid).
+const uint HwMaxTris = 2000000u;
+
+void ZeroHw() {
+    hw.vertexCount = 0u;
+    hw.instanceCount = 0u;
+    hw.firstVertex = 0u;
+    hw.firstInstance = 0u;
+    hw.dispatchX = 0u;
+    hw.dispatchY = 0u;
+    hw.dispatchZ = 0u;
+    hw.clusterCount = 0u;
+    hw.expandCursor = 0u;
+    hw.drawCount = 0u;
+    for (uint d = 0u; d < 256u; d++)
+        hw.draws[d].indexCount = 0u;
+}
+
+void ZeroMesh() {
+    for (uint d = 0u; d < 32u; d++) {
+        block.cmds[d].groupCountX = 0u;
+        block.cmds[d].groupCountY = 0u;
+        block.cmds[d].groupCountZ = 0u;
+    }
+}
+
 void main() {
-    uint n = min(indirect[0].groupCountX, params.maxVisible);
+    uint n = min(block.cmds[0].groupCountX, params.maxVisible);
+    uint tris = block.visibleTris;
+    // Replacing the indexed mesh is only a win when the cut drops at least half the triangles.
+    bool cutWins = tris > 0u && params.originalTris > 0u && tris * 2u <= params.originalTris;
+    hw.fluxWins = cutWins ? 1u : 0u;
+    bool useHw = cutWins && params.pad != 0u && n > 0u && tris <= HwMaxTris && params.jobCount > 0u && params.jobCount <= 256u;
+    if (!cutWins) {
+        block.visibleTris = params.originalTris;
+        ZeroHw();
+        ZeroMesh();
+        return;
+    }
+    if (useHw) {
+        ZeroMesh();
+        hw.vertexCount = 0u;
+        hw.instanceCount = 0u;
+        hw.firstVertex = 0u;
+        hw.firstInstance = 0u;
+        hw.dispatchX = (n + 127u) / 128u;
+        hw.dispatchY = 1u;
+        hw.dispatchZ = 1u;
+        hw.clusterCount = n;
+        hw.expandCursor = 0u;
+        hw.drawCount = params.jobCount;
+        hw.jobCount = params.jobCount;
+        for (uint j = 0u; j < 256u; j++) {
+            hw.jobTris[j] = 0u;
+            hw.jobCursor[j] = 0u;
+            hw.draws[j].indexCount = 0u;
+            hw.draws[j].instanceCount = 0u;
+        }
+        return;
+    }
+
+    ZeroHw();
+    hw.fluxWins = 1u;
+
+    // One mesh-task draw can launch at most 65535 workgroups. Split the list so
+    // gl_DrawID * 65535 + gl_WorkGroupID selects the cluster.
     const uint chunk = 65535u;
     const uint maxDraws = 32u;
     uint draws = n == 0u ? 0u : (n + chunk - 1u) / chunk;
@@ -34,13 +138,13 @@ void main() {
         if (d < draws) {
             uint base = d * chunk;
             uint remain = n - base;
-            indirect[d].groupCountX = min(remain, chunk);
-            indirect[d].groupCountY = 1u;
-            indirect[d].groupCountZ = 1u;
+            block.cmds[d].groupCountX = min(remain, chunk);
+            block.cmds[d].groupCountY = 1u;
+            block.cmds[d].groupCountZ = 1u;
         } else {
-            indirect[d].groupCountX = 0u;
-            indirect[d].groupCountY = 0u;
-            indirect[d].groupCountZ = 0u;
+            block.cmds[d].groupCountX = 0u;
+            block.cmds[d].groupCountY = 0u;
+            block.cmds[d].groupCountZ = 0u;
         }
     }
 }

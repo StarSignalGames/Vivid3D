@@ -18,6 +18,8 @@ namespace Virtual3D.Draw
         private uint _vsmCachedEpoch = uint.MaxValue;
         private uint _vsmCachedDynamicPoseSerial = uint.MaxValue;
         private uint _vsmCachedStaticPoseSerial = uint.MaxValue;
+        private bool _fluxShadowActive;
+        private int _fluxShadowKey;
 
         private VSMSystemManager? EnsureDirectionalClipmap()
         {
@@ -50,7 +52,10 @@ namespace Virtual3D.Draw
                     Quality = LightShadowQualityUtil.FromPixels(light.ShadowResolution),
                     Smooth = light.SoftShadows,
                     SoftQuality = light.SoftShadowsQuality,
-                    ShadowBias = light.ShadowBias > 1e-6f ? light.ShadowBias : 0.005f
+                    ShadowBias = light.ShadowBias > 1e-6f ? light.ShadowBias : 0.005f,
+                    FluxErrorPerMeter = GameRenderer.MeshletsEnabled && GameRenderer.MeshletFlux && _fluxShadowFocal > 10f
+                        ? GameRenderer.MeshletErrorPixels / _fluxShadowFocal
+                        : 0f
                 });
             }
 
@@ -78,6 +83,24 @@ namespace Virtual3D.Draw
 
             if (_vsmClipmapFailed)
                 return;
+            for (int i = 0; i < _vsmObjects.Count; i++)
+            {
+                var obj = _vsmObjects[i];
+                obj.FluxCaster = GameRenderer.MeshletsEnabled && GameRenderer.MeshletFlux
+                    && MeshDrawsAsClusterLod(obj.SourceMesh, false) ? 1u : 0u;
+                _vsmObjects[i] = obj;
+            }
+            clip.BindFluxShadowIndices = null;
+            // Cached pages stay on the indexed mesh. Unreal does not invalidate virtual
+            // shadow pages when the view LOD changes (r.Nanite.VSMInvalidateOnLODDelta
+            // defaults off). Chasing the cut cleared some spheres and left others.
+            clip.FluxRangesActive = false;
+            clip.FluxRangeBuffer = null;
+            clip.FluxLodRefresh = false;
+            clip.FluxLodDirty = null;
+            clip.PrepareFluxPageDraws = null;
+            clip.DrawFluxPageClusters = null;
+            clip.ForceFluxPageRebuild = FluxShadowPagesNeedRebuild();
             clip.ActiveCommand = cmd;
             clip.IndexBuffer = ((GPUBufferVK)_globalIndexBuffer).VkBuffer;
             clip.FrameSlot = _frameIndex % VSMLimits.Frames;
@@ -171,9 +194,39 @@ namespace Virtual3D.Draw
                 IsDynamic = dynamic,
                 VertexAddress = vertexAddress,
                 IndexCount = indexCount,
-                FirstIndex = firstIndex
+                FirstIndex = firstIndex,
+                SourceMesh = renderable.Mesh
             };
             return true;
+        }
+
+        /// <summary>
+        /// Quality, cook, and resolution changes redraw every page. A camera move does not.
+        /// </summary>
+        bool FluxShadowPagesNeedRebuild()
+        {
+            bool flux = false;
+            if (_clusterLodReady && GameRenderer.MeshletsEnabled && GameRenderer.MeshletFlux)
+            {
+                for (int i = 0; i < _vsmObjects.Count; i++)
+                {
+                    if (MeshDrawsAsClusterLod(_vsmObjects[i].SourceMesh, false))
+                    {
+                        flux = true;
+                        break;
+                    }
+                }
+            }
+            int key = (int)GameRenderer.LodQuality;
+            key = key * 397 ^ GameRenderer.MeshletCookStamp;
+            key = key * 397 ^ (int)MathF.Round(GameRenderer.MeshletErrorPixels * 100f);
+            key = key * 397 ^ _rt.RenderHeight;
+            // Bump so pages drawn on the quarter-unit cell are replaced once.
+            key = key * 397 ^ 6;
+            bool changed = flux != _fluxShadowActive || (flux && key != _fluxShadowKey);
+            _fluxShadowActive = flux;
+            _fluxShadowKey = key;
+            return changed;
         }
     }
 }

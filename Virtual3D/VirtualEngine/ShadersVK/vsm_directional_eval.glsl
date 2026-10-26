@@ -110,7 +110,7 @@ float VsmPcfSoft(uint lightIndex, uint level,
     return weight > 0.0 ? lit / weight : -1.0;
 }
 
-float EvaluateDirectionalVSM(uint lightIndex, vec3 worldPos, vec3 normal) {
+float EvaluateDirectionalVSM(uint lightIndex, vec3 worldPos, vec3 normal, float lodSlack) {
     if (lightIndex >= 16u) return 1.0;
     uint base = lightIndex * 8u;
     vec4 orientation = uVsmLights[base + 0u];
@@ -137,9 +137,12 @@ float EvaluateDirectionalVSM(uint lightIndex, vec3 worldPos, vec3 normal) {
     // Classic receiver bias: constant + slope-scaled, both in world units, then → NDC.
     // Scales with clipmap level-0 texel so Ultra/Low stay consistent.
     float worldTexel0 = pageWorld0 / pageRes;
-    float biasWorld = userBias + worldTexel0 * (0.5 + tanTheta);
-    // Mild normal offset (~½ texel) fights acne without punching thin walls.
-    vec3 samplePos = worldPos + normal * (worldTexel0 * 0.5);
+    // lodSlack is the Flux surface error at this receiver (pixels / focal * distance).
+    // The cached page keeps the full mesh. A coarser view is allowed to sit that far
+    // off it, which is the High Performance self-shadow. Quality stays near one pixel.
+    float slack = max(lodSlack, 0.0);
+    float biasWorld = userBias + worldTexel0 * (0.5 + tanTheta) + slack;
+    vec3 samplePos = worldPos + normal * (worldTexel0 * 0.5 + slack);
 
     float r = dot(samplePos, right);
     float u = dot(samplePos, upv);

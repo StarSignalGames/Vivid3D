@@ -48,7 +48,7 @@ struct VSMDrawRef {
     uint instanceSlot;
 };
 
-layout(std430, set = 0, binding = 0) readonly buffer Packed { VSMInstance packed[]; };
+layout(std430, set = 0, binding = 0) readonly buffer Instances { VSMInstance instances[]; };
 layout(std430, set = 0, binding = 1) readonly buffer Refs { VSMDrawRef refs[]; };
 layout(std430, set = 0, binding = 2) readonly buffer Pages { VSMPage pages[]; };
 layout(std430, set = 0, binding = 3) readonly buffer Requests { VSMRequest requests[]; };
@@ -80,7 +80,7 @@ void main() {
     }
 
     VSMDrawRef r = refs[gl_DrawIDARB];
-    VSMInstance inst = packed[gl_DrawIDARB];
+    VSMInstance inst = instances[r.instanceSlot];
     VSMPage page = pages[r.pageIndex];
     VSMRequest req = requests[r.pageIndex];
     VertexBuffer verts = VertexBuffer(inst.vertexAddress);

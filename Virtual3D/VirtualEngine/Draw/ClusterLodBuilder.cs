@@ -13,6 +13,7 @@ namespace Virtual3D.Draw
         public int Offset;
         public int Count;
         public int LeafCount;
+        public int CookStamp;
         public ClusterGpu[] Clusters = Array.Empty<ClusterGpu>();
         public uint[] VertexIds = Array.Empty<uint>();
         public uint[] PackedTris = Array.Empty<uint>();
@@ -39,8 +40,10 @@ namespace Virtual3D.Draw
     /// <summary>
     /// Raster cluster hierarchy. Leaves are the original meshlets. Each coarser level simplifies a
     /// group with the border it shares with other groups locked, and the result is kept only when
-    /// that border is unchanged. Lighting uses the original vertex normals. Collapses stop at about
-    /// 5% of the mesh size. Shown error is half the geometric error so a small sphere uses the coarse clusters.
+    /// that border is unchanged. Lighting uses the original vertex normals. Collapses stop at
+    /// <see cref="GameRenderer.MeshletCollapsePercent"/> of the mesh size. Shown error is half the
+    /// geometric error so a small sphere uses the coarse clusters. UV error is part of the
+    /// simplify metric, so a coarse patch cannot smear one chart across the surface.
     /// </summary>
     public static class ClusterLodBuilder
     {
@@ -53,6 +56,12 @@ namespace Virtual3D.Draw
         public const float TerminalError = 1.0e16f;
         /// <summary>Shown error is half the geometric error, so a small sphere on screen drops to the coarse clusters instead of sitting on a dense level.</summary>
         public const float LodErrorScale = 0.5f;
+        /// <summary>
+        /// UV error is measured in the same 0–1 space as the normalized mesh.
+        /// A collapse that slides the mapping by more than the geometric budget is rejected,
+        /// so a coarse patch cannot smear one chart across the surface.
+        /// </summary>
+        static readonly float[] UvAttributeWeights = { 1f, 1f };
         static bool _optimizeMeshlets = true;
 
         sealed class Node
@@ -67,12 +76,13 @@ namespace Virtual3D.Draw
             public bool HasParentSphere;
         }
 
-        public static ClusterLodAsset? Build(Mesh mesh)
+        public static ClusterLodAsset? Build(Mesh mesh, Action<float, string>? progress = null)
         {
             if (mesh == null || mesh.Vertices == null || mesh.Indices == null)
                 return null;
             if (mesh.IsSkeletal || mesh.TriangleCount < 1 || !MeshOptNative.IsAvailable)
                 return null;
+            progress?.Invoke(0.02f, "Clustering");
 
             int vertexCount = mesh.VertexCount;
             var positions = new float[vertexCount * 3];
@@ -89,22 +99,32 @@ namespace Virtual3D.Draw
 
             var source = new uint[mesh.Indices.Length];
             Array.Copy(mesh.Indices, source, source.Length);
-            // Cap collapses that fold the surface in. Late unrestricted simplifies were reporting
-            // errors of tens of units and only switched on when the mesh was a few pixels wide.
+            // How far the surface may move, as a fraction of the mesh. Past this the level is not built.
             SphereOf(source, positions, vertexCount, out _, out _, out _, out float extent);
-            float maxError = MathF.Max(extent * 0.05f, 1e-3f);
+            float collapse = Math.Clamp(GameRenderer.MeshletCollapsePercent, 1f, 40f) * 0.01f;
+            float maxError = MathF.Max(extent * collapse, 1e-3f);
 
             var nodes = Clusterize(source, positions, vertexCount, isLeaf: true);
             if (nodes.Count == 0)
                 return null;
+            progress?.Invoke(0.12f, nodes.Count.ToString() + " clusters");
 
             var pending = new List<int>(nodes.Count);
             for (int i = 0; i < nodes.Count; i++)
                 pending.Add(i);
 
+            var uvs = new float[vertexCount * 2];
+            var sourceVerts = mesh.Vertices;
+            for (int i = 0; i < vertexCount; i++)
+            {
+                var uv = sourceVerts[i].UV;
+                uvs[i * 2] = uv.X;
+                uvs[i * 2 + 1] = uv.Y;
+            }
+
             var locks = new byte[vertexCount];
-            // Smooth coincident vertices (a UV seam on a sphere) must be free to weld.
-            // Protecting them makes each side collapse on its own and opens a crack.
+            // A UV seam is not locked. Locking it lets each side collapse apart and opens a crack.
+            // The seam's UVs are an error term instead, so permissive welding cannot smear the chart.
             // A real crease, where the normals differ, stays protected.
             ProtectHardEdges(locks, mesh, remap);
             int depth = 0;
@@ -115,14 +135,21 @@ namespace Virtual3D.Draw
                 LockBoundaries(locks, groups, nodes, remap);
 
                 bool any = false;
-                for (int g = 0; g < groups.Count; g++)
+                int groupCount = groups.Count;
+                for (int g = 0; g < groupCount; g++)
                 {
                     var group = groups[g];
                     if (group.Count == 0)
                         continue;
+                    if ((g & 3) == 0)
+                    {
+                        float span = groupCount <= 1 ? 1f : g / (float)(groupCount - 1);
+                        float level = Math.Clamp((depth + span) / 8f, 0f, 1f);
+                        progress?.Invoke(0.12f + 0.8f * level, "Level " + (depth + 1).ToString());
+                    }
                     // A group that cannot keep its border stays as it is. Unlocking it and
                     // simplifying anyway is what opened the cracks at distance.
-                    if (TryEmitLevel(nodes, group, positions, remap, vertexCount, locks, SimplifyRatio, 3, maxError, pending))
+                    if (TryEmitLevel(nodes, group, positions, uvs, remap, vertexCount, locks, SimplifyRatio, 3, maxError, pending))
                         any = true;
                 }
 
@@ -134,6 +161,7 @@ namespace Virtual3D.Draw
             for (int i = 0; i < pending.Count; i++)
                 nodes[pending[i]].ParentError = TerminalError;
 
+            progress?.Invoke(0.95f, "Packing");
             return Pack(nodes);
         }
 
@@ -312,7 +340,7 @@ namespace Virtual3D.Draw
             }
         }
 
-        static bool TryEmitLevel(List<Node> nodes, List<int> group, float[] positions, uint[] remap, int vertexCount, byte[] useLocks, float ratio, int minTris, float maxError, List<int> pending)
+        static bool TryEmitLevel(List<Node> nodes, List<int> group, float[] positions, float[] uvs, uint[] remap, int vertexCount, byte[] useLocks, float ratio, int minTris, float maxError, List<int> pending)
         {
             int mergedTris = 0;
             float prevError = 0f;
@@ -340,7 +368,7 @@ namespace Virtual3D.Draw
                 target = (uint)Math.Max(3, triCount / 2) * 3u;
             var groupLocks = (byte[])useLocks.Clone();
             LockOpenEdges(groupLocks, merged, remap);
-            if (target >= merged.Length || !TrySimplify(merged, positions, vertexCount, groupLocks, target, maxError, out var simplified, out float error))
+            if (target >= merged.Length || !TrySimplify(merged, positions, uvs, vertexCount, groupLocks, target, maxError, out var simplified, out float error))
                 return false;
             if (simplified.Length > (int)(merged.Length * SimplifyStuck) || error > maxError)
                 return false;
@@ -447,18 +475,16 @@ namespace Virtual3D.Draw
             return edges;
         }
 
-        static bool TrySimplify(uint[] merged, float[] positions, int vertexCount, byte[] locks, uint target, float maxError, out uint[] simplified, out float error)
+        static bool TrySimplify(uint[] merged, float[] positions, float[] uvs, int vertexCount, byte[] locks, uint target, float maxError, out uint[] simplified, out float error)
         {
             simplified = Array.Empty<uint>();
             error = 0f;
             var dst = new uint[merged.Length];
-            var attrs = new float[vertexCount];
-            var weights = new float[] { 0f };
             uint options = MeshOptNative.SimplifySparse | MeshOptNative.SimplifyErrorAbsolute | MeshOptNative.SimplifyPermissive;
             uint n = MeshOptNative.LF_MeshOpt_SimplifyWithAttributesLocked(
                 dst, merged, (uint)merged.Length,
                 positions, (uint)vertexCount, 12,
-                attrs, 4, weights, 1,
+                uvs, 8, UvAttributeWeights, 2,
                 locks, target, maxError, options, ref error);
             // Sloppy simplify opens holes. A group that cannot reduce stays at this level.
             if (n >= merged.Length || n < 3)

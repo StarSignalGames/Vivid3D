@@ -48,7 +48,7 @@ layout(std430, set = 0, binding = 3) buffer Counters {
 };
 layout(std430, set = 0, binding = 4) buffer Commands { VSMDrawCmd commands[]; };
 layout(std430, set = 0, binding = 5) buffer Refs { VSMDrawRef refs[]; };
-layout(std430, set = 0, binding = 6) buffer Packed { VSMInstance packed[]; };
+layout(std430, set = 0, binding = 7) readonly buffer FluxState { uint fluxWords[]; };
 
 layout(push_constant) uniform Push {
     vec4 right;
@@ -58,6 +58,8 @@ layout(push_constant) uniform Push {
     uint maxCommands;
     uint levelMin;
     uint levelMax;
+    uint rangeBase;
+    uint useRanges;
 } push;
 
 layout(local_size_x = 64) in;
@@ -71,9 +73,9 @@ bool Overlaps(VSMInstance inst, VSMRequest req) {
     float u = dot(c, upv);
     float er = abs(right.x) * e.x + abs(right.y) * e.y + abs(right.z) * e.z;
     float eu = abs(upv.x) * e.x + abs(upv.y) * e.y + abs(upv.z) * e.z;
-    // One-page margin so tall casters (bridge deck) still land in the receiver pages
-    // their shadow covers when the AABB center sits just outside the tile.
-    float margin = req.pageWorld;
+    // A fraction of a page, capped, so a 1m sphere does not claim every coarse page.
+    // The old full-page margin made Bench6 exceed the draw list and drop casters.
+    float margin = min(req.pageWorld * 0.25, 8.0);
     return abs(r - req.centerR) <= req.halfExtent + er + margin
         && abs(u - req.centerU) <= req.halfExtent + eu + margin;
 }
@@ -83,10 +85,20 @@ void main() {
     if (inst >= push.instanceCount) return;
     uint pageCount = min(push.dynamicPass == 0u ? staticPageCount : dynamicPageCount, 256u);
     VSMInstance src = instances[inst];
+    vec3 mid = (src.boundsMin.xyz + src.boundsMax.xyz) * 0.5;
+    float midR = dot(mid, push.right.xyz);
+    float midU = dot(mid, push.up.xyz);
+    uint finest = 4u;
+    for (uint i = 0u; i < 256u; i++) {
+        VSMRequest q = requests[i];
+        if (abs(midR - q.centerR) <= q.halfExtent && abs(midU - q.centerU) <= q.halfExtent)
+            finest = min(finest, q.level);
+    }
     for (uint p = 0u; p < pageCount; p++) {
         uint pageIndex = pageList[p];
         VSMRequest req = requests[pageIndex];
         if (req.level < push.levelMin || req.level > push.levelMax) continue;
+        if (req.level > finest) continue;
         if (!Overlaps(src, req)) continue;
         if (push.dynamicPass == 0u)
             atomicAdd(overlapCount[pageIndex], 1u);
@@ -96,13 +108,18 @@ void main() {
         if (slot >= push.maxCommands) continue;
         if (push.dynamicPass == 0u)
             atomicAdd(drawnCount[pageIndex], 1u);
-        commands[slot].indexCount = src.indexCount;
+        uint indexCount = src.indexCount;
+        uint firstIndex = src.firstIndex;
+        // pad0 marks a Flux caster. When the view kept the cut (fluxWins at word 10),
+        // the indexed full mesh is skipped and the mesh shader draws those clusters.
+        if (push.useRanges != 0u && src.pad0 != 0u && fluxWords[10] != 0u)
+            indexCount = 0u;
+        commands[slot].indexCount = indexCount;
         commands[slot].instanceCount = 1u;
-        commands[slot].firstIndex = src.firstIndex;
+        commands[slot].firstIndex = firstIndex;
         commands[slot].vertexOffset = 0;
         commands[slot].firstInstance = 0u;
         refs[slot].pageIndex = pageIndex;
         refs[slot].instanceSlot = inst;
-        packed[slot] = src;
     }
 }

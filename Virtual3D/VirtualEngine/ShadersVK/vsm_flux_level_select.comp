@@ -1,0 +1,155 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+// One workgroup per view instance. Picks the same Flux cut the camera is
+// showing, and only the clusters that cover a page this frame is redrawing.
+// A still camera leaves the cached pages alone.
+
+layout(local_size_x = 128) in;
+
+struct InstanceData {
+    mat4 model;
+    mat4 normalMatrix;
+    mat4 prevModel;
+    uint meshIndex;
+    uint materialIndex;
+    uint64_t vertexAddress;
+    uint64_t prevVertexAddress;
+    uint64_t flags;
+};
+
+struct ClusterJob {
+    uint instanceIndex;
+    uint clusterBegin;
+    uint leafCount;
+    uint totalCount;
+};
+
+struct ClusterGpu {
+    vec4 sphere;
+    vec4 cone;
+    vec4 apex;
+    float selfError;
+    float parentError;
+    uint vertexOffset;
+    uint vertexCount;
+    uint triOffset;
+    uint triCount;
+    uint pad0;
+    uint pad1;
+};
+
+struct VSMRequest {
+    int worldX;
+    int worldY;
+    float centerR;
+    float centerU;
+    float halfExtent;
+    float pageWorld;
+    uint level;
+    uint pad;
+};
+
+struct Pair {
+    uint instance;
+    uint cluster;
+    uint page;
+    uint pad;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer Instances { InstanceData instances[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Jobs { ClusterJob jobs[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Clusters { ClusterGpu clusters[]; };
+layout(std430, set = 0, binding = 3) buffer Cut {
+    uint count;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+    Pair items[];
+} cut;
+layout(std430, set = 0, binding = 4) readonly buffer Requests { VSMRequest requests[]; };
+layout(std430, set = 0, binding = 5) readonly buffer StaticPages { uint staticPages[]; };
+layout(std430, set = 0, binding = 6) readonly buffer DynamicPages { uint dynamicPages[]; };
+layout(std430, set = 0, binding = 7) readonly buffer Counters {
+    uint staticPageCount;
+    uint dynamicPageCount;
+} counters;
+layout(std430, set = 0, binding = 8) readonly buffer FluxState { uint fluxWords[]; };
+
+layout(push_constant) uniform Push {
+    uint jobCount;
+    float pixelTarget;
+    float focalPx;
+    float znear;
+    vec4 camera;
+    vec4 right;
+    vec4 up;
+} pc;
+
+const uint MaxPairs = 262140u;
+const uint PageCap = 256u;
+
+float Pixels(float error, float dist, float radius) {
+    float denom = max(dist - radius, max(pc.znear, 1e-3));
+    return error / denom * pc.focalPx;
+}
+
+void Emit(vec3 center, float radius, uint instance, uint clusterId) {
+    uint sc = min(counters.staticPageCount, PageCap);
+    for (uint p = 0u; p < sc; p++) {
+        uint pageIndex = staticPages[p];
+        VSMRequest req = requests[pageIndex];
+        float r = dot(center, pc.right.xyz);
+        float u = dot(center, pc.up.xyz);
+        if (abs(r - req.centerR) > req.halfExtent + radius + req.pageWorld)
+            continue;
+        if (abs(u - req.centerU) > req.halfExtent + radius + req.pageWorld)
+            continue;
+        uint slot = atomicAdd(cut.count, 1u);
+        if (slot < MaxPairs)
+            cut.items[slot] = Pair(instance, clusterId, pageIndex, 0u);
+    }
+    uint dc = min(counters.dynamicPageCount, PageCap);
+    for (uint p = 0u; p < dc; p++) {
+        uint pageIndex = dynamicPages[p];
+        VSMRequest req = requests[pageIndex];
+        float r = dot(center, pc.right.xyz);
+        float u = dot(center, pc.up.xyz);
+        if (abs(r - req.centerR) > req.halfExtent + radius + req.pageWorld)
+            continue;
+        if (abs(u - req.centerU) > req.halfExtent + radius + req.pageWorld)
+            continue;
+        uint slot = atomicAdd(cut.count, 1u);
+        if (slot < MaxPairs)
+            cut.items[slot] = Pair(instance, clusterId, pageIndex, 0u);
+    }
+}
+
+void main() {
+    if (counters.staticPageCount == 0u && counters.dynamicPageCount == 0u)
+        return;
+    if (fluxWords[10] == 0u)
+        return;
+    uint jobIndex = gl_WorkGroupID.x + gl_WorkGroupID.y * 65535u;
+    if (jobIndex >= pc.jobCount)
+        return;
+    ClusterJob job = jobs[jobIndex];
+    InstanceData inst = instances[job.instanceIndex];
+    if ((inst.flags & 16ul) == 0ul)
+        return;
+    mat4 model = inst.model;
+    float scale = max(length(model[0].xyz), max(length(model[1].xyz), length(model[2].xyz)));
+    vec3 cam = pc.camera.xyz;
+    float target = pc.pixelTarget;
+    for (uint i = gl_LocalInvocationID.x; i < job.totalCount; i += 128u) {
+        ClusterGpu c = clusters[job.clusterBegin + i];
+        vec3 selfCenter = (model * vec4(c.sphere.xyz, 1.0)).xyz;
+        float selfPx = Pixels(c.selfError * scale, length(selfCenter - cam), c.sphere.w * scale);
+        vec3 parentCenter = (model * vec4(c.apex.xyz, 1.0)).xyz;
+        float parentPx = Pixels(c.parentError * scale, length(parentCenter - cam), c.apex.w * scale);
+        if (!(parentPx > target && selfPx <= target))
+            continue;
+        float radius = c.sphere.w * scale;
+        Emit(selfCenter, radius, job.instanceIndex, job.clusterBegin + i);
+    }
+}

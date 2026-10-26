@@ -221,15 +221,16 @@ void WriteDrawSlot(uint slot, uint leafIndex)
     uint rawIndexCount = leaf.indexCount;
     bool clusterLod = (rawIndexCount & 0x80000000u) != 0u;
     uint indexCount = rawIndexCount & 0x7FFFFFFFu;
-    // Meshlets replace the hardware draw. The instance stays visible (instanceCount 1)
-    // so the merged counter still counts it; zero indices make the indirect draw a no-op.
+    // Keep the real index count. The high bit on vertexOffset marks a Flux mesh.
+    // After the cut is known, those draws are cleared only when the cut is actually smaller.
+    int vertexOffset = leaf.vertexOffset;
     if (clusterLod && (cullParams.flags & 4u) != 0u)
-        indexCount = 0u;
+        vertexOffset = int(uint(vertexOffset) | 0x80000000u);
 
     cmds[slot].indexCount    = indexCount;
     cmds[slot].instanceCount = 1u;
     cmds[slot].firstIndex    = leaf.firstIndex;
-    cmds[slot].vertexOffset  = leaf.vertexOffset;
+    cmds[slot].vertexOffset  = vertexOffset;
     cmds[slot].firstInstance = slot;
     dst[slot] = src[leaf.sourceInstance];
 }

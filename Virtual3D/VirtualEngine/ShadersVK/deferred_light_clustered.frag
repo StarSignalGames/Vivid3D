@@ -500,7 +500,13 @@ vec3 ShadowForLight(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light, bool
     if (light.Pad2 == 1) return vec3(ShadowVsm(fragWorldPos, N, L_world, light));
     // Pad2==3: directional clipmap VSM (active path). Pad2==2: legacy sun-mask CSM.
     // Pad2==3: directional clipmap. Pad2==2: legacy sun-mask CSM.
-    if (light.Pad2 == 3) return vec3(EvaluateDirectionalVSM(uint(max(light.ShadowMapIdx, 0)), fragWorldPos, N));
+    if (light.Pad2 == 3) {
+        // Level1.w is Flux error in world units per meter from the camera. 0 when Flux is off.
+        uint vsmSlot = uint(max(light.ShadowMapIdx, 0));
+        float perMeter = uVsmLights[vsmSlot * 8u + 5u].w;
+        float lodSlack = perMeter * length(fragWorldPos - push.uCamPos);
+        return vec3(EvaluateDirectionalVSM(vsmSlot, fragWorldPos, N, lodSlack));
+    }
     if (light.Pad2 == 2) return vec3(ShadowDirectionalCsm(fragWorldPos, N, L_world, light, viewDepth));
     if (isPoint)
         return ShadowPoint(fragWorldPos, N, L_world, light);

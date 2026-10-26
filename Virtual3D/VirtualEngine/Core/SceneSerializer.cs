@@ -225,6 +225,10 @@ namespace Virtual3D.Core
             public bool? MeshletNanite { get; set; }
             public int? MeshletTriangleThreshold { get; set; }
             public float? MeshletErrorPixels { get; set; }
+            /// <summary>Largest cook-time surface move, percent of mesh size. Null = 5.</summary>
+            public float? MeshletCollapsePercent { get; set; }
+            /// <summary><see cref="FluxLodQuality"/> as int. Null = scene saved before the quality steps.</summary>
+            public int? FluxLodQuality { get; set; }
             public bool MeshLodEnabled { get; set; } = true;
             public bool OdoEnabled { get; set; } = false;
             public float OdoTargetErrorPixels { get; set; } = 0.5f;
@@ -1265,6 +1269,8 @@ namespace Virtual3D.Core
                 MeshletFlux = GameRenderer.MeshletFlux,
                 MeshletTriangleThreshold = GameRenderer.MeshletTriangleThreshold,
                 MeshletErrorPixels = GameRenderer.MeshletErrorPixels,
+                MeshletCollapsePercent = GameRenderer.MeshletCollapsePercent,
+                FluxLodQuality = (int)GameRenderer.LodQuality,
                 MeshLodEnabled = GameRenderer.MeshLodEnabled,
                 OdoEnabled = GameRenderer.OdoEnabled,
                 OdoTargetErrorPixels = GameRenderer.OdoTargetErrorPixels,
@@ -1780,14 +1786,25 @@ namespace Virtual3D.Core
                         GameRenderer.EnableOcclusionCulling = occlusion;
                     if (scene.RenderSettings.MeshletsEnabled is bool meshlets)
                         GameRenderer.MeshletsEnabled = meshlets;
-                    if (scene.RenderSettings.MeshletFlux is bool flux)
-                        GameRenderer.MeshletFlux = flux;
-                    else if (scene.RenderSettings.MeshletNanite is bool fluxLegacy)
-                        GameRenderer.MeshletFlux = fluxLegacy;
-                    if (scene.RenderSettings.MeshletTriangleThreshold is int meshletThreshold)
-                        GameRenderer.MeshletTriangleThreshold = meshletThreshold;
-                    if (scene.RenderSettings.MeshletErrorPixels is float meshletError)
-                        GameRenderer.MeshletErrorPixels = Math.Clamp(meshletError, 0.25f, 64f);
+                    if (scene.RenderSettings.FluxLodQuality is int lodQuality
+                        && Enum.IsDefined(typeof(FluxLodQuality), lodQuality))
+                    {
+                        GameRenderer.LodQuality = (FluxLodQuality)lodQuality;
+                    }
+                    else
+                    {
+                        if (scene.RenderSettings.MeshletFlux is bool flux)
+                            GameRenderer.MeshletFlux = flux;
+                        else if (scene.RenderSettings.MeshletNanite is bool fluxLegacy)
+                            GameRenderer.MeshletFlux = fluxLegacy;
+                        if (scene.RenderSettings.MeshletTriangleThreshold is int meshletThreshold)
+                            GameRenderer.MeshletTriangleThreshold = meshletThreshold;
+                        if (scene.RenderSettings.MeshletErrorPixels is float meshletError)
+                            GameRenderer.MeshletErrorPixels = Math.Clamp(meshletError, 0.25f, 64f);
+                        if (scene.RenderSettings.MeshletCollapsePercent is float meshletCollapse)
+                            GameRenderer.MeshletCollapsePercent = meshletCollapse;
+                        GameRenderer.AdoptLodQualityFromValues();
+                    }
                     GameRenderer.MeshLodEnabled = scene.RenderSettings.MeshLodEnabled;
                     GameRenderer.OdoEnabled = scene.RenderSettings.OdoEnabled;
                     GameRenderer.OdoTargetErrorPixels = scene.RenderSettings.OdoTargetErrorPixels;

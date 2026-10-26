@@ -3687,6 +3687,7 @@ namespace Virtual3D.Draw
         public const ulong InstanceFlagMoving = 4uL;
         /// <summary>GraphNode.IsStatic — eligible for permanent DEVICE_LOCAL BVH forest.</summary>
         public const ulong InstanceFlagStatic = 8uL;
+        public const ulong InstanceFlagShadowCaster = 16uL;
 
         public static ulong PackInstanceFlags(in ERenderable renderable)
         {
@@ -3700,6 +3701,8 @@ namespace Virtual3D.Draw
                 flags |= InstanceFlagMoving;
             if (renderable.IsStatic)
                 flags |= InstanceFlagStatic;
+            if (renderable.CastShadows)
+                flags |= InstanceFlagShadowCaster;
             return flags;
         }
 
@@ -4322,7 +4325,7 @@ namespace Virtual3D.Draw
             
             _globalIndexBuffer = CreateBuffer(
                 (ulong)_maxGlobalIndices * 4ul, 
-                BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit | BufferUsageFlags.IndexBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, 
+                BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferSrcBit | BufferUsageFlags.TransferDstBit | BufferUsageFlags.IndexBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, 
                 MemoryPropertyFlags.DeviceLocalBit,
                 "atlas.GlobalIndices");
 
@@ -4853,7 +4856,7 @@ namespace Virtual3D.Draw
             // Descriptor Pool
             var poolSizes = stackalloc DescriptorPoolSize[4];
             poolSizes[0] = new DescriptorPoolSize { Type = DescriptorType.CombinedImageSampler, DescriptorCount = 4096 };
-            poolSizes[1] = new DescriptorPoolSize { Type = DescriptorType.StorageBuffer, DescriptorCount = 1024 };
+            poolSizes[1] = new DescriptorPoolSize { Type = DescriptorType.StorageBuffer, DescriptorCount = 1058 };
             poolSizes[2] = new DescriptorPoolSize { Type = DescriptorType.StorageImage, DescriptorCount = 512 }; // bloom/vol/vrs/vis + headroom
             poolSizes[3] = new DescriptorPoolSize { Type = DescriptorType.UniformBuffer, DescriptorCount = 128 };
 
@@ -5856,6 +5859,15 @@ namespace Virtual3D.Draw
                 if (!visRecordedByNative && !visRecordedByRust)
                 {
                     DispatchClusterLodCull(cmd, view, vulkanProj);
+                    ClaimClusterHardwareDraws(cmd);
+                    if (_fluxDirectionalDeferred && !_waterPlanarPassActive
+                        && _shadowRegistryThisFrame != null && _shadowLightIndicesThisFrame != null)
+                    {
+                        _fluxDirectionalDeferred = false;
+                        if (!_clusterDispatchThisFrame)
+                            WriteFluxWins(_frameIndex, 0);
+                        RenderDirectionalClipmaps(cmd, _shadowRegistryThisFrame, _shadowLightIndicesThisFrame);
+                    }
                     BeginHalRendering(cmd, &renderingInfo);
 
                     var viewport = new Viewport(0, (float)ActiveRasterHeight, (float)ActiveRasterWidth, -(float)ActiveRasterHeight, 0, 1);
@@ -6231,7 +6243,7 @@ namespace Virtual3D.Draw
                     "atlas.GlobalVertices");
                 newIndices = CreateBuffer(
                     (ulong)newMaxIndices * 4ul,
-                    BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit | BufferUsageFlags.IndexBufferBit | BufferUsageFlags.ShaderDeviceAddressBit,
+                    BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferSrcBit | BufferUsageFlags.TransferDstBit | BufferUsageFlags.IndexBufferBit | BufferUsageFlags.ShaderDeviceAddressBit,
                     MemoryPropertyFlags.DeviceLocalBit,
                     "atlas.GlobalIndices");
             }
@@ -7086,6 +7098,8 @@ namespace Virtual3D.Draw
             }
 
             if (_cachedMeshletRevision != GameRenderer.MeshletStructureRevision)
+                return false;
+            if (ClusterLodCookWaiting())
                 return false;
 
             if (_cachedStructureEntityIds.Length == 0 || _instanceEntityIds.Count == 0)
@@ -7961,7 +7975,7 @@ namespace Virtual3D.Draw
                         var meshData = _globalMeshData[(int)meshIdx];
 
                         uint indexCount = _globalMeshIndexCounts[(int)meshIdx];
-                        if (MeshDrawsAsClusterLod(grpMesh))
+                        if (MeshDrawsAsClusterLod(grpMesh, install: true))
                         {
                             indexCount = 0;
                             _clusterLodDrawsInIndirect = true;
@@ -9518,6 +9532,8 @@ namespace Virtual3D.Draw
             var vulkanProj = Renderer.ApplyProjectionJitter(vulkanProjBase, Renderer.CurrentJitter);
             var invProj = vulkanProj.Inverted();
             var invView = view.Inverted();
+            _fluxViewFocalPx = Math.Max(1f, 0.5f * Math.Max(1f, _rt.RenderHeight) * Math.Abs(vulkanProj.M22));
+            _fluxViewCamera = new Vector4(invView.ExtractTranslation(), 0.05f);
             _rt.CurrentCamPos = invView.ExtractTranslation();
 
             // Pre-compute the non-jittered cull projection here so it is available for
@@ -9575,6 +9591,8 @@ namespace Virtual3D.Draw
             // Full casters (LM statics included) for deferred dynamics; LM receive rebuilds later.
             _shadowLightIndicesThisFrame = activeLightIndices;
             _shadowRegistryThisFrame = registry;
+            _clusterDispatchThisFrame = false;
+            _fluxDirectionalDeferred = false;
             _excludeLightmappedShadowCasters = false;
             _shadowCasterListFrame = -1;
             _earlyShadowSubmittedThisFrame = false;
@@ -9722,6 +9740,12 @@ namespace Virtual3D.Draw
             WriteSceneGpuStamp(cmd, SceneGpuStamp.VisStart);
             RenderVisBufferECS(cmd, registry, visibleEntities, view, proj, vulkanProj, cullVulkanProj);
             WriteSceneGpuStamp(cmd, SceneGpuStamp.VisEnd);
+            if (_fluxDirectionalDeferred && _shadowRegistryThisFrame != null && _shadowLightIndicesThisFrame != null)
+            {
+                _fluxDirectionalDeferred = false;
+                WriteFluxWins(_frameIndex, 0);
+                RenderDirectionalClipmaps(cmd, _shadowRegistryThisFrame, _shadowLightIndicesThisFrame);
+            }
 
             // Resolve Pass
             WriteSceneGpuStamp(cmd, SceneGpuStamp.ResolveStart);
@@ -11634,9 +11658,17 @@ namespace Virtual3D.Draw
                     NotePointShadowDirectional();
                     if (!csmGpuStamped)
                     {
-                        WriteSceneGpuStamp(cmd, SceneGpuStamp.CsmStart);
-                        RenderDirectionalClipmaps(cmd, registry, lightIndices);
-                        WriteSceneGpuStamp(cmd, SceneGpuStamp.CsmEnd);
+                        bool deferFluxShadows = GameRenderer.MeshletsEnabled && GameRenderer.MeshletFlux
+                            && _clusterLodReady && _rt.Context.SupportsMeshShaders
+                            && !_clusterDispatchThisFrame && !_waterPlanarPassActive;
+                        if (deferFluxShadows)
+                            _fluxDirectionalDeferred = true;
+                        else
+                        {
+                            WriteSceneGpuStamp(cmd, SceneGpuStamp.CsmStart);
+                            RenderDirectionalClipmaps(cmd, registry, lightIndices);
+                            WriteSceneGpuStamp(cmd, SceneGpuStamp.CsmEnd);
+                        }
                         csmGpuStamped = true;
                     }
                     if (!_loggedDirectionalCsmOnce)

@@ -411,7 +411,7 @@ namespace Virtual3D.Draw
                 uint indexCount = mesh != null && (int)meshIdx < _globalMeshIndexCounts.Count
                     ? _globalMeshIndexCounts[(int)meshIdx]
                     : 0u;
-                if (MeshDrawsAsClusterLod(mesh))
+                if (MeshDrawsAsClusterLod(mesh, install: false))
                     indexCount |= ClusterLodIndexBit;
                 leavesOut.Add(new GpuBvhLeafDraw
                 {

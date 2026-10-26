@@ -15,6 +15,26 @@ namespace Virtual3D.Draw.VSM
         public CommandBuffer ActiveCommand;
         public Silk.NET.Vulkan.Buffer IndexBuffer;
         public int FrameSlot;
+        /// <summary>Camera Flux cut changed. Static pages must redraw or they keep the old silhouette.</summary>
+        public bool ForceFluxPageRebuild;
+        /// <summary>
+        /// After the instance upload, build the camera Flux cut and return the index buffer
+        /// that holds the mesh indices plus that cut. Null keeps the mesh buffer.
+        /// </summary>
+        public Func<CommandBuffer, VulkanBuffer, int, VulkanBuffer, int, Silk.NET.Vulkan.Buffer?>? BindFluxShadowIndices;
+        /// <summary>View Flux state (fluxWins). The cull skips the full mesh when the view kept the cut.</summary>
+        public VulkanBuffer? FluxRangeBuffer;
+        public bool FluxRangesActive;
+        /// <summary>Caster boxes whose Flux cut changed. Allocate redraws only the pages they cover.</summary>
+        public VulkanBuffer? FluxLodDirty;
+        /// <summary>The camera moved or a caster left the view. Do not full-wipe; allocate reads <see cref="FluxLodDirty"/>.</summary>
+        public bool FluxLodRefresh;
+        /// <summary>Writes mesh-task args before the atlas render pass.</summary>
+        public Action<CommandBuffer, List<VSMDirectionalLight>>? PrepareFluxPageDraws;
+        /// <summary>Draws the view's clusters into this light's static and dynamic pages.</summary>
+        public Action<CommandBuffer, VSMDirectionalLight>? DrawFluxPageClusters;
+        private VulkanBuffer? _emptyFluxRanges;
+        private VulkanBuffer? _emptyFluxDirty;
 
         private readonly Vk _vk;
         private readonly Device _device;
@@ -94,11 +114,13 @@ namespace Virtual3D.Draw.VSM
                 context.Light.Smooth = data.Smooth;
                 context.Light.SoftQuality = data.SoftQuality;
                 context.Light.ShadowBias = data.ShadowBias > 1e-6f ? data.ShadowBias : 0.005f;
+                context.Light.FluxErrorPerMeter = data.FluxErrorPerMeter;
                 bool needPages = context.Light.Prepare(data.Orientation, camera, staticChanged, dynamicMoved);
                 // Lighting samples the atlas with the baked basis so a newer gizmo pose cannot
                 // fight stale page depths mid-drag (that was the rotate flicker).
                 WriteAt(_pool.LightingLights, data.LightId * Marshal.SizeOf<VSMLightGpu>(), context.Light.ToGpuBaked());
-                if (needPages)
+                // A camera move that does not scroll the window leaves cached pages alone.
+                if (needPages || ForceFluxPageRebuild || FluxLodRefresh)
                     active.Add(context.Light);
             }
 
@@ -131,6 +153,8 @@ namespace Virtual3D.Draw.VSM
                 if (active[i].RedrawPages || active[i].DepthShifted || !active[i].Allocated)
                     redraw = true;
             }
+            if (ForceFluxPageRebuild || FluxLodRefresh)
+                redraw = true;
             if (!redraw && (_dirtyList.Count == 0 || dirtyOverflow))
             {
                 _staticHash = staticHash;
@@ -150,30 +174,49 @@ namespace Virtual3D.Draw.VSM
                     light.RemapPageTableToRequests(_pool);
                 Zero(light.Counters!);
             }
-            Barrier(cmd, PipelineStageFlags.HostBit, PipelineStageFlags.ComputeShaderBit, AccessFlags.HostWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
+            Barrier(cmd, PipelineStageFlags.HostBit | PipelineStageFlags.ComputeShaderBit, PipelineStageFlags.ComputeShaderBit,
+                AccessFlags.HostWriteBit | AccessFlags.ShaderWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
+            if (BindFluxShadowIndices != null)
+            {
+                try
+                {
+                    var fluxIndices = BindFluxShadowIndices(cmd, _staticInstances[FrameSlot]!, staticCount, _dynamicInstances[FrameSlot]!, dynamicCount);
+                    if (fluxIndices.HasValue && fluxIndices.Value.Handle != 0)
+                        IndexBuffer = fluxIndices.Value;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("[VSM] Flux shadow indices skipped: " + ex.Message);
+                }
+                Barrier(cmd, PipelineStageFlags.ComputeShaderBit | PipelineStageFlags.TransferBit, PipelineStageFlags.ComputeShaderBit,
+                    AccessFlags.ShaderWriteBit | AccessFlags.TransferWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
+            }
 
             foreach (var light in active)
             {
                 // dirtyOverflow clears the volume list — must force a full rebuild or
                 // static moves that dirty too many pages leave the atlas unchanged.
-                uint force = (light.ForcePageRebuild || dirtyOverflow) ? 1u : 0u;
+                uint force = (light.ForcePageRebuild || dirtyOverflow || ForceFluxPageRebuild) ? 1u : 0u;
                 uint dirtyCount = force != 0 ? 0u : (uint)_dirtyList.Count;
-                _culler.Allocate(cmd, light, _pool, _dynamicInstances[FrameSlot]!, _dirtyVolumes[FrameSlot]!, (uint)dynamicCount, dynamicMoved ? 1u : 0u, force, dirtyCount);
+                _culler.Allocate(cmd, light, _pool, _dynamicInstances[FrameSlot]!, _dirtyVolumes[FrameSlot]!, FluxLodDirty ?? EmptyFluxDirty(), (uint)dynamicCount, dynamicMoved ? 1u : 0u, force, dirtyCount);
                 Barrier(cmd, PipelineStageFlags.ComputeShaderBit, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
+                var ranges = FluxRangesActive && FluxRangeBuffer != null ? FluxRangeBuffer : EmptyFluxRanges();
+                uint useRanges = FluxRangesActive && FluxRangeBuffer != null ? 1u : 0u;
                 if (staticCount > 0)
                 {
-                    _culler.Cull(cmd, light, _pool, _staticInstances[FrameSlot]!, (uint)staticCount, false, 3u, 3u);
+                    _culler.Cull(cmd, light, _pool, _staticInstances[FrameSlot]!, (uint)staticCount, false, 3u, 3u, ranges, 0, useRanges);
                     Barrier(cmd, PipelineStageFlags.ComputeShaderBit, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
-                    _culler.Cull(cmd, light, _pool, _staticInstances[FrameSlot]!, (uint)staticCount, false, 0u, 2u);
+                    _culler.Cull(cmd, light, _pool, _staticInstances[FrameSlot]!, (uint)staticCount, false, 0u, 2u, ranges, 0, useRanges);
                 }
                 if (dynamicCount > 0)
-                    _culler.Cull(cmd, light, _pool, _dynamicInstances[FrameSlot]!, (uint)dynamicCount, true, 0u, 3u);
+                    _culler.Cull(cmd, light, _pool, _dynamicInstances[FrameSlot]!, (uint)dynamicCount, true, 0u, 3u, ranges, (uint)staticCount, useRanges);
                 light.Allocated = true;
                 Barrier(cmd, PipelineStageFlags.ComputeShaderBit, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
             }
 
-            Barrier(cmd, PipelineStageFlags.ComputeShaderBit, PipelineStageFlags.DrawIndirectBit | PipelineStageFlags.VertexShaderBit,
-                AccessFlags.ShaderWriteBit, AccessFlags.IndirectCommandReadBit | AccessFlags.ShaderReadBit);
+            PrepareFluxPageDraws?.Invoke(cmd, active);
+            Barrier(cmd, PipelineStageFlags.ComputeShaderBit | PipelineStageFlags.TransferBit, PipelineStageFlags.DrawIndirectBit | PipelineStageFlags.VertexShaderBit | PipelineStageFlags.VertexInputBit,
+                AccessFlags.ShaderWriteBit | AccessFlags.TransferWriteBit, AccessFlags.IndirectCommandReadBit | AccessFlags.ShaderReadBit | AccessFlags.IndexReadBit);
             DrawPages(cmd, active);
             // Late fragment tests only support depth/stencil attachment access — not SHADER_READ.
             Barrier(cmd, PipelineStageFlags.LateFragmentTestsBit, PipelineStageFlags.ComputeShaderBit,
@@ -261,8 +304,8 @@ namespace Virtual3D.Draw.VSM
             foreach (var light in active)
             {
                 int depthSlot = FrameSlot * 16 + light.LightId;
-                WriteDepthSet(_staticDepthSets[depthSlot], light, light.StaticPacked!, light.StaticRefs!);
-                WriteDepthSet(_dynamicDepthSets[depthSlot], light, light.DynamicPacked!, light.DynamicRefs!);
+                WriteDepthSet(_staticDepthSets[depthSlot], light, _staticInstances[FrameSlot]!, light.StaticRefs!);
+                WriteDepthSet(_dynamicDepthSets[depthSlot], light, _dynamicInstances[FrameSlot]!, light.DynamicRefs!);
             }
             RenderAtlas(cmd, AttachmentLoadOp.Load, active, clearOnly: false);
         }
@@ -312,6 +355,7 @@ namespace Virtual3D.Draw.VSM
                     var dynamicSet = _dynamicDepthSets[FrameSlot * 16 + light.LightId];
                     _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _depthLayout, 0, 1, &dynamicSet, 0, null);
                     _vk.CmdDrawIndexedIndirectCount(cmd, light.DynamicCommands!.Buffer, 0, light.Counters!.Buffer, 12, VSMLimits.MaxCommands, 20);
+                    DrawFluxPageClusters?.Invoke(cmd, light);
                 }
             }
             _vk.CmdEndRendering(cmd);
@@ -414,7 +458,25 @@ namespace Virtual3D.Draw.VSM
                 _dynamicInstances[frame] = Host(instances);
                 _dirtyVolumes[frame] = Host((ulong)1024 * (ulong)Marshal.SizeOf<VSMInstanceGpu>());
             }
+            _emptyFluxRanges = Host(32);
             _gpuReady = true;
+        }
+
+        private VulkanBuffer EmptyFluxRanges()
+        {
+            if (_emptyFluxRanges == null)
+                _emptyFluxRanges = Host(32);
+            return _emptyFluxRanges;
+        }
+
+        private VulkanBuffer EmptyFluxDirty()
+        {
+            if (_emptyFluxDirty == null)
+            {
+                _emptyFluxDirty = Host(16);
+                Zero(_emptyFluxDirty);
+            }
+            return _emptyFluxDirty;
         }
 
         private void EnsureDepth()
@@ -657,7 +719,8 @@ namespace Virtual3D.Draw.VSM
                 Model = obj.Model,
                 VertexAddress = obj.VertexAddress,
                 IndexCount = obj.IndexCount,
-                FirstIndex = obj.FirstIndex
+                FirstIndex = obj.FirstIndex,
+                Pad0 = obj.FluxCaster
             };
         }
 

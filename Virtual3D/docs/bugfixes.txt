@@ -1,3 +1,18 @@
+26/10/2026 - Directional shadows: Bench6 dropped casters once the page-draw list filled (10k spheres were recorded into every clipmap level). A caster now draws only into the finest level that covers it, and the list holds 262144 draws / 65536 casters
+26/10/2026 - Directional shadows: High Performance no longer clears pages when the Flux cut changes, which was leaving some spheres without a shadow. Pages stay cached like Flux off. The receiver bias grows with the Flux error so the coarse surface does not shadow itself
+26/10/2026 - Directional shadows: High Performance Flux was shadowing the coarse spheres with the full mesh, so the facets caught their own shadow. A redrawn page now uses the same cut the view is showing. Quality still only redraws a scrolled page
+26/10/2026 - Directional shadows: a scrolled Flux page is the same indexed mesh draw as Flux off. Filling each new page with the mesh shader was the Bench5 drop to ~70fps while moving across the spheres. Cached pages still stay put, and the view keeps the Flux cut
+23/10/2026 - Directional shadows: moving across Flux casters no longer redraws cached clipmap pages. A page is drawn when the clipmap scrolls it in, at that page's texel size, so the cache stays valid while the view cut changes
+23/10/2026 - Flux LOD: the cut pass never started, so enabling it left the full mesh, the frame rate, and the triangle overlay unchanged. The dirty-page buffer was missing from the descriptor layout
+23/10/2026 - Directional shadows: moving the camera redraws only the Flux casters whose cut changed, instead of every clipmap page. A still camera still keeps the cached pages
+23/10/2026 - Directional shadows: Flux pages stayed on the previous cut until the clipmap window scrolled, so a closer camera shadowed the new spheres with the old mesh. A cut change now redraws those pages in place
+23/10/2026 - Directional shadows: a small camera move left Flux pages on the previous cut, so spheres caught their own shadow until the next cell. Pages now redraw with the same camera that picked the cut
+23/10/2026 - Directional shadows: Flux on draws the clusters the view already selected into the clipmap pages. The extra index buffer was clearing those pages, so the scene cast nothing
+22/10/2026 - Directional shadows: Flux on still cast nothing. The cut pass was rewriting the caster record, so the page depth lost the model. The cull now only swaps the index range and leaves that record alone
+22/10/2026 - Directional shadows: Flux on bound an empty index buffer and wiped the clipmap pages, so the scene cast nothing until Flux was turned off. The mesh indices are copied first, and a caster switches to the camera cut only when that range was written
+22/10/2026 - Meshlets: a finished Flux cook now replaces the full mesh in the same draw-list rebuild. Bench6 was drawing both, so it sat near 50fps until meshlets were toggled
+22/10/2026 - Meshlets: Flux never started after the hardware-draw shader failed to compile (a bool hid the draw buffer). The triangle overlay stayed off with Flux enabled
+22/10/2026 - Meshlets: Flux simplify counts UV error, so a coarse patch of one mesh cannot smear the mapping (bridge road)
 22/10/2026 - Meshlets: coarse groups lock the border they share, so a Flux cut stays closed at every distance
 22/10/2026 - Meshlets: coarse clusters light from the original vertex normals again. Flat face normals were shading every edge as a black seam
 21/10/2026 - Meshlets: Flux cut shares one sphere between a cluster and its replacement, so moving the camera no longer opens a hole

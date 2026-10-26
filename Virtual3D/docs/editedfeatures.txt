@@ -1,3 +1,10 @@
+22/10/2026 - Directional shadows: static and dynamic clipmap tiles draw the camera Flux cut, so the silhouette matches the mesh on screen
+22/10/2026 - Flux LOD: a simple scene keeps the normal mesh unless the cut drops at least half the triangles, and that smaller cut is an indexed draw
+22/10/2026 - Flux LOD: settings replace the meshlet sliders with High Performance, Performance, Quality, and High Quality
+22/10/2026 - Meshlets: Flux cook runs as an editor job with a progress bar, so the viewport stays open while a mesh builds
+22/10/2026 - Meshlets: a Flux cut of at most 2 million triangles draws with the hardware vertex shader. The triangles are still the selected patches
+22/10/2026 - Meshlets: Flux cull is one workgroup per instance (threads share its clusters), so a single bridge is not walked by one thread
+22/10/2026 - Meshlets: Flux settings Error (px) and Collapse (%). Higher error shows a coarser level now; higher collapse recooks a cruder closed mesh
 22/10/2026 - Meshlets: the distance cut is named Flux (settings, overlay, saved scenes)
 22/10/2026 - Meshlets: far Flux cut uses coarser clusters (error capped, tight sphere, half the geometric error on screen)
 22/10/2026 - Docs: productinfo.txt Possibilities — game types and rendering styles the feature set can combine

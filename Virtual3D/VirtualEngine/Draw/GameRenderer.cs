@@ -18,6 +18,15 @@ namespace Virtual3D.Draw
         TexturedLit = 2
     }
 
+    /// <summary>Tools → Settings → Flux LOD. Each value fixes the cook and the on-screen error.</summary>
+    public enum FluxLodQuality
+    {
+        HighPerformance = 0,
+        Performance = 1,
+        Quality = 2,
+        HighQuality = 3
+    }
+
     /// <summary>
     /// Modern renderer that manages the ECS-driven rasterization pipeline.
     /// Replaces the legacy HyRenderer with an optimized ECS architecture.
@@ -227,9 +236,7 @@ namespace Virtual3D.Draw
             CullMode = InstanceCullMode.GpuBvhCull;
             EnableOcclusionCulling = true;
             MeshletsEnabled = true;
-            MeshletFlux = true;
-            MeshletTriangleThreshold = 2048;
-            MeshletErrorPixels = 1f;
+            LodQuality = FluxLodQuality.Quality;
             EnableVolumetricFog = false;
             VolumetricShadowContrast = 1.85f;
             VolumetricShadowSoftness = 0.72f;
@@ -1045,7 +1052,9 @@ namespace Virtual3D.Draw
         static bool _meshletsEnabled = true;
         static bool _meshletFlux = true;
         static int _meshletThreshold = 2048;
+        static float _meshletCollapsePercent = 5f;
         static int _meshletRevision;
+        static int _meshletCookStamp;
 
         /// <summary>Draw rigid meshes above <see cref="MeshletTriangleThreshold"/> as meshlets. Skeletal meshes stay on the hardware path.</summary>
         public static bool MeshletsEnabled
@@ -1083,8 +1092,75 @@ namespace Virtual3D.Draw
 
         public static int MeshletStructureRevision => _meshletRevision;
 
+        /// <summary>Bumps when <see cref="MeshletCollapsePercent"/> changes so cooked clusters are rebuilt.</summary>
+        public static int MeshletCookStamp => _meshletCookStamp;
+
         /// <summary>Flux cut: parent error above this many pixels, cluster error at or under it.</summary>
         public static float MeshletErrorPixels { get; set; } = 1f;
+
+        static FluxLodQuality _lodQuality = FluxLodQuality.Quality;
+
+        /// <summary>
+        /// High Performance is 4 px / 20% / 8192 tris. Performance is 2 px / 10% / 4096.
+        /// Quality is 1 px / 5% / 2048. High Quality is 0.5 px / 2% / 1024.
+        /// </summary>
+        public static FluxLodQuality LodQuality
+        {
+            get => _lodQuality;
+            set
+            {
+                _lodQuality = value;
+                var preset = FluxLodPreset(value);
+                MeshletFlux = true;
+                MeshletErrorPixels = preset.ErrorPx;
+                MeshletTriangleThreshold = preset.TriangleThreshold;
+                MeshletCollapsePercent = preset.CollapsePercent;
+            }
+        }
+
+        /// <summary>Error in pixels, cook collapse percent, triangle threshold.</summary>
+        public readonly record struct FluxLodNumbers(float ErrorPx, float CollapsePercent, int TriangleThreshold);
+
+        public static FluxLodNumbers FluxLodPreset(FluxLodQuality quality) => quality switch
+        {
+            FluxLodQuality.HighPerformance => new(4f, 20f, 8192),
+            FluxLodQuality.Performance => new(2f, 10f, 4096),
+            FluxLodQuality.HighQuality => new(0.5f, 2f, 1024),
+            _ => new(1f, 5f, 2048)
+        };
+
+        /// <summary>Legacy scenes stored the three numbers. Snap them onto a preset.</summary>
+        public static void AdoptLodQualityFromValues()
+        {
+            foreach (FluxLodQuality quality in Enum.GetValues<FluxLodQuality>())
+            {
+                var preset = FluxLodPreset(quality);
+                if (_meshletFlux
+                    && _meshletThreshold == preset.TriangleThreshold
+                    && Math.Abs(_meshletCollapsePercent - preset.CollapsePercent) < 0.05f
+                    && Math.Abs(MeshletErrorPixels - preset.ErrorPx) < 0.01f)
+                {
+                    _lodQuality = quality;
+                    return;
+                }
+            }
+            LodQuality = FluxLodQuality.Quality;
+        }
+
+        /// <summary>Largest surface move during the cook, as a percent of the mesh size. Higher builds a cruder far mesh.</summary>
+        public static float MeshletCollapsePercent
+        {
+            get => _meshletCollapsePercent;
+            set
+            {
+                float clamped = MathF.Round(Math.Clamp(value, 1f, 40f));
+                if (Math.Abs(clamped - _meshletCollapsePercent) < 0.05f)
+                    return;
+                _meshletCollapsePercent = clamped;
+                _meshletCookStamp++;
+                _meshletRevision++;
+            }
+        }
 
         /// <summary>Target on-screen geometric error in pixels before a cluster refines.</summary>
         public static float OdoTargetErrorPixels { get; set; } = 0.5f;
