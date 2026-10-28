@@ -19,6 +19,7 @@ namespace VirtualEditor.UI
     {
         /// <summary>Invoked when a .scene file is double-clicked. The host (3D editor) wires this to load the scene.</summary>
         public Action<string>? OnOpenScene { get; set; }
+        public Action<string>? OnOpenStateMachine { get; set; }
 
         private IContentBrowserGrid _grid;
         private ISplitter _splitter;
@@ -212,6 +213,10 @@ namespace VirtualEditor.UI
                 if (ext == ".scene")
                 {
                     OnOpenScene?.Invoke(item.Path);
+                }
+                else if (ext == ".stm")
+                {
+                    OnOpenStateMachine?.Invoke(item.Path);
                 }
                 else if (ext == ".cs")
                 {
@@ -1189,7 +1194,7 @@ namespace VirtualEditor.UI
             || ext == ".mp3" || ext == ".wav" || ext == ".pfx" || ext == ".event" || ext == ".conv"
             || ext == ".ui" || ext == ".obj" || ext == ".cine" || ext == ".fbx" || ext == ".v3d" || ext == ".scene"
             || ext == ".node" || ext == ".pk3" || ext == ".ttf" || ext == ".otf" || ext == ".hdr"
-            || ext == ".lgraph"
+            || ext == ".lgraph" || ext == ".stm"
             || ext == ".mp4" || ext == ".mov" || ext == ".webm" || ext == ".mkv" || ext == ".avi" || ext == ".m4v" || ext == ".wmv"
             || ParticleFXNode.IsParticleFxPath(filePath);
 
@@ -1217,6 +1222,7 @@ namespace VirtualEditor.UI
             else if (ext == ".obj" || ext == ".fbx" || ext == ".v3d") item.IconColor = new Vector4(0.8f, 0.8f, 0.2f, 1.0f); // Yellow for Objects
             else if (ext == ".cine") item.IconColor = new Vector4(1.0f, 0.7f, 0.2f, 1.0f); // Gold for Cinematics
             else if (ext == ".lgraph") item.IconColor = new Vector4(0.55f, 0.45f, 0.90f, 1.0f); // Violet for logic graphs
+            else if (ext == ".stm") item.IconColor = new Vector4(0.35f, 0.75f, 0.55f, 1.0f); // Green for state machines
             else if (ext == ".scene") item.IconColor = new Vector4(0.3f, 0.7f, 0.9f, 1.0f); // Light blue for Scenes
             else if (ext == ".node") item.IconColor = new Vector4(0.55f, 0.75f, 0.95f, 1.0f); // Soft blue for saved nodes
             else if (ext == ".hdr") item.IconColor = new Vector4(0.95f, 0.55f, 0.2f, 1.0f); // Warm orange for HDR skyboxes

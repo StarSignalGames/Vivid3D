@@ -413,8 +413,8 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// A dynamic skeletal caster can change its shadow without moving its root far enough
-        /// for the light-parameter cache to notice. Those lights keep the per-face hash.
+        /// Any <see cref="MovementType.Dynamic"/> caster must keep point-face hashing live so
+        /// umbras track NavAgent / scripted movers every frame (not only skeletal roots).
         /// </summary>
         private bool HasDynamicPointShadowPose(ECSRegistry registry)
         {
@@ -422,7 +422,7 @@ namespace Virtual3D.Draw
             for (int i = 0; i < _shadowCasterEntitiesScratch.Count; i++)
             {
                 ref var renderable = ref registry.Renderables[_shadowCasterEntitiesScratch[i]];
-                if (renderable.MovementType == MovementType.Dynamic && renderable.IsSkeletal)
+                if (renderable.MovementType == MovementType.Dynamic)
                     return true;
             }
             return false;

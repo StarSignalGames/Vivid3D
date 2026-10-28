@@ -28,8 +28,8 @@ void Mark(int level, int worldX, int worldY) {
     int originY = int(info.y);
     if (worldX < originX || worldY < originY || worldX >= originX + 8 || worldY >= originY + 8)
         return;
-    uint localX = uint(worldX & 7);
-    uint localY = uint(worldY & 7);
+    uint localX = uint(worldX - originX);
+    uint localY = uint(worldY - originY);
     atomicOr(marks[uint(level) * 64u + localY * 8u + localX], 1u);
 }
 

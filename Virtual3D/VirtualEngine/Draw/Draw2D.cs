@@ -1787,6 +1787,32 @@ namespace Virtual3D.Draw
                 colorTop, colorBottom, textureId, uvMin, uvMax, (int)mode);
         }
 
+        /// <summary>
+        /// Smooth vertical fill with a mid color stop (two abutting vertex gradients).
+        /// <paramref name="midT"/> is the fraction of height where <paramref name="colorMid"/> sits (0–1).
+        /// </summary>
+        public void DrawRectGradientVertical3(
+            Vector2 position,
+            Vector2 size,
+            Vector4 colorTop,
+            Vector4 colorMid,
+            Vector4 colorBottom,
+            float midT = 0.45f,
+            Tex2D? tex = null,
+            BlendMode mode = BlendMode.Alpha)
+        {
+            midT = Math.Clamp(midT, 0.05f, 0.95f);
+            float h0 = size.Y * midT;
+            float h1 = size.Y - h0;
+            // Slight overlap so the join never shows a 1px hairline seam
+            const float overlap = 0.75f;
+            DrawRectGradientVertical(position, new Vector2(size.X, h0 + overlap), colorTop, colorMid, tex, mode);
+            DrawRectGradientVertical(
+                new Vector2(position.X, position.Y + h0),
+                new Vector2(size.X, h1 + overlap),
+                colorMid, colorBottom, tex, mode);
+        }
+
         public void DrawRectRotated(Vector2 position, Vector2 size, Vector4 color, float rotation, Vector2 origin, Tex2D? tex = null, BlendMode mode = BlendMode.Alpha)
         {
             // Thin stroke quads (PlayerMenu chamfer edges, etc.) — boost under tilt / sub-pixel angles.

@@ -69,6 +69,13 @@ namespace Virtual3D.UI
         [Category("Appearance")]
         public bool UseIconButtonStyle { get; set; } = false;
 
+        /// <summary>
+        /// Unity/Blender toolbar layout: icon on the left, label beside it (not stacked).
+        /// </summary>
+        [ShowInEditor]
+        [Category("Appearance")]
+        public bool IconBesideText { get; set; } = false;
+
         private bool _isPressed = false;
         private float _currentShrinkOffset = 0.0f;
 
@@ -170,30 +177,33 @@ namespace Virtual3D.UI
 
                 if (theme.FlatChrome)
                 {
+                    // Soft gray chip with quiet vertical bevel (toolbar / inspector).
                     bool pressLit = _isPressed && _isHovered;
-                    if (IconOnly)
+                    Vector4 top = topColor;
+                    Vector4 bot = bottomColor;
+                    if (!pressLit && _hoverT > 0.001f && !IsSelected)
                     {
-                        // Ghost button: selection tint and hover wash fade in independently.
-                        Vector4 a = theme.ButtonSelectedBorderColor;
-                        float selAlpha = (theme.IsLight ? 0.16f : 0.28f) * _selectT;
-                        if (selAlpha > 0.002f)
-                            renderer.DrawRoundedRect(Vector2.Zero, Size, new Vector4(a.X, a.Y, a.Z, selAlpha), radius, BlendMode.Alpha);
-                        Vector4 hover = pressLit
-                            ? (iconStyle ? topColor : theme.ButtonPressedTopColor)
-                            : (iconStyle ? theme.IconButtonHoverBgTopColor : theme.ButtonHoverTopColor);
-                        float hoverAlpha = pressLit ? 1f : _hoverT * (1f - _selectT * 0.5f);
-                        if (hoverAlpha > 0.002f)
-                            renderer.DrawRoundedRect(Vector2.Zero, Size, new Vector4(hover.X, hover.Y, hover.Z, hover.W * hoverAlpha), radius, BlendMode.Alpha);
-                        if (pressLit)
-                            renderer.DrawRoundedRectOutline(Vector2.Zero, Size, borderColor, radius, 1f, BlendMode.Alpha);
+                        Vector4 hTop = iconStyle ? theme.IconButtonHoverBgTopColor : theme.ButtonHoverTopColor;
+                        Vector4 hBot = iconStyle ? theme.IconButtonHoverBgBottomColor : theme.ButtonHoverBottomColor;
+                        top = Vector4.Lerp(top, hTop, _hoverT);
+                        bot = Vector4.Lerp(bot, hBot, _hoverT);
                     }
-                    else
+
+                    renderer.DrawRoundedRectGradientVertical(Vector2.Zero, Size, top, bot, radius, BlendMode.Alpha);
+                    renderer.DrawRoundedRectOutline(Vector2.Zero, Size, borderColor, radius, 0.9f, BlendMode.Alpha);
+                    if (highlightOpacity > 0.001f && !pressLit)
                     {
-                        Vector4 normal = iconStyle ? theme.IconButtonBgTopColor : theme.ButtonNormalTopColor;
-                        Vector4 hoverFill = iconStyle ? theme.IconButtonHoverBgTopColor : theme.ButtonHoverTopColor;
-                        Vector4 fill = pressLit ? topColor : Vector4.Lerp(normal, hoverFill, _hoverT);
-                        renderer.DrawRoundedRect(Vector2.Zero, Size, fill, radius, BlendMode.Alpha);
-                        renderer.DrawRoundedRectOutline(Vector2.Zero, Size, borderColor, radius, 1f, BlendMode.Alpha);
+                        renderer.DrawLine(new Vector2(radius, 1f), new Vector2(Size.X - radius, 1f),
+                            new Vector4(1f, 1f, 1f, highlightOpacity * (0.55f + 0.45f * (1f - _hoverT))), 1f);
+                    }
+
+                    if (_selectT > 0.002f)
+                    {
+                        Vector4 a = theme.ButtonSelectedBorderColor;
+                        float selAlpha = (theme.IsLight ? 0.14f : 0.22f) * _selectT;
+                        renderer.DrawRoundedRect(Vector2.Zero, Size, new Vector4(a.X, a.Y, a.Z, selAlpha), radius, BlendMode.Alpha);
+                        renderer.DrawRoundedRectOutline(Vector2.Zero, Size,
+                            new Vector4(a.X, a.Y, a.Z, 0.55f + 0.45f * _selectT), radius, 1.15f, BlendMode.Alpha);
                     }
                 }
                 else
@@ -216,12 +226,19 @@ namespace Virtual3D.UI
             }
 
             // Draw Text and/or Icon
+            Font? drawFontEarly = (theme != null) ? (theme.Font ?? font ?? GameUI.GetActiveFont(OwnerUI)) : (font ?? GameUI.GetActiveFont(OwnerUI));
+            bool beside = IconBesideText && Icon != null && !IconOnly && !string.IsNullOrEmpty(Text);
+
             if (Icon != null)
             {
                 Vector2 baseIconSize = new Vector2(Size.Y * 0.8f - 2f);
                 if (IconOnly)
                 {
                     baseIconSize = new Vector2(Math.Min(Size.X, Size.Y) * 0.85f - 1.5f);
+                }
+                else if (beside)
+                {
+                    baseIconSize = new Vector2(Math.Min(16f, Size.Y * 0.62f));
                 }
                 else
                 {
@@ -232,12 +249,18 @@ namespace Virtual3D.UI
                 // Apply gradual shrink animation from click
                 scaledIconSize -= new Vector2(_currentShrinkOffset, _currentShrinkOffset);
 
-                // Use relative offsets since transform is pushed
-                float x = (Size.X - scaledIconSize.X) * 0.5f;
-                float y = (Size.Y - scaledIconSize.Y) * 0.5f;
-                if (!IconOnly)
+                float x, y;
+                if (beside)
                 {
-                    y = 6f; // place icon at top
+                    x = 7f;
+                    y = (Size.Y - scaledIconSize.Y) * 0.5f;
+                }
+                else
+                {
+                    x = (Size.X - scaledIconSize.X) * 0.5f;
+                    y = (Size.Y - scaledIconSize.Y) * 0.5f;
+                    if (!IconOnly)
+                        y = 6f; // place icon at top (stacked)
                 }
 
                 if (IconOnly && IsSelected && !theme.FlatChrome)
@@ -250,22 +273,40 @@ namespace Virtual3D.UI
 
                 Vector4 tint = TintIcon
                     ? (theme != null
-                        ? (UseIconButtonStyle ? theme.IconButtonIconColor : theme.GetGlyphIconTint())
+                        ? (IsOnShellToolStrip(theme)
+                            ? theme.ShellToolItemColor
+                            : (UseIconButtonStyle ? theme.IconButtonIconColor : theme.GetGlyphIconTint()))
                         : Vector4.One)
                     : Vector4.One;
                 renderer.DrawRect(new Vector2(x, y), scaledIconSize, tint, Icon, BlendMode.Alpha);
+
+                if (beside && drawFontEarly != null)
+                {
+                    Vector4 textColor = (theme != null && TextColor == Vector4.One)
+                        ? (IsOnShellToolStrip(theme) ? theme.ShellToolItemColor : theme.ButtonTextColor)
+                        : TextColor;
+                    string textToDraw = Text.Replace("\n", " ");
+                    float textScaleToUse = TextScale;
+                    Vector2 lineSize = drawFontEarly.MeasureString(textToDraw, textScaleToUse);
+                    float tx = x + scaledIconSize.X + 6f;
+                    float ty = (Size.Y - drawFontEarly.Height * textScaleToUse) * 0.5f
+                               + drawFontEarly.Ascent * textScaleToUse;
+                    drawFontEarly.DrawString(renderer, textToDraw, new Vector2(tx, ty), textScaleToUse, textColor);
+                }
             }
 
-            if (!IconOnly)
+            if (!IconOnly && !beside)
             {
-                Font? drawFont = (theme != null) ? (theme.Font ?? font ?? GameUI.GetActiveFont(OwnerUI)) : (font ?? GameUI.GetActiveFont(OwnerUI));
+                Font? drawFont = drawFontEarly;
                 if (drawFont != null && !string.IsNullOrEmpty(Text))
                 {
-                    Vector4 textColor = (theme != null && TextColor == Vector4.One) ? theme.ButtonTextColor : TextColor;
+                    Vector4 textColor = (theme != null && TextColor == Vector4.One)
+                        ? (IsOnShellToolStrip(theme) ? theme.ShellToolItemColor : theme.ButtonTextColor)
+                        : TextColor;
 
                     if (Icon != null)
                     {
-                        // Render single line of text at the bottom half
+                        // Render single line of text at the bottom half (stacked icon layout)
                         string textToDraw = Text.Replace("\n", " "); // Ensure single line
                         float textScaleToUse = TextScale * 0.7f;
                         Vector2 lineSize = drawFont.MeasureString(textToDraw, textScaleToUse);
@@ -340,11 +381,25 @@ namespace Virtual3D.UI
                     Vector2 nameSize = hoverFont.MeasureString(HoverName, TextScale);
                     float nameX = (Size.X / 2.0f) - (nameSize.X / 2.0f);
                     float nameY = Size.Y + hoverFont.Ascent * TextScale + 4.0f; // Position 4px below button (local)
-                    Vector4 hoverNameColor = theme != null ? theme.TextColor : TextColor;
+                    Vector4 hoverNameColor = theme != null
+                        ? (IsOnShellToolStrip(theme) ? theme.ShellToolItemColor : theme.TextColor)
+                        : TextColor;
                     
                     hoverFont.DrawString(renderer, HoverName, new Vector2(nameX, nameY), TextScale, hoverNameColor);
                 }
             }
+        }
+
+        /// <summary>True when this button sits on the shell toolbar strip.</summary>
+        private bool IsOnShellToolStrip(UITheme theme)
+        {
+            if (OwnerUI == null || !OwnerUI.UsesShellChrome) return false;
+            for (UIControl? p = Parent; p != null; p = p.Parent)
+            {
+                if (p is IToolBar tb)
+                    return !tb.IsFloating && tb.DockEdge == ToolBarDockEdge.Top;
+            }
+            return false;
         }
     }
 }

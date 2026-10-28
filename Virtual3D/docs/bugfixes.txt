@@ -1,3 +1,32 @@
+28/10/2026 - Editor shell: true vertex gradient via DrawRectGradientVertical3 (no banded chrome)
+28/10/2026 - Editor shell: stacked silver chrome bands + ease-in falloff (gradient visible in title/menu)
+28/10/2026 - Editor shell: Host set in InitState so title bar lays out on first open; stronger macOS chrome gradient
+28/10/2026 - State Editor: replaced custom Draw2D map-style canvas with IGraphEditor node graph
+28/10/2026 - State Editor: canvas filled after load (splitter was 0-height inside non-stretch IVBox)
+28/10/2026 - NavMesh: MaxVerticalDelta + agent-Y snaps (ignore ceiling verts; no floor↔ceiling A* edges)
+28/10/2026 - Dynamic MovementType: directional VSM refreshes caster pose every frame (shadow no longer freezes until stop)
+28/10/2026 - Point shadows: all Dynamic casters keep face hashing (was skeletal-only)
+28/10/2026 - NavMesh: cell heights use floor (min Y); max was snapping patrol paths onto ceiling verts
+28/10/2026 - NavAgent facing: drive Euler Y only (keeps Blender −90° X upright while pathing)
+28/10/2026 - State cards: fit width to title/caption (wrap 2 lines + ellipsis); RecalculateSize no longer crushes them
+28/10/2026 - Properties: NodeComponent ShowInEditor filter no longer treats GameObject.Name as opt-in (GuardSM Asset Path was hidden)
+28/10/2026 - Depot1 NPFpsController: Type was GraphNode after Guard compile fail — restored NPFpsController (mouse look)
+28/10/2026 - SceneSerializer: if Type is GraphNode but Name matches a script GraphNode subclass, restore that type
+28/10/2026 - LightWindow: do not wipe mouse deltas for editor-look pin while Playing (FPS look)
+28/10/2026 - StateMachineInstance.NextFloat/NextRandom: public so project GameSubStates (GuardLookAround) compile
+28/10/2026 - Directional shadows: clipmap centers on the camera (not ahead), coarse rings cover more, and scroll refreshes the coarsest ring — back wall/ceiling behind the view stay as occluders for the far wall
+28/10/2026 - Directional shadows: Unreal-style clipmap cache — scroll remaps pages by world XY; casters use 8-corner light-plane overlap with no finest-center gate so warehouse walls keep occluding after a small camera move
+28/10/2026 - Directional shadows: out-of-window walls are drawn into every page on a full scroll rebuild — AABB overlap still missed thin shells, which left sunlit patches indoors
+28/10/2026 - Directional shadows: casters whose center sits outside the clipmap window (warehouse walls) still draw into overlapped pages — they were skipped entirely, so interiors got random lit patches from the sun
+28/10/2026 - Directional shadows: crate back self-shadow no longer leaks lit — receiver bias stays on finest texels with a tight slope cap, and caster depth bias is milder
+28/10/2026 - Directional shadows: scroll remaps atlas tiles (no shared-atlas wipe race) and cleared depth still falls through; receiver uses comparison bias only so crate backs and floor holes stay fixed together
+28/10/2026 - Directional shadows: floor lit holes on scroll again — keep light-dir bias for crate backs, but scroll full-rebuilds the window and cleared depth falls through to coarser
+28/10/2026 - Directional shadows: crate back faces no longer flash lit on camera move — sample bias follows the light (not the normal), and scroll remaps resident pages instead of wiping the window every step
+28/10/2026 - Directional shadows: clipmap pages use window-offset slots (not world&7), cleared far depth falls through to coarser, and only drawn pages mark ready — fixes jagged lit holes while strafing
+28/10/2026 - Directional shadows: camera scroll rebuilds the clipmap window again. Remapping and only filling the new edge left empty fine pages that read as lit rectangles crawling with the view
+28/10/2026 - Directional shadows: page overlap uses a full page again when recording casters. A quarter-page left cleared tiles empty, which showed as lit strips through the shadow
+28/10/2026 - Directional shadows: a caster is drawn into every coarser clipmap page it overlaps again, and the clipmap layout version forces those pages to rebuild. Finest-only and finest-plus-one both left a hard lit line when Flux was off
+28/10/2026 - Directional shadows: a caster is drawn into its finest clipmap ring and the next coarser one again. Finest alone left a hard line on the floor when the receiver sampled the empty coarser page
 26/10/2026 - GPU BVH cull rebuilt every static instance on camera move, then sorted and merged those draws on one group. A still scene keeps the tree, movers refit alone, and the sort and merge run across the instance list
 26/10/2026 - Flux: Bench6 kept 1,364 triangles on every sphere, near or far, because a patch that missed its collapse was dropped and stayed full detail. That patch now retries with its neighbors. The benchmark sphere's far cut is 987 triangles, and a border that would open is still rejected
 26/10/2026 - Flux: Bench6's 10k-node tree was walked by 128 threads, so the node fetches waited in line, and every selected cluster added to one counter. The walk now uses up to 4096 subtrees, and each sphere reserves its clusters in one add

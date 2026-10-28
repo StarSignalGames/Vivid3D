@@ -30,8 +30,9 @@ float VsmSampleAt(uint lightIndex, uint level, int worldX, int worldY,
 {
     if (worldX < originX || worldY < originY || worldX >= originX + 8 || worldY >= originY + 8)
         return -1.0;
-    uint localX = uint(worldX & 7);
-    uint localY = uint(worldY & 7);
+    // Must match FillRequests: slot = ly * 8 + lx with lx = worldX - originX.
+    uint localX = uint(worldX - originX);
+    uint localY = uint(worldY - originY);
     uint pageIndex = lightIndex * VSM_PAGES_PER_LIGHT + level * VSM_PAGES_PER_LEVEL + localY * VSM_AXIS + localX;
     ClipmapPage page = uVsmPages[pageIndex];
     if (page.physical == 0xFFFFFFFFu || page.state != 1u || page.worldX != worldX || page.worldY != worldY)
@@ -48,7 +49,12 @@ float VsmSampleAt(uint lightIndex, uint level, int worldX, int worldY,
     vec2 tile = vec2(float(page.physical % uint(atlasAxis)), float(page.physical / uint(atlasAxis)));
     vec2 pageUv = clamp(vec2(pu, pv), texel * atlasAxis, vec2(1.0) - texel * atlasAxis);
     vec2 atlasUv = (tile + pageUv) / atlasAxis;
-    return texture(uVsmAtlas, atlasUv).r;
+    float depthSample = texture(uVsmAtlas, atlasUv).r;
+    // Cleared tiles stay at 1.0. Treat as missing so sampling falls through to a
+    // coarser page — ready-but-empty fine pages otherwise read as lit floor holes.
+    if (depthSample >= 0.9999)
+        return -1.0;
+    return depthSample;
 }
 
 // Sample the page that owns (r,u). Missing pages return -1 (PCF skips that tap).
@@ -134,7 +140,6 @@ float EvaluateDirectionalVSM(uint lightIndex, vec3 worldPos, vec3 normal, float 
     float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
     float tanTheta = min(sinTheta / max(cosTheta, 1e-3), 8.0);
 
-    // Near texel, used only to keep the sample on the receiver.
     float worldTexel0 = pageWorld0 / pageRes;
     // lodSlack is this receiver's Flux geometric error in world units.
     // Each coarser cut stores the max step, not the sum, so a High Performance
@@ -142,14 +147,19 @@ float EvaluateDirectionalVSM(uint lightIndex, vec3 worldPos, vec3 normal, float 
     // Three covers those steps. A leaf is zero, so a real shadow on the ground
     // is not lifted. Do not also scale this by the clipmap level.
     float slack = max(lodSlack, 0.0) * 3.0;
-    // Grazing decks used to scale this without a cap, then the coarser ring
-    // multiplied it again and a stop sign's shadow compared as lit.
-    float slopeTexels = min(0.5 + tanTheta, 6.0);
-    vec3 samplePos = worldPos + normal * (worldTexel0 * 0.5);
-
+    // Keep slope modest. Vertical crate faces with a large tanTheta used to push
+    // bias past the crate thickness, so backs went lit while the floor (deeper
+    // along the ray) stayed shadowed. Camera move changed which level / normal
+    // won and the leak flickered.
+    float slopeTexels = min(0.5 + tanTheta, 1.5);
+    // Comparison bias only — do not move the sample in world space.
+    vec3 samplePos = worldPos;
     float r = dot(samplePos, right);
     float u = dot(samplePos, upv);
     float depthRange = max(depth.y, 0.001);
+    // Always bias in finest texels. Scaling by the coarser page's worldTexel
+    // doubled the leak every ring and erased self-shadow on thin casters.
+    float bias = max((userBias + worldTexel0 * slopeTexels + slack) / depthRange, 1e-6);
 
     for (uint level = 0u; level < 4u; level++) {
         vec4 info = uVsmLights[base + 4u + level];
@@ -161,8 +171,8 @@ float EvaluateDirectionalVSM(uint lightIndex, vec3 worldPos, vec3 normal, float 
         if (worldX < originX || worldY < originY || worldX >= originX + 8 || worldY >= originY + 8)
             continue;
 
-        uint localX = uint(worldX & 7);
-        uint localY = uint(worldY & 7);
+        uint localX = uint(worldX - originX);
+        uint localY = uint(worldY - originY);
         uint pageIndex = lightIndex * VSM_PAGES_PER_LIGHT + level * VSM_PAGES_PER_LEVEL + localY * VSM_AXIS + localX;
         ClipmapPage page = uVsmPages[pageIndex];
         if (page.physical == 0xFFFFFFFFu || page.state != 1u || page.worldX != worldX || page.worldY != worldY)
@@ -172,11 +182,6 @@ float EvaluateDirectionalVSM(uint lightIndex, vec3 worldPos, vec3 normal, float 
         float receiver = (lz - depth.x) / depthRange;
         if (receiver < 0.0 || receiver > 1.0)
             continue;
-
-        // This page's own texel. Do not scale the constant or the Flux slack
-        // by the level — that erased short shadows on the second ring.
-        float worldTexel = pageWorld / pageRes;
-        float bias = max((userBias + worldTexel * slopeTexels + slack) / depthRange, 1e-6);
 
         float visibility;
         if (softTier < 0.5) {

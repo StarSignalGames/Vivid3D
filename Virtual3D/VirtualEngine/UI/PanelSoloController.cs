@@ -214,10 +214,15 @@ namespace Virtual3D.UI
             _floatingSavedPos = target.Position;
             _floatingSavedSize = target.Size;
 
-            float top = 0f;
+            float top = ui.UsesShellChrome ? ui.ShellTitleHeight : 0f;
             if (ui.MainMenu != null && ui.MainMenu.IsVisible)
                 top += ui.MainMenu.Size.Y;
-            if (ui.ToolBar != null && ui.ToolBar.IsVisible)
+            if (ui.ToolBar != null && ui.ToolBar.IsVisible && !ui.ToolBar.IsFloating
+                && ui.ToolBar.DockEdge == ToolBarDockEdge.Top)
+                top += ui.ToolBar.MeasureDockSpan();
+            else if (ui.ToolBar != null && ui.ToolBar.IsVisible && ui.ToolBar.IsFloating)
+            { /* floating toolbar does not inset solo */ }
+            else if (ui.ToolBar != null && ui.ToolBar.IsVisible)
                 top += ui.ToolBar.Size.Y;
 
             Vector2 uiSize = ui.Size;

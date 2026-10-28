@@ -29,6 +29,12 @@ namespace Virtual3D.UI
         public List<EditorLink> Links { get; } = new List<EditorLink>();
         public List<GraphVariable> Variables { get; } = new List<GraphVariable>();
 
+        /// <summary>
+        /// When true, Flow input pins accept multiple wires (state-machine graphs).
+        /// Data pins still replace the previous link.
+        /// </summary>
+        public bool AllowMultipleFlowInputs { get; set; }
+
         public event System.Action? OnGraphChanged;
         public event System.Action<GraphVariable>? OnVariableModified;
 
@@ -64,7 +70,10 @@ namespace Virtual3D.UI
             EditorPin input  = start.IsInput  ? start : end;
 
             // An input can only accept one wire — disconnect existing first
-            if (input.Links.Count > 0)
+            // (state machines allow many Flow ins so several transitions can target one state).
+            bool replaceExisting = input.Links.Count > 0
+                && !(AllowMultipleFlowInputs && input.Type == PinType.Flow);
+            if (replaceExisting)
             {
                 Disconnect(input.Links[0]);
             }
@@ -80,6 +89,7 @@ namespace Virtual3D.UI
             // Callbacks
             output.Owner.OnPinConnected(output, input);
             input.Owner.OnPinConnected(input, output);
+            OnGraphChanged?.Invoke();
 
             return link;
         }
@@ -93,6 +103,7 @@ namespace Virtual3D.UI
             // Callbacks
             link.Start.Owner.OnPinDisconnected(link.Start);
             link.End.Owner.OnPinDisconnected(link.End);
+            OnGraphChanged?.Invoke();
         }
 
         public GraphVariable? FindVariable(string name)

@@ -48,6 +48,7 @@ namespace VirtualEditor.UI
                 ".ui" => "ui",
                 ".cine" => "cinematic",
                 ".lgraph" => "logicgraph",
+                ".stm" => "statemachine",
                 ".scene" => "scene",
                 ".node" => "node",
                 ".hdr" => "hdr",

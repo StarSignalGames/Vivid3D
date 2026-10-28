@@ -79,12 +79,13 @@ namespace Virtual3D.Draw
             }
             else
             {
-                // Both can move in one frame. A dynamic player must not swallow the door.
-                if (_vsmCachedDynamicPoseSerial != dynSerial)
-                {
+                // Dynamic MovementType casters: pull Model/AABB from ECS every frame.
+                // Serial-only refresh missed movers when HasMoved was cleared by an earlier
+                // bake in the same tick — umbra froze until the agent stopped.
+                if (_vsmDynamicEntities.Count > 0)
                     RefreshVsmDynamics(registry);
-                    _vsmCachedDynamicPoseSerial = dynSerial;
-                }
+                _vsmCachedDynamicPoseSerial = dynSerial;
+
                 if (_vsmCachedStaticPoseSerial != staticSerial)
                 {
                     RefreshVsmStatics(registry);

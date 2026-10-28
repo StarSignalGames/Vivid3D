@@ -26,6 +26,12 @@ namespace Virtual3D.Core
         string Title { get; set; }
         Virtual3D.Audio.GameMusic ThemeMusic { get; }
         int FPS { get; }
+
+        /// <summary>
+        /// When true, the OS caption is hidden and the editor draws a custom shell title bar
+        /// that shares a light gradient with the menu/toolbar.
+        /// </summary>
+        bool UseCustomShellChrome { get; }
         
         void PushState(State state);
         void PopState();

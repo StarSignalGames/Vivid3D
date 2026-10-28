@@ -1166,22 +1166,11 @@ namespace VirtualEditor.States
             GameManager.ScreenSize = new Vector2(e.Width, e.Height);
             _renderer?.Resize(e.Width, e.Height);
 
-            if (_mainMenu != null)
-            {
-                _mainMenu.Size = new Vector2(e.Width, 24);
-                _mainMenu.Position = Vector2.Zero;
-            }
-
-            if (_toolBar != null)
-            {
-                _toolBar.Size = new Vector2(e.Width, 36);
-                _toolBar.Position = new Vector2(0, 24);
-            }
-
+            float chromeBottom = UI.LayoutDefaultTopChrome(e.Width, 24f, 36f);
             if (_dockManager != null)
             {
-                _dockManager.Position = new Vector2(0, 60f);
-                _dockManager.Size = new Vector2(e.Width, e.Height - 60f);
+                _dockManager.Position = new Vector2(0, chromeBottom);
+                _dockManager.Size = new Vector2(e.Width, Math.Max(0f, e.Height - chromeBottom));
                 _dockManager.RecalculateLayout();
             }
         }

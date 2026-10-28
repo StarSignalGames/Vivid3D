@@ -103,6 +103,7 @@ namespace VirtualEditor.States
                 BackgroundColor = new Vector4(0.08f, 0.08f, 0.1f, 1.0f)
             };
             _bgWindow.MainMenu = _mainMenu;
+            UI.LayoutShellContent(_bgWindow, Window.ClientSize.X, Window.ClientSize.Y);
 
             // Configure Window
             _configWindow = new IWindow
@@ -354,11 +355,11 @@ namespace VirtualEditor.States
             _renderer?.Resize(e.Width, e.Height);
             if (_bgWindow != null)
             {
-                _bgWindow.Size = new Vector2(e.Width, e.Height);
+                UI.LayoutShellContent(_bgWindow, e.Width, e.Height);
                 if (_rootSplitter != null)
                 {
                     float contentY = _bgWindow.GetContentOffset() - 30;
-                    _rootSplitter.Size = new Vector2(e.Width, e.Height - contentY);
+                    _rootSplitter.Size = new Vector2(_bgWindow.Size.X, _bgWindow.Size.Y - contentY);
                 }
             }
         }

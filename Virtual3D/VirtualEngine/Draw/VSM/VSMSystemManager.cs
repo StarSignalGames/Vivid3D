@@ -273,6 +273,7 @@ namespace Virtual3D.Draw.VSM
                 // Publish sample basis only after this frame's page draws. Never CommitBake
                 // from Prepare alone — that left lighting on a new origin with empty fine pages.
                 light.CommitBake();
+                light.ClearRedrawFlags();
                 WriteAt(_pool.LightingLights, light.LightId * Marshal.SizeOf<VSMLightGpu>(), light.ToGpuBaked());
             }
             Barrier(cmd, PipelineStageFlags.TransferBit | PipelineStageFlags.HostBit, PipelineStageFlags.FragmentShaderBit,
@@ -390,7 +391,9 @@ namespace Virtual3D.Draw.VSM
                     _vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _depthPipeline);
                     var drawPush = DepthPush(light, 1);
                     _vk.CmdPushConstants(cmd, _depthLayout, ShaderStageFlags.VertexBit, 0, (uint)sizeof(VSMDepthPush), &drawPush);
-                    _vk.CmdSetDepthBias(cmd, 1.5f, 0f, 2.5f);
+                    // Mild caster bias — strong slope bias stored casters too deep and
+                    // lit thin self-shadow (crate backs) while the floor stayed dark.
+                    _vk.CmdSetDepthBias(cmd, 0.5f, 0f, 1.25f);
                     _vk.CmdDrawIndexedIndirectCount(cmd, light.StaticCommands!.Buffer, 0, light.Counters!.Buffer, 8, VSMLimits.MaxCommands, 20);
                     var dynamicSet = _dynamicDepthSets[depthSlot];
                     _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _depthLayout, 0, 1, &dynamicSet, 0, null);

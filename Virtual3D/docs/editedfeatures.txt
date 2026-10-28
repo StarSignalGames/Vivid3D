@@ -1,3 +1,26 @@
+28/10/2026 - Editor shell: title/menu/toolbar + dropdowns follow Modern Dark/Light wholesale (no forced silver)
+28/10/2026 - Editor shell: ContentInsetTop / LayoutShellContent push hub, fullscreen play, and editors below custom title bar
+28/10/2026 - Editor shell: medium-gray chrome gradient (less white top, darker bottom)
+28/10/2026 - Editor shell: light dropdown menus when bright chrome is on
+28/10/2026 - Editor shell: custom light macOS-style title+menu+toolbar gradient (OS caption overridden)
+28/10/2026 - State cards: prefer Description caption; OnComplete weights show as 2×
+28/10/2026 - S3D chrome: soft gray button bevels, ToolCluster plates, toolbar/selection-strip grouping
+28/10/2026 - HFSM History: records prior chain (not interrupt target) so Alert→History resumes duty
+28/10/2026 - State cards: +50% title/caption; wire label pills use line metrics (no descender clip)
+28/10/2026 - State Editor chrome: icon+text toolbar, IPropertiesEditor inspector, taller nodes (no caption clip)
+28/10/2026 - State wires: semantic colors by trigger (auto/complete/event/delay/guard) + dashed returns
+28/10/2026 - State wires: bus-style bundling (shared H/V corridors, diverge at pins) + ~75% larger labels
+28/10/2026 - State node chrome: accent rail, dark header, outside ports, no overlapping captions
+28/10/2026 - Graph visual styles: IGraphVisualStyle plug-in — State uses orthogonal filleted wires + card chrome
+28/10/2026 - State graphs: top-down In=Top/Out=Bottom pins; vertical return bows; EditorPin.Side
+28/10/2026 - Graph wires: GraphEdgeRouter — reverse bows + parallel fan + obstacle sway (Logic/Material/State)
+28/10/2026 - State Editor: uses shared IGraphEditor (Logic/Material) — Flow pins, wire labels, multi-in transitions
+28/10/2026 - NavAgent: FacingYawOffsetRadians (Guard uses +180° for mesh forward vs −Z)
+28/10/2026 - NavAgent facing: rest*Ry order (matches Euler Rx*Ry*Rz); Blender −90° X stays upright
+28/10/2026 - NavAgent facing: preserves pitch/roll under yaw (Blender −90° X meshes stay upright while pathing)
+28/10/2026 - NavAgent.IsMoving: public read for AI / GuardPatrol arrival
+28/10/2026 - Directional VSM: clipmap focus is the camera; coarse rings are larger and refresh on scroll so walls/ceiling behind the view still shade the far wall
+28/10/2026 - Directional VSM: page cache remaps on camera scroll (static umbras kept); caster–page tests use light-space corner bounds like Unreal clipmap VSMs
 26/10/2026 - Flux: a mesh outside the camera frustum is not a cluster job, so it is not walked or drawn. After Flux Tris counts only what remains on screen
 26/10/2026 - GPU BVH cull: a settled view keeps the merged draw list and copies it back, so the walk, sort, and merge do not run again. The frame the camera stops still draws what was visible; the next frame stores the occlusion result
 26/10/2026 - Flux LOD: a mesh keeps its cut as soon as the cut is coarser than the full leaves. Original tris stays the rigid scene total

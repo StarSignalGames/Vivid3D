@@ -25,10 +25,21 @@ namespace Virtual3D.World
         private float _stoppingDistance = 2.0f;
         private float _currentRotationY = 0.0f;
         private Vector3 _lookDirection = Vector3.UnitZ;
+        /// <summary>Pitch/roll from EulerRotation; only Y is driven while pathing.</summary>
+        private Vector3 _restEuler;
+        private bool _hasRestOrientation;
 
         // Avoidance
         public float AgentRadius { get; set; } = 1.5f;
         public bool AvoidanceEnabled { get; set; } = true;
+        /// <summary>
+        /// Added to yaw when writing <see cref="GraphNode.EulerRotation"/> (e.g. π when the
+        /// mesh forward is opposite the engine −Z forward).
+        /// </summary>
+        public float FacingYawOffsetRadians { get; set; }
+
+        /// <summary>True while following a path after <see cref="MoveTo"/>.</summary>
+        public bool IsMoving => _isMoving;
         private float _avoidanceWeight = 12.0f;
         private bool _isRegistered = false;
 
@@ -45,10 +56,28 @@ namespace Virtual3D.World
         public override void OnAttach()
         {
             if (Owner != null)
-            {
-                var rotation = Owner.LocalRotation;
-                _currentRotationY = (float)Math.Atan2(rotation.M13, rotation.M33);
-            }
+                CaptureRestOrientation();
+        }
+
+        private void CaptureRestOrientation()
+        {
+            if (Owner == null) return;
+            // Same path as the properties panel / GuardLookAround: only yaw changes.
+            _restEuler = Owner.EulerRotation;
+            // Strip FacingYawOffset so ApplyFacingRotation round-trips the authored pose.
+            _currentRotationY = MathHelper.DegreesToRadians(_restEuler.Y) - FacingYawOffsetRadians;
+            _hasRestOrientation = true;
+            _lookDirection = new Vector3(MathF.Sin(_currentRotationY), 0f, MathF.Cos(_currentRotationY));
+        }
+
+        private void ApplyFacingRotation()
+        {
+            if (Owner == null) return;
+            if (!_hasRestOrientation)
+                CaptureRestOrientation();
+            var e = _restEuler;
+            e.Y = MathHelper.RadiansToDegrees(_currentRotationY + FacingYawOffsetRadians);
+            Owner.EulerRotation = e;
         }
 
         public override void OnDetach()
@@ -72,14 +101,9 @@ namespace Virtual3D.World
             _isMoving = _currentPath.Count > 0;
             _currentPathCost = 0; // Fresh move
             
-            // Sync current rotation to player's current Y
             if (Owner != null)
-            {
-                var rotation = Owner.LocalRotation;
-                _currentRotationY = (float)Math.Atan2(rotation.M13, rotation.M33);
-                _lookDirection = new Vector3(MathF.Sin(_currentRotationY), 0, MathF.Cos(_currentRotationY));
-            }
-            
+                CaptureRestOrientation();
+
             _velocity = Vector3.Zero;
 
             UpdatePathMesh();
@@ -350,7 +374,7 @@ namespace Virtual3D.World
 
                 // Apply Smooth Damping to the angle
                 _currentRotationY += deltaAngle * _rotationSpeed * dt;
-                Owner.LocalRotation = Matrix4.CreateRotationY(_currentRotationY);
+                ApplyFacingRotation();
             }
             else if (_velocity.Length < 0.1f)
             {

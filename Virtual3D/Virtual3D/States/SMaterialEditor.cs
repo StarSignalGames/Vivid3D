@@ -124,8 +124,7 @@ namespace VirtualEditor.States
             _toolBar.AddTool(exportBtn);
 
             UI.ToolBar = _toolBar;
-
-
+            float chromeBottom = UI.LayoutDefaultTopChrome(Window.ClientSize.X, 24f, 36f);
 
             // Initialize Components
             _materialPreview = new IMaterialPreview { GlassTitleBar = false, GlassContent = false, BackgroundColor = new Vector4(0.2f, 0.15f, 0.25f, 1.0f) };
@@ -155,13 +154,13 @@ namespace VirtualEditor.States
             // Preview on the left, graph beside it, Properties + Vars on the far right.
             // Content peeks from a bottom strip, same as the scene editor.
             float width = Math.Max(1f, Window.ClientSize.X);
-            float availableHeight = Math.Max(1f, Window.ClientSize.Y - 60f);
+            float availableHeight = Math.Max(1f, Window.ClientSize.Y - chromeBottom);
             const float propsWidth = 340f;
 
             _dockManager = new WindowDockManager
             {
                 Size = new Vector2(width, availableHeight),
-                Position = new Vector2(0, 60f),
+                Position = new Vector2(0, chromeBottom),
                 RightWidth = propsWidth,
                 BottomHeight = EditorTabGroup.TabBarHeight
             };
@@ -1683,22 +1682,11 @@ namespace VirtualEditor.States
             GameManager.ScreenSize = new Vector2(e.Width, e.Height);
             _renderer?.Resize(e.Width, e.Height);
             
-            if (_mainMenu != null)
-            {
-                _mainMenu.Size = new Vector2(e.Width, 24);
-                _mainMenu.Position = new Vector2(0, 0);
-            }
-
-            if (_toolBar != null)
-            {
-                _toolBar.Size = new Vector2(e.Width, 36);
-                _toolBar.Position = new Vector2(0, 24);
-            }
-
+            float chromeBottom = UI.LayoutDefaultTopChrome(e.Width, 24f, 36f);
             if (_dockManager != null)
             {
-                _dockManager.Position = new Vector2(0, 60f);
-                _dockManager.Size = new Vector2(e.Width, e.Height - 60f);
+                _dockManager.Position = new Vector2(0, chromeBottom);
+                _dockManager.Size = new Vector2(e.Width, Math.Max(0f, e.Height - chromeBottom));
                 _dockManager.RecalculateLayout();
             }
         }

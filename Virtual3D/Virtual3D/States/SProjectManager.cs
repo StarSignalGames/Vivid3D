@@ -152,6 +152,7 @@ namespace VirtualEditor.States
                 EnableScrollbar = false
             };
             _bgWindow.MainMenu = _mainMenu;
+            UI.LayoutShellContent(_bgWindow, Window.ClientSize.X, Window.ClientSize.Y);
 
             _home = new ProjectManagerHome();
             _initialStateInput = _home.StartupInput;
@@ -1860,7 +1861,7 @@ namespace VirtualEditor.States
 
             if (_bgWindow != null)
             {
-                _bgWindow.Size = new Vector2(e.Width, e.Height);
+                UI.LayoutShellContent(_bgWindow, e.Width, e.Height);
                 LayoutHome();
             }
         }

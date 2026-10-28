@@ -1,3 +1,6 @@
+10/2026 - State HFSM v2: Entry/Exit/Any/Conduit/Alias/History/Final/Parallel; AfterDelay+Guard triggers; top-down Flow pins
+10/2026 - GraphNode.Tags: editor/scene alias for GameplayTags; tags now serialize in .scene files
+10/2026 - State Editor (HFSM): GameSubState + .stm assets + StateMachineComponent on GameNodes; IWindow editor (Hub / S3DEditor); OnComplete weights + SendEvent interrupts
 10/2026 - Render menu Normal check: magenta means the pixel is off the vis triangle, yellow means the vertex normal is more than 60° off the face, otherwise the color is the world normal lighting uses
 10/2026 - Meshlets + Flux: meshoptimizer cluster LOD, mesh-shader vis, Settings → Meshlets Enable / Flux / triangle threshold
 10/2026 - StaticMeshComponent GpuInstanceGridCount/Spacing: one ECS entity expands to XZ GPU instance grid (Bench6 / MaxEntities-safe)

@@ -35,12 +35,14 @@ namespace VirtualEditor.States
             base.InitState();
 
             _renderer = new Draw2D(Window.ClientSize.X, Window.ClientSize.Y);
+            UI.EnsureShellTitleBar();
+            float shellTop = UI.ContentInsetTop;
 
             // 1. Create and register the background WindowDockManager
             _dockManager = new WindowDockManager
             {
-                Size = new Vector2(Window.ClientSize.X, Window.ClientSize.Y - 60),
-                Position = new Vector2(0, 60),
+                Size = new Vector2(Window.ClientSize.X, Window.ClientSize.Y - 60f - shellTop),
+                Position = new Vector2(0, 60f + shellTop),
                 LeftWidth = 260f,
                 RightWidth = 300f,
                 TopHeight = 180f,
@@ -53,7 +55,7 @@ namespace VirtualEditor.States
             {
                 Text = "< Back to Editor",
                 Size = new Vector2(160, 32),
-                Position = new Vector2(20, 15),
+                Position = new Vector2(20, 15f + shellTop),
                 ShowBody = true,
                 NormalColor = new Vector4(0.2f, 0.2f, 0.25f, 0.8f),
                 HoverColor = new Vector4(0.28f, 0.28f, 0.35f, 0.9f),
@@ -66,7 +68,7 @@ namespace VirtualEditor.States
             {
                 Text = "Docking Windows System Test",
                 Size = new Vector2(400, 32),
-                Position = new Vector2(200, 12),
+                Position = new Vector2(200, 12f + shellTop),
                 TextScale = 1.15f,
                 TextColor = new Vector4(0.95f, 0.95f, 1.0f, 1.0f)
             };
@@ -76,7 +78,7 @@ namespace VirtualEditor.States
             {
                 Text = "Drag-drop window headers to dock. Use buttons inside windows to dock via code, or drag tabs out to undock.",
                 Size = new Vector2(900, 20),
-                Position = new Vector2(200, 42),
+                Position = new Vector2(200, 42f + shellTop),
                 TextScale = 0.75f,
                 TextColor = new Vector4(0.65f, 0.65f, 0.7f, 1.0f)
             };
@@ -90,13 +92,14 @@ namespace VirtualEditor.States
         {
             float winWidth = Window.ClientSize.X;
             float winHeight = Window.ClientSize.Y;
+            float shellTop = UI.ContentInsetTop;
 
             // --- A. Scene Hierarchy Window ---
             _hierarchyWindow = new IWindow
             {
                 Title = "Scene Hierarchy",
                 Size = new Vector2(260, 420),
-                Position = new Vector2(20, 80),
+                Position = new Vector2(20, 80f + shellTop),
                 ShowTitleBar = true,
                 ShowCloseButton = true,
                 IsDraggable = true,
@@ -128,7 +131,7 @@ namespace VirtualEditor.States
             {
                 Title = "Properties Inspector",
                 Size = new Vector2(300, 420),
-                Position = new Vector2(winWidth - 320, 80),
+                Position = new Vector2(winWidth - 320, 80f + shellTop),
                 ShowTitleBar = true,
                 ShowCloseButton = true,
                 IsDraggable = true,
@@ -163,7 +166,7 @@ namespace VirtualEditor.States
             {
                 Title = "Game Viewport",
                 Size = new Vector2(viewWidth, 420),
-                Position = new Vector2(300, 80),
+                Position = new Vector2(300, 80f + shellTop),
                 ShowTitleBar = true,
                 ShowCloseButton = true,
                 IsDraggable = true,
@@ -284,7 +287,7 @@ namespace VirtualEditor.States
 
             // Set size and position back to default floating values
             window.Size = window.DefaultSize;
-            window.Position = new Vector2(100, 120);
+            window.Position = new Vector2(100, 120f + UI.ContentInsetTop);
 
             // Re-add to UI roots list
             UI.AddControl(window);
@@ -304,9 +307,10 @@ namespace VirtualEditor.States
             {
                 _renderer.Begin();
                 
-                // Draw header panel
-                _renderer.DrawRect(Vector2.Zero, new Vector2(Window.ClientSize.X, 60), new Vector4(0.08f, 0.08f, 0.1f, 1.0f), null);
-                _renderer.DrawLine(new Vector2(0, 59), new Vector2(Window.ClientSize.X, 59), new Vector4(0.2f, 0.2f, 0.25f, 0.6f));
+                // Draw header panel below the shell title
+                float shellTop = UI.ContentInsetTop;
+                _renderer.DrawRect(new Vector2(0, shellTop), new Vector2(Window.ClientSize.X, 60), new Vector4(0.08f, 0.08f, 0.1f, 1.0f), null);
+                _renderer.DrawLine(new Vector2(0, shellTop + 59), new Vector2(Window.ClientSize.X, shellTop + 59), new Vector4(0.2f, 0.2f, 0.25f, 0.6f));
 
                 UI.Render(_renderer);
                 _renderer.End();
@@ -317,17 +321,19 @@ namespace VirtualEditor.States
         {
             base.ResizeState(e);
             _renderer?.Resize(e.Width, e.Height);
+            float shellTop = UI.ContentInsetTop;
 
             // Resize the WindowDockManager
             if (_dockManager != null)
             {
-                _dockManager.Size = new Vector2(e.Width, e.Height - 60);
+                _dockManager.Position = new Vector2(0, 60f + shellTop);
+                _dockManager.Size = new Vector2(e.Width, e.Height - 60f - shellTop);
                 _dockManager.RecalculateLayout();
             }
 
-            if (_backBtn != null) _backBtn.Position = new Vector2(20, 15);
-            if (_titleLabel != null) _titleLabel.Position = new Vector2(200, 12);
-            if (_helpLabel != null) _helpLabel.Position = new Vector2(200, 42);
+            if (_backBtn != null) _backBtn.Position = new Vector2(20, 15f + shellTop);
+            if (_titleLabel != null) _titleLabel.Position = new Vector2(200, 12f + shellTop);
+            if (_helpLabel != null) _helpLabel.Position = new Vector2(200, 42f + shellTop);
         }
 
         public override void DestroyState()

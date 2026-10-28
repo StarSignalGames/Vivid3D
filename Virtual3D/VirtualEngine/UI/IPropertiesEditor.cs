@@ -55,10 +55,23 @@ namespace Virtual3D.UI
             });
 
         /// <summary>When set, properties are drawn under this upper header and their categories become sub-headers.</summary>
-        public string? GroupTitle { get; set; }
+        public string? GroupTitle
+        {
+            get => _groupTitle;
+            set
+            {
+                if (_groupTitle == value) return;
+                _groupTitle = value;
+                _bannerCaptionCached = null; // force identity banner refresh
+            }
+        }
+        private string? _groupTitle;
 
         /// <summary>When set, only this category's properties are listed under <see cref="GroupTitle"/>.</summary>
         public string? CategoryFilter { get; set; }
+
+        /// <summary>Optional subtitle under the identity banner when using manual / custom inspectors.</summary>
+        public string? BannerEyebrow { get; set; }
 
         /// <summary>Category names the properties editor would show for this object, in discovery order.</summary>
         public static List<string> DiscoverCategories(object target)
@@ -1676,7 +1689,12 @@ namespace Virtual3D.UI
                             .GroupBy(p => p.Name)
                             .Select(g => g.First())
                             .ToList();
-                        bool compTypeHasShowInEditor = compProps.Any(p => Attribute.IsDefined(p, typeof(ShowInEditorAttribute)));
+                        // Only ShowInEditor declared on NodeComponent+ counts. GameObject/UIControl
+                        // also use ShowInEditor — treating those as "opt-in mode" hid AssetPath etc.
+                        bool compTypeHasShowInEditor = compProps.Any(p =>
+                            Attribute.IsDefined(p, typeof(ShowInEditorAttribute))
+                            && p.DeclaringType != null
+                            && typeof(NodeComponent).IsAssignableFrom(p.DeclaringType));
 
                         foreach (var prop in compProps)
                         {
@@ -1798,7 +1816,7 @@ namespace Virtual3D.UI
 
             // --- PROPERTY DISCOVERY & GROUPING ---
             var categories = new Dictionary<string, List<PropertyData>>();
-            var preferredOrder = new List<string> { "Particle FX Control", "Transform", "Timeline", "Keyframe Data", "General", "Node", "State", "Emission", "Movement", "Particle", "Color", "Size", "Appearance", "Interaction" };
+            var preferredOrder = new List<string> { "Particle FX Control", "Transform", "Timeline", "Keyframe Data", "General", "Node", "State", "Transition", "Machine", "Events", "Actions", "Emission", "Movement", "Particle", "Color", "Size", "Appearance", "Interaction" };
 
             if (_target != null)
             {
@@ -1838,7 +1856,11 @@ namespace Virtual3D.UI
                             .Select(g => g.First())
                             .ToList();
 
-                        bool compTypeHasShowInEditor = compProps.Any(p => Attribute.IsDefined(p, typeof(ShowInEditorAttribute)));
+                        // Only ShowInEditor on NodeComponent+ — not GameObject.Name/IsActive etc.
+                        bool compTypeHasShowInEditor = compProps.Any(p =>
+                            Attribute.IsDefined(p, typeof(ShowInEditorAttribute))
+                            && p.DeclaringType != null
+                            && typeof(NodeComponent).IsAssignableFrom(p.DeclaringType));
 
                         string compHeaderName = $"[Component] {compType.Name}";
                         if (comp.Name != "Component" && comp.Name != "Object" && !string.IsNullOrEmpty(comp.Name))
@@ -2417,14 +2439,16 @@ namespace Virtual3D.UI
             _bannerFilter = CategoryFilter;
             if (!string.IsNullOrWhiteSpace(GroupTitle))
             {
-                string page = string.IsNullOrWhiteSpace(CategoryFilter) ? GroupTitle : CategoryFilter;
-                string? eyebrow = string.IsNullOrWhiteSpace(CategoryFilter) ? null : GroupTitle;
+                string page = string.IsNullOrWhiteSpace(CategoryFilter) ? GroupTitle! : CategoryFilter!;
+                string? eyebrow = !string.IsNullOrWhiteSpace(CategoryFilter)
+                    ? GroupTitle
+                    : BannerEyebrow;
                 _bannerCaptionSource = source;
                 _bannerCaptionExtras = extras;
                 _bannerCaptionInstanceName = instanceName;
                 _bannerParentName = eyebrow;
                 _bannerLocked = false;
-                _bannerCaptionCached = page;
+                _bannerCaptionCached = page + "\0" + (eyebrow ?? "");
                 _targetBanner.SetIdentity(page, eyebrow, null, false);
                 return;
             }

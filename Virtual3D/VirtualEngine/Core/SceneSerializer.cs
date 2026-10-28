@@ -137,6 +137,8 @@ namespace Virtual3D.Core
             public int CollisionLayer { get; set; } = 1;
             /// <summary>Editor Scene Graph folder/layer (empty = ungrouped).</summary>
             public string FolderName { get; set; } = "";
+            /// <summary>Gameplay tags on the node (e.g. Enemy). Null/omitted on legacy scenes.</summary>
+            public List<string>? Tags { get; set; }
             /// <summary>
             /// Viewport visibility. Null on legacy scenes (treat as true).
             /// </summary>
@@ -2245,6 +2247,7 @@ namespace Virtual3D.Core
                 Pickupable = node.Pickupable,
                 CollisionLayer = node.CollisionLayer,
                 FolderName = node.FolderName ?? "",
+                Tags = node.GameplayTags.Count > 0 ? new List<string>(node.GameplayTags) : null,
                 IsVisible = node.IsVisible,
                 PhysicsEnabled = node.PhysicsEnabled,
                 UpdateEnabled = node.UpdateEnabled
@@ -3502,6 +3505,25 @@ namespace Virtual3D.Core
                 }
                 nodeType = typeof(GraphNode);
             }
+
+            // Recover script subclasses saved as GraphNode after a failed compile (e.g. Name
+            // "NPFpsController" but Type wiped to GraphNode — look/HUD camera with no FPS drive).
+            if ((nodeType == typeof(GraphNode) || nodeType == typeof(GameNode))
+                && !string.IsNullOrWhiteSpace(data.Name))
+            {
+                Type? byName = Virtual3D.Scripting.ScriptManager.Instance.GetScriptType(data.Name);
+                if (byName != null
+                    && typeof(GraphNode).IsAssignableFrom(byName)
+                    && byName != typeof(GraphNode)
+                    && byName != typeof(GameNode))
+                {
+                    Console.WriteLine(
+                        $"[SceneSerializer] Node '{data.Name}' was typed '{data.Type}' but matches script " +
+                        $"{byName.Name} — restoring script type.");
+                    nodeType = byName;
+                }
+            }
+
             GraphNode node;
             try
             {
@@ -3560,6 +3582,16 @@ namespace Virtual3D.Core
             node.Pickupable = data.Pickupable;
             node.CollisionLayer = (ushort)data.CollisionLayer;
             node.FolderName = data.FolderName ?? "";
+            node.ClearTags();
+            if (data.Tags != null)
+            {
+                for (int ti = 0; ti < data.Tags.Count; ti++)
+                {
+                    string? tag = data.Tags[ti];
+                    if (!string.IsNullOrWhiteSpace(tag))
+                        node.AddTag(tag);
+                }
+            }
             node.IsVisible = data.IsVisible ?? true;
             node.PhysicsEnabled = data.PhysicsEnabled ?? true;
             node.UpdateEnabled = data.UpdateEnabled ?? true;

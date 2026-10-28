@@ -70,12 +70,13 @@ namespace VirtualEditor.States
             // 1. Setup Main Menu & ToolBar
             SetupMainMenu();
             SetupToolBar();
+            float chromeBottom = UI.LayoutDefaultTopChrome(Window.ClientSize.X, 24f, 36f);
 
             // 2. Create the WindowDockManager (matching S3DEditor positioning)
             _dockManager = new WindowDockManager
             {
-                Size = new Vector2(Window.ClientSize.X, Window.ClientSize.Y - 60),
-                Position = new Vector2(0, 60),
+                Size = new Vector2(Window.ClientSize.X, Math.Max(0f, Window.ClientSize.Y - chromeBottom)),
+                Position = new Vector2(0, chromeBottom),
                 LeftWidth = 0f,
                 RightWidth = 280f,
                 TopHeight = 0f,
@@ -156,7 +157,6 @@ namespace VirtualEditor.States
 
             _mainMenu = new IMainMenu();
             _mainMenu.Size = new Vector2(Window.ClientSize.X, 24);
-            _mainMenu.Position = new Vector2(0, 0);
             _mainMenu.AddItem(fileTab);
             UI.MainMenu = _mainMenu;
         }
@@ -165,7 +165,6 @@ namespace VirtualEditor.States
         {
             _toolBar = new IToolBar();
             _toolBar.Size = new Vector2(Window.ClientSize.X, 36);
-            _toolBar.Position = new Vector2(0, 24);
 
             var saveBtn = new IButton
             {
@@ -573,22 +572,11 @@ namespace VirtualEditor.States
             base.ResizeState(e);
             _renderer?.Resize(e.Width, e.Height);
 
-            if (_mainMenu != null)
-            {
-                _mainMenu.Size = new Vector2(e.Width, 24);
-                _mainMenu.Position = new Vector2(0, 0);
-            }
-
-            if (_toolBar != null)
-            {
-                _toolBar.Size = new Vector2(e.Width, 36);
-                _toolBar.Position = new Vector2(0, 24);
-            }
-
+            float chromeBottom = UI.LayoutDefaultTopChrome(e.Width, 24f, 36f);
             if (_dockManager != null)
             {
-                _dockManager.Position = new Vector2(0, 60); // below MainMenu(24) + ToolBar(36)
-                _dockManager.Size = new Vector2(e.Width, e.Height - 60);
+                _dockManager.Position = new Vector2(0, chromeBottom);
+                _dockManager.Size = new Vector2(e.Width, Math.Max(0, e.Height - chromeBottom));
                 _dockManager.RecalculateLayout();
             }
         }

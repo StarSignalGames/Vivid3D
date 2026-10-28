@@ -289,12 +289,13 @@ namespace VirtualEditor.States
         private void SetupDockLayout()
         {
             float width = Math.Max(1f, Window.ClientSize.X);
-            float dockHeight = Math.Max(1f, Window.ClientSize.Y - 60f - StatusBarHeight);
+            float chromeBottom = UI.LayoutDefaultTopChrome(width, 24f, 36f);
+            float dockHeight = Math.Max(1f, Window.ClientSize.Y - chromeBottom - StatusBarHeight);
 
             _dockManager = new WindowDockManager
             {
                 Size = new Vector2(width, dockHeight),
-                Position = new Vector2(0, 60f),
+                Position = new Vector2(0, chromeBottom),
                 RightWidth = 320f
             };
             UI.Dock = _dockManager;
@@ -728,17 +729,7 @@ namespace VirtualEditor.States
             GameManager.ScreenSize = new Vector2(e.Width, e.Height);
             _renderer?.Resize(e.Width, e.Height);
 
-            if (_mainMenu != null)
-            {
-                _mainMenu.Size = new Vector2(e.Width, 24);
-                _mainMenu.Position = Vector2.Zero;
-            }
-
-            if (_toolBar != null)
-            {
-                _toolBar.Size = new Vector2(e.Width, 36);
-                _toolBar.Position = new Vector2(0, 24);
-            }
+            float chromeBottom = UI.LayoutDefaultTopChrome(e.Width, 24f, 36f);
 
             if (_statusBar != null)
             {
@@ -748,8 +739,8 @@ namespace VirtualEditor.States
 
             if (_dockManager != null)
             {
-                _dockManager.Position = new Vector2(0, 60f);
-                _dockManager.Size = new Vector2(e.Width, Math.Max(1f, e.Height - 60f - StatusBarHeight));
+                _dockManager.Position = new Vector2(0, chromeBottom);
+                _dockManager.Size = new Vector2(e.Width, Math.Max(1f, e.Height - chromeBottom - StatusBarHeight));
                 _dockManager.RecalculateLayout();
             }
         }

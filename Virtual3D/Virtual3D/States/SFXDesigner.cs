@@ -233,8 +233,9 @@ namespace VirtualEditor.States
                 EnableScrollbar = false
             };
             _bgWindow.MainMenu = _mainMenu;
+            UI.LayoutShellContent(_bgWindow, Window.ClientSize.X, Window.ClientSize.Y);
 
-            _toolBar = new IToolBar { Size = new Vector2(Window.ClientSize.X, 38) };
+            _toolBar = new IToolBar { Size = new Vector2(_bgWindow.Size.X, 38) };
             _bgWindow.ToolBar = _toolBar;
 
             string editorDir = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "editor");
@@ -425,12 +426,12 @@ namespace VirtualEditor.States
             _renderer?.Resize(e.Width, e.Height);
             if (_bgWindow != null)
             {
-                _bgWindow.Size = new Vector2(e.Width, e.Height);
-                if (_toolBar != null) _toolBar.Size = new Vector2(e.Width, _toolBar.Size.Y);
+                UI.LayoutShellContent(_bgWindow, e.Width, e.Height);
+                if (_toolBar != null) _toolBar.Size = new Vector2(_bgWindow.Size.X, _toolBar.Size.Y);
                 if (_rootSplitter != null)
                 {
                     float contentY = _bgWindow.TitleBarHeight + 30 + 38;
-                    _rootSplitter.Size = new Vector2(e.Width, e.Height - contentY);
+                    _rootSplitter.Size = new Vector2(_bgWindow.Size.X, _bgWindow.Size.Y - contentY);
                     _rootSplitter.RecalculateLayout();
                 }
             }

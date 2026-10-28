@@ -77,11 +77,12 @@ namespace VirtualEditor.States
             };
             _mainMenu.AddItem(fileItem);
             _bgWindow.MainMenu = _mainMenu;
+            UI.LayoutShellContent(_bgWindow, Window.ClientSize.X, Window.ClientSize.Y);
 
             // â”€â”€ Toolbar â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
             _toolBar = new IToolBar
             {
-                Size = new Vector2(Window.ClientSize.X, 32)
+                Size = new Vector2(_bgWindow.Size.X, 32)
             };
 
             var compileBtn = new IButton
@@ -137,7 +138,7 @@ namespace VirtualEditor.States
 
             // Layout setup
             float contentOffset = _bgWindow.GetContentOffset();
-            float availableHeight = Window.ClientSize.Y - contentOffset;
+            float availableHeight = _bgWindow.Size.Y - contentOffset;
 
             // Sidebar Splitter: Preview (Top) / Properties (Bottom)
             _sidebarSplitter = new ISplitter
@@ -169,7 +170,7 @@ namespace VirtualEditor.States
             // Root Splitter: Main (Top) / Content Browser (Bottom)
             _rootSplitter = new ISplitter
             {
-                Size = new Vector2(Window.ClientSize.X, availableHeight),
+                Size = new Vector2(_bgWindow.Size.X, availableHeight),
                 Position = Vector2.Zero,
                 Orientation = SplitterOrientation.Vertical,
                 SplitPoint = availableHeight - 250 // 250px for content browser
@@ -397,11 +398,11 @@ namespace VirtualEditor.States
             
             if (_bgWindow != null)
             {
-                _bgWindow.Size = new Vector2(e.Width, e.Height);
+                UI.LayoutShellContent(_bgWindow, e.Width, e.Height);
                 if (_rootSplitter != null)
                 {
                     float offset = _bgWindow.GetContentOffset();
-                    _rootSplitter.Size = new Vector2(e.Width, e.Height - offset);
+                    _rootSplitter.Size = new Vector2(_bgWindow.Size.X, _bgWindow.Size.Y - offset);
                 }
             }
         }

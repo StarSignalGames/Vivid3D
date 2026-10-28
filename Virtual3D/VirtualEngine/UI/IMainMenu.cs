@@ -56,12 +56,17 @@ namespace Virtual3D.UI
         public override void OnRender(Draw2D renderer, Font? font)
         {
             var theme = GameUI.CurrentTheme;
-            if (theme.FlatChrome)
-                renderer.DrawRect(Vector2.Zero, Size, theme.ToolBarBgColorTop, null);
-            else
+            // Shared shell gradient is drawn by GameUI — skip local fill to avoid a seam.
+            bool shell = OwnerUI != null && OwnerUI.UsesShellChrome;
+            if (!shell)
             {
-                renderer.DrawRectGradientVertical(Vector2.Zero, Size, theme.ToolBarBgColorTop, theme.ToolBarBgColorBottom, null);
-                renderer.DrawRect(new Vector2(0, Size.Y - 1), new Vector2(Size.X, 1), theme.ToolBarBorderColor, null);
+                if (theme.FlatChrome)
+                    renderer.DrawRect(Vector2.Zero, Size, theme.ToolBarBgColorTop, null);
+                else
+                {
+                    renderer.DrawRectGradientVertical(Vector2.Zero, Size, theme.ToolBarBgColorTop, theme.ToolBarBgColorBottom, null);
+                    renderer.DrawRect(new Vector2(0, Size.Y - 1), new Vector2(Size.X, 1), theme.ToolBarBorderColor, null);
+                }
             }
             base.OnRender(renderer, font);
         }

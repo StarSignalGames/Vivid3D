@@ -112,6 +112,24 @@ namespace Virtual3D.UI
         public Vector4 ToolBarBgColorBottom { get; set; } = new Vector4(0.12f, 0.12f, 0.12f, 1.0f);
         public Vector4 ToolBarBorderColor { get; set; } = new Vector4(0.24f, 0.24f, 0.26f, 1.0f);
 
+        // Editor shell chrome (custom title + menu + top toolbar). ThemeModern sets Dark/Light.
+        public Vector4 ShellChromeTop { get; set; } = new Vector4(0.18f, 0.185f, 0.205f, 1f);
+        public Vector4 ShellChromeBottom { get; set; } = new Vector4(0.13f, 0.135f, 0.155f, 1f);
+        public Vector4 ShellChromeText { get; set; } = new Vector4(0.89f, 0.90f, 0.91f, 1f);
+        public Vector4 ShellChromeMuted { get; set; } = new Vector4(0.60f, 0.62f, 0.65f, 1f);
+        public Vector4 ShellChromeBorder { get; set; } = new Vector4(0.20f, 0.20f, 0.23f, 1f);
+        public Vector4 ShellChromeHover { get; set; } = new Vector4(0.20f, 0.206f, 0.228f, 1f);
+        public Vector4 ShellChromePressed { get; set; } = new Vector4(0.09f, 0.094f, 0.106f, 1f);
+        /// <summary>Label/icon ink for controls on the shell toolbar strip.</summary>
+        public Vector4 ShellToolItemColor { get; set; } = new Vector4(0.89f, 0.90f, 0.91f, 1f);
+        /// <summary>Dropdown popup when the editor uses custom shell chrome.</summary>
+        public Vector4 ShellMenuBgColor { get; set; } = new Vector4(0.114f, 0.118f, 0.133f, 0.98f);
+        public Vector4 ShellMenuBorderColor { get; set; } = new Vector4(0.196f, 0.204f, 0.227f, 1f);
+        public Vector4 ShellMenuHoverBgColor { get; set; } = new Vector4(0.200f, 0.206f, 0.228f, 1f);
+        public Vector4 ShellMenuSeparatorColor { get; set; } = new Vector4(0.196f, 0.204f, 0.227f, 1f);
+        public Vector4 ShellMenuTextColor { get; set; } = new Vector4(0.89f, 0.90f, 0.91f, 1f);
+        public Vector4 ShellMenuMutedTextColor { get; set; } = new Vector4(0.60f, 0.62f, 0.65f, 1f);
+
         // ControlGroup plate (must contrast clearly against ToolBarBg*; top→bottom gradient)
         public Vector4 ControlGroupBgColorTop { get; set; } = new Vector4(0.16f, 0.16f, 0.18f, 1.0f);
         public Vector4 ControlGroupBgColorBottom { get; set; } = new Vector4(0.06f, 0.06f, 0.07f, 1.0f);

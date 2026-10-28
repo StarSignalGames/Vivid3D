@@ -1,10 +1,12 @@
+using System;
 using OpenTK.Mathematics;
 
 namespace Virtual3D.UI
 {
     /// <summary>
-    /// Shared flat editor chrome for Modern Light / Modern Dark. Both use identical shapes;
-    /// only the surface palette differs. Gradients collapse to solid fills (top == bottom).
+    /// Shared editor chrome for Modern Light / Modern Dark. FlatChrome stays on for
+    /// layout density, but surfaces use a quiet top→bottom gray bevel (Adobe/Unity style)
+    /// so toolbar chips and groups read with depth without skeuomorphism.
     /// </summary>
     public abstract class ThemeModern : UITheme
     {
@@ -45,13 +47,21 @@ namespace Virtual3D.UI
             BackgroundColor = p.Panel;
             CornerRadius = 8f;
 
-            ButtonNormalTopColor = p.Surface; ButtonNormalBottomColor = p.Surface;
+            // Quiet bevel: top a touch lighter than bottom (same hue family)
+            Vector4 surfaceHi = LerpGray(p.Surface, isLight ? 1f : 1f, isLight ? 0.03f : 0.045f);
+            Vector4 surfaceLo = LerpGray(p.Surface, isLight ? 0f : 0f, isLight ? 0.035f : 0.05f);
+            Vector4 hoverHi = LerpGray(p.Hover, isLight ? 1f : 1f, isLight ? 0.025f : 0.04f);
+            Vector4 hoverLo = LerpGray(p.Hover, isLight ? 0f : 0f, isLight ? 0.03f : 0.045f);
+            Vector4 pressHi = LerpGray(p.Pressed, 1f, 0.02f);
+            Vector4 pressLo = LerpGray(p.Pressed, 0f, 0.03f);
+
+            ButtonNormalTopColor = surfaceHi; ButtonNormalBottomColor = surfaceLo;
             ButtonNormalBorderColor = p.Border;
-            ButtonNormalHighlightOpacity = 0f;
-            ButtonHoverTopColor = p.Hover; ButtonHoverBottomColor = p.Hover;
+            ButtonNormalHighlightOpacity = isLight ? 0.10f : 0.07f;
+            ButtonHoverTopColor = hoverHi; ButtonHoverBottomColor = hoverLo;
             ButtonHoverBorderColor = p.BorderStrong;
-            ButtonHoverHighlightOpacity = 0f;
-            ButtonPressedTopColor = p.Pressed; ButtonPressedBottomColor = p.Pressed;
+            ButtonHoverHighlightOpacity = isLight ? 0.12f : 0.08f;
+            ButtonPressedTopColor = pressLo; ButtonPressedBottomColor = pressHi; // inverted = pushed-in
             ButtonPressedBorderColor = p.Accent;
             ButtonPressedHighlightOpacity = 0f;
             ButtonSelectedBorderColor = p.Accent;
@@ -60,9 +70,9 @@ namespace Virtual3D.UI
             ButtonIconColor = isLight ? new Vector4(0.30f, 0.33f, 0.38f, 1f) : p.Text;
             SelectedTextColor = p.Text;
 
-            IconButtonBgTopColor = p.Surface; IconButtonBgBottomColor = p.Surface;
+            IconButtonBgTopColor = surfaceHi; IconButtonBgBottomColor = surfaceLo;
             IconButtonBorderColor = p.Border;
-            IconButtonHoverBgTopColor = p.Hover; IconButtonHoverBgBottomColor = p.Hover;
+            IconButtonHoverBgTopColor = hoverHi; IconButtonHoverBgBottomColor = hoverLo;
             IconButtonHoverBorderColor = p.Accent;
             IconButtonIconColor = ButtonIconColor;
 
@@ -89,12 +99,32 @@ namespace Virtual3D.UI
             SplitterColor = p.Gap;
             SplitterHoverColor = p.Accent;
 
-            ToolBarBgColorTop = p.Gap; ToolBarBgColorBottom = p.Gap;
-            ToolBarBorderColor = p.Gap;
+            // Title + menu + toolbar strip follows Modern Dark / Light wholesale (no forced silver).
+            ShellChromeTop = surfaceHi;
+            ShellChromeBottom = surfaceLo;
+            ShellChromeText = p.Text;
+            ShellChromeMuted = p.TextMuted;
+            ShellChromeBorder = p.Border;
+            ShellChromeHover = p.Hover;
+            ShellChromePressed = p.Pressed;
+            ShellToolItemColor = ButtonIconColor;
+            ShellMenuBgColor = WithAlpha(p.Panel, 0.98f);
+            ShellMenuBorderColor = p.Border;
+            ShellMenuHoverBgColor = p.Hover;
+            ShellMenuSeparatorColor = p.Border;
+            ShellMenuTextColor = p.Text;
+            ShellMenuMutedTextColor = p.TextMuted;
 
-            ControlGroupBgColorTop = p.Panel; ControlGroupBgColorBottom = p.Panel;
-            ControlGroupBorderColor = p.Border;
-            ControlGroupTopHighlightOpacity = 0f;
+            // Toolbar fill matches shell so the strip is seamless when chrome is on
+            ToolBarBgColorTop = ShellChromeTop;
+            ToolBarBgColorBottom = ShellChromeBottom;
+            ToolBarBorderColor = ShellChromeBorder;
+
+            // Cluster plates sit a step above the shell surface
+            ControlGroupBgColorTop = WithAlpha(hoverHi, 0.96f);
+            ControlGroupBgColorBottom = WithAlpha(p.Hover, 0.97f);
+            ControlGroupBorderColor = p.BorderStrong;
+            ControlGroupTopHighlightOpacity = isLight ? 0.14f : 0.08f;
 
             MenuBgColor = p.Panel;
             MenuBorderColor = p.Border;
@@ -237,6 +267,18 @@ namespace Virtual3D.UI
         }
 
         private static Vector4 WithAlpha(Vector4 c, float a) => new Vector4(c.X, c.Y, c.Z, a);
+
+        /// <summary>Nudge toward white (towardWhite=1) or black (0) by <paramref name="amount"/>.</summary>
+        private static Vector4 LerpGray(Vector4 c, float towardWhite, float amount)
+        {
+            float t = Math.Clamp(amount, 0f, 1f);
+            float target = towardWhite >= 0.5f ? 1f : 0f;
+            return new Vector4(
+                c.X + (target - c.X) * t,
+                c.Y + (target - c.Y) * t,
+                c.Z + (target - c.Z) * t,
+                c.W);
+        }
     }
 
     public class ThemeModernDark : ThemeModern

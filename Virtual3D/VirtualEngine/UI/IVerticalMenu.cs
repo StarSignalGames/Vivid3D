@@ -14,16 +14,30 @@ namespace Virtual3D.UI
         private Vector4? _backgroundColor;
         public new Vector4 BackgroundColor
         {
-            get => _backgroundColor ?? GameUI.CurrentTheme.MenuBgColor;
+            get
+            {
+                if (_backgroundColor.HasValue) return _backgroundColor.Value;
+                var theme = GameUI.CurrentTheme;
+                return UsesShellMenu ? theme.ShellMenuBgColor : theme.MenuBgColor;
+            }
             set => _backgroundColor = value;
         }
 
         private Vector4? _borderColor;
         public Vector4 BorderColor
         {
-            get => _borderColor ?? GameUI.CurrentTheme.MenuBorderColor;
+            get
+            {
+                if (_borderColor.HasValue) return _borderColor.Value;
+                var theme = GameUI.CurrentTheme;
+                return UsesShellMenu ? theme.ShellMenuBorderColor : theme.MenuBorderColor;
+            }
             set => _borderColor = value;
         }
+
+        /// <summary>Popup uses shell menu tokens when the host draws custom shell chrome.</summary>
+        private bool UsesShellMenu =>
+            OwnerUI != null && OwnerUI.UsesShellChrome;
 
         /// <summary>Invoked at the start of <see cref="Open"/> so callers can rebuild dynamic items.</summary>
         public System.Action? OnOpening { get; set; }
@@ -215,7 +229,9 @@ namespace Virtual3D.UI
 
             if (flat)
             {
-                renderer.DrawRoundedRect(new Vector2(0f, 4f), Size + new Vector2(0f, 2f), new Vector4(0f, 0f, 0f, GameUI.CurrentTheme.IsLight ? 0.10f : 0.35f), radius + 2f);
+                float shadowA = GameUI.CurrentTheme.IsLight ? 0.12f : 0.35f;
+                renderer.DrawRoundedRect(new Vector2(0f, 4f), Size + new Vector2(0f, 2f),
+                    new Vector4(0f, 0f, 0f, shadowA), radius + 2f);
             }
 
             // Draw modern flat rounded background

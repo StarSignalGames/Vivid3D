@@ -166,11 +166,11 @@ namespace Virtual3D.Draw.VSM
             Vector3 scrollRight = dirChanged ? right : (_hasBaked ? _bakedRight : right);
             Vector3 scrollUp = dirChanged ? up : (_hasBaked ? _bakedUp : up);
             float page0 = VSMLimits.PageWorldSize(0, Level0Half);
-            // Sharp pages sit on the road ahead of the camera. Centering them on
-            // the camera itself left only ~15 m of forward coverage on High.
+            // Center on the camera (Unreal directional clipmaps do the same).
+            // Pushing the focus forward left the wall/ceiling *behind* the camera
+            // outside the near rings — those are the occluders for the far wall, so
+            // looking ahead then strafing dropped their pages and lit the far end.
             Vector3 focus = camera;
-            if (cameraForward.LengthSquared > 1e-6f)
-                focus += Vector3.Normalize(cameraForward) * (Level0Half * 0.5f);
             float camR = Vector3.Dot(focus, scrollRight);
             float camU = Vector3.Dot(focus, scrollUp);
             int pageX = (int)MathF.Floor(camR / page0);
@@ -191,44 +191,31 @@ namespace Virtual3D.Draw.VSM
                     depthShift = true;
             }
 
-            // Pure camera scroll: keep baked light basis, slide the virtual window, and remap
-            // resident pages by world XY. Allocate then only clear+redraw newly exposed edges —
-            // ForcePageRebuild here was a full 256-page wipe every ~page of WASD (Bench hitch).
-            // Dir/depth/static changes still take the full rebuild path below (scroll amortize
-            // without remap used to CommitBake onto missing fine pages → blocky silhouettes).
-            if (scrolled && Allocated && _hasBaked && !dirChanged && !depthShift && !staticChanged)
-            {
-                _anchorPageX = pageX;
-                _anchorPageY = pageY;
-                Orientation = _bakedOrientation;
-                Right = _bakedRight;
-                Up = _bakedUp;
-                OriginD = _bakedOriginD;
-                CenterR = _anchorPageX * page0;
-                CenterU = _anchorPageY * page0;
-                DepthShifted = false;
-                ForcePageRebuild = false;
-                NeedsScrollRemap = true;
-                FillRequests();
-                RedrawPages = true;
-                FrameBudget = (uint)VSMLimits.PagesPerLight;
-                return true;
-            }
-
-            // Full clear+redraw for light/depth/window init or a caster added/removed.
-            // A moved caster, static or dynamic, uses dirty volumes so only the pages
-            // it covers are cleared. A static door used to miss this and keep its old shadow.
-            ForcePageRebuild = !Allocated || depthShift || dirChanged || scrolled || staticChanged;
-            if (ForcePageRebuild)
+            // Unreal-style clipmap cache: scroll remaps resident pages by world XY and
+            // only clears+draws the new edge. Static wall umbras stay in the atlas.
+            // A full wipe on every hysteresis step raced in-flight frames and rebuilt
+            // pages without the same occluders (hard lit diagonal after a small move).
+            // Dir/depth/static still force a full rebuild. Dynamic dirty volumes unchanged.
+            ForcePageRebuild = !Allocated || depthShift || dirChanged || staticChanged;
+            if (scrolled || ForcePageRebuild)
             {
                 if (scrolled || !_hasBaked || dirChanged)
                 {
                     _anchorPageX = pageX;
                     _anchorPageY = pageY;
                 }
-                Orientation = snapped;
-                Right = right;
-                Up = up;
+                if (!dirChanged && _hasBaked)
+                {
+                    Orientation = _bakedOrientation;
+                    Right = _bakedRight;
+                    Up = _bakedUp;
+                }
+                else
+                {
+                    Orientation = snapped;
+                    Right = right;
+                    Up = up;
+                }
                 CenterR = _anchorPageX * page0;
                 CenterU = _anchorPageY * page0;
                 if (dirChanged || !_hasDepth || depthShift)
@@ -237,10 +224,19 @@ namespace Virtual3D.Draw.VSM
                     _hasDepth = true;
                 }
                 DepthShifted = depthShift || dirChanged;
-                ForcePageRebuild = true;
                 FillRequests();
                 RedrawPages = true;
                 FrameBudget = (uint)VSMLimits.PagesPerLight;
+                if (scrolled && !ForcePageRebuild && Allocated)
+                {
+                    NeedsScrollRemap = true;
+                    ForcePageRebuild = false;
+                }
+                else
+                {
+                    NeedsScrollRemap = false;
+                    ForcePageRebuild = true;
+                }
                 return true;
             }
 
@@ -298,6 +294,13 @@ namespace Virtual3D.Draw.VSM
             _bakedCenterR = CenterR;
             _bakedCenterU = CenterU;
             _hasBaked = true;
+        }
+
+        public void ClearRedrawFlags()
+        {
+            RedrawPages = false;
+            ForcePageRebuild = false;
+            DepthShifted = false;
         }
 
         private VSMLightGpu BuildGpu(Vector3 orientation, Vector3 right, Vector3 up, float originD, float centerR, float centerU)
@@ -369,9 +372,10 @@ namespace Virtual3D.Draw.VSM
                     {
                         int worldX = originX + lx;
                         int worldY = originY + ly;
-                        int localX = Mod(worldX);
-                        int localY = Mod(worldY);
-                        int slot = level * VSMLimits.PagesPerLevel + localY * VSMLimits.VirtualPerAxis + localX;
+                        // Window-linear slots (lx/ly), not world&7. Toroidal Mod only
+                        // matched sampling when origin was 8-aligned; otherwise the page
+                        // table entry and the eval lookup disagreed and read as lit holes.
+                        int slot = level * VSMLimits.PagesPerLevel + ly * VSMLimits.VirtualPerAxis + lx;
                         _cpuRequests[slot] = new VSMPageRequest
                         {
                             WorldX = worldX,
@@ -464,13 +468,17 @@ namespace Virtual3D.Draw.VSM
             }
             *freeCountPtr = freeCount;
 
+            // Coarse rings catch behind-camera walls/ceilings that occlude the far
+            // end of the view. Mark those pages dirty so they re-draw without wiping
+            // the sharp near cache (levels 0–1).
+            int coarseBegin = Math.Max(0, VSMLimits.Levels - 2) * VSMLimits.PagesPerLevel;
+            for (int i = coarseBegin; i < pageCount; i++)
+            {
+                if (newPages[i].Physical == VSMLimits.PhysicalNone)
+                    continue;
+                newPages[i].State = VSMLimits.StateDynamicNeedsUpdate;
+            }
             Write(PageTable, newPages);
-        }
-
-        private static int Mod(int value)
-        {
-            int m = value % VSMLimits.VirtualPerAxis;
-            return m < 0 ? m + VSMLimits.VirtualPerAxis : m;
         }
 
         private static VulkanBuffer Create(Vk vk, Device device, PhysicalDevice physical, ulong size, BufferUsageFlags extra = 0)

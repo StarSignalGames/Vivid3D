@@ -140,11 +140,13 @@ namespace VirtualEditor.States
             });
 
             UI.ToolBar = _toolBar;
+            UI.LayoutDefaultTopChrome(Window.ClientSize.X, 24f, 36f);
         }
 
         private void SetupDockLayout()
         {
-            float availableHeight = Window.ClientSize.Y - 60f;
+            float chromeBottom = UI.LayoutDefaultTopChrome(Window.ClientSize.X, 24f, 36f);
+            float availableHeight = Math.Max(0f, Window.ClientSize.Y - chromeBottom);
             float clientW = Math.Max(1f, Window.ClientSize.X);
 
             _propertiesEditor = new IProperties { GlassTitleBar = false, GlassContent = false };
@@ -155,7 +157,7 @@ namespace VirtualEditor.States
             _dockManager = new WindowDockManager
             {
                 Size = new Vector2(Window.ClientSize.X, availableHeight),
-                Position = new Vector2(0, 60f),
+                Position = new Vector2(0, chromeBottom),
                 LeftWidth = 280f,
                 RightWidth = 300f,
                 TopHeight = 200f,
@@ -491,22 +493,11 @@ namespace VirtualEditor.States
             GameManager.ScreenSize = new Vector2(e.Width, e.Height);
             _renderer?.Resize(e.Width, e.Height);
 
-            if (_mainMenu != null)
-            {
-                _mainMenu.Size = new Vector2(e.Width, 24);
-                _mainMenu.Position = Vector2.Zero;
-            }
-
-            if (_toolBar != null)
-            {
-                _toolBar.Size = new Vector2(e.Width, 36);
-                _toolBar.Position = new Vector2(0, 24);
-            }
-
+            float chromeBottom = UI.LayoutDefaultTopChrome(e.Width, 24f, 36f);
             if (_dockManager != null)
             {
-                _dockManager.Position = new Vector2(0, 60f);
-                _dockManager.Size = new Vector2(e.Width, e.Height - 60f);
+                _dockManager.Position = new Vector2(0, chromeBottom);
+                _dockManager.Size = new Vector2(e.Width, Math.Max(0f, e.Height - chromeBottom));
                 _dockManager.RecalculateLayout();
             }
         }

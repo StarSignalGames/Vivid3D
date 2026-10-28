@@ -18,8 +18,8 @@ namespace Virtual3D.Draw.VSM
         /// <summary>Caster list. Bench6 is 10k; headroom is for denser scenes than one fixed grid.</summary>
         public const int MaxInstances = 65536;
         /// <summary>
-        /// One draw is one caster in one page. A caster is recorded only in the finest
-        /// clipmap level that covers it, so this stays ahead of a full-window rebuild.
+        /// One draw is one caster in one page. A caster is recorded in the finest
+        /// clipmap level that covers it and every coarser page it overlaps.
         /// </summary>
         public const int MaxCommands = 262144;
         public const int Frames = 3;
@@ -27,7 +27,7 @@ namespace Virtual3D.Draw.VSM
         public const int PageBudget = 2;
         public const float Level0Half = 32f;
         /// <summary>Bump when clipmap page sizing / coverage rules change so lights rebuild.</summary>
-        public const int ClipmapLayoutVersion = 16;
+        public const int ClipmapLayoutVersion = 29;
         /// <summary>Counters: 4 header uints, 256 overlap, 256 drawn, then the page-texel draw counts.</summary>
         public const uint CounterBytes = 16u + 256u * 8u + 16u;
         public const uint LodStaticCountOffset = 16u + 256u * 8u;
@@ -53,15 +53,20 @@ namespace Virtual3D.Draw.VSM
         };
 
         /// <summary>
-        /// Page world size for a clipmap level. Each ring is twice the one inside
-        /// it, from this light's own near half-extent. Jumping High's second ring
-        /// out to the Mid half-extent made 16 m pages, and short shadows stopped
-        /// just past the near window.
+        /// Page world size for a clipmap level. Rings double like Unreal directional
+        /// VSM, then coarse rings expand further so far receivers stay inside a ring
+        /// while strafing (a 4× ladder from a 20 m near half left long views with a
+        /// jagged missing strip at range).
         /// </summary>
         public static float PageWorldSize(int level, float level0Half = Level0Half)
         {
             int step = 1 << Math.Clamp(level, 0, 8);
-            return (2f * level0Half * step) / VirtualPerAxis;
+            float ring = 2f * level0Half * step;
+            // Level 2/3: extra coverage for building-scale / distant floor without
+            // changing the sharp near ring (level 0/1).
+            if (level >= 3) ring *= 4f;
+            else if (level >= 2) ring *= 2f;
+            return ring / VirtualPerAxis;
         }
     }
 

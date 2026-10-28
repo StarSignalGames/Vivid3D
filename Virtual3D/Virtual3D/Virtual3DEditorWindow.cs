@@ -22,6 +22,7 @@ namespace VirtualEditor
             // VK_KHR_present_wait paces QueuePresent to vblank even without WaitForPresent,
             // which fights PreferUncappedPresent and makes FPS swing everywhere (not sky-only).
             ProjectInfo.Mode = EngineMode.Editor;
+            UseCustomShellChrome = true;
             Virtual3D.Vulkan.VulkanSwapchain.PreferUncappedPresent = true;
             Virtual3D.Vulkan.VulkanSwapchain.PresentPacingFramesBack = 0;
         }
@@ -50,7 +51,8 @@ namespace VirtualEditor
                 var opt = DocsCaptureSession.Options!;
                 ClientSize = new Vector2i(opt.ClientWidth, opt.ClientHeight);
                 WindowState = WindowState.Normal;
-                WindowBorder = WindowBorder.Resizable;
+                WindowBorder = UseCustomShellChrome ? WindowBorder.Hidden : WindowBorder.Resizable;
+                ApplyDwmapiChromeAttrs();
             }
             else
             {

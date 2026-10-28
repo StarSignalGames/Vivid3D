@@ -752,9 +752,29 @@ namespace Virtual3D.World
 
         private HashSet<string>? _gameplayTags;
 
-        /// <summary>Gameplay tags for FindNodesWithTag / HasTag queries.</summary>
+        /// <summary>Gameplay tags for FindNodesWithTag / HasTag queries (e.g. Enemy).</summary>
         public IReadOnlyCollection<string> GameplayTags =>
             (IReadOnlyCollection<string>?)_gameplayTags ?? Array.Empty<string>();
+
+        /// <summary>
+        /// Editor/scene alias for <see cref="GameplayTags"/>. Setting replaces the set.
+        /// </summary>
+        [ShowInEditor]
+        [Category("General")]
+        [DisplayName("Tags")]
+        [Description("String tags identifying this node (Enemy, Interactable, …).")]
+        public List<string> Tags
+        {
+            get => _gameplayTags != null ? new List<string>(_gameplayTags) : new List<string>();
+            set
+            {
+                ClearTags();
+                if (value == null)
+                    return;
+                for (int i = 0; i < value.Count; i++)
+                    AddTag(value[i]);
+            }
+        }
 
         public void AddTag(string tag)
         {

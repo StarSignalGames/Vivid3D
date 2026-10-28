@@ -601,8 +601,10 @@ namespace Virtual3D.UI
 
         private void DrawGrip(Draw2D renderer, UITheme theme)
         {
-            Vector4 dot = theme.TextColor;
-            dot.W = _gripHot ? 0.8f : (theme.IsLight ? 0.35f : 0.42f);
+            Vector4 dot = (OwnerUI != null && OwnerUI.UsesShellChrome && DockEdge == ToolBarDockEdge.Top)
+                ? theme.ShellToolItemColor
+                : theme.TextColor;
+            dot.W = _gripHot ? 0.8f : (theme.IsLight || (OwnerUI?.UsesShellChrome == true) ? 0.35f : 0.42f);
             Vector2 c = IsVertical
                 ? new Vector2(4.5f, Size.Y * 0.5f)
                 : new Vector2(4.5f, Size.Y * 0.5f);
@@ -666,15 +668,18 @@ namespace Virtual3D.UI
             if (IsFloating)
             {
                 renderer.DrawRoundedRect(new Vector2(0f, 3f), Size, new Vector4(0f, 0f, 0f, theme.IsLight ? 0.16f : 0.4f), 8f);
-                renderer.DrawRoundedRect(Vector2.Zero, Size, theme.ToolBarBgColorTop, 8f);
+                renderer.DrawRoundedRectGradientVertical(Vector2.Zero, Size, theme.ToolBarBgColorTop, theme.ToolBarBgColorBottom, 8f);
                 renderer.DrawRoundedRectOutline(Vector2.Zero, Size, theme.HubAccentColor, 8f, 1.25f);
             }
-            else if (theme.FlatChrome)
-                renderer.DrawRect(Vector2.Zero, Size, theme.ToolBarBgColorTop, null);
             else
             {
-                renderer.DrawRectGradientVertical(Vector2.Zero, Size, theme.ToolBarBgColorTop, theme.ToolBarBgColorBottom, null);
-                renderer.DrawRect(new Vector2(0, Size.Y - 1), new Vector2(Size.X, 1), theme.ToolBarBorderColor, null);
+                // Top-docked strip shares GameUI shell gradient; side/bottom keep their own plate.
+                bool shellTop = OwnerUI != null && OwnerUI.UsesShellChrome && DockEdge == ToolBarDockEdge.Top;
+                if (!shellTop)
+                {
+                    renderer.DrawRectGradientVertical(Vector2.Zero, Size, theme.ToolBarBgColorTop, theme.ToolBarBgColorBottom, null);
+                    renderer.DrawRect(new Vector2(0, Size.Y - 1), new Vector2(Size.X, 1), theme.ToolBarBorderColor, null);
+                }
             }
             DrawDockCue(renderer);
             base.OnRender(renderer, font);

@@ -374,15 +374,10 @@ namespace Virtual3D.UI
             Vector4 border = theme.ControlGroupBorderColor;
             float radius = Math.Max(3f, theme.ButtonCornerRadius - 1f);
 
-            if (theme.FlatChrome)
-            {
-                renderer.DrawRoundedRect(Vector2.Zero, Size, top, radius + 1f, BlendMode.Alpha);
-                return;
-            }
-
-            // Solid fill so the vertical gradient isn't washed out by the toolbar behind it.
-            renderer.DrawRoundedRect(new Vector2(0f, 1f), Size, new Vector4(0f, 0f, 0f, 0.22f), radius, BlendMode.Alpha);
-            renderer.DrawRoundedRectGradientVertical(Vector2.Zero, Size, top, bottom, radius, BlendMode.Solid);
+            // Soft plate for both classic and Modern FlatChrome
+            renderer.DrawRoundedRect(new Vector2(0f, 1f), Size,
+                new Vector4(0f, 0f, 0f, theme.IsLight ? 0.08f : 0.22f), radius, BlendMode.Alpha);
+            renderer.DrawRoundedRectGradientVertical(Vector2.Zero, Size, top, bottom, radius, BlendMode.Alpha);
             renderer.DrawRoundedRectOutline(Vector2.Zero, Size, border, radius, 1f, BlendMode.Alpha);
 
             float highlight = theme.ControlGroupTopHighlightOpacity;

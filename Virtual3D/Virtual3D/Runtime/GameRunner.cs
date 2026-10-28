@@ -53,6 +53,7 @@ namespace VirtualEditor.Runtime
         public Virtual3D.Draw.Font? CurrentFont { get; set; }
         public Virtual3D.UI.UITheme? CurrentTheme { get; set; }
         public int FPS => _window.FPS;
+        public bool UseCustomShellChrome => false;
 
         public void Close()
         {

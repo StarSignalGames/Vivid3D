@@ -55,8 +55,136 @@ namespace Virtual3D.UI
                 {
                     _mainMenu.OwnerUI = this;
                     AddRestoreInitialLayoutMenuItem(_mainMenu);
+                    EnsureShellTitleBar();
                 }
             }
+        }
+
+        private IEditorShellTitleBar? _shellTitleBar;
+        /// <summary>Custom client caption when <see cref="IStateHost.UseCustomShellChrome"/> is on.</summary>
+        public IEditorShellTitleBar? ShellTitleBar
+        {
+            get => _shellTitleBar;
+            set
+            {
+                _shellTitleBar = value;
+                if (_shellTitleBar != null)
+                    _shellTitleBar.OwnerUI = this;
+            }
+        }
+
+        /// <summary>
+        /// True when this UI draws the editor's light shell caption.
+        /// Nested play/game UIs (<see cref="UseGameChrome"/>) never own shell chrome even if
+        /// their <see cref="Host"/> is the editor window.
+        /// </summary>
+        public bool UsesShellChrome =>
+            Host != null && Host.UseCustomShellChrome && !UseGameChrome
+            && ShellTitleBar != null && ShellTitleBar.IsVisible;
+
+        /// <summary>Height of the custom title bar (0 when shell chrome is off).</summary>
+        public float ShellTitleHeight =>
+            UsesShellChrome ? IEditorShellTitleBar.BarHeight : 0f;
+
+        /// <summary>
+        /// Top padding reserved for the custom shell title bar. Fullscreen content, hub, and
+        /// play chrome should start at <see cref="ContentOrigin"/> / use <see cref="LayoutShellContent"/>.
+        /// </summary>
+        public float ContentInsetTop => ShellTitleHeight;
+
+        /// <summary>Top-left of the client area below the shell title (0,0 when chrome is off).</summary>
+        public Vector2 ContentOrigin => new Vector2(0f, ContentInsetTop);
+
+        /// <summary>Client size excluding the shell title bar strip.</summary>
+        public Vector2 ContentSize
+        {
+            get
+            {
+                float w = Size.X > 1f ? Size.X : Math.Max(1f, Host?.ClientSize.X ?? 1f);
+                float h = Size.Y > 1f ? Size.Y : Math.Max(1f, Host?.ClientSize.Y ?? 1f);
+                return new Vector2(Math.Max(1f, w), Math.Max(1f, h - ContentInsetTop));
+            }
+        }
+
+        /// <summary>
+        /// Title + menu + top-docked toolbar height — for dock/solo insets.
+        /// </summary>
+        public float MeasureShellChromeTopInset()
+        {
+            float top = ShellTitleHeight;
+            if (MainMenu != null && MainMenu.IsVisible)
+                top += MainMenu.Size.Y;
+            if (ToolBar != null && ToolBar.IsVisible && !ToolBar.IsFloating
+                && ToolBar.DockEdge == ToolBarDockEdge.Top)
+                top += ToolBar.MeasureDockSpan();
+            return top;
+        }
+
+        public void EnsureShellTitleBar()
+        {
+            var host = Host ?? GameManager.StateHost;
+            // Play/game surfaces share the editor Host but must not draw a second caption.
+            if (host == null || !host.UseCustomShellChrome || UseGameChrome) return;
+            if (Host == null) Host = host;
+            if (_shellTitleBar != null) return;
+            float w = Size.X > 1f ? Size.X : Math.Max(1, host.ClientSize.X);
+            ShellTitleBar = new IEditorShellTitleBar
+            {
+                Position = Vector2.Zero,
+                Size = new Vector2(w, IEditorShellTitleBar.BarHeight),
+                IsVisible = true
+            };
+        }
+
+        /// <summary>
+        /// Positions a root control in the client area below the custom shell title bar.
+        /// No-op offset when shell chrome is off (fills <paramref name="clientWidth"/>×<paramref name="clientHeight"/>).
+        /// </summary>
+        public void LayoutShellContent(UIControl control, float clientWidth, float clientHeight)
+        {
+            if (control == null) return;
+            EnsureShellTitleBar();
+            float top = ContentInsetTop;
+            if (ShellTitleBar != null && Host != null && Host.UseCustomShellChrome && !UseGameChrome)
+            {
+                ShellTitleBar.IsVisible = true;
+                ShellTitleBar.Position = Vector2.Zero;
+                ShellTitleBar.Size = new Vector2(clientWidth, IEditorShellTitleBar.BarHeight);
+            }
+            control.Position = new Vector2(0f, top);
+            control.Size = new Vector2(Math.Max(1f, clientWidth), Math.Max(1f, clientHeight - top));
+        }
+
+        /// <summary>
+        /// Positions shell title + main menu (+ optional top toolbar). Returns Y just below the strip.
+        /// </summary>
+        public float LayoutDefaultTopChrome(float width, float menuHeight = 24f, float toolBarHeight = 36f)
+        {
+            EnsureShellTitleBar();
+            float titleH = 0f;
+            if (Host != null && Host.UseCustomShellChrome && ShellTitleBar != null)
+            {
+                titleH = IEditorShellTitleBar.BarHeight;
+                ShellTitleBar.IsVisible = true;
+                ShellTitleBar.Position = Vector2.Zero;
+                ShellTitleBar.Size = new Vector2(width, titleH);
+            }
+
+            if (MainMenu != null)
+            {
+                MainMenu.Position = new Vector2(0f, titleH);
+                MainMenu.Size = new Vector2(width, menuHeight);
+            }
+
+            float y = titleH + (MainMenu != null && MainMenu.IsVisible ? menuHeight : 0f);
+            if (ToolBar != null && ToolBar.IsVisible && !ToolBar.IsFloating
+                && ToolBar.DockEdge == ToolBarDockEdge.Top)
+            {
+                ToolBar.Position = new Vector2(0f, y);
+                ToolBar.Size = new Vector2(width, toolBarHeight);
+                y += toolBarHeight;
+            }
+            return y;
         }
 
         private string? _customLayoutMenuSignature;
@@ -859,6 +987,7 @@ namespace Virtual3D.UI
             foreach (var root in EditorRoots) root.ResetInteractionState();
             foreach (var root in Overlays) root.ResetInteractionState();
             Dock?.ResetInteractionState();
+            ShellTitleBar?.ResetInteractionState();
             MainMenu?.ResetInteractionState();
             ToolBar?.ResetInteractionState();
             StatusBar?.ResetInteractionState();
@@ -1043,6 +1172,13 @@ namespace Virtual3D.UI
                     inputConsumed = true;
             }
 
+            // Shell caption (drag / min-max-close) before menu/toolbar
+            if (ShellTitleBar != null && ShellTitleBar.IsVisible && ShellTitleBar != lockedRoot
+                && ShellTitleBar.ProcessInput(inputConsumed))
+            {
+                inputConsumed = true;
+            }
+
             // Process MainMenu first (highest priority) then ToolBar
             if (MainMenu != null && MainMenu != lockedRoot && MainMenu.ProcessInput(inputConsumed))
             {
@@ -1215,10 +1351,15 @@ namespace Virtual3D.UI
                 root.Render(renderer, uiFont);
             }
 
-            // Render ToolBar / StatusBar then MainMenu on top of standard roots, but under overlays
+            // Shared light shell gradient behind title + menu + top toolbar (no seams)
+            DrawShellChromeBackdrop(renderer);
+
+            // Render ToolBar / StatusBar then MainMenu / shell caption on top of roots, under overlays
             ToolBar?.Render(renderer, uiFont);
             StatusBar?.Render(renderer, uiFont);
             MainMenu?.Render(renderer, uiFont);
+            if (UsesShellChrome)
+                ShellTitleBar!.Render(renderer, uiFont);
 
             // Render Overlays on top of everything
             CopySnapshot(Overlays, _overlaysSnapshot);
@@ -1487,6 +1628,33 @@ namespace Virtual3D.UI
             {
                 AddRestoreInitialLayoutMenuItem(MainMenu);
             }
+            bool hadShell = _shellTitleBar != null;
+            EnsureShellTitleBar();
+            // First time the caption appears after Host binds — push menu/toolbar below it.
+            if (!hadShell && _shellTitleBar != null && MainMenu != null
+                && MainMenu.Position.Y < IEditorShellTitleBar.BarHeight - 0.5f)
+            {
+                float titleH = IEditorShellTitleBar.BarHeight;
+                _shellTitleBar.Position = Vector2.Zero;
+                _shellTitleBar.Size = new Vector2(Size.X > 1f ? Size.X : MainMenu.Size.X, titleH);
+                float menuH = MainMenu.Size.Y;
+                MainMenu.Position = new Vector2(0f, titleH);
+                if (ToolBar != null && ToolBar.IsVisible && !ToolBar.IsFloating
+                    && ToolBar.DockEdge == ToolBarDockEdge.Top)
+                {
+                    float thick = ToolBar.MeasureDockSpan();
+                    ToolBar.Position = new Vector2(0f, titleH + menuH);
+                    if (Dock != null)
+                    {
+                        float status = StatusBar != null && StatusBar.IsVisible ? StatusBar.Size.Y : 0f;
+                        float top = titleH + menuH + thick;
+                        Dock.Position = new Vector2(Dock.Position.X, top);
+                        Dock.Size = new Vector2(Dock.Size.X, Math.Max(1f, Size.Y - top - status));
+                        Dock.RecalculateLayout();
+                    }
+                }
+            }
+            ShellTitleBar?.OnUpdate(args);
             MainMenu?.OnUpdate(args);
             ToolBar?.OnUpdate(args);
             StatusBar?.OnUpdate(args);
@@ -1594,5 +1762,49 @@ namespace Virtual3D.UI
         /// so the host UI does not draw a second, wrongly placed silhouette.
         /// </summary>
         public static bool SuppressInCanvasDragVisual { get; set; }
+
+        /// <summary>
+        /// Unified title + menu + top toolbar fill from the active theme (Modern Dark / Light).
+        /// Mid stop sits near the menu so the strip reads as one bevel, not only the toolbar row.
+        /// </summary>
+        private void DrawShellChromeBackdrop(Draw2D renderer)
+        {
+            if (!UsesShellChrome) return;
+            float h = ShellTitleHeight;
+            if (MainMenu != null && MainMenu.IsVisible)
+                h = Math.Max(h, MainMenu.Position.Y + MainMenu.Size.Y);
+            if (ToolBar != null && ToolBar.IsVisible && !ToolBar.IsFloating
+                && ToolBar.DockEdge == ToolBarDockEdge.Top)
+                h = Math.Max(h, ToolBar.Position.Y + ToolBar.Size.Y);
+            if (h < 1f) return;
+
+            var theme = CurrentTheme;
+            float w = Size.X > 1f ? Size.X : (Host?.ClientSize.X ?? 0);
+            Vector4 top = theme.ShellChromeTop;
+            Vector4 bot = theme.ShellChromeBottom;
+            Vector4 mid = Vector4.Lerp(top, bot, 0.48f);
+            mid.W = 1f;
+            float midT = ShellTitleHeight > 1f
+                ? Math.Clamp((ShellTitleHeight + (MainMenu?.Size.Y ?? 24f) * 0.55f) / h, 0.28f, 0.62f)
+                : 0.45f;
+
+            renderer.DrawRectGradientVertical3(
+                Vector2.Zero, new Vector2(w, h),
+                top, mid, bot, midT, null, BlendMode.Solid);
+
+            // Quiet top edge + title/menu hairline (strength follows light vs dark)
+            float sheen = theme.IsLight ? 0.22f : 0.07f;
+            float titleEdge = theme.IsLight ? 0.12f : 0.05f;
+            renderer.DrawRect(Vector2.Zero, new Vector2(w, 1.25f),
+                new Vector4(1f, 1f, 1f, sheen), null, BlendMode.Alpha);
+            if (ShellTitleHeight > 1f)
+            {
+                renderer.DrawRect(new Vector2(0f, ShellTitleHeight - 1f), new Vector2(w, 1f),
+                    new Vector4(1f, 1f, 1f, titleEdge), null, BlendMode.Alpha);
+                renderer.DrawRect(new Vector2(0f, ShellTitleHeight), new Vector2(w, 1f),
+                    new Vector4(0f, 0f, 0f, theme.IsLight ? 0.10f : 0.28f), null, BlendMode.Alpha);
+            }
+            renderer.DrawRect(new Vector2(0f, h - 1f), new Vector2(w, 1f), theme.ShellChromeBorder, null, BlendMode.Solid);
+        }
     }
 }

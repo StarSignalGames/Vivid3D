@@ -100,6 +100,7 @@ namespace Virtual3D.Core
             host.AddCollection(collection);
             _activeOverlayUi = collection;
             _activeOverlayUiPath = normalized;
+            OffsetOverlayRootsForShell(host, collection);
             EnsureActiveUiMouseGui();
             Console.WriteLine($"[GameManager] SetActiveUI '{normalized}' ({collection.Count} root(s)).");
         }
@@ -133,7 +134,8 @@ namespace Virtual3D.Core
 
             Vector2 target = ResolveActiveUiTargetSize(host);
             if ((target.X < 1f || target.Y < 1f) && host.Size.X >= 1f && host.Size.Y >= 1f)
-                target = host.Size;
+                target = host.UsesShellChrome ? host.ContentSize : host.Size;
+            Vector2 origin = host.ContentOrigin;
             UICollection collection;
             try
             {
@@ -158,7 +160,7 @@ namespace Virtual3D.Core
             _activeInGameUi = ui;
             ui.MarkShown();
             EnsureActiveUiMouseGui();
-            ui.ApplyLayout(target);
+            ui.ApplyLayout(target, origin);
             Console.WriteLine($"[GameManager] SetActiveUI {ui.GetType().Name} ({collection.Count} root(s)).");
         }
 
@@ -170,7 +172,18 @@ namespace Virtual3D.Core
             var host = PlayOrCurrentUI;
             if (host == null)
                 return;
-            _activeInGameUi.ApplyLayout(ResolveActiveUiTargetSize(host));
+            _activeInGameUi.ApplyLayout(ResolveActiveUiTargetSize(host), host.ContentOrigin);
+        }
+
+        /// <summary>
+        /// Shift file-loaded ActiveUI roots below the editor shell title when chrome is on.
+        /// </summary>
+        private static void OffsetOverlayRootsForShell(GameUI host, UICollection collection)
+        {
+            float top = host.ContentInsetTop;
+            if (top < 0.5f) return;
+            foreach (var control in collection)
+                control.Position = new Vector2(control.Position.X, control.Position.Y + top);
         }
 
         /// <summary>Remove the overlay from <see cref="SetActiveUI"/> and restore mouse mode.</summary>
@@ -259,6 +272,13 @@ namespace Virtual3D.Core
         {
             if (GameInput.PlayViewportSize.X > 0f && GameInput.PlayViewportSize.Y > 0f)
                 return GameInput.PlayViewportSize;
+            // Editor shell caption is not part of the playable / overlay layout area.
+            if (host.UsesShellChrome)
+            {
+                Vector2 content = host.ContentSize;
+                if (content.X > 0f && content.Y > 0f)
+                    return content;
+            }
             if (host.Size.X > 0f && host.Size.Y > 0f)
                 return host.Size;
             if (ScreenSize.X > 0f && ScreenSize.Y > 0f)

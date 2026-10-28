@@ -25,6 +25,9 @@ namespace Virtual3D.Core
         public string BaseTitle { get; set; } = ProductInfo.Title;
         public bool DisableSplash { get; set; } = false;
 
+        /// <inheritdoc cref="IStateHost.UseCustomShellChrome"/>
+        public bool UseCustomShellChrome { get; set; }
+
         /// <summary>When false, suppresses the editor FPS counter overlay (e.g. for the installer).</summary>
         public bool ShowFpsOverlay { get; set; } = true;
 
@@ -218,7 +221,8 @@ namespace Virtual3D.Core
                 {
                     int cornerPreference = 2; // DWMWCP_ROUND
                     DwmSetWindowAttribute(hWnd, 33, ref cornerPreference, sizeof(int));
-                    int darkActive = 1;
+                    // Residual DWM frame follows Modern Light/Dark (custom caption is client-drawn).
+                    int darkActive = (UI.GameUI.CurrentTheme?.IsLight == true) ? 0 : 1;
                     DwmSetWindowAttribute(hWnd, 20, ref darkActive, sizeof(int));
                     // Do not DwmExtendFrameIntoClientArea(-1): that redirects the client
                     // through DWM composition and locks present to refresh.
@@ -393,9 +397,144 @@ namespace Virtual3D.Core
             if (_splashRestoresEditorChrome)
             {
                 WindowState = WindowState.Maximized;
-                WindowBorder = WindowBorder.Resizable;
+                // Custom shell draws its own caption + edge resize; keep OS chrome off.
+                WindowBorder = UseCustomShellChrome ? WindowBorder.Hidden : WindowBorder.Resizable;
+                ApplyDwmapiChromeAttrs();
             }
         }
+
+        /// <summary>Refresh DWM corner + light/dark caption attrs after chrome mode changes.</summary>
+        public unsafe void ApplyDwmapiChromeAttrs()
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
+            if (WindowState == WindowState.Fullscreen) return;
+            IntPtr hWnd = GetWin32Window(WindowPtr);
+            if (hWnd == IntPtr.Zero) return;
+            int cornerPreference = 2; // DWMWCP_ROUND
+            DwmSetWindowAttribute(hWnd, 33, ref cornerPreference, sizeof(int));
+            int darkActive = (UI.GameUI.CurrentTheme?.IsLight == true) ? 0 : 1;
+            DwmSetWindowAttribute(hWnd, 20, ref darkActive, sizeof(int));
+        }
+
+        // --- Custom shell: client-edge resize (OS thickframe is gone when border is Hidden) ---
+        private enum ShellResizeEdge : byte
+        {
+            None = 0, Left, Right, Top, Bottom, TopLeft, TopRight, BottomLeft, BottomRight
+        }
+
+        private ShellResizeEdge _shellResizeEdge;
+        private bool _shellResizing;
+        private Vector2i _shellResizeStartLoc;
+        private Vector2i _shellResizeStartSize;
+        private Vector2 _shellResizeStartScreenMouse;
+        private const float ShellEdgeHit = 6f;
+        private const int ShellMinW = 640;
+        private const int ShellMinH = 400;
+
+        /// <summary>Call each frame while custom shell chrome is active.</summary>
+        public void UpdateCustomShellChromeFrame()
+        {
+            if (!UseCustomShellChrome || _isSplashActive) return;
+            if (WindowState is WindowState.Fullscreen or WindowState.Maximized)
+            {
+                _shellResizing = false;
+                _shellResizeEdge = ShellResizeEdge.None;
+                return;
+            }
+
+            Vector2 mouse = new Vector2(MouseState.X, MouseState.Y);
+            float w = ClientSize.X;
+            float h = ClientSize.Y;
+            bool l = mouse.X <= ShellEdgeHit;
+            bool r = mouse.X >= w - ShellEdgeHit;
+            bool t = mouse.Y <= ShellEdgeHit;
+            bool b = mouse.Y >= h - ShellEdgeHit;
+
+            ShellResizeEdge hover = ShellResizeEdge.None;
+            if (t && l) hover = ShellResizeEdge.TopLeft;
+            else if (t && r) hover = ShellResizeEdge.TopRight;
+            else if (b && l) hover = ShellResizeEdge.BottomLeft;
+            else if (b && r) hover = ShellResizeEdge.BottomRight;
+            else if (l) hover = ShellResizeEdge.Left;
+            else if (r) hover = ShellResizeEdge.Right;
+            else if (t) hover = ShellResizeEdge.Top;
+            else if (b) hover = ShellResizeEdge.Bottom;
+
+            bool lmb = MouseState.IsButtonDown(MouseButton.Left);
+            bool lmbPressed = MouseState.IsButtonPressed(MouseButton.Left);
+
+            if (!_shellResizing && lmbPressed && hover != ShellResizeEdge.None)
+            {
+                _shellResizing = true;
+                _shellResizeEdge = hover;
+                _shellResizeStartLoc = Location;
+                _shellResizeStartSize = ClientSize;
+                _shellResizeStartScreenMouse = GameInput.ScreenMousePosition;
+            }
+
+            if (_shellResizing)
+            {
+                if (!lmb)
+                {
+                    _shellResizing = false;
+                    _shellResizeEdge = ShellResizeEdge.None;
+                }
+                else
+                {
+                    Vector2 screen = GameInput.ScreenMousePosition;
+                    Vector2 delta = screen - _shellResizeStartScreenMouse;
+                    int nx = _shellResizeStartLoc.X;
+                    int ny = _shellResizeStartLoc.Y;
+                    int nw = _shellResizeStartSize.X;
+                    int nh = _shellResizeStartSize.Y;
+                    int dx = (int)MathF.Round(delta.X);
+                    int dy = (int)MathF.Round(delta.Y);
+
+                    switch (_shellResizeEdge)
+                    {
+                        case ShellResizeEdge.Left:
+                            nx += dx; nw -= dx; break;
+                        case ShellResizeEdge.Right:
+                            nw += dx; break;
+                        case ShellResizeEdge.Top:
+                            ny += dy; nh -= dy; break;
+                        case ShellResizeEdge.Bottom:
+                            nh += dy; break;
+                        case ShellResizeEdge.TopLeft:
+                            nx += dx; nw -= dx; ny += dy; nh -= dy; break;
+                        case ShellResizeEdge.TopRight:
+                            nw += dx; ny += dy; nh -= dy; break;
+                        case ShellResizeEdge.BottomLeft:
+                            nx += dx; nw -= dx; nh += dy; break;
+                        case ShellResizeEdge.BottomRight:
+                            nw += dx; nh += dy; break;
+                    }
+
+                    if (nw < ShellMinW)
+                    {
+                        if (_shellResizeEdge is ShellResizeEdge.Left or ShellResizeEdge.TopLeft or ShellResizeEdge.BottomLeft)
+                            nx -= ShellMinW - nw;
+                        nw = ShellMinW;
+                    }
+                    if (nh < ShellMinH)
+                    {
+                        if (_shellResizeEdge is ShellResizeEdge.Top or ShellResizeEdge.TopLeft or ShellResizeEdge.TopRight)
+                            ny -= ShellMinH - nh;
+                        nh = ShellMinH;
+                    }
+
+                    Location = new Vector2i(nx, ny);
+                    ClientSize = new Vector2i(nw, nh);
+                }
+            }
+            else
+            {
+                _shellResizeEdge = hover;
+            }
+        }
+
+        public bool IsShellEdgeResizeHot =>
+            UseCustomShellChrome && (_shellResizing || _shellResizeEdge != ShellResizeEdge.None);
 
         public void PushState(State state)
         {
@@ -507,6 +646,7 @@ namespace Virtual3D.Core
 
             base.OnUpdateFrame(args);
             ThemeMusic.Update((float)args.Time);
+            UpdateCustomShellChromeFrame();
 
             if (_isSplashActive)
             {
@@ -555,6 +695,12 @@ namespace Virtual3D.Core
 
             if (!FloatingWindowManager.SuppressMainUiInput)
             {
+                // Play FPS look needs Grabbed before we read MouseState.Delta. SceneView also
+                // syncs later; doing it here avoids a frame where Mode=Game but cursor is free
+                // and Delta stays 0 while ScreenMouseDelta is ignored.
+                if (GameInput.IsGameMouseLocked)
+                    GameInput.SyncHostCursor(this);
+
                 // OS cursor position every update — OpenTK MouseState.Delta is often 0 at
                 // uncapped editor rates, so RMB look would skip 50–100px of motion.
                 Vector2 currentScreenMouse = UiCoordinates.GetCursorScreenPosition();
@@ -572,12 +718,25 @@ namespace Virtual3D.Core
 
                 GameInput.MouseX = MouseState.X;
                 GameInput.MouseY = MouseState.Y;
-                // Grabbed cursor (play FPS look, or editor RMB look) reports raw relative
-                // motion. Screen position is pinned, so GetCursorPos would be a warp.
-                if (GameInput.IsGameMouseLocked || GameInput.EditorLookCursorGrabbed)
+                // Grabbed cursor reports raw relative motion (screen pos is pinned).
+                // Only trust MouseState.Delta when the host is actually Grabbed — Mode=Game
+                // alone with a free/hidden cursor yields Delta≈0 and kills FPS look.
+                bool hostGrabbed = CursorState == CursorState.Grabbed;
+                bool useGrabbedDelta = hostGrabbed
+                    && (GameInput.IsGameMouseLocked || GameInput.EditorLookCursorGrabbed);
+                if (useGrabbedDelta)
                 {
                     GameInput.MouseDeltaX = MouseState.Delta.X;
                     GameInput.MouseDeltaY = MouseState.Delta.Y;
+                    // Transition / OpenTK miss: fall back to screen travel if Delta is quiet.
+                    if (MathF.Abs(GameInput.MouseDeltaX) < 1e-4f
+                        && MathF.Abs(GameInput.MouseDeltaY) < 1e-4f
+                        && (MathF.Abs(GameInput.ScreenMouseDeltaX) > 0.01f
+                            || MathF.Abs(GameInput.ScreenMouseDeltaY) > 0.01f))
+                    {
+                        GameInput.MouseDeltaX = GameInput.ScreenMouseDeltaX;
+                        GameInput.MouseDeltaY = GameInput.ScreenMouseDeltaY;
+                    }
                 }
                 else
                 {
@@ -607,9 +766,11 @@ namespace Virtual3D.Core
 
             // Same poll the FPS controller consumes. Apply editor look here, before the UI walk.
             GameInput.EditorLookTick?.Invoke();
-            // Look pins the cursor. Keep the next sample and the UI walk on that spot,
-            // so the warp back is not a backward mouse delta.
-            if (GameInput.EditorLookCursorHidden && NativeHandle != IntPtr.Zero)
+            // Editor RMB look pins the cursor; clear the warp so it is not a backward delta.
+            // Skip while Playing — wiping deltas here kills FPS look if the editor-look flag sticks.
+            if (GameInput.EditorLookCursorHidden
+                && ProjectInfo.CurrentRunMode != RunMode.Playing
+                && NativeHandle != IntPtr.Zero)
             {
                 Vector2 pinned = UiCoordinates.GetCursorScreenPosition();
                 _lastScreenMouse = pinned;

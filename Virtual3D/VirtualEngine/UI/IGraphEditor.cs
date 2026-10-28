@@ -14,7 +14,45 @@ namespace Virtual3D.UI
     {
         public EditorGraph? Graph { get; private set; }
         public Action<IEnumerable<EditorNode>>? OnSelectionChanged;
+        public Action<EditorLink?>? OnLinkSelected;
+        /// <summary>Fired after a successful pin-to-pin connection.</summary>
+        public Action<EditorLink>? OnLinkConnected;
+        /// <summary>Fired after a link is removed (Delete key, reconnect replace, etc.).</summary>
+        public Action<EditorLink>? OnLinkDisconnected;
+        /// <summary>Fired after a node is removed from the graph view (Delete key / API).</summary>
+        public Action<EditorNode>? OnNodeDeleted;
         public Action? OnRightClick;
+        public EditorLink? SelectedLink { get; private set; }
+
+        /// <summary>When false, skip material/logic connection helper popups (state machines).</summary>
+        public bool EnableConnectionHelpers { get; set; } = true;
+
+        /// <summary>
+        /// Domain look (wires, canvas, optional node chrome). Logic/Material keep
+        /// <see cref="DefaultGraphVisualStyle"/>; State Editor assigns <see cref="StateGraphVisualStyle"/>.
+        /// </summary>
+        public IGraphVisualStyle VisualStyle { get; set; } = DefaultGraphVisualStyle.Instance;
+
+        /// <summary>Convenience — forwards to <see cref="IGraphVisualStyle.WireParallelSpacing"/>.</summary>
+        public float WireParallelSpacing
+        {
+            get => VisualStyle.WireParallelSpacing;
+            set
+            {
+                if (VisualStyle is DefaultGraphVisualStyle d) d.WireParallelSpacing = value;
+                else if (VisualStyle is StateGraphVisualStyle s) s.WireParallelSpacing = value;
+            }
+        }
+
+        public bool WireObstacleAvoidance
+        {
+            get => VisualStyle.WireObstacleAvoidance;
+            set
+            {
+                if (VisualStyle is DefaultGraphVisualStyle d) d.WireObstacleAvoidance = value;
+                else if (VisualStyle is StateGraphVisualStyle s) s.WireObstacleAvoidance = value;
+            }
+        }
         
         private Vector2 _viewOffset = Vector2.Zero;
         private float _zoom = 1.0f;
@@ -48,11 +86,18 @@ namespace Virtual3D.UI
         public IGraphEditor()
         {
             Name = "GraphEditor";
-            BackgroundColor = new Vector4(0.2f, 0.2f, 0.25f, 1.0f);
+            BackgroundColor = VisualStyle.CanvasBackground;
             Size = new Vector2(800, 600);
             ClipsContent = true;
             AcceptsChildren = true;
             CanFocus = true;
+        }
+
+        /// <summary>Swap the visual style (e.g. state orthogonal vs data bezier) and sync canvas color.</summary>
+        public void SetVisualStyle(IGraphVisualStyle style)
+        {
+            VisualStyle = style ?? DefaultGraphVisualStyle.Instance;
+            BackgroundColor = VisualStyle.CanvasBackground;
         }
 
         public override float GetContentHeight() => 5000;
@@ -129,10 +174,22 @@ namespace Virtual3D.UI
             }
             else if (button == MouseButton.Left)
             {
-                // If we clicked the background, start marquee selection
+                // If we clicked the background, prefer link hit then marquee selection
                 bool hitNode = Children.OfType<INodeControl>().Any(c => c.IsMouseOver());
                 if (!hitNode)
                 {
+                    EditorLink? hitLink = FindLinkAtMouse(LocalMouseHit);
+                    if (hitLink != null)
+                    {
+                        ClearSelection();
+                        SelectedLink = hitLink;
+                        OnLinkSelected?.Invoke(hitLink);
+                        return;
+                    }
+
+                    SelectedLink = null;
+                    OnLinkSelected?.Invoke(null);
+
                     _prepareSelecting = true;
                     _mouseDownPos = LocalMouseHit;
                     
@@ -141,6 +198,11 @@ namespace Virtual3D.UI
                         ClearSelection();
                     }
                     GameUI.MouseLockedControl = this;
+                }
+                else
+                {
+                    SelectedLink = null;
+                    OnLinkSelected?.Invoke(null);
                 }
             }
         }
@@ -161,24 +223,22 @@ namespace Virtual3D.UI
                         {
                             _dragPinNode?.RefreshInlineControls();
                             FindNodeControl(target.Owner)?.RefreshInlineControls();
+                            OnLinkConnected?.Invoke(link);
 
-                            // Try auto-complete helpers (Vector completion etc)
-                            Vector2 graphPos = ScreenToGraph(LocalMouseHit);
-                            var helpers = ContextHelperManager.GetConnectionHelpers(_dragPin, target, graphPos);
-                            if (helpers.Count > 0)
+                            if (EnableConnectionHelpers)
                             {
-                                ShowHelperPopup(LocalMouseHit, helpers);
+                                Vector2 graphPos = ScreenToGraph(LocalMouseHit);
+                                var helpers = ContextHelperManager.GetConnectionHelpers(_dragPin, target, graphPos);
+                                if (helpers.Count > 0)
+                                    ShowHelperPopup(LocalMouseHit, helpers);
                             }
                         }
-                        else
+                        else if (EnableConnectionHelpers)
                         {
-                            // Try connection helpers (Type conversion)
                             Vector2 graphPos = ScreenToGraph(LocalMouseHit);
                             var helpers = ContextHelperManager.GetConnectionHelpers(_dragPin, target, graphPos);
                             if (helpers.Count > 0)
-                            {
                                 ShowHelperPopup(LocalMouseHit, helpers);
-                            }
                         }
                     }
                     _dragPin = null;
@@ -459,30 +519,15 @@ namespace Virtual3D.UI
         private EditorLink? FindLinkAtMouse(Vector2 mousePos)
         {
             if (Graph == null) return null;
+            var paths = RouteAllLinks();
             foreach (var link in Graph.Links)
             {
-                Vector2 p1 = GetPinPos(link.Start);
-                Vector2 p2 = GetPinPos(link.End);
-                
-                // Sample the same bezier logic used in OnRender
-                float dx = Math.Abs(p2.X - p1.X) * 0.5f + 30f;
-                Vector2 cp1 = p1 + new Vector2(dx, 0);
-                Vector2 cp2 = p2 - new Vector2(dx, 0);
-
-                const int samples = 12; // Fewer samples for hit-test is fine
+                if (!paths.TryGetValue(link, out var path)) continue;
+                const int samples = 20;
                 for (int i = 0; i <= samples; i++)
                 {
-                    float t = i / (float)samples;
-                    float it = 1f - t;
-                    Vector2 p = it * it * it * p1
-                              + 3 * it * it * t * cp1
-                              + 3 * it * t  * t * cp2
-                              + t  * t  * t * p2;
-                    
-                    if (Vector2.Distance(mousePos, p) < 10.0f) // 10px hit radius
-                    {
+                    if (Vector2.Distance(mousePos, path.PointAt(i / (float)samples)) < 10.0f)
                         return link;
-                    }
                 }
             }
             return null;
@@ -523,14 +568,21 @@ namespace Virtual3D.UI
                         return true;
                     }
 
-                    // 2. Fallback to hovered pin or link if no multi-select
+                    // 2. Selected link (wire clicked in the graph)
+                    if (SelectedLink != null && Graph != null)
+                    {
+                        DeleteLink(SelectedLink);
+                        return true;
+                    }
+
+                    // 3. Fallback to hovered pin or link if no multi-select
                     EditorPin? pin = FindPinAtMouse();
                     if (pin != null && Graph != null)
                     {
                         var linksToRemove = pin.Links.ToList();
                         var affectedNodes = linksToRemove.Select(l => l.End.Owner == pin.Owner ? l.Start.Owner : l.End.Owner).Distinct().ToList();
                         
-                        foreach (var l in linksToRemove) Graph.Disconnect(l);
+                        foreach (var l in linksToRemove) DeleteLink(l);
                         
                         // Refresh this node
                         FindNodeControl(pin.Owner)?.RefreshInlineControls();
@@ -543,11 +595,7 @@ namespace Virtual3D.UI
                     EditorLink? link = FindLinkAtMouse(LocalMouseHit);
                     if (link != null && Graph != null)
                     {
-                        var n1 = link.Start.Owner;
-                        var n2 = link.End.Owner;
-                        Graph.Disconnect(link);
-                        FindNodeControl(n1)?.RefreshInlineControls();
-                        FindNodeControl(n2)?.RefreshInlineControls();
+                        DeleteLink(link);
                         return true;
                     }
                 }
@@ -558,7 +606,12 @@ namespace Virtual3D.UI
 
         public void ClearSelection()
         {
-            if (_selectedNodes.Count == 0) return;
+            SelectedLink = null;
+            if (_selectedNodes.Count == 0)
+            {
+                OnSelectionChanged?.Invoke(Enumerable.Empty<EditorNode>());
+                return;
+            }
             foreach (var node in _selectedNodes) node.IsSelected = false;
             _selectedNodes.Clear();
             OnSelectionChanged?.Invoke(Enumerable.Empty<EditorNode>());
@@ -566,6 +619,7 @@ namespace Virtual3D.UI
 
         public void SelectNode(INodeControl node, bool multi)
         {
+            SelectedLink = null;
             if (!multi) 
             {
                 foreach (var n in _selectedNodes) n.IsSelected = false;
@@ -584,12 +638,39 @@ namespace Virtual3D.UI
             foreach (var pin in nodeCtrl.Node.Inputs.Concat(nodeCtrl.Node.Outputs))
             {
                 var links = pin.Links.ToList();
-                foreach (var l in links) Graph.Disconnect(l);
+                foreach (var l in links) DeleteLink(l);
             }
-            
-            Graph.RemoveNode(nodeCtrl.Node);
+
+            var removed = nodeCtrl.Node;
+            Graph.RemoveNode(removed);
             RemoveChild(nodeCtrl);
             _selectedNodes.Remove(nodeCtrl);
+            OnNodeDeleted?.Invoke(removed);
+        }
+
+        public void DeleteLink(EditorLink link)
+        {
+            if (Graph == null) return;
+            var n1 = link.Start.Owner;
+            var n2 = link.End.Owner;
+            if (SelectedLink == link)
+            {
+                SelectedLink = null;
+                OnLinkSelected?.Invoke(null);
+            }
+            Graph.Disconnect(link);
+            OnLinkDisconnected?.Invoke(link);
+            FindNodeControl(n1)?.RefreshInlineControls();
+            FindNodeControl(n2)?.RefreshInlineControls();
+        }
+
+        public void SelectLink(EditorLink? link)
+        {
+            foreach (var n in _selectedNodes) n.IsSelected = false;
+            _selectedNodes.Clear();
+            SelectedLink = link;
+            OnSelectionChanged?.Invoke(Enumerable.Empty<EditorNode>());
+            OnLinkSelected?.Invoke(link);
         }
 
         public void DeleteSelectedNodes()
@@ -621,27 +702,43 @@ namespace Virtual3D.UI
 
         public override void OnRender(Draw2D renderer, Font? font)
         {
-            base.OnRender(renderer, font);
+            VisualStyle.DrawBackground(renderer, Size, _viewOffset);
 
-            if (Graph == null) return;
-
-            // Draw committed links
-            foreach (var link in Graph.Links)
+            // Wires under nodes — state style bus-bundles shared corridors; labels after nodes
+            List<(WirePath Path, EditorLink Link)> drawn = new();
+            if (Graph != null)
             {
-                Vector2 start = GetPinPos(link.Start);
-                Vector2 end   = GetPinPos(link.End);
-                Vector4 col = GetPinColor(link.Start.Type);
-                DrawBezierLink(renderer, start, end, col, 2.0f, link.Start.Type);
+                var paths = RouteAllLinks();
+                foreach (var link in Graph.Links)
+                {
+                    if (!paths.TryGetValue(link, out var path)) continue;
+                    Vector4 col = link.WireColor ?? GetPinColor(link.Start.Type);
+                    VisualStyle.DrawWire(renderer, path, col, 2f, link == SelectedLink,
+                        link.Start.Type == PinType.Flow, link.WireDashed);
+                    drawn.Add((path, link));
+                }
             }
 
-            // Draw in-progress wire
+            var savedBg = BackgroundColor;
+            BackgroundColor = new Vector4(0, 0, 0, 0);
+            base.OnRender(renderer, font);
+            BackgroundColor = savedBg;
+
+            if (font != null)
+            {
+                foreach (var (path, link) in drawn)
+                {
+                    if (!string.IsNullOrEmpty(link.Label))
+                        VisualStyle.DrawWireLabel(renderer, font, path, link.Label!, link.WireColor);
+                }
+            }
+
             if (_dragPin != null && _dragPinNode != null)
             {
                 Vector2 pinWorld = _dragPinNode.GetPinWorldCenter(_dragPin);
-                Vector2 cursor   = LocalMouseHit;
-                Vector4 wireCol  = GetPinColor(_dragPin.Type);
+                Vector2 cursor = LocalMouseHit;
+                Vector4 wireCol = GetPinColor(_dragPin.Type);
 
-                // Highlight valid drop targets
                 EditorPin? hover = FindPinAtMouse();
                 bool canConnect = hover != null
                     && hover != _dragPin
@@ -651,20 +748,24 @@ namespace Virtual3D.UI
 
                 if (canConnect && hover != null)
                 {
-                    // Snap to target pin and brighten wire
-                    cursor  = GetPinPos(hover);
+                    cursor = GetPinPos(hover);
                     wireCol = new Vector4(MathHelper.Min(wireCol.X + 0.3f, 1f),
                                          MathHelper.Min(wireCol.Y + 0.3f, 1f),
                                          MathHelper.Min(wireCol.Z + 0.3f, 1f), 1f);
-
-                    // Draw highlight ring on target pin
                     DrawPinHighlight(renderer, cursor, wireCol);
                 }
 
-                DrawBezierLink(renderer, pinWorld, cursor, wireCol, 2.5f, _dragPin.Type);
+                var startSide = GraphEdgeRouter.SideForPin(_dragPin);
+                var endSide = hover != null
+                    ? GraphEdgeRouter.SideForPin(hover)
+                    : (_dragPin.IsOutput ? GraphEdgeRouter.PinSide.Left : GraphEdgeRouter.PinSide.Right);
+                if (_dragPin.ResolvedSide is EditorPinSide.Top or EditorPinSide.Bottom && hover == null)
+                    endSide = _dragPin.IsOutput ? GraphEdgeRouter.PinSide.Top : GraphEdgeRouter.PinSide.Bottom;
+
+                var preview = VisualStyle.Route(pinWorld, cursor, startSide, endSide, 0, 1, null);
+                VisualStyle.DrawWire(renderer, preview, wireCol, 2.5f, false, _dragPin.Type == PinType.Flow);
             }
 
-            // Draw Marquee selection
             if (_isSelecting)
             {
                 Vector2 min = new Vector2(MathHelper.Min(_selectionStart.X, _selectionEnd.X), MathHelper.Min(_selectionStart.Y, _selectionEnd.Y));
@@ -676,49 +777,67 @@ namespace Virtual3D.UI
 
         // ─── Helpers ──────────────────────────────────────────────────────────
 
-        private void DrawBezierLink(Draw2D renderer, Vector2 start, Vector2 end, Vector4 color, float thickness, PinType type = PinType.Float)
+        private Dictionary<EditorLink, WirePath> RouteAllLinks()
         {
-            // Simple 4-point bezier approximated by line segments
-            float dx = Math.Abs(end.X - start.X) * 0.5f + 30f;
-            Vector2 cp1 = start + new Vector2(dx, 0);
-            Vector2 cp2 = end   - new Vector2(dx, 0);
+            var map = new Dictionary<EditorLink, WirePath>();
+            if (Graph == null) return map;
 
-            const int segments = 24;
-            Vector2 prev = start;
-            Vector2 dir = Vector2.Zero;
-
-            for (int i = 1; i <= segments; i++)
+            if (VisualStyle is StateGraphVisualStyle stateStyle)
             {
-                float t = i / (float)segments;
-                float it = 1f - t;
-                Vector2 p = it * it * it * start
-                          + 3 * it * it * t * cp1
-                          + 3 * it * t  * t * cp2
-                          + t  * t  * t * end;
-                
-                renderer.DrawLine(prev, p, color, thickness);
-                if (i == segments) 
+                var edges = new List<(EditorLink, Vector2, Vector2, GraphEdgeRouter.PinSide, GraphEdgeRouter.PinSide,
+                    IReadOnlyList<(Vector2 Min, Vector2 Max)>?)>(Graph.Links.Count);
+                foreach (var link in Graph.Links)
                 {
-                    dir = (p - prev).Normalized();
+                    IReadOnlyList<(Vector2 Min, Vector2 Max)>? obs = stateStyle.WireObstacleAvoidance
+                        ? BuildWireObstacles(link.Start.Owner, link.End.Owner)
+                        : null;
+                    edges.Add((
+                        link,
+                        GetPinPos(link.Start),
+                        GetPinPos(link.End),
+                        GraphEdgeRouter.SideForPin(link.Start),
+                        GraphEdgeRouter.SideForPin(link.End),
+                        obs));
                 }
-                prev = p;
+                return stateStyle.RouteBundled(edges);
             }
 
-            // Draw arrowhead for Flow connections
-            if (type == PinType.Flow)
+            var parallel = GraphEdgeRouter.BuildParallelMap(Graph.Links);
+            foreach (var link in Graph.Links)
             {
-                float arrowSize = 8.0f;
-                // Offset the arrow head back from the pin center so it's not obscured by the pin rect
-                Vector2 arrowTip = end - dir * 9.0f;
-                
-                // Create two lines forming a V pointing towards 'end'
-                Vector2 perp = new Vector2(-dir.Y, dir.X);
-                Vector2 p1 = arrowTip - dir * arrowSize + perp * (arrowSize * 0.6f);
-                Vector2 p2 = arrowTip - dir * arrowSize - perp * (arrowSize * 0.6f);
-                
-                renderer.DrawLine(arrowTip, p1, color, thickness + 0.5f);
-                renderer.DrawLine(arrowTip, p2, color, thickness + 0.5f);
+                parallel.TryGetValue(link, out var pc);
+                map[link] = RouteForLink(link, pc.Index, Math.Max(1, pc.Count));
             }
+            return map;
+        }
+
+        private WirePath RouteForLink(EditorLink link, int parallelIndex, int parallelCount)
+        {
+            Vector2 start = GetPinPos(link.Start);
+            Vector2 end = GetPinPos(link.End);
+            IReadOnlyList<(Vector2 Min, Vector2 Max)>? obs = VisualStyle.WireObstacleAvoidance
+                ? BuildWireObstacles(link.Start.Owner, link.End.Owner)
+                : null;
+            return VisualStyle.Route(
+                start, end,
+                GraphEdgeRouter.SideForPin(link.Start),
+                GraphEdgeRouter.SideForPin(link.End),
+                parallelIndex, Math.Max(1, parallelCount),
+                obs);
+        }
+
+        private List<(Vector2 Min, Vector2 Max)> BuildWireObstacles(EditorNode? excludeA, EditorNode? excludeB)
+        {
+            const float margin = 12f;
+            var list = new List<(Vector2, Vector2)>();
+            foreach (var ctrl in Children.OfType<INodeControl>())
+            {
+                if (ctrl.Node == excludeA || ctrl.Node == excludeB) continue;
+                Vector2 min = ctrl.Position - new Vector2(margin);
+                Vector2 max = ctrl.Position + ctrl.Size + new Vector2(margin);
+                list.Add((min, max));
+            }
+            return list;
         }
 
         private void DrawPinHighlight(Draw2D renderer, Vector2 center, Vector4 color)

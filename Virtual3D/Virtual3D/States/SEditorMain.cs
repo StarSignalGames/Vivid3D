@@ -72,6 +72,7 @@ namespace VirtualEditor.States
             _editorWindow.AddChild(_hubView);
 
             UI.AddControl(_editorWindow);
+            LayoutHubChrome();
             Editor.EndSplash();
 
             Notifications.Send(
@@ -342,11 +343,16 @@ namespace VirtualEditor.States
             base.ResizeState(e);
             GameManager.ScreenSize = new Vector2(e.Width, e.Height);
             _renderer?.Resize(e.Width, e.Height);
+            LayoutHubChrome(e.Width, e.Height);
+        }
 
-            if (_editorWindow != null)
-                _editorWindow.Size = new Vector2(e.Width, e.Height);
-
-            _hubView?.HandleResize(new Vector2(e.Width, e.Height));
+        private void LayoutHubChrome(float? width = null, float? height = null)
+        {
+            float w = width ?? Window.ClientSize.X;
+            float h = height ?? Window.ClientSize.Y;
+            if (_editorWindow == null) return;
+            UI.LayoutShellContent(_editorWindow, w, h);
+            _hubView?.HandleResize(_editorWindow.Size);
         }
 
         public override void DestroyState()

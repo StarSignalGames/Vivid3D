@@ -7,7 +7,56 @@ Newest sections at the top. Keep entries short and concrete.
 
 
 ---------------------------------------------------------------------------
-Cluster meshlets / Flux (VulkanRasterManager / GameRenderer)
+    Editor shell content inset (GameUI)
+---------------------------------------------------------------------------
+When IStateHost.UseCustomShellChrome is on, GameUI draws IEditorShellTitleBar
+and reserves that strip for content. Nested play/game UIs (UseGameChrome) never
+own shell chrome even if Host is the editor window.
+
+ShellChrome* / ShellMenu* tokens follow ThemeModern Dark vs Light (same surface
+family as the rest of the editor — not a forced silver strip).
+
+  ContentInsetTop / ContentOrigin / ContentSize
+  LayoutShellContent(control, clientW, clientH)  — place a root below the caption
+  LayoutDefaultTopChrome / MeasureShellChromeTopInset — menu+toolbar editors
+  GameManager ActiveUI target size uses ContentSize when host UsesShellChrome
+
+Fullscreen hub, play, and IWindow editors should call LayoutShellContent (or
+LayoutDefaultTopChrome) instead of filling ClientSize from y=0.
+
+
+---------------------------------------------------------------------------
+    Hierarchical state machines (Virtual3D.AI / .stm) — v2
+---------------------------------------------------------------------------
+3D GameNode AI — Unity/UE/XState-inspired HFSM (not SpriteState / app GameState).
+
+  StateMachineComponent — AssetPath to .stm; Playing ticks
+  SendEvent("HeardNoise") — interrupt bus (≠ .event / EventRunner)
+  GameSubState leaf — Owner, Blackboard, Complete / WaitThenComplete*, GoTo*, After*
+
+  Node kinds: Leaf, Composite, Parallel, Entry, Exit, Any, Conduit, Alias,
+  History (shallow/deep), Final
+  Triggers: OnComplete (weights), OnEvent, AfterDelay, Automatic, Guard (!key / key)
+  Runtime: Entry routing, Any-State events, conduit hop, alias sources, history
+  restore (records prior chain so interrupts can History-resume), parallel
+  regions, final→parent complete, Exit→parent complete
+
+  IStateEditor — top-down IGraphEditor (In=Top, Out=Bottom Flow pins);
+  Unity-style icon+text toolbar (IButton.IconBesideText + ProceduralIcons
+  State*); right pane is IPropertiesEditor (ManualProperties) with
+  GroupTitle / BannerEyebrow identity strip.
+  More… palette: Parallel / Conduit / Alias / History / Final
+  IGraphVisualStyle — per-domain look: DefaultGraphVisualStyle (bezier) vs
+  StateGraphVisualStyle (orthogonal H/V + fillets, bus-bundled corridors,
+  grid, state card chrome). RouteBundled clusters near mid-runways so
+  wires merge then diverge at stubs. StateWireSemantics colors wires by
+  trigger role (teal auto, green complete, sage dashed return, amber event,
+  blue delay, violet guard). Set via IGraphEditor.SetVisualStyle(...).
+  EditorPin.Side; multi Flow fan-in.
+
+
+---------------------------------------------------------------------------
+    Cluster meshlets / Flux (VulkanRasterManager / GameRenderer)
 ---------------------------------------------------------------------------
 Rigid meshes at or above GameRenderer.MeshletTriangleThreshold. Skeletal stays
 on the hardware vis draw. Built once per mesh (object space) with meshoptimizer
@@ -114,7 +163,8 @@ Caster pose commits split by MovementType:
   GameGraph.ShadowPoseSerial         — either (Hi-Z / BVH)
 
 Directional clipmaps hold 65536 casters and 262144 page draws. A caster is
-drawn into the finest clipmap level that covers it and the next ring out.
+drawn into the finest clipmap level that covers it and every coarser page
+it overlaps.
 The near window is biased ahead of the camera, and each ring is twice the
 previous one from that light's own near size. Shadow quality is High, Mid,
 Low, or Retro. High is the sharpest near window.
@@ -122,9 +172,10 @@ With Flux on, only pages sampled by an on-screen receiver are filled, after the
 depth buffer. Flux off fills the whole clipmap window. Both draw the full mesh.
 Directional clipmaps: geometry epoch rebuilds the full object list; dynamic
 pose → RefreshVsmDynamics + dirty-volume page redraw; static pose does not
-update VSM Models (static shadows stay put until mesh/structure change or
-light scroll). With Flux on, a redrawn page uses the same indexed mesh as Flux off,
-and a camera move leaves the cached pages alone. The view keeps the Flux cut.
+update VSM Models (static shadows stay put until mesh/structure change).
+Camera scroll rebuilds the clipmap window (edge-only remap left empty fine
+pages that sampled as lit holes). With Flux on, a redrawn page uses the same
+indexed mesh as Flux off. The view keeps the Flux cut.
 Receiver bias is that pixel's Flux geometric error plus a few texels of the
 sampled page, in the depth compare only. GTAO darkens ambient only; a thin
 line against the sky counts open taps as unoccluded so it does not go black.

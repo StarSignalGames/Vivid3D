@@ -37,8 +37,19 @@ namespace Virtual3D.World
         private int _searchStamp;
         private int[]? _visitStamp;
         private readonly List<int> _heap = new(256);
+        /// <summary>Y used when resolving cell height / closest vert (agent deck for this query).</summary>
+        private float _pathPreferredY;
+
+        /// <summary>
+        /// Max |ΔY| from the agent / query height when picking verts or stepping along a path.
+        /// Rejects ceiling (or other decks) that share XZ with the walkable floor.
+        /// </summary>
+        public float MaxVerticalDelta { get; set; } = 1.75f;
 
         public bool HasWalkabilityMap => _walkability != null && _mapW > 0 && _mapH > 0;
+
+        private bool WithinVerticalBand(float vertexY, float agentY)
+            => MathF.Abs(vertexY - agentY) <= Math.Max(0.05f, MaxVerticalDelta);
 
         public void BuildAdjacency()
         {
@@ -114,8 +125,17 @@ namespace Virtual3D.World
                 _adjacency[b].Add(a);
         }
 
+        /// <summary>
+        /// Nearest nav vert to <paramref name="pos"/> on the same deck (within
+        /// <see cref="MaxVerticalDelta"/> of <paramref name="pos"/>.Y). Ceiling verts that
+        /// share XZ are ignored — not merely down-weighted.
+        /// </summary>
         public int FindClosestVertex(Vector3 pos)
+            => FindClosestVertex(pos, MaxVerticalDelta);
+
+        public int FindClosestVertex(Vector3 pos, float maxVerticalDelta)
         {
+            float maxDy = Math.Max(0.05f, maxVerticalDelta);
             int best = -1;
             float bestDist = float.MaxValue;
 
@@ -134,7 +154,15 @@ namespace Virtual3D.World
                             continue;
                         foreach (int i in verts)
                         {
-                            float d = (Vertices[i] - pos).LengthSquared;
+                            Vector3 v = Vertices[i];
+                            float dy = v.Y - pos.Y;
+                            if (MathF.Abs(dy) > maxDy)
+                                continue;
+
+                            float dx = v.X - pos.X;
+                            float dz = v.Z - pos.Z;
+                            // Horizontal primary; small Y tie-break within the accepted band.
+                            float d = dx * dx + dz * dz + dy * dy * 0.25f;
                             if (d < bestDist)
                             {
                                 bestDist = d;
@@ -163,6 +191,8 @@ namespace Virtual3D.World
                 BuildAdjacency();
 
             EnsureWalkability();
+            // Agent height for this query — every snap / cell Y resolves to this deck.
+            _pathPreferredY = start.Y;
 
             if (HasWalkabilityMap)
             {
@@ -259,7 +289,7 @@ namespace Virtual3D.World
             var heights = new float[gw, gh];
             for (int x = 0; x < gw; x++)
             for (int z = 0; z < gh; z++)
-                heights[x, z] = float.MinValue;
+                heights[x, z] = float.PositiveInfinity;
 
             void Mark(float wx, float wy, float wz)
             {
@@ -268,7 +298,8 @@ namespace Virtual3D.World
                 if ((uint)ix >= (uint)gw || (uint)iz >= (uint)gh)
                     return;
                 map[ix, iz] = true;
-                if (wy > heights[ix, iz])
+                // Lowest surface wins — ceiling verts in the same XZ cell used to win via max.
+                if (wy < heights[ix, iz])
                     heights[ix, iz] = wy;
             }
 
@@ -324,12 +355,18 @@ namespace Virtual3D.World
         {
             if (!HasWalkabilityMap || Vertices.Count == 0)
                 return;
+
+            for (int x = 0; x < _mapW; x++)
+            for (int z = 0; z < _mapH; z++)
+                _cellHeight[x, z] = float.PositiveInfinity;
+
             for (int i = 0; i < Vertices.Count; i++)
             {
                 Vector3 v = Vertices[i];
                 if (!TryWorldToCell(v, out int ix, out int iz))
                     continue;
-                if (v.Y > _cellHeight[ix, iz])
+                // Floor preference: max Y pulled paths onto ceiling when both decks share a cell.
+                if (v.Y < _cellHeight[ix, iz])
                     _cellHeight[ix, iz] = v.Y;
             }
         }
@@ -472,8 +509,9 @@ namespace Virtual3D.World
 
         private PathResult FindPathOnVertices(Vector3 start, Vector3 end, Func<Vector3, float>? influenceFunc)
         {
-            int startNode = FindClosestVertex(start);
-            int endNode = FindClosestVertex(end);
+            // Snap start/end onto the agent deck — never the nearest ceiling vert by 3D distance.
+            int startNode = FindClosestVertex(new Vector3(start.X, _pathPreferredY, start.Z));
+            int endNode = FindClosestVertex(new Vector3(end.X, _pathPreferredY, end.Z));
             if (startNode == -1 || endNode == -1)
                 return EmptyPath();
 
@@ -485,6 +523,8 @@ namespace Virtual3D.World
                     Cost = 0f
                 };
             }
+
+            float maxStep = Math.Max(0.05f, MaxVerticalDelta);
 
             // Cap expansions — never freeze the game on huge vertex graphs.
             const int maxExpansions = 8_000;
@@ -515,8 +555,13 @@ namespace Virtual3D.World
                 if (!_adjacency.TryGetValue(current, out var neighbors))
                     continue;
 
+                float currentY = Vertices[current].Y;
                 foreach (int neighbor in neighbors)
                 {
+                    // No floor↔ceiling edges even if bake welded them in XZ.
+                    if (MathF.Abs(Vertices[neighbor].Y - currentY) > maxStep)
+                        continue;
+
                     float dist = (Vertices[current] - Vertices[neighbor]).Length;
                     float mod = CalculateInfluenceModifier(Vertices[neighbor], influenceFunc);
                     float tentativeG = gScore[current] + dist * mod;
@@ -583,12 +628,15 @@ namespace Virtual3D.World
         {
             float x = _mapMin.X + ix * _mapCellSize;
             float z = _mapMin.Y + iz * _mapCellSize;
+            // Always resolve Y from verts near the agent deck — cached cell height alone
+            // cannot distinguish floor vs ceiling when both occupy the same XZ cell.
+            int v = FindClosestVertex(new Vector3(x, _pathPreferredY, z));
+            if (v >= 0)
+                return new Vector3(x, Vertices[v].Y, z);
+
             float y = _cellHeight[ix, iz];
-            if (y < -1e20f)
-            {
-                int v = FindClosestVertex(new Vector3(x, 0f, z));
-                y = v >= 0 ? Vertices[v].Y : 0f;
-            }
+            if (float.IsInfinity(y) || y < -1e20f || !WithinVerticalBand(y, _pathPreferredY))
+                y = _pathPreferredY;
             return new Vector3(x, y, z);
         }
 

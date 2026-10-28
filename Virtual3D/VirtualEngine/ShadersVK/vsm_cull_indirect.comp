@@ -67,19 +67,29 @@ layout(push_constant) uniform Push {
 layout(local_size_x = 64) in;
 
 bool Overlaps(VSMInstance inst, VSMRequest req) {
-    vec3 c = (inst.boundsMin.xyz + inst.boundsMax.xyz) * 0.5;
-    vec3 e = abs(inst.boundsMax.xyz - inst.boundsMin.xyz) * 0.5;
+    vec3 bmin = inst.boundsMin.xyz;
+    vec3 bmax = inst.boundsMax.xyz;
     vec3 right = push.right.xyz;
     vec3 upv = push.up.xyz;
-    float r = dot(c, right);
-    float u = dot(c, upv);
-    float er = abs(right.x) * e.x + abs(right.y) * e.y + abs(right.z) * e.z;
-    float eu = abs(upv.x) * e.x + abs(upv.y) * e.y + abs(upv.z) * e.z;
-    // A fraction of a page, capped, so a 1m sphere does not claim every coarse page.
-    // The old full-page margin made Bench6 exceed the draw list and drop casters.
-    float margin = min(req.pageWorld * 0.25, 8.0);
-    return abs(r - req.centerR) <= req.halfExtent + er + margin
-        && abs(u - req.centerU) <= req.halfExtent + eu + margin;
+    // Light-plane AABB from the 8 corners (Unreal-style bounds overlap). Center+extent
+    // under-estimated thin shells and missed pages that still needed the occluder.
+    float rMin = 1e20, rMax = -1e20, uMin = 1e20, uMax = -1e20;
+    for (int i = 0; i < 8; i++) {
+        vec3 p = vec3(
+            (i & 1) != 0 ? bmax.x : bmin.x,
+            (i & 2) != 0 ? bmax.y : bmin.y,
+            (i & 4) != 0 ? bmax.z : bmin.z);
+        float pr = dot(p, right);
+        float pu = dot(p, upv);
+        rMin = min(rMin, pr); rMax = max(rMax, pr);
+        uMin = min(uMin, pu); uMax = max(uMax, pu);
+    }
+    float margin = req.pageWorld;
+    float loR = req.centerR - req.halfExtent - margin;
+    float hiR = req.centerR + req.halfExtent + margin;
+    float loU = req.centerU - req.halfExtent - margin;
+    float hiU = req.centerU + req.halfExtent + margin;
+    return rMax >= loR && rMin <= hiR && uMax >= loU && uMin <= hiU;
 }
 
 void main() {
@@ -87,22 +97,13 @@ void main() {
     if (inst >= push.instanceCount) return;
     uint pageCount = min(push.dynamicPass == 0u ? staticPageCount : dynamicPageCount, 256u);
     VSMInstance src = instances[inst];
-    vec3 mid = (src.boundsMin.xyz + src.boundsMax.xyz) * 0.5;
-    float midR = dot(mid, push.right.xyz);
-    float midU = dot(mid, push.up.xyz);
-    uint finest = 4u;
-    for (uint i = 0u; i < 256u; i++) {
-        VSMRequest q = requests[i];
-        if (abs(midR - q.centerR) <= q.halfExtent && abs(midU - q.centerU) <= q.halfExtent)
-            finest = min(finest, q.level);
-    }
+    // Like Unreal VSM: record the caster into every updating page its light-space
+    // bounds overlap. No "finest center" gate — that dropped warehouse walls whose
+    // center sat outside the near ring while their shell still occluded the room.
     for (uint p = 0u; p < pageCount; p++) {
         uint pageIndex = pageList[p];
         VSMRequest req = requests[pageIndex];
         if (req.level < push.levelMin || req.level > push.levelMax) continue;
-        // One ring only. Drawing the caster into every coarser page as well
-        // quadrupled the shadow list on Bench5 and Bench6.
-        if (req.level > finest) continue;
         if (!Overlaps(src, req)) continue;
         if (push.dynamicPass == 0u)
             atomicAdd(overlapCount[pageIndex], 1u);

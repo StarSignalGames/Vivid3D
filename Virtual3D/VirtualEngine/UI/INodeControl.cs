@@ -22,6 +22,9 @@ namespace Virtual3D.UI
         /// </summary>
         public static Action<EditorNode>? OnNodeFocused;
 
+        /// <summary>Fired when the user double-clicks a node (e.g. drill into a composite state).</summary>
+        public static Action<EditorNode>? OnNodeDoubleClicked;
+
         public const float HeaderHeight = 24;
         public const float PinHeight = 20;
         public const float PinRadius = 5;
@@ -112,18 +115,51 @@ namespace Virtual3D.UI
         private bool IsHeaderPin(EditorPin pin)
         {
             if (pin.Type != PinType.Flow) return false;
+            // Explicit Top/Bottom/Left/Right flow anchors are always "header" style (no body row).
+            if (pin.Side != EditorPinSide.Auto) return true;
             if (pin.IsInput) return Node.Inputs.FirstOrDefault(p => p.Type == PinType.Flow) == pin;
             return Node.Outputs.FirstOrDefault(p => p.Type == PinType.Flow) == pin;
         }
 
+        /// <summary>Local-space center of a flow/header pin (accounts for Top/Bottom state pins).</summary>
+        private Vector2 GetHeaderPinLocalCenter(EditorPin pin)
+        {
+            // State-graph Top/Bottom ports sit just outside the card (match StateGraphVisualStyle).
+            if (Node is Virtual3D.Graphs.StateMachineEditorNode
+                && pin.ResolvedSide is EditorPinSide.Top or EditorPinSide.Bottom)
+                return StateGraphVisualStyle.PortLocal(this, pin);
+
+            float pinXOffset = 6.0f;
+            return pin.ResolvedSide switch
+            {
+                EditorPinSide.Top => new Vector2(Size.X * 0.5f, 5f),
+                EditorPinSide.Bottom => new Vector2(Size.X * 0.5f, Size.Y - 5f),
+                EditorPinSide.Left => new Vector2(PinRadius + pinXOffset, HeaderHeight * 0.5f),
+                EditorPinSide.Right => new Vector2(Size.X - PinRadius - pinXOffset, HeaderHeight * 0.5f),
+                _ => pin.IsInput
+                    ? new Vector2(PinRadius + pinXOffset, HeaderHeight * 0.5f)
+                    : new Vector2(Size.X - PinRadius - pinXOffset, HeaderHeight * 0.5f)
+            };
+        }
+
         public void RecalculateSize(Font? font)
         {
+            var fontToUse = font ?? GameUI.CurrentTheme?.Font ?? GameUI.CurrentFont;
+
+            // State cards: VisualStyle owns width/height from title+caption (wrap/ellipsis).
+            // The pin-label heuristic would crush them and let captions spill.
+            if (Node is Virtual3D.Graphs.StateMachineEditorNode sn)
+            {
+                StateGraphVisualStyle.FitNodeSize(sn, fontToUse ?? GameUI.CurrentFont);
+                Size = sn.Size;
+                return;
+            }
+
             float maxInputW = 0;
             float maxOutputW = 0;
             float scale = 0.7f;
             float charW = 7.5f; // Heuristic if font is null
 
-            var fontToUse = font ?? GameUI.CurrentTheme?.Font ?? GameUI.CurrentFont;
 
             foreach (var pin in Node.Inputs)
             {
@@ -195,6 +231,10 @@ namespace Virtual3D.UI
 
                 float height = HeaderHeight + Padding + pinsHeight + Padding + 5;
                 height += Node.GetBodyContentHeight(); // Inline controls space
+                // Top/Bottom flow pins need edge clearance (state graphs)
+                if (Node.Inputs.Concat(Node.Outputs).Any(p =>
+                        p.ResolvedSide is EditorPinSide.Top or EditorPinSide.Bottom))
+                    height += 10f;
                 Size = new Vector2((float)Math.Ceiling(width), (float)Math.Ceiling(height));
             }
 
@@ -314,13 +354,11 @@ namespace Virtual3D.UI
             float pinXOffset = 6.0f;
             float hitR = PinRadius + 6; // Larger hit area
 
-            // Check Header Pins
+            // Check Header Pins (Left/Right data-flow or Top/Bottom state-flow)
             foreach (var pin in Node.Inputs.Concat(Node.Outputs))
             {
                 if (!IsHeaderPin(pin)) continue;
-                float px = pin.IsInput ? (PinRadius + pinXOffset) : (Size.X - PinRadius - pinXOffset);
-                float py = HeaderHeight * 0.5f;
-                if (Vector2.Distance(p, new Vector2(px, py)) <= hitR) return pin;
+                if (Vector2.Distance(p, GetHeaderPinLocalCenter(pin)) <= hitR) return pin;
             }
 
             // Check Body Pins
@@ -352,15 +390,11 @@ namespace Virtual3D.UI
         {
             float pinXOffset = 6.0f;
             if (IsHeaderPin(pin))
-            {
-                float px = pin.IsInput ? (PinRadius + pinXOffset) : (Size.X - PinRadius - pinXOffset);
-                return Position + new Vector2(px, HeaderHeight * 0.5f);
-            }
+                return Position + GetHeaderPinLocalCenter(pin);
 
             float y = HeaderHeight + Padding;
             if (pin.IsInput)
             {
-                // Only count non-header pins for index
                 int idx = 0;
                 foreach (var p in Node.Inputs)
                 {
@@ -434,6 +468,13 @@ namespace Virtual3D.UI
             }
         }
 
+        public override void OnDoubleClick(MouseButton button)
+        {
+            base.OnDoubleClick(button);
+            if (button == MouseButton.Left)
+                OnNodeDoubleClicked?.Invoke(Node);
+        }
+
         public override void OnMouseMove(Vector2 position)
         {
             base.OnMouseMove(position);
@@ -459,6 +500,14 @@ namespace Virtual3D.UI
 
         public override void OnRender(Draw2D renderer, Font? font)
         {
+            if (Parent is IGraphEditor ge && ge.VisualStyle.TryDrawNode(this, renderer, font))
+            {
+                // Domain style owns the full card (including captions). Only draw real inline editors.
+                if (Children.Count > 0)
+                    base.OnRender(renderer, font);
+                return;
+            }
+
             float radius = 8.0f;
             Vector4 bodyColTop = new Vector4(0.14f, 0.14f, 0.16f, 0.95f);
             Vector4 bodyColBottom = new Vector4(0.08f, 0.08f, 0.10f, 0.95f);
@@ -484,9 +533,10 @@ namespace Virtual3D.UI
             Font drawFont = font ?? GameUI.CurrentFont;
             float textY = (HeaderHeight - drawFont.Height * scale) * 0.5f + drawFont.Ascent * scale;
             
-            // Offset title text if there's a flow In pin
+            // Offset title text if there's a Left-side flow In pin (not Top/Bottom state pins)
             float titleX = Padding;
-            if (Node.Inputs.Any(p => IsHeaderPin(p))) titleX += PinRadius * 2 + 10;
+            if (Node.Inputs.Any(p => IsHeaderPin(p) && p.ResolvedSide is EditorPinSide.Left or EditorPinSide.Auto))
+                titleX += PinRadius * 2 + 10;
             
             drawFont.DrawString(renderer, FormatTitle(Node.Name), new Vector2(titleX, textY), scale, Vector4.One);
 
@@ -510,17 +560,12 @@ namespace Virtual3D.UI
             float pinXOffset = 6.0f;
             float bodyYStart = HeaderHeight + Padding;
 
-            // --- HEADER PINS ---
+            // --- HEADER / EDGE FLOW PINS ---
             foreach (var pin in Node.Inputs.Concat(Node.Outputs))
             {
                 if (!IsHeaderPin(pin)) continue;
-                
-                float pinX = pin.IsInput ? (PinRadius + pinXOffset) : (Size.X - PinRadius - pinXOffset);
-                float pinY = HeaderHeight * 0.5f;
-                
-                // Flow pins are always white rects
-                renderer.DrawRect(new Vector2(pinX - 5, pinY - 5), new Vector2(10, 10), Vector4.One, null);
-                // No labels for header pins
+                Vector2 c = GetHeaderPinLocalCenter(pin);
+                renderer.DrawRect(c - new Vector2(5, 5), new Vector2(10, 10), Vector4.One, null);
             }
 
             // --- BODY PINS ---

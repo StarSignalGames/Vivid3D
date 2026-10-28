@@ -16,6 +16,7 @@ namespace Virtual3D.UI
         private Vector2 _viewport;
         private Vector2 _laidOutFor;
         private Vector2 _laidOutReference;
+        private Vector2 _laidOutOrigin;
 
         /// <summary>True after this overlay has been mounted, until it is removed.</summary>
         public bool IsShown { get; private set; }
@@ -95,19 +96,30 @@ namespace Virtual3D.UI
             }
         }
 
-        internal void ApplyLayout(Vector2 viewport)
+        /// <param name="contentOrigin">
+        /// Client offset for the layout space (e.g. editor shell title inset). Anchors stay
+        /// relative to the playable area; roots are shifted by this after placement.
+        /// </param>
+        internal void ApplyLayout(Vector2 viewport, Vector2 contentOrigin = default)
         {
             if (viewport.X < 1f || viewport.Y < 1f)
                 return;
-            if (_laidOutFor == viewport && _laidOutReference == ReferenceResolution)
+            if (_laidOutFor == viewport
+                && _laidOutReference == ReferenceResolution
+                && _laidOutOrigin == contentOrigin)
                 return;
 
             _viewport = viewport;
             _laidOutFor = viewport;
             _laidOutReference = ReferenceResolution;
+            _laidOutOrigin = contentOrigin;
             LayoutScale = UILayout.UniformScale(viewport, ReferenceResolution);
             for (int i = 0; i < _placed.Count; i++)
+            {
                 UILayout.Apply(_placed[i].Control, _placed[i].Placement, viewport, LayoutScale);
+                if (contentOrigin.X != 0f || contentOrigin.Y != 0f)
+                    _placed[i].Control.Position += contentOrigin;
+            }
             OnLayoutApplied();
         }
 

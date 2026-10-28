@@ -11,7 +11,13 @@ namespace Virtual3D.States
         public IStateHost Window { get; set; }
         public GameUI UI { get; protected set; } = new GameUI();
 
-        public virtual void InitState() { }
+        public virtual void InitState()
+        {
+            // Host must be set before chrome/menu layout during Init — otherwise
+            // EnsureShellTitleBar no-ops and the menu sits on top of the caption until resize.
+            UI.Host = Window;
+            GameManager.CurrentUI = UI;
+        }
         
         public virtual void UpdateState(FrameEventArgs args) 
         {

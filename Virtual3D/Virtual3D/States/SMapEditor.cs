@@ -258,11 +258,12 @@ namespace VirtualEditor.States
                 TDRotation = Vector3.Zero
             };
             _bgWindow.MainMenu = _mainMenu;
+            UI.LayoutShellContent(_bgWindow, Window.ClientSize.X, Window.ClientSize.Y);
 
             // Setup ToolBar
             _toolBar = new IToolBar
             {
-                Size = new Vector2(Window.ClientSize.X, 42)
+                Size = new Vector2(_bgWindow.Size.X, 42)
             };
             _bgWindow.ToolBar = _toolBar;
 
@@ -897,19 +898,19 @@ namespace VirtualEditor.States
             }
             if (_bgWindow != null)
             {
-                _bgWindow.Size = new Vector2(e.Width, e.Height);
+                UI.LayoutShellContent(_bgWindow, e.Width, e.Height);
                 if (_rootSplitter != null)
                 {
                     float contentY = _bgWindow.GetContentOffset() - 30;
-                    float availableHeight = e.Height - contentY;
-                    _rootSplitter.Size = new Vector2(e.Width - 2, availableHeight);
+                    float availableHeight = _bgWindow.Size.Y - contentY;
+                    _rootSplitter.Size = new Vector2(_bgWindow.Size.X - 2, availableHeight);
                     _rootSplitter.RecalculateLayout();
                 }
             }
 
             if (_toolBar != null)
             {
-                _toolBar.Size = new Vector2(e.Width, _toolBar.Size.Y);
+                _toolBar.Size = new Vector2(_bgWindow?.Size.X ?? e.Width, _toolBar.Size.Y);
             }
 
             LayoutViewportButtons();

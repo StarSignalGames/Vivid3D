@@ -6689,11 +6689,9 @@ namespace Virtual3D.Draw
             if (!GameRenderer.EnableShadowMapCache)
                 return;
 
-            // Translate/scale/rotate drag: do not wipe all shadow maps every mouse move.
-            // Pose cache stays stale so releasing the gizmo triggers one rebuild.
-            if (GameRenderer.FreezeTraditionalShadowCache)
-                return;
-
+            // FreezeTraditionalShadowCache is for FSR history during gizmo drag — not shadows.
+            // Static casters are skipped below; Dynamic must invalidate every pose change
+            // (including play-mode NavAgent walks and edit-mode gizmo drags).
             EnsureShadowCasterEntityList(registry);
 
             bool moved = false;
@@ -11579,20 +11577,16 @@ namespace Virtual3D.Draw
             // Structure / mesh edits bump the geometry epoch separately.
             if (_shadowPoseSerialSeen != GameGraph.ShadowDynamicPoseSerial)
             {
-                // During gizmo drag FreezeTraditionalShadowCache skips the wipe. Do NOT advance
-                // the seen serial in that case — otherwise release never invalidates.
-                if (!GameRenderer.FreezeTraditionalShadowCache)
-                {
-                    InvalidateTraditionalShadowMapsIfCastersMoved(registry);
-                    _shadowPoseSerialSeen = GameGraph.ShadowDynamicPoseSerial;
-                }
+                InvalidateTraditionalShadowMapsIfCastersMoved(registry);
+                _shadowPoseSerialSeen = GameGraph.ShadowDynamicPoseSerial;
             }
             if (_shadowClassEpoch != _shadowGeometryEpoch)
             {
                 _shadowClassTranslucent = HasTranslucentShadowCasters(registry);
-                _shadowClassDynamic = HasDynamicPointShadowPose(registry);
                 _shadowClassEpoch = _shadowGeometryEpoch;
             }
+            // Dynamic movers can appear without a geometry-epoch bump — re-evaluate each frame.
+            _shadowClassDynamic = HasDynamicPointShadowPose(registry);
             bool translucentShadowCasters = _shadowClassTranslucent;
             bool dynamicShadowPose = _shadowClassDynamic;
             InvalidatePointSplitFacesOnPlayBoundary();

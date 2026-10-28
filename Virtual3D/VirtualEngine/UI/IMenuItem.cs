@@ -33,16 +33,31 @@ namespace Virtual3D.UI
         private Vector4? _hoverBackgroundColor;
         public Vector4 HoverBackgroundColor
         {
-            get => _hoverBackgroundColor ?? GameUI.CurrentTheme.MenuHoverBgColor;
+            get
+            {
+                if (_hoverBackgroundColor.HasValue) return _hoverBackgroundColor.Value;
+                var theme = GameUI.CurrentTheme;
+                return UsesShellMenu ? theme.ShellMenuHoverBgColor : theme.MenuHoverBgColor;
+            }
             set => _hoverBackgroundColor = value;
         }
 
         private Vector4? _normalBackgroundColor;
         public Vector4 NormalBackgroundColor
         {
-            get => _normalBackgroundColor ?? GameUI.CurrentTheme.MenuBgColor;
+            get
+            {
+                if (_normalBackgroundColor.HasValue) return _normalBackgroundColor.Value;
+                var theme = GameUI.CurrentTheme;
+                return UsesShellMenu ? theme.ShellMenuBgColor : theme.MenuBgColor;
+            }
             set => _normalBackgroundColor = value;
         }
+
+        /// <summary>Dropdown / menubar item living on the editor shell chrome strip.</summary>
+        private bool UsesShellMenu =>
+            OwnerUI != null && OwnerUI.UsesShellChrome
+            && (Parent is IVerticalMenu || Parent is IMainMenu);
 
         public bool IsCheckable { get; set; } = false;
         public bool IsChecked { get; set; } = false;
@@ -180,20 +195,27 @@ namespace Virtual3D.UI
             if (IsSeparator)
             {
                 var themeObj = GameUI.CurrentTheme;
-                renderer.DrawRect(new Vector2(5, Size.Y * 0.5f), new Vector2(Size.X - 10, 1), themeObj.MenuSeparatorColor, null);
+                Vector4 sep = UsesShellMenu ? themeObj.ShellMenuSeparatorColor : themeObj.MenuSeparatorColor;
+                renderer.DrawRect(new Vector2(5, Size.Y * 0.5f), new Vector2(Size.X - 10, 1), sep, null);
                 return;
             }
 
             base.OnRender(renderer, font);
 
             var theme = GameUI.CurrentTheme;
+            bool shellBar = Parent is IMainMenu && UsesShellMenu;
+            bool shellPopup = Parent is IVerticalMenu && UsesShellMenu;
             float hoverAmt = theme.FlatChrome ? _hoverT : (_isHovered && IsEnabled ? 1f : 0f);
             if (hoverAmt > 0.01f)
             {
                 float radius = 4.0f;
-                Vector4 hover = HoverBackgroundColor;
+                Vector4 hover = shellBar
+                    ? theme.ShellChromeHover
+                    : (shellPopup ? theme.ShellMenuHoverBgColor : HoverBackgroundColor);
+                float a = hover.W * hoverAmt;
+                if (a < 0.01f) a = hoverAmt;
                 renderer.DrawRoundedRect(new Vector2(3, 2), new Vector2(Size.X - 6, Size.Y - 4),
-                    new Vector4(hover.X, hover.Y, hover.Z, hover.W * hoverAmt), radius);
+                    new Vector4(hover.X, hover.Y, hover.Z, a), radius);
             }
 
             // Prefer host-passed editor font (IBM Plex) over theme.Font.
@@ -202,7 +224,9 @@ namespace Virtual3D.UI
             {
                 float menuScale = TextScale * (Parent is IMainMenu && theme != null && theme.FlatChrome ? 0.78f : 0.85f);
                 Vector4 color = theme != null ? theme.TextColor : new Vector4(0.88f, 0.88f, 0.88f, 1.0f);
-                if (theme != null && theme.FlatChrome && Parent is IMainMenu && hoverAmt < 0.45f)
+                if (shellBar || shellPopup)
+                    color = theme!.ShellMenuTextColor;
+                else if (theme != null && theme.FlatChrome && Parent is IMainMenu && hoverAmt < 0.45f)
                     color = theme.PropListHeaderTextColor;
                 if (!IsEnabled)
                 {
@@ -254,7 +278,10 @@ namespace Virtual3D.UI
                 {
                     // Draw shortcut text right-aligned with muted color
                     float sw = drawFont.MeasureString(ShortcutText, menuScale).X;
-                    drawFont.DrawString(renderer, ShortcutText, new Vector2(Size.X - sw - 10, y), menuScale, new Vector4(0.58f, 0.58f, 0.58f, 1.0f) * (IsEnabled ? 1.0f : 0.4f));
+                    Vector4 muted = shellPopup || shellBar
+                        ? theme!.ShellMenuMutedTextColor
+                        : new Vector4(0.58f, 0.58f, 0.58f, 1.0f);
+                    drawFont.DrawString(renderer, ShortcutText, new Vector2(Size.X - sw - 10, y), menuScale, muted * (IsEnabled ? 1.0f : 0.4f));
                 }
             }
         }

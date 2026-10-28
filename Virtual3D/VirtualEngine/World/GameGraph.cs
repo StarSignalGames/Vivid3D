@@ -212,35 +212,40 @@ namespace Virtual3D.World
 
     public class GameGraph : IDisposable
     {
+        private static int _shadowPoseSerial;
+        private static int _shadowDynamicPoseSerial;
+        private static int _shadowStaticPoseSerial;
+
         /// <summary>
         /// Bumped when any shadow caster pose is committed (static or dynamic).
         /// Prefer <see cref="ShadowDynamicPoseSerial"/> / <see cref="ShadowStaticPoseSerial"/>
         /// when the update policy differs by <see cref="MovementType"/>.
         /// </summary>
-        public static uint ShadowPoseSerial { get; private set; }
+        public static uint ShadowPoseSerial => (uint)System.Threading.Volatile.Read(ref _shadowPoseSerial);
 
         /// <summary>
         /// Bumped only for <see cref="MovementType.Dynamic"/> caster pose / create.
         /// Directional clipmaps refresh dynamics from this without touching static pages.
         /// </summary>
-        public static uint ShadowDynamicPoseSerial { get; private set; }
+        public static uint ShadowDynamicPoseSerial => (uint)System.Threading.Volatile.Read(ref _shadowDynamicPoseSerial);
 
         /// <summary>
         /// Bumped for <see cref="MovementType.Static"/> caster pose / create.
         /// Clipmaps refresh that caster's pages. Geometry add/remove/mesh still
         /// goes through the shadow geometry epoch.
         /// </summary>
-        public static uint ShadowStaticPoseSerial { get; private set; }
+        public static uint ShadowStaticPoseSerial => (uint)System.Threading.Volatile.Read(ref _shadowStaticPoseSerial);
 
         internal static void NotifyShadowPoseChanged() => NotifyShadowPoseChanged(MovementType.Dynamic);
 
         internal static void NotifyShadowPoseChanged(MovementType movement)
         {
-            ShadowPoseSerial++;
+            // Bake refresh can fan out across workers — keep serials monotonic.
+            System.Threading.Interlocked.Increment(ref _shadowPoseSerial);
             if (movement == MovementType.Dynamic)
-                ShadowDynamicPoseSerial++;
+                System.Threading.Interlocked.Increment(ref _shadowDynamicPoseSerial);
             else
-                ShadowStaticPoseSerial++;
+                System.Threading.Interlocked.Increment(ref _shadowStaticPoseSerial);
         }
 
         public GameGraph()

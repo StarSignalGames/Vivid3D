@@ -143,8 +143,16 @@ namespace VirtualEditor.UI
             _layoutValid = true;
 
             Vector2 drawOrigin = _stripPos + new Vector2(0f, titleHeight);
-            renderer.DrawRect(drawOrigin, _stripSize, new Vector4(0.10f, 0.11f, 0.14f, 0.92f), null);
-            renderer.DrawRectOutline(drawOrigin, _stripSize, new Vector4(0.40f, 0.45f, 0.55f, 0.95f), 1f);
+            const float plateR = 7f;
+            // Grouped plate — quiet gray bevel matching S3D toolbar clusters
+            renderer.DrawRoundedRect(drawOrigin + new Vector2(0f, 1.5f), _stripSize,
+                new Vector4(0f, 0f, 0f, 0.35f), plateR, BlendMode.Alpha);
+            renderer.DrawRoundedRectGradientVertical(drawOrigin, _stripSize,
+                new Vector4(0.16f, 0.17f, 0.20f, 0.96f),
+                new Vector4(0.09f, 0.10f, 0.12f, 0.96f),
+                plateR, BlendMode.Alpha);
+            renderer.DrawRoundedRectOutline(drawOrigin, _stripSize,
+                new Vector4(0.38f, 0.42f, 0.50f, 0.9f), plateR, 1f);
 
             float x = _stripPos.X + Pad;
             float y = _stripPos.Y + Pad;
@@ -158,12 +166,37 @@ namespace VirtualEditor.UI
                     _hoverIndex = i;
 
                 bool active = IsActive(kind, node);
-                Vector4 btnBg = hover
-                    ? new Vector4(0.28f, 0.42f, 0.72f, 0.97f)
+                Vector4 top = hover
+                    ? new Vector4(0.34f, 0.48f, 0.78f, 0.98f)
                     : active
-                        ? new Vector4(0.22f, 0.32f, 0.48f, 0.95f)
-                        : new Vector4(0.14f, 0.15f, 0.18f, 0.95f);
-                renderer.DrawRect(btnDraw, new Vector2(ButtonSize, ButtonSize), btnBg, null);
+                        ? new Vector4(0.26f, 0.36f, 0.52f, 0.96f)
+                        : new Vector4(0.20f, 0.21f, 0.25f, 0.96f);
+                Vector4 bot = hover
+                    ? new Vector4(0.22f, 0.34f, 0.60f, 0.98f)
+                    : active
+                        ? new Vector4(0.16f, 0.24f, 0.38f, 0.96f)
+                        : new Vector4(0.12f, 0.13f, 0.16f, 0.96f);
+                const float btnR = 5f;
+                renderer.DrawRoundedRectGradientVertical(btnDraw, new Vector2(ButtonSize, ButtonSize), top, bot, btnR, BlendMode.Alpha);
+                renderer.DrawRoundedRectOutline(btnDraw, new Vector2(ButtonSize, ButtonSize),
+                    hover ? new Vector4(0.45f, 0.62f, 0.95f, 0.9f) : new Vector4(0.32f, 0.35f, 0.42f, 0.85f),
+                    btnR, 0.9f);
+                if (!hover && !active)
+                {
+                    renderer.DrawLine(btnDraw + new Vector2(btnR, 1f),
+                        btnDraw + new Vector2(ButtonSize - btnR, 1f),
+                        new Vector4(1f, 1f, 1f, 0.07f), 1f);
+                }
+
+                // Soft group break before Duplicate / Delete
+                if (kind is ActionKind.Duplicate)
+                {
+                    float sx = btnDraw.X - ButtonGap * 0.5f;
+                    renderer.DrawRect(new Vector2(sx - 0.5f, btnDraw.Y + 4f),
+                        new Vector2(1f, ButtonSize - 8f), new Vector4(0f, 0f, 0f, 0.35f), null);
+                    renderer.DrawRect(new Vector2(sx + 0.5f, btnDraw.Y + 4f),
+                        new Vector2(1f, ButtonSize - 8f), new Vector4(1f, 1f, 1f, 0.06f), null);
+                }
 
                 Tex2D? icon = IconFor(kind);
                 if (icon != null)

@@ -3,6 +3,7 @@ using Virtual3D.UI;
 using Virtual3D.Draw;
 using Virtual3D.Core;
 using Virtual3D.World;
+using Virtual3D.AI;
 using Virtual3D.Audio;
 using OpenTK.Windowing.Common;
 using OpenTK.Mathematics;
@@ -47,6 +48,7 @@ namespace VirtualEditor.States
         private IBlendSpaceEditor? _blendSpaceEditor;
         private IConversationEditor? _conversationEditor;
         private IEventEditor? _eventEditor;
+        private IStateEditor? _stateEditor;
         private ICinematicEditor? _cinematicEditor;
         private INavigationDialog? _navigationDialog;
         private IPhysicsDialog? _physicsDialog;
@@ -128,6 +130,8 @@ namespace VirtualEditor.States
             }
 
             base.InitState();
+            // Defensive: Host must exist before SetupChrome / EnsureShellTitleBar.
+            UI.Host = Window;
 
             EnsureUiFonts();
 
@@ -208,6 +212,7 @@ namespace VirtualEditor.States
 
             _contentBrowser = GlobalWindows.ContentBrowser;
             _contentBrowser.OnOpenScene = LoadSceneFromPath;
+            _contentBrowser.OnOpenStateMachine = path => OpenStateEditor(path);
             _sceneGraphWindow = GlobalWindows.SceneGraph;
             _propertiesWindow = GlobalWindows.Properties;
             _sceneViewWindow = GlobalWindows.SceneView;
@@ -1358,6 +1363,7 @@ namespace VirtualEditor.States
             var editorsMenu = new IVerticalMenu();
             editorsMenu.AddItem(new IMenuItem { Text = Loc.T("Conversation Editor"), Icon = ProceduralIcons.Conversation, Tooltip = Loc.T("Open the Conversation Editor tool"), OnClick = () => OpenConversationEditor() });
             editorsMenu.AddItem(new IMenuItem { Text = Loc.T("Event Editor"), Icon = ProceduralIcons.Event, Tooltip = Loc.T("Open the Event Editor tool"), OnClick = () => OpenEventEditor() });
+            editorsMenu.AddItem(new IMenuItem { Text = Loc.T("State Editor"), Icon = ProceduralIcons.LogicGraph32, Tooltip = Loc.T("Hierarchical AI state machines (.stm)"), OnClick = () => OpenStateEditor() });
             editorsMenu.AddItem(new IMenuItem { Text = Loc.T("Cinematic Editor"), Icon = ProceduralIcons.Cinematic, Tooltip = Loc.T("Open the Cinematic Editor tool"), OnClick = () => OpenCinematicEditor() });
             var editorsTab = new IMenuItem(Loc.T("Editors"), null) { SubMenu = editorsMenu };
 
@@ -1487,7 +1493,6 @@ namespace VirtualEditor.States
 
             _mainMenu = new IMainMenu();
             _mainMenu.Size = new Vector2(Window.ClientSize.X, 24);
-            _mainMenu.Position = new Vector2(0, 0);
             _mainMenu.AddItem(fileTab);
             _mainMenu.AddItem(editTab);
             _mainMenu.AddItem(createTab);
@@ -1766,7 +1771,8 @@ namespace VirtualEditor.States
         {
             if (_dockManager != null && _dockManager.Size.Y > 1f)
                 return _dockManager.Size.Y;
-            return Math.Max(0f, Window.ClientSize.Y - 60f - StatusBarHeight);
+            float chrome = (Window.UseCustomShellChrome ? IEditorShellTitleBar.BarHeight : 0f) + 24f + IToolBar.RowHeight;
+            return Math.Max(0f, Window.ClientSize.Y - chrome - StatusBarHeight);
         }
 
         /// <summary>Place the menu, toolbar, dock, and status bar from the toolbar's dock edge.</summary>
@@ -1775,10 +1781,22 @@ namespace VirtualEditor.States
             float w = Window.ClientSize.X;
             float h = Window.ClientSize.Y;
             const float menuH = 24f;
+            float titleH = 0f;
+            if (UI != null && Window.UseCustomShellChrome)
+            {
+                UI.EnsureShellTitleBar();
+                if (UI.ShellTitleBar != null)
+                {
+                    titleH = IEditorShellTitleBar.BarHeight;
+                    UI.ShellTitleBar.IsVisible = true;
+                    UI.ShellTitleBar.Position = Vector2.Zero;
+                    UI.ShellTitleBar.Size = new Vector2(w, titleH);
+                }
+            }
 
             if (_mainMenu != null)
             {
-                _mainMenu.Position = Vector2.Zero;
+                _mainMenu.Position = new Vector2(0f, titleH);
                 _mainMenu.Size = new Vector2(w, menuH);
             }
 
@@ -1788,8 +1806,8 @@ namespace VirtualEditor.States
                 _statusBar.Position = new Vector2(0f, h - StatusBarHeight);
             }
 
-            float bodyTop = menuH;
-            float bodyH = Math.Max(0f, h - menuH - StatusBarHeight);
+            float bodyTop = titleH + menuH;
+            float bodyH = Math.Max(0f, h - bodyTop - StatusBarHeight);
             float dockX = 0f, dockY = bodyTop, dockW = w, dockH = bodyH;
 
             if (_toolBar != null && _toolBar.IsVisible && !_toolBar.IsFloating)
@@ -2842,9 +2860,8 @@ namespace VirtualEditor.States
             _sceneViewWindow.IsResizable = false;
             _sceneViewWindow.IsInternal = true;
             _sceneViewWindow.ShowShadow = false;
-            _sceneViewWindow.Position = Vector2.Zero;
-            _sceneViewWindow.Size = new Vector2(Window.ClientSize.X, Window.ClientSize.Y);
             UI.AddEditorControl(_sceneViewWindow);
+            UI.LayoutShellContent(_sceneViewWindow, Window.ClientSize.X, Window.ClientSize.Y);
         }
 
         private void ExitFullPlayChrome()
@@ -3464,8 +3481,7 @@ namespace VirtualEditor.States
 
             if (_fullPlayActive && _sceneViewWindow != null)
             {
-                _sceneViewWindow.Position = Vector2.Zero;
-                _sceneViewWindow.Size = new Vector2(e.Width, e.Height);
+                UI.LayoutShellContent(_sceneViewWindow, e.Width, e.Height);
                 return;
             }
 
@@ -3675,6 +3691,7 @@ namespace VirtualEditor.States
             if (_blendSpaceEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_blendSpaceEditor); }
             if (_conversationEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_conversationEditor); }
             if (_eventEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_eventEditor); }
+            if (_stateEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_stateEditor); }
             if (_cinematicEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_cinematicEditor); }
             if (_consoleWindow != null) { _consoleWindow.Unregister(); Virtual3D.UI.GameUI.EnsureFullyUndocked(_consoleWindow); }
 
@@ -3714,6 +3731,7 @@ namespace VirtualEditor.States
             _blendSpaceEditor = null;
             _conversationEditor = null;
             _eventEditor = null;
+            _stateEditor = null;
             _cinematicEditor = null;
 
             _uiRenderer?.Dispose();
@@ -4487,6 +4505,50 @@ namespace VirtualEditor.States
             // Always show + raise — do not toggle (toggle hid the editor when it was already open under others).
             ShowWindow(_conversationEditor);
             BringFloatingRootToFront(_conversationEditor);
+        }
+
+        private void OpenStateEditor(string? path = null)
+        {
+            _stateEditor ??= UI.Roots.OfType<IStateEditor>().FirstOrDefault()
+                ?? UI.EditorRoots.OfType<IStateEditor>().FirstOrDefault();
+
+            if (_stateEditor == null)
+            {
+                _stateEditor = new IStateEditor
+                {
+                    ShowCloseButton = true,
+                    Position = new Vector2(Window.ClientSize.X / 2f - 550f, Window.ClientSize.Y / 2f - 360f),
+                    OnClose = () =>
+                    {
+                        if (_stateEditor == null) return;
+                        _stateEditor.IsVisible = false;
+                        _stateEditor.IsEnabled = false;
+                    }
+                };
+            }
+
+            if (!string.IsNullOrWhiteSpace(path))
+                _stateEditor.LoadFromPath(path);
+
+            // Live highlight: first StateMachineComponent on the selected GameNode (if any).
+            TryBindStateEditorDebug();
+
+            ShowWindow(_stateEditor);
+            BringFloatingRootToFront(_stateEditor);
+        }
+
+        private void TryBindStateEditorDebug()
+        {
+            if (_stateEditor == null) return;
+            StateMachineInstance? inst = null;
+            var target = EditorGlobals.PropertyTarget as GraphNode
+                ?? EditorGlobals.PropertyTarget as GameNode;
+            if (target != null)
+            {
+                var comp = target.GetComponent<StateMachineComponent>();
+                inst = comp?.Instance;
+            }
+            _stateEditor.BindDebugInstance(inst);
         }
 
         private void OpenEventEditor()
