@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using OpenTK.Mathematics;
 using Silk.NET.Vulkan;
+using Virtual3D.Core;
 using Virtual3D.Draw.VSM;
 using Virtual3D.ECS;
 using Virtual3D.Graphics.Vulkan;
@@ -219,10 +220,22 @@ namespace Virtual3D.Draw
             Matrix4 model = gpuCount == 1
                 ? transform.WorldMatrix
                 : GpuInstanceGrid.WorldMatrix(transform.WorldMatrix, gridIndex, gpuCount, spacing);
-            // Per-instance AABB (full-grid AABB is only on the renderable for main-view cull).
-            var aabb = renderable.Mesh != null
-                ? renderable.Mesh.LocalAABB.Transform(model)
-                : ResolveShadowCasterWorldAabb(renderable, transform);
+            // Skeletal bind LocalAABB is tiny (~cm at origin). Use posed bone WorldAABB so
+            // dirty volumes cover the character and static pages are not wrongly force-rebuilt.
+            BoundingBox aabb;
+            if (renderable.IsSkeletal)
+                aabb = ResolveShadowCasterWorldAabb(renderable, transform);
+            else if (renderable.Mesh != null)
+                aabb = renderable.Mesh.LocalAABB.Transform(model);
+            else
+                aabb = ResolveShadowCasterWorldAabb(renderable, transform);
+            // Coarse snap for dynamic skeletal: idle bone jitter must not flip Mix every frame.
+            // Root translation still moves Model.M4x → dynamicMoved → dirty overlapping pages only.
+            if (renderable.IsSkeletal && renderable.MovementType == MovementType.Dynamic)
+            {
+                aabb.Min = SnapVsmSkeletalAabb(aabb.Min);
+                aabb.Max = SnapVsmSkeletalAabb(aabb.Max);
+            }
             float dx = aabb.Max.X - aabb.Min.X;
             float dy = aabb.Max.Y - aabb.Min.Y;
             float dz = aabb.Max.Z - aabb.Min.Z;
@@ -246,6 +259,15 @@ namespace Virtual3D.Draw
                 SourceMesh = renderable.Mesh
             };
             return true;
+        }
+
+        private static Vector3 SnapVsmSkeletalAabb(Vector3 v)
+        {
+            const float step = 0.05f;
+            return new Vector3(
+                MathF.Round(v.X / step) * step,
+                MathF.Round(v.Y / step) * step,
+                MathF.Round(v.Z / step) * step);
         }
 
         /// <summary>

@@ -236,6 +236,8 @@ CloudWindPreset.Custom
 CloudWindPreset.Moderate
 CloudWindPreset.Strong
 Code Editor
+ResonanceScript Editor
+Editor Modules
 Collapse Folder
 Compact 64m
 Compilation Error:
@@ -826,6 +828,7 @@ Frag: {0}
 Vert: {1}
 Reload
 Reload File
+Reload Resonance
 Remove this state
 Rename Folder
 Render Settings
@@ -1129,6 +1132,7 @@ Windows
 Wire gameplay logic with visual node graphs.
 Workspace: Go to 3D Scene Editor
 Workspace: Go to Code Editor
+Workspace: Go to ResonanceScript Editor
 Workspace: Go to FX Designer
 Workspace: Go to GUI Designer
 Workspace: Go to Logic Graph Editor

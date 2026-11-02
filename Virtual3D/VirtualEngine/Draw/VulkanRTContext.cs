@@ -344,7 +344,12 @@ namespace Virtual3D.Draw
             _optionalFeatures = Vulkan.VulkanDeviceCapabilities.ProbeOptionalFeatures(_vk, _physicalDevice, _deviceCaps);
             _vk.GetPhysicalDeviceFeatures(_physicalDevice, out var supportedFeatures);
             SupportsBufferMarker = _deviceCaps.HasBufferMarker;
-            SupportsUnifiedImageLayouts = _optionalFeatures.UnifiedImageLayouts;
+            // Unified layouts collapse barriers to GENERAL, but most DescriptorImageInfo writes
+            // still declare SHADER_READ_ONLY_OPTIMAL (Draw2D splash, materials, shadows, …).
+            // Keep classic layouts until descriptors call VulkanSync.NormalizeLayout end-to-end.
+            SupportsUnifiedImageLayouts = false;
+            if (_optionalFeatures.UnifiedImageLayouts)
+                Console.WriteLine("[Vulkan] VK_KHR_unified_image_layouts available — deferred (descriptor layouts not migrated).");
             SupportsExtendedDynamicState3 = _optionalFeatures.SupportsExtendedDynamicState3;
             // Enabling VK_KHR_present_wait on the device makes some Windows ICDs pace
             // QueuePresent to vblank even when WaitForPresent is never called — never

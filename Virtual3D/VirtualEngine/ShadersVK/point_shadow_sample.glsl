@@ -12,16 +12,22 @@ float SoftShadowPointCubeFar(float range)
     return max(range, 0.01) * 1.5;
 }
 
-float PointShadowBias(vec3 lightToReceiver, float receiverDistance, float invResolution) {
+float PointShadowBias(vec3 lightToReceiver, float receiverDistance, float invResolution, float userBiasWorld) {
+    // Distance-scaled bias is mandatory — a tiny authored ShadowBias (e.g. 0.0015)
+    // used to *replace* this and self-shadowed far walls into flickering soft blobs.
     float elev = abs(lightToReceiver.y) / max(receiverDistance, 1e-4);
-    float texel = max(receiverDistance * 2.0 * invResolution, 0.015);
-    // Level rays (a wall or pillar at the light's height) need more slack than
-    // a surface the light faces directly. elev is geometric, so the slack does
-    // not chatter with the shading normal.
-    float bias = max(texel * 2.0, 0.05 + receiverDistance * 0.012);
-    if (elev < 0.35)
-        bias += (0.35 - elev) * 0.45;
-    return min(bias, 0.40);
+    float texel = max(receiverDistance * invResolution, 0.0008);
+    float bias = texel * 1.0;
+    if (elev < 0.2)
+        bias += (0.2 - elev) * texel * 0.5;
+    bias = max(bias, texel * 1.25);
+    if (userBiasWorld > 1e-6)
+        bias = max(bias, userBiasWorld);
+    return min(bias, 0.05);
+}
+
+float PointShadowBias(vec3 lightToReceiver, float receiverDistance, float invResolution) {
+    return PointShadowBias(lightToReceiver, receiverDistance, invResolution, 0.0);
 }
 
 // Keep the fetch off the clipped cube-face edge. A sample that sits on the

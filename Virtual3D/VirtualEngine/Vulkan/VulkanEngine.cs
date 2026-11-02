@@ -12,6 +12,8 @@ namespace Virtual3D.Vulkan
         public static VulkanTransfer Transfer { get; private set; } = null!;
         public static VulkanSwapchain Swapchain { get; private set; } = null!;
 
+        private static bool _loggedInFlightFenceBusy;
+
         /// <summary>
         /// Set when QueueSubmit2 / transfer reports ErrorDeviceLost (TDR). Long-running jobs
         /// (lightmapper) must abort instead of hammering a dead device.
@@ -73,16 +75,23 @@ namespace Virtual3D.Vulkan
                 var status = Context.Vk.GetFenceStatus(Context.Device, inFlight);
                 if (status == Result.Success)
                 {
+                    // Signaled: Transfer will Reset then Submit (Acquire no longer Resets).
                     submitFence = inFlight;
                 }
                 else if (status == Result.NotReady)
                 {
-                    // ~1 frame — do not burn 2s here; LightWindow falls back to sync fence.
+                    // Still live from a timed-out prior PresentSrc — brief join, else sync fallback.
                     const ulong quickWaitNs = 16_000_000UL;
                     if (Context.Vk.WaitForFences(Context.Device, 1, &inFlight, true, quickWaitNs) == Result.Success)
                         submitFence = inFlight;
                     else
-                        Console.WriteLine("[Vulkan] PresentSrc: InFlightFence busy — using transfer sync fence.");
+                    {
+                        if (!_loggedInFlightFenceBusy)
+                        {
+                            _loggedInFlightFenceBusy = true;
+                            Console.WriteLine("[Vulkan] PresentSrc: InFlightFence busy — using transfer sync fence (further spam suppressed).");
+                        }
+                    }
                 }
             }
             
@@ -94,11 +103,14 @@ namespace Virtual3D.Vulkan
             {
                 if (clearColor.HasValue)
                 {
+                    // Barriers collapse TransferDstOptimal → General when VK_KHR_unified_image_layouts
+                    // is enabled; CmdClearColorImage must use that same effective layout.
+                    ImageLayout clearLayout = VulkanSync.NormalizeLayout(ImageLayout.TransferDstOptimal);
                     TransitionImage(cmd, swapchain.Images[imageIndex], oldLayout, ImageLayout.TransferDstOptimal);
 
                     var clearValue = new ClearColorValue(clearColor.Value.X, clearColor.Value.Y, clearColor.Value.Z, clearColor.Value.W);
                     var range = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1);
-                    Context.Vk.CmdClearColorImage(cmd.Handle, swapchain.Images[imageIndex], ImageLayout.TransferDstOptimal, &clearValue, 1, &range);
+                    Context.Vk.CmdClearColorImage(cmd.Handle, swapchain.Images[imageIndex], clearLayout, &clearValue, 1, &range);
 
                     TransitionImage(cmd, swapchain.Images[imageIndex], ImageLayout.TransferDstOptimal, newLayout);
                 }

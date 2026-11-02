@@ -357,7 +357,8 @@ namespace Virtual3D.World
                 if (comp is StaticMeshComponent sm && sm.Mesh != null && comp.Owner != null)
                     comp.WorldAABB = sm.Mesh.LocalAABB.Transform(comp.Owner.WorldMatrix);
                 else if (comp is SkeletalMeshComponent sk && sk.Mesh != null)
-                    comp.WorldAABB = MeshPickUtility.ComputeWorldBounds(sk, sk.Mesh);
+                    // Bone/approx cull AABB — never per-call full posed-vertex skin (high-poly chars).
+                    comp.WorldAABB = MeshPickUtility.ComputeApproxWorldBoundsFromBones(sk, sk.Mesh);
 
                 if (!any)
                 {

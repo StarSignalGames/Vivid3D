@@ -59,7 +59,9 @@ namespace Virtual3D.World
             {
                 IncludeSkeletalMeshes = true,
                 IncludeStaticMeshes = true,
-                RefreshAnimation = false,
+                // Bind-pose BVH is useless for Tripo/Assimp skins (verts crumpled at origin).
+                // Refresh bone matrices; CPU posed pick on click (no per-frame GPU readback).
+                RefreshAnimation = true,
                 RefreshSkeletalPickCache = false,
                 RebuildAcceleration = true,
                 ForceVulkanMeshPick = true
@@ -487,13 +489,13 @@ namespace Virtual3D.World
         }
 
         private static Vector3 OrientContactNormal(
-            RVector3 on1,
-            RVector3 on2,
+            System.Numerics.Vector3 on1,
+            System.Numerics.Vector3 on2,
             System.Numerics.Vector3 fallback)
         {
-            float dx = (float)(on2.X - on1.X);
-            float dy = (float)(on2.Y - on1.Y);
-            float dz = (float)(on2.Z - on1.Z);
+            float dx = on2.X - on1.X;
+            float dy = on2.Y - on1.Y;
+            float dz = on2.Z - on1.Z;
             float lenSq = dx * dx + dy * dy + dz * dz;
             if (lenSq < 1e-10f)
                 return new Vector3(fallback.X, fallback.Y, fallback.Z);
@@ -1090,7 +1092,9 @@ namespace Virtual3D.World
             {
                 try
                 {
-                Foundation.Init(doublePrecision: true);
+                // Linux NuGet ships single-precision libjoltc.so only. Init(true) still
+                // "succeeds" but GetRPosition returns corrupt Y/Z (FPS camera at origin).
+                PhysicsJolt.InitFoundation();
                 // 5 object layers: NonMoving, Moving, Player, Projectile, Carried.
                 _bpLayerInterface = new BroadPhaseLayerInterfaceTable(5u, 2u);
                 _bpLayerInterface.MapObjectToBroadPhaseLayer(new ObjectLayer(0u), new BroadPhaseLayer(0));
@@ -1559,17 +1563,15 @@ namespace Virtual3D.World
         try
         {
             BodyID bodyID = node.PhysicsBodyID.Value;
-            RVector3 position = new RVector3(node.WorldPosition.X, node.WorldPosition.Y, node.WorldPosition.Z);
             OpenTK.Mathematics.Quaternion quaternion = node.WorldMatrix.ExtractRotation();
             System.Numerics.Quaternion rotation = new System.Numerics.Quaternion(quaternion.X, quaternion.Y, quaternion.Z, quaternion.W);
-            if (setVelocity)
-            {
-                BodyInterface.SetRPositionRotationAndVelocity(in bodyID, in position, in rotation, in linearVelocity, System.Numerics.Vector3.Zero);
-            }
-            else
-            {
-                BodyInterface.SetRPositionAndRotation(in bodyID, in position, in rotation, Activation.Activate);
-            }
+            PhysicsJolt.SetBodyPose(
+                BodyInterface,
+                bodyID,
+                node.WorldPosition,
+                rotation,
+                linearVelocity,
+                setVelocity);
         }
         catch
         {
@@ -1593,9 +1595,13 @@ namespace Virtual3D.World
         {
             return false;
         }
-        RVector3 position = new RVector3(node.WorldPosition.X, node.WorldPosition.Y, node.WorldPosition.Z);
         OpenTK.Mathematics.Quaternion quaternion = node.WorldMatrix.ExtractRotation();
-        BodyCreationSettings bodyCreationSettings = new BodyCreationSettings(shapeForNode, in position, new System.Numerics.Quaternion(quaternion.X, quaternion.Y, quaternion.Z, quaternion.W), motionType, objectLayer);
+        BodyCreationSettings bodyCreationSettings = PhysicsJolt.CreateBodySettings(
+            shapeForNode,
+            node.WorldPosition,
+            new System.Numerics.Quaternion(quaternion.X, quaternion.Y, quaternion.Z, quaternion.W),
+            motionType,
+            objectLayer);
         bodyCreationSettings.Friction = node.Friction;
         bodyCreationSettings.Restitution = node.Restitution;
         float num = node.Mass;
@@ -1937,6 +1943,9 @@ namespace Virtual3D.World
             // Keep WorldMatrix current for movers without full rebuild.
             RefreshPickWorldTransforms();
         }
+
+        if (q.RefreshSkeletalPickCache)
+            VulkanRTManager.Current?.RefreshSkeletalPickCacheForPick();
 
         RayCastHit hit = EnsureScenePick().RayCast(
             start, end, ignoreSet, ignoreSubtrees,
@@ -2289,19 +2298,48 @@ namespace Virtual3D.World
         if (camera.Owner == null || viewportSize.X < 1f || viewportSize.Y < 1f)
             return false;
 
+        float fovDeg = camera.FieldOfView;
+        float near = camera.NearPlane;
+        float far = camera.FarPlane;
+        // Degenerate lens (or not-yet-ready play camera) → singular proj / view*proj.
+        if (!(fovDeg > 0.01f && fovDeg < 179.0f) || !(near > 1e-6f) || !(far > near + 1e-4f))
+            return false;
+
         // NDC from the same viewport the SDR blit uses. Aspect must match that
-        // rectangle â€” camera.AspectRatio can be a frame behind after a resize.
+        // rectangle — camera.AspectRatio can be a frame behind after a resize.
         float x = (2.0f * (screenPosition.X + 0.5f)) / viewportSize.X - 1.0f;
         float y = 1.0f - (2.0f * (screenPosition.Y + 0.5f)) / viewportSize.Y;
 
-        Matrix4 view = camera.GetViewMatrix();
+        Matrix4 view;
+        try
+        {
+            view = camera.GetViewMatrix();
+        }
+        catch (InvalidOperationException)
+        {
+            // Owner.WorldMatrix singular (zero scale / not updated yet on play enter).
+            return false;
+        }
+
         float aspect = Math.Max(viewportSize.X / viewportSize.Y, 1e-4f);
         Matrix4 proj = Matrix4.CreatePerspectiveFieldOfView(
-            MathHelper.DegreesToRadians(camera.FieldOfView),
+            MathHelper.DegreesToRadians(fovDeg),
             aspect,
-            camera.NearPlane,
-            camera.FarPlane);
-        Matrix4 invVP = Matrix4.Invert(view * proj);
+            near,
+            far);
+        Matrix4 vp = view * proj;
+        if (MathF.Abs(vp.Determinant) < 1e-8f)
+            return false;
+
+        Matrix4 invVP;
+        try
+        {
+            invVP = Matrix4.Invert(vp);
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
 
         Vector4 nearWorld = new Vector4(x, y, -1.0f, 1.0f) * invVP;
         Vector4 farWorld = new Vector4(x, y, 1.0f, 1.0f) * invVP;
@@ -2310,8 +2348,13 @@ namespace Virtual3D.World
 
         rayOrigin = nearWorld.Xyz / nearWorld.W;
         rayEnd = farWorld.Xyz / farWorld.W;
+        if (!IsFinite(rayOrigin) || !IsFinite(rayEnd))
+            return false;
         return true;
     }
+
+    private static bool IsFinite(Vector3 v) =>
+        float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
 
     public RayCastHit MousePick(float mouseX, float mouseY, CameraComponent camera, Vector2 viewportSize, bool onlyGizmos = false)
         => MousePick(mouseX, mouseY, camera, viewportSize, onlyGizmos, ignoreNodes: null, ignoreSubtrees: true);
@@ -2375,10 +2418,8 @@ namespace Virtual3D.World
             {
                 if (!BodyInterface.IsNull)
                 {
-                    var pos = BodyInterface.GetRPosition(node.PhysicsBodyID.Value);
+                    var worldPos = PhysicsJolt.GetBodyPosition(BodyInterface, node.PhysicsBodyID.Value);
                     var rot = BodyInterface.GetRotation(node.PhysicsBodyID.Value);
-
-                    var worldPos = new OpenTK.Mathematics.Vector3((float)pos.X, (float)pos.Y, (float)pos.Z);
                     var worldRotQ = new OpenTK.Mathematics.Quaternion(rot.X, rot.Y, rot.Z, rot.W);
                     var worldRotM = Matrix4.CreateFromQuaternion(worldRotQ);
                     // The controller owns yaw. Copying Jolt's quaternion back is not
@@ -2430,8 +2471,11 @@ namespace Virtual3D.World
 
                         // The camera is a child of the controller. Refresh it from the parent pose
                         // that was just taken from the body, so it cannot stay at the mount point.
-                        if (node is FPSController)
+                        if (node is FPSController fpsParented)
+                        {
                             node.UpdateWorldTransform(parentWorld);
+                            fpsParented.AfterPhysicsSync();
+                        }
                     }
                     else
                     {
@@ -2440,8 +2484,11 @@ namespace Virtual3D.World
                         if (copyRotation && RotationMeaningfullyChanged(node.LocalRotation, worldRotM))
                             node.LocalRotation = worldRotM;
 
-                        if (node is FPSController)
+                        if (node is FPSController fpsRoot)
+                        {
                             node.UpdateWorldTransform(Matrix4.Identity);
+                            fpsRoot.AfterPhysicsSync();
+                        }
                     }
                 }
             }
@@ -2776,6 +2823,8 @@ namespace Virtual3D.World
             if (_animationMatricesInProgress)
                 return;
 
+            long tAnim = SkeletalSkinningProfiler.Begin();
+
             // Bone/BVH refresh when BeginSimulationFrame cleared the latch — independent of
             // world walks. World matrices only when a root (or gizmo) actually moved.
             bool boneRefresh = !_animationMatricesFresh;
@@ -2806,7 +2855,10 @@ namespace Virtual3D.World
                     }
                 }
                 if (!gizmoOnlyRefresh && !boneRefresh)
+                {
+                    SkeletalSkinningProfiler.End(SkeletalSkinningProfiler.Bucket.AnimMatricesTotal, tAnim);
                     return;
+                }
             }
 
             _animationMatricesInProgress = true;
@@ -2851,10 +2903,13 @@ namespace Virtual3D.World
                 {
                     if (_bvhNeedsRebuild || motionDirty)
                     {
+                        long tBvh = SkeletalSkinningProfiler.Begin();
                         if (StructureDirty || BVH.Root == null || SnapshotAllRenderables().Count == 0)
                             RebuildBVH();
                         else
                             RefitBVHAfterMotion();
+                        SkeletalSkinningProfiler.End(SkeletalSkinningProfiler.Bucket.AnimMatricesBvhRefit, tBvh);
+                        SkeletalSkinningProfiler.NoteBvhRefit();
                     }
 
                     if (boneRefresh)
@@ -2871,8 +2926,10 @@ namespace Virtual3D.World
                         }
                         if (anySkeletal)
                         {
+                            long tBones = SkeletalSkinningProfiler.Begin();
                             _boneComps = boneComps;
                             CpuParallel.ForGraphOrRender(boneComps.Count, _updateBonesAt);
+                            SkeletalSkinningProfiler.End(SkeletalSkinningProfiler.Bucket.AnimMatricesBones, tBones);
                         }
                     }
                 }
@@ -2883,6 +2940,7 @@ namespace Virtual3D.World
             {
                 _animationMatricesInProgress = false;
                 FrameDefer.Run(FramePhase.AfterAnimationMatrices);
+                SkeletalSkinningProfiler.End(SkeletalSkinningProfiler.Bucket.AnimMatricesTotal, tAnim);
             }
         }
 
@@ -3125,7 +3183,8 @@ namespace Virtual3D.World
                 if (comp is SkeletalMeshComponent skeletal)
                 {
                     MeshPickUtility.EnsurePickSetup(skeletal);
-                    comp.WorldAABB = mesh.LocalAABB.Transform(MeshPickUtility.GetPickWorldMatrix(skeletal));
+                    // Same helper as ECS / GPU cull — bind LocalAABB alone can sit on the feet.
+                    comp.WorldAABB = MeshPickUtility.ComputeApproxWorldBoundsFromBones(skeletal, mesh);
                 }
                 else
                 {
@@ -3350,7 +3409,7 @@ namespace Virtual3D.World
             r.IsSkeletal = false;
             r.IsMoving = smc.Owner.Moving;
             r.IsStatic = smc.Owner.IsStatic || smc.Owner.PhysicsType == PhysicsType.Terrain;
-            r.MovementType = smc.Owner.MovementType;
+            r.MovementType = ResolveMovementType(smc.Owner);
             r.CastShadows = smc.CastShadows && smc.Owner.CastShadows;
             r.GpuInstanceGridCount = Math.Max(1, smc.GpuInstanceGridCount);
             r.GpuInstanceSpacing = smc.GpuInstanceSpacing > 1e-4f ? smc.GpuInstanceSpacing : 2.5f;
@@ -3371,12 +3430,16 @@ namespace Virtual3D.World
             r.IsSkeletal = true;
             r.IsMoving = skRoot.Moving;
             r.IsStatic = skRoot.IsStatic || skRoot.PhysicsType == PhysicsType.Terrain;
-            r.MovementType = skRoot.MovementType;
+            // Prefer owning GameNode (CharGuard1) — runtime mesh roots default Static and are not saved.
+            r.MovementType = ResolveMovementType(skRoot);
             r.BoneOffset = sk.BoneOffset;
             r.SkeletalComp = sk;
             r.CastShadows = skRoot.CastShadows;
             if (sk.Mesh != null)
+            {
                 r.WorldAABB = MeshPickUtility.ComputeApproxWorldBoundsFromBones(sk, sk.Mesh);
+                sk.WorldAABB = r.WorldAABB;
+            }
         }
 
         /// <summary>Thread-safe for distinct EntityIDs: refresh transform / material / AABB.</summary>
@@ -3396,7 +3459,7 @@ namespace Virtual3D.World
                 ref var r = ref ecs.Renderables[component.EntityID];
                 // Moving settle can change without HasMoved — always keep the flag current.
                 r.IsMoving = smc.Owner.Moving;
-                r.MovementType = smc.Owner.MovementType;
+                r.MovementType = ResolveMovementType(smc.Owner);
                 // RenderKind / materials / flags must sync every bake. Property edits only set
                 // Graph.IsDirty (not StructureDirty / HasMoved); skipping them left Raytraced
                 // stuck as Rasterizer in ECS so HasAnyRTNodes stayed false and hybrid never ran.
@@ -3445,10 +3508,14 @@ namespace Virtual3D.World
                 ref var transform = ref ecs.Transforms[component.EntityID];
                 if (transform.WorldMatrix != skWorld)
                 {
+                    // Exact matrix compare catches bake float noise every frame. Shadow serials
+                    // only bump on meaningful root motion (~2 cm / ~2°) so Dynamic chars do not
+                    // wipe CSM/spot caches or force VSM dynamic pages while idle-animating.
+                    bool shadowMoved = ShadowRootPoseMeaningfullyChanged(transform.WorldMatrix, skWorld);
                     transform.PrevMatrix = transform.WorldMatrix;
                     transform.WorldMatrix = skWorld;
                     transform.IsDirty = true;
-                    if (skRoot.CastShadows)
+                    if (skRoot.CastShadows && shadowMoved)
                         NotifyShadowPoseChanged(skRoot.MovementType);
                 }
                 ref var r = ref ecs.Renderables[component.EntityID];
@@ -3461,13 +3528,44 @@ namespace Virtual3D.World
                 r.IsSkeletal = true;
                 r.IsMoving = skRoot.Moving;
                 r.IsStatic = skRoot.IsStatic || skRoot.PhysicsType == PhysicsType.Terrain;
-                r.MovementType = skRoot.MovementType;
+                r.MovementType = ResolveMovementType(skRoot);
                 r.BoneOffset = sk.BoneOffset;
                 r.SkeletalComp = sk;
                 r.CastShadows = skRoot.CastShadows;
                 if (sk.Mesh != null)
+                {
                     r.WorldAABB = MeshPickUtility.ComputeApproxWorldBoundsFromBones(sk, sk.Mesh);
+                    sk.WorldAABB = r.WorldAABB;
+                }
             }
+        }
+
+        /// <summary>
+        /// MovementType for ECS: prefer an owning <see cref="GameNode"/> so CharGuard1 Dynamic
+        /// applies even when the skeletal mesh leaf still defaults to Static.
+        /// </summary>
+        private static MovementType ResolveMovementType(GraphNode node)
+        {
+            for (GraphNode? n = node; n != null; n = n.Parent as GraphNode)
+            {
+                if (n is GameNode)
+                    return n.MovementType;
+            }
+            return node.MovementType;
+        }
+
+        /// <summary>~2 cm translation or ~2° rotation — matches raster traditional-map invalidation.</summary>
+        private static bool ShadowRootPoseMeaningfullyChanged(Matrix4 prev, Matrix4 world)
+        {
+            Vector3 t0 = prev.ExtractTranslation();
+            Vector3 t1 = world.ExtractTranslation();
+            if ((t1 - t0).LengthSquared > 0.02f * 0.02f)
+                return true;
+
+            var q0 = prev.ExtractRotation();
+            var q1 = world.ExtractRotation();
+            float dot = MathF.Abs(q0.X * q1.X + q0.Y * q1.Y + q0.Z * q1.Z + q0.W * q1.W);
+            return dot < 0.9995f;
         }
 
         private void UpdateNodeLightsRecursive(GraphNode node, ECSRegistry ecs)

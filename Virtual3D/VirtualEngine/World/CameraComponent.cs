@@ -2,6 +2,7 @@ using Virtual3D.Draw;
 using OpenTK.Mathematics;
 using System;
 using System.ComponentModel;
+using Virtual3D.Core;
 using Virtual3D.UI;
 
 namespace Virtual3D.World
@@ -82,7 +83,34 @@ namespace Virtual3D.World
         public Matrix4 GetViewMatrix()
         {
             if (Owner == null) return Matrix4.Identity;
-            return Matrix4.Invert(Owner.WorldMatrix);
+
+            // Play reads this while Graph.UpdateAnimationMatrices may skip (!HasMoved) and
+            // leave a stale Identity WorldMatrix — FPS eye then sits at origin (editor grid
+            // underfoot, level floating in the distance). Always recompose from the root.
+            if (ProjectInfo.IsPlaySession)
+                EnsureOwnerWorldMatrix();
+
+            Matrix4 world = Owner.WorldMatrix;
+            if (MathF.Abs(world.Determinant) < 1e-12f)
+                return Matrix4.Identity;
+            try
+            {
+                return Matrix4.Invert(world);
+            }
+            catch (InvalidOperationException)
+            {
+                return Matrix4.Identity;
+            }
+        }
+
+        /// <summary>Recompose Owner world matrix from the scene root (full parent chain).</summary>
+        private void EnsureOwnerWorldMatrix()
+        {
+            if (Owner == null) return;
+            GraphNode root = Owner;
+            while (root.Parent is GraphNode parent)
+                root = parent;
+            root.UpdateWorldTransform(Matrix4.Identity);
         }
 
         public Matrix4 GetProjectionMatrix()

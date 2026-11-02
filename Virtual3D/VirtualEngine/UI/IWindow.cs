@@ -51,9 +51,16 @@ namespace Virtual3D.UI
             Size = new Vector2(Math.Max(Size.X, MinSize.X), Math.Max(Size.Y, MinSize.Y));
         }
 
-        /// <summary>Matches the rounded body drawn in <see cref="OnRender"/>.</summary>
-        public override float VisualCornerRadius =>
-            GameUI.CurrentTheme != null && GameUI.CurrentTheme.FlatChrome ? 12f : 8f;
+        /// <summary>Matches the body drawn in <see cref="OnRender"/>. Docked/tabbed panes are square.</summary>
+        public override float VisualCornerRadius
+        {
+            get
+            {
+                if (IsTabbed || IsDocked || IsDockedGuest)
+                    return 0f;
+                return GameUI.CurrentTheme != null && GameUI.CurrentTheme.FlatChrome ? 12f : 8f;
+            }
+        }
 
         /// <summary>Frost the scene before fill/outline so chrome is not in the capture.</summary>
         protected override bool PreRendersBackdropChildren => true;
@@ -868,6 +875,7 @@ namespace Virtual3D.UI
             if (!IsVisible) return;
             Vector2 absPos = GetAbsolutePosition();
             float radius = VisualCornerRadius;
+            bool dockedPane = IsTabbed || IsDocked || IsDockedGuest;
 
             // 1. Drop shadow — bottom/right overhang only. A full offset rounded rect of
             // Size fills the transparent BR AABB notch (other corners stay clear).
@@ -888,7 +896,11 @@ namespace Virtual3D.UI
                 titleBottom = bgTop;
             }
 
-            renderer.DrawRoundedRectGradientVertical(Vector2.Zero, Size, bgTop, bgBottom, radius);
+            // Docked panes fill the slot edge-to-edge (no floating rounded card look).
+            if (dockedPane || radius < 0.5f)
+                renderer.DrawRectGradientVertical(Vector2.Zero, Size, bgTop, bgBottom, null);
+            else
+                renderer.DrawRoundedRectGradientVertical(Vector2.Zero, Size, bgTop, bgBottom, radius);
 
             // 3. Title Bar / Tabs
             // Sharp title rects poke past the rounded body at the top corners — draw a

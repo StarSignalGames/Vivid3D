@@ -1,13 +1,13 @@
 === Bench GPU timing (EMA, low-rate) ===
-Time: 2026-10-28 15:11:28
-Scene: Amazon Depot, New York
+Time: 2026-11-02 16:40:00
+Scene: GClassTest1.scene
 Mode: Editor | Play=False
-FPS: 213.3
-Cull C: 5  NC: 8  BVH draws: 5  Pool: 13
-GPU Vis: 0.09 ms
-GPU Resolve: 0.57 ms
-GPU Deferred: 1.30 ms
+FPS: 473.0
+Cull C: 0  NC: 1  BVH draws: 1  Pool: 1
+GPU Vis: 0.02 ms
+GPU Resolve: 0.10 ms
+GPU Deferred: 0.04 ms
 GPU CSM: 0.00 ms
-Flux: meshlets=False cut=True ready=True jobs=0 orig=0 after=0 
+Flux: meshlets=True cut=True ready=True jobs=0 orig=0 after=0 below=1 fail=0 cook=0 installed=0 maxTris=512 th=2048
 
 Notes: Vis ≫ Resolve ⇒ triangle/draw bound. BVH draws ≪ NC ⇒ instanced merge OK.

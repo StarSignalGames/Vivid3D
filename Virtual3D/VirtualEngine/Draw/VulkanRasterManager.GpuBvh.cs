@@ -369,9 +369,12 @@ namespace Virtual3D.Draw
             {
                 uint meshIdx = _instanceDataList[i].MeshIndex;
                 Mesh? mesh = _globalMeshes.Count > (int)meshIdx ? _globalMeshes[(int)meshIdx] : null;
-                BoundingBox world = mesh != null
-                    ? mesh.LocalAABB.Transform(_instanceDataList[i].Model)
-                    : new BoundingBox(Vector3.Zero, Vector3.Zero);
+                // Prefer skeletal posed/bone world AABB — bind LocalAABB×Model often sits on the feet.
+                BoundingBox world = (uint)i < (uint)_instanceWorldCullAabb.Count
+                    ? _instanceWorldCullAabb[i]
+                    : mesh != null
+                        ? mesh.LocalAABB.Transform(_instanceDataList[i].Model)
+                        : new BoundingBox(Vector3.Zero, Vector3.Zero);
                 _bvhBoundsScratch.Add(world);
                 uint mat = _instanceDataList[i].MaterialIndex;
                 _bvhSrcInstanceScratch.Add(new CulledInstanceData
@@ -716,9 +719,11 @@ namespace Virtual3D.Draw
                     continue;
                 uint meshIdx = _instanceDataList[i].MeshIndex;
                 Mesh? mesh = _globalMeshes.Count > (int)meshIdx ? _globalMeshes[(int)meshIdx] : null;
-                _bvhBoundsScratch[i] = mesh != null
-                    ? mesh.LocalAABB.Transform(_instanceDataList[i].Model)
-                    : new BoundingBox(Vector3.Zero, Vector3.Zero);
+                _bvhBoundsScratch[i] = (uint)i < (uint)_instanceWorldCullAabb.Count
+                    ? _instanceWorldCullAabb[i]
+                    : mesh != null
+                        ? mesh.LocalAABB.Transform(_instanceDataList[i].Model)
+                        : new BoundingBox(Vector3.Zero, Vector3.Zero);
                 uint mat = _instanceDataList[i].MaterialIndex;
                 _bvhSrcInstanceScratch[i] = new CulledInstanceData
                 {

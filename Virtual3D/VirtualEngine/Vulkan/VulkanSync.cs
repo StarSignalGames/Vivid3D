@@ -32,8 +32,9 @@ namespace Virtual3D.Vulkan
         /// <summary>
         /// Returns the layout to use for a given transition endpoint. When unified layouts are on,
         /// internal layouts collapse to <see cref="ImageLayout.General"/>.
+        /// Use this for copy/blit/clear image-layout args so they match barrier endpoints.
         /// </summary>
-        internal static ImageLayout NormalizeLayout(ImageLayout layout)
+        public static ImageLayout NormalizeLayout(ImageLayout layout)
         {
             if (!UnifiedImageLayoutsEnabled) return layout;
             return layout switch

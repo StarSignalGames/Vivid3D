@@ -4494,6 +4494,8 @@ namespace Virtual3D.Draw
         /// Re-upload CPU vertex/index data for an already-imported mesh (same MeshId).
         /// Used by interactive editor overlays that call <see cref="Mesh.ReplaceGeometry"/>.
         /// </summary>
+        [ThreadStatic] static RTVertex[]? t_upsertScratch;
+
         public VulkanMeshResource UpsertImportedMesh(Mesh mesh)
         {
             if (mesh == null)
@@ -4512,25 +4514,46 @@ namespace Virtual3D.Draw
                     && vSize > 0
                     && iSize > 0)
                 {
-                    var rtVerts = new RTVertex[mesh.Vertices.Length];
-                    for (int i = 0; i < mesh.Vertices.Length; i++)
+                    int n = mesh.Vertices.Length;
+                    var scratch = t_upsertScratch;
+                    if (scratch == null || scratch.Length < n)
+                        t_upsertScratch = scratch = new RTVertex[n];
+
+                    // Dynamic streams: positions change every frame; other attribs stay.
+                    // First Upsert after import still needs a full fill (scratch may be empty).
+                    bool positionsOnly = mesh.DynamicVertexStream && res.IndexCount == (uint)mesh.Indices.Length;
+                    if (positionsOnly && res.VertexBuffer.MappedData != null)
                     {
-                        var v = mesh.Vertices[i];
-                        rtVerts[i] = new RTVertex
-                        {
-                            Pos = v.Position,
-                            Normal = v.PackedNormal,
-                            UV = v.UV,
-                            Tangent = v.PackedTangent,
-                            Color = v.PackedColor,
-                            BoneIndices = v.BoneIndices,
-                            BoneWeights = v.BoneWeights
-                        };
+                        // Read existing GPU verts into scratch once… expensive. Prefer write Pos only via mapped ptr.
+                        var mapped = (RTVertex*)res.VertexBuffer.MappedData;
+                        for (int i = 0; i < n; i++)
+                            mapped[i].Pos = mesh.Vertices[i].Position;
                     }
-                    fixed (RTVertex* pV = rtVerts)
-                        res.VertexBuffer.CopyFrom(pV, vSize);
-                    fixed (uint* pI = mesh.Indices)
-                        res.IndexBuffer.CopyFrom(pI, iSize);
+                    else
+                    {
+                        for (int i = 0; i < n; i++)
+                        {
+                            var v = mesh.Vertices[i];
+                            scratch[i] = new RTVertex
+                            {
+                                Pos = v.Position,
+                                Normal = v.PackedNormal,
+                                UV = v.UV,
+                                Tangent = v.PackedTangent,
+                                Color = v.PackedColor,
+                                BoneIndices = v.BoneIndices,
+                                BoneWeights = v.BoneWeights
+                            };
+                        }
+                        fixed (RTVertex* pV = scratch)
+                            res.VertexBuffer.CopyFrom(pV, vSize);
+                        if (!mesh.DynamicVertexStream)
+                        {
+                            fixed (uint* pI = mesh.Indices)
+                                res.IndexBuffer.CopyFrom(pI, iSize);
+                        }
+                    }
+
                     res.IndexCount = (uint)mesh.Indices.Length;
                     _meshCache[(mesh, false)] = res;
                     return res;
@@ -5173,6 +5196,7 @@ namespace Virtual3D.Draw
             }
             if (materials.Count > 0) { ulong size = (ulong)(materials.Count * sizeof(RTMaterialData)); if (_materialBuffer == null || _materialBuffer.Size < size) { _materialBuffer?.Dispose(); _materialBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, size, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit); } fixed (void* pM = materials.ToArray()) _materialBuffer.CopyFrom(pM, size); }
             if (geometryInfos.Count > 0) { ulong size = (ulong)(geometryInfos.Count * sizeof(RTGeometryInfo)); if (_geometryBuffer == null || _geometryBuffer.Size < size) { _geometryBuffer?.Dispose(); _geometryBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, size, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit); } fixed (void* pG = geometryInfos.ToArray()) _geometryBuffer.CopyFrom(pG, size); }
+            _lastBoneUploadCount = currentBoneOffset;
             return geoIndices;
         }
 
@@ -5211,22 +5235,7 @@ namespace Virtual3D.Draw
             for (int i = 0; i < lightCount; i++)
             {
                 var l = lightList[i];
-                _lightArray[i] = BuildRTLight(
-                    l.Owner?.WorldPosition ?? Vector3.Zero,
-                    l.Color,
-                    l.Intensity,
-                    l.Range,
-                    l.Direction,
-                    l.Type,
-                    l.InnerAngle,
-                    l.OuterAngle,
-                    l.CastShadows ? i : -1,
-                    Matrix4.Identity,
-                    Matrix4.Identity,
-                    l.EnableVolumetric,
-                    l.HasSpecular,
-                    l.CastShadows ? EngineSettings.ResolveShadowMapPixels(l.Type, l.ShadowResolution > 0 ? l.ShadowResolution : 1024) : 0,
-                    l.SourceRadius);
+                _lightArray[i] = BuildRTLightFromComponent(l, l.CastShadows ? i : -1, Matrix4.Identity, Matrix4.Identity);
             }
             ClearUnusedLights(lightCount);
             UploadLightBuffer();
@@ -5245,26 +5254,9 @@ namespace Virtual3D.Draw
                 if (l.Intensity <= 1e-5f)
                     continue;
                 var t = registry.Transforms[i];
-                var built = BuildRTLight(
-                    t.WorldMatrix.ExtractTranslation(),
-                    l.Color,
-                    l.Intensity,
-                    l.Range,
-                    l.Direction,
-                    l.Type,
-                    l.InnerAngle,
-                    l.OuterAngle,
-                    l.ShadowMapIdx,
-                    l.ShadowView,
-                    l.ShadowProj,
-                    l.EnableVolumetric,
-                    l.HasSpecular,
-                    l.CastShadows ? EngineSettings.ResolveShadowMapPixels(l.Type, l.ShadowResolution > 0 ? l.ShadowResolution : 1024) : 0,
-                    l.SourceRadius);
+                var built = BuildRTLightFromEcs(l, t.WorldMatrix);
                 if (l.SourceRadius == celestialSentinel)
                     built.Type = (int)Light3DType.Directional;
-                if (l.Type == Light3DType.Point && l.Mobility == LightMobility.Static && l.CastShadows && built.Pad2 == 0)
-                    built.PadRadius = 1f;
                 gathered.Add(built);
             }
 
@@ -5421,7 +5413,10 @@ namespace Virtual3D.Draw
             bool enableVolumetric,
             bool hasSpecular,
             int shadowResolution = 0,
-            float sourceRadius = 0f)
+            float sourceRadius = 0f,
+            bool softShadows = false,
+            SoftShadowsQuality softQuality = SoftShadowsQuality.Mid,
+            float shadowBias = 0f)
         {
             float invRes = shadowResolution > 0 ? 1.0f / shadowResolution : 0.0f;
             int pad2 = ComputeShadowPad2(type, shadowMapIdx);
@@ -5440,6 +5435,18 @@ namespace Virtual3D.Draw
                 dir *= 1f / MathF.Sqrt(dirLenSq);
             // Celestial sentinel must not become a penumbra radius.
             float radius = sourceRadius > 0f && sourceRadius < 1000f ? sourceRadius : 0f;
+            // PadRadius2 → GLSL _padRadius1 (soft tier). PadRadius3 → _padRadius2 (ShadowBias m).
+            float softTier = 0f;
+            if (softShadows)
+            {
+                softTier = softQuality switch
+                {
+                    SoftShadowsQuality.Low => 1f,
+                    SoftShadowsQuality.Mid => 2f,
+                    SoftShadowsQuality.High => 3f,
+                    _ => 2f
+                };
+            }
             return new RTLight
             {
                 ShadowView = shadowView,
@@ -5459,7 +5466,62 @@ namespace Virtual3D.Draw
                 ShadowTexelSizeY = invRes,
                 Pad2 = pad2,
                 SourceRadius = radius,
+                PadRadius2 = softTier,
+                PadRadius3 = shadowBias > 1e-6f ? shadowBias : 0f,
             };
+        }
+
+        private static RTLight BuildRTLightFromEcs(ELight l, Matrix4 worldMatrix)
+        {
+            var built = BuildRTLight(
+                worldMatrix.ExtractTranslation(),
+                l.Color,
+                l.Intensity,
+                l.Range,
+                l.Direction,
+                l.Type,
+                l.InnerAngle,
+                l.OuterAngle,
+                l.ShadowMapIdx,
+                l.ShadowView,
+                l.ShadowProj,
+                l.EnableVolumetric,
+                l.HasSpecular,
+                l.CastShadows
+                    ? EngineSettings.ResolveShadowMapPixels(l.Type, l.ShadowResolution > 0 ? l.ShadowResolution : 1024)
+                    : 0,
+                l.SourceRadius,
+                l.SoftShadows,
+                l.SoftShadowsQuality,
+                l.ShadowBias);
+            if (l.Type == Light3DType.Point && l.Mobility == LightMobility.Static && l.CastShadows && built.Pad2 == 0)
+                built.PadRadius = 1f;
+            return built;
+        }
+
+        private static RTLight BuildRTLightFromComponent(GameLight3D l, int shadowMapIdx, Matrix4 shadowView, Matrix4 shadowProj)
+        {
+            return BuildRTLight(
+                l.Owner?.WorldPosition ?? Vector3.Zero,
+                l.Color,
+                l.Intensity,
+                l.Range,
+                l.Direction,
+                l.Type,
+                l.InnerAngle,
+                l.OuterAngle,
+                shadowMapIdx,
+                shadowView,
+                shadowProj,
+                l.EnableVolumetric,
+                l.HasSpecular,
+                l.CastShadows
+                    ? EngineSettings.ResolveShadowMapPixels(l.Type, l.ShadowResolution > 0 ? l.ShadowResolution : 1024)
+                    : 0,
+                l.SourceRadius,
+                l.Smooth,
+                l.SoftShadowsQuality,
+                l.ShadowBias);
         }
 
         private void ClearUnusedLights(int activeCount)
@@ -5519,8 +5581,12 @@ namespace Virtual3D.Draw
 
             var renderables = new List<(NodeComponent component, AccelerationStructureKHR blas, uint sbtOffset, uint mask, SkeletalMeshComponent? skeletal)>(); 
             var geoIndices = CollectSceneData(graph, renderables);
-            ulong boneSize = (ulong)(MAX_BONES * sizeof(Matrix4)); if (_boneBuffer == null) _boneBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, boneSize, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
-            fixed (Matrix4* pB = _boneMatrices) _boneBuffer.CopyFrom(pB, boneSize);
+            ulong boneCapacity = (ulong)(MAX_BONES * sizeof(Matrix4));
+            if (_boneBuffer == null || _boneBuffer.Size < boneCapacity)
+                _boneBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, boneCapacity, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+            int uploadCount = Math.Max(_lastBoneUploadCount, 1);
+            ulong boneUploadBytes = (ulong)(uploadCount * sizeof(Matrix4));
+            fixed (Matrix4* pB = _boneMatrices) _boneBuffer.CopyFrom(pB, boneUploadBytes);
 
             var beginInfo = new CommandBufferBeginInfo { SType = StructureType.CommandBufferBeginInfo, Flags = CommandBufferUsageFlags.OneTimeSubmitBit };
             _ctx.Vk.BeginCommandBuffer(_renderCommandBuffer, &beginInfo);
@@ -5653,22 +5719,7 @@ namespace Virtual3D.Draw
             for (int i = 0; i < lightCount; i++)
             {
                 var l = activeLightsForGraph[i];
-                _lightArray[i] = BuildRTLight(
-                    l.Owner?.WorldPosition ?? Vector3.Zero,
-                    l.Color,
-                    l.Intensity,
-                    l.Range,
-                    l.Direction,
-                    l.Type,
-                    l.InnerAngle,
-                    l.OuterAngle,
-                    l.CastShadows ? i : -1,
-                    Matrix4.Identity,
-                    Matrix4.Identity,
-                    l.EnableVolumetric,
-                    l.HasSpecular,
-                    l.CastShadows ? EngineSettings.ResolveShadowMapPixels(l.Type, l.ShadowResolution > 0 ? l.ShadowResolution : 1024) : 0,
-                    l.SourceRadius);
+                _lightArray[i] = BuildRTLightFromComponent(l, l.CastShadows ? i : -1, Matrix4.Identity, Matrix4.Identity);
             }
             ClearUnusedLights(lightCount);
             UploadLightBuffer();
@@ -5725,9 +5776,10 @@ namespace Virtual3D.Draw
 
         public unsafe void UpdateBoneMatrices(ECSRegistry registry)
         {
-            // Update Bone Matrices for the entire frame
-            // Store previous bone matrices before updating
-            Array.Copy(_boneMatrices, _prevBoneMatrices, MAX_BONES);
+            long t0 = Virtual3D.Core.SkeletalSkinningProfiler.Begin();
+            // Store previous bone matrices before updating (only the live prefix).
+            int prevUsed = Math.Max(_lastBoneUploadCount, 1);
+            Array.Copy(_boneMatrices, _prevBoneMatrices, prevUsed);
 
             int nextBoneOffset = 0;
             for (int i = 0; i < registry.EntityCount; i++)
@@ -5758,27 +5810,74 @@ namespace Virtual3D.Draw
                 }
             }
 
-            ulong boneBufferSize = (ulong)(MAX_BONES * sizeof(Matrix4)); 
-            if (_boneBuffer == null || _boneBuffer.Size < boneBufferSize)
+            // Upload only the used bone prefix (3×100 ≪ MAX_BONES 4096). Full coherent
+            // rewrite every frame was ~256 KB of host-visible traffic for nothing.
+            int uploadCount = Math.Max(nextBoneOffset, 1);
+            _lastBoneUploadCount = uploadCount;
+            ulong boneCapacity = (ulong)(MAX_BONES * sizeof(Matrix4));
+            ulong boneUploadBytes = (ulong)(uploadCount * sizeof(Matrix4));
+            if (_boneBuffer == null || _boneBuffer.Size < boneCapacity)
             {
                 _boneBuffer?.Dispose();
-                _boneBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, boneBufferSize, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+                _boneBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, boneCapacity, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
             }
-            fixed (Matrix4* pB = _boneMatrices) _boneBuffer.CopyFrom(pB, boneBufferSize);
+            fixed (Matrix4* pB = _boneMatrices) _boneBuffer.CopyFrom(pB, boneUploadBytes);
+            Virtual3D.Core.SkeletalSkinningProfiler.End(
+                Virtual3D.Core.SkeletalSkinningProfiler.Bucket.UploadBoneBuffer, t0);
         }
+
+        private int _lastBoneUploadCount;
+
+        /// <summary>Vertices dispatched by the last <see cref="RecordRasterSkeletalSkinning"/> call (0 if skipped).</summary>
+        public int LastRasterSkinVertexCount { get; private set; }
+        /// <summary>Skeletal instances skinned on the last raster skin pass.</summary>
+        public int LastRasterSkinInstanceCount { get; private set; }
+        /// <summary>How many times raster skinning was entered this frame (must stay ≤1).</summary>
+        public int LastRasterSkinPassCount { get; private set; }
+        private int _rasterSkinPassFrame = -1;
 
         /// <summary>
         /// GPU skinning for raster-only skeletal meshes. Recorded on the async compute queue so the
         /// graphics queue never needs a separate RT submit (which deadlocked editor drag-drop).
         /// </summary>
+        public void InvalidateFrozenBindPoseSkin()
+        {
+            foreach (var kv in _skeletalInstanceCache)
+            {
+                if (kv.Value != null)
+                    kv.Value.FrozenBindPoseSkinValid = false;
+            }
+        }
+
         public void RecordRasterSkeletalSkinning(CommandBuffer cmd, ECSRegistry registry, int frameIdx, bool copyPickReadback)
         {
+            long tSkin = Virtual3D.Core.SkeletalSkinningProfiler.Begin();
+            try
+            {
             if (_skinningPipeline.Handle == 0) { EngineDiagnostics.PrintEditor("[VulkanRT] _skinningPipeline.Handle == 0"); return; }
             if (_boneBuffer == null) { EngineDiagnostics.PrintEditor("[VulkanRT] _boneBuffer == null"); return; }
+
+            if (_rasterSkinPassFrame != frameIdx)
+            {
+                _rasterSkinPassFrame = frameIdx;
+                LastRasterSkinPassCount = 0;
+                LastRasterSkinVertexCount = 0;
+                LastRasterSkinInstanceCount = 0;
+            }
+            LastRasterSkinPassCount++;
+            // Early-shadow CB + main CB must not both ping-pong/skin the same frame.
+            if (LastRasterSkinPassCount > 1)
+            {
+                EngineDiagnostics.PrintEditor("[VulkanRT] Raster skeletal skin skipped (already skinned this frame).");
+                return;
+            }
 
             _skinningSetIndex = 0;
             var processed = new HashSet<SkeletalMeshComponent>();
             bool anySkinned = false;
+            int vertTotal = 0;
+            int instTotal = 0;
+            bool freezeBind = GameRenderer.DebugBindPoseNoSkinning;
 
             for (int i = 0; i < registry.EntityCount; i++)
             {
@@ -5809,6 +5908,14 @@ namespace Virtual3D.Draw
                     EngineDiagnostics.PrintEditor("[VulkanRT] sk not in _skeletalInstanceCache!");
                     continue;
                 }
+
+                // Debug: after one rest-pose skin, reuse CurrentBuffer (no per-frame dispatch).
+                if (freezeBind && inst.FrozenBindPoseSkinValid)
+                    continue;
+
+                // Same frame already skinned (shadow early CB) — do not flip again.
+                if (inst.LastRasterSkinFrame == frameIdx)
+                    continue;
 
                 inst.CurrentBufferIndex = (inst.CurrentBufferIndex + 1) % 2;
                 var mesh = sk.Mesh!;
@@ -5841,8 +5948,17 @@ namespace Virtual3D.Draw
                 _ctx.Vk.CmdPushConstants(cmd, _skinningPipelineLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(SkinningPushConstants), &push);
                 _ctx.Vk.CmdDispatch(cmd, (push.VertexCount + 255) / 256, 1, 1);
                 inst.LastRasterSkinFrame = frameIdx;
+                if (freezeBind)
+                    inst.FrozenBindPoseSkinValid = true;
                 anySkinned = true;
+                vertTotal += mesh.Vertices.Length;
+                instTotal++;
             }
+
+            LastRasterSkinVertexCount = vertTotal;
+            LastRasterSkinInstanceCount = instTotal;
+            Virtual3D.Core.SkeletalSkinningProfiler.NoteSkinDispatch(
+                instTotal, vertTotal, LastRasterSkinPassCount);
 
             if (!anySkinned)
                 return;
@@ -5898,6 +6014,12 @@ namespace Virtual3D.Draw
                 DstAccessMask = AccessFlags.ShaderReadBit
             };
             VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 1, &vtxBarrier, 0, null, 0, null);
+            }
+            finally
+            {
+                Virtual3D.Core.SkeletalSkinningProfiler.End(
+                    Virtual3D.Core.SkeletalSkinningProfiler.Bucket.RecordGpuSkin, tSkin);
+            }
         }
 
         public void RenderECS(ECSWorld world, Matrix4 view, Matrix4 proj, Vector3 camPos, float near, float far, List<PostProcess>? postProcesses = null, CameraComponent? camera = null, bool submit = true, bool record = true, int frameIdx = -1)
@@ -6466,22 +6588,7 @@ namespace Virtual3D.Draw
                 {
                     var l = world.Registry.Lights[i];
                     var t = world.Registry.Transforms[i];
-                    activeLights.Add(BuildRTLight(
-                        t.WorldMatrix.ExtractTranslation(),
-                        l.Color,
-                        l.Intensity,
-                        l.Range,
-                        l.Direction,
-                        l.Type,
-                        l.InnerAngle,
-                        l.OuterAngle,
-                        l.ShadowMapIdx,
-                        l.ShadowView,
-                        l.ShadowProj,
-                        l.EnableVolumetric,
-                        l.HasSpecular,
-                        l.CastShadows ? EngineSettings.ResolveShadowMapPixels(l.Type, l.ShadowResolution > 0 ? l.ShadowResolution : 1024) : 0,
-                        l.SourceRadius));
+                    activeLights.Add(BuildRTLightFromEcs(l, t.WorldMatrix));
                 }
             }
 

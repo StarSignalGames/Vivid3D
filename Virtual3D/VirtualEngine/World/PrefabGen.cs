@@ -15,6 +15,7 @@ namespace Virtual3D.World
             ProceduralPrimitiveType.Torus => CreateTorus(),
             ProceduralPrimitiveType.Capsule => CreateCapsule(),
             ProceduralPrimitiveType.Pyramid => CreatePyramid(),
+            ProceduralPrimitiveType.Grid => CreateGrid(),
             _ => null
         };
 
@@ -158,6 +159,19 @@ namespace Virtual3D.World
             var node = new GraphNode { Name = "Plane", ProceduralPrimitive = ProceduralPrimitiveType.Plane };
             var meshComp = new StaticMeshComponent();
             meshComp.Mesh = new Mesh(vertices, indices);
+            meshComp.Material = new MaterialPBR();
+            node.AddComponent(meshComp);
+            return node;
+        }
+
+        /// <summary>
+        /// Subdivided XZ grid (single mesh). Default 16×16 quads spanning <paramref name="size"/>.
+        /// </summary>
+        public static GraphNode CreateGrid(int segmentsX = 16, int segmentsZ = 16, float size = 6.0f)
+        {
+            var node = new GraphNode { Name = "Grid", ProceduralPrimitive = ProceduralPrimitiveType.Grid };
+            var meshComp = new StaticMeshComponent();
+            meshComp.Mesh = Mesh.CreateGrid(segmentsX, segmentsZ, size, size);
             meshComp.Material = new MaterialPBR();
             node.AddComponent(meshComp);
             return node;

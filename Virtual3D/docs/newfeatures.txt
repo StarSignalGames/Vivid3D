@@ -1,3 +1,22 @@
+11/2026 - ResonanceLang VS Code/Cursor extension + ResonanceLsp (diagnostics, completions, hover, outline, go-to-def); pack.ps1 → VSIX
+11/2026 - Mesh.CreateGrid / PrefabGen.CreateGrid + Create > Grid primitive
+11/2026 - Resonance GClass/GStruct: Vulkan compute from GProcess + helpers; CPU fallback; Wave demo
+11/2026 - Resonance AST→CLR: .rl methods compile to dynamic delegates (no bytecode); FPS Update prefers AOT
+11/2026 - Resonance C[Type] CLR inheritance only (`class Foo < C[FPSController]`); bare globals via CLR catalog; Maths Quaternion
+11/2026 - Resonance RlFpsController + fpscontroller.mod; HostBridge + cached global CLR statics (PlayerBag/GameInput)
+11/2026 - ResonanceScript Editor hub card: Modules/Scripts tree + RL/host IntelliSense (chained members)
+11/2026 - ResonanceTests §4 Host/Bridge + Language This/List/Foreach; ResDesign docs for bridge/foreach/List/RlReflect
+11/2026 - ResonanceLang foreach + List/Array; HostBridge wraps any C# IEnumerable (Children, lists, arrays…)
+11/2026 - ResonanceLang RlReflect: full reflection for script editor (completions, outline, semantic diagnostics + HostBridge members)
+11/2026 - ResonanceLang: `this` keyword (alias of self) for instance/host members via HostBridge
+11/2026 - Resonance CsReflectBridge: RL GameNode/Component host reflection + Maths Vec/Matrix ↔ OpenTK at boundary
+11/2026 - Resonance EditorWindow: .editormod + declarative ui…end (chrome/toolbar/hsplit/bind/on_click); Gui+Editor packs; menus MyGame/…
+11/2026 - VirtualEngine mods/Node + RlGameNode/Component/Interaction bridges; .rl drag-drop; RLTests demo scenes
+11/2026 - VirtualEngine mods/Maths: Vec2/3/4 + Matrix3/4 with full operator overloads; ResonanceEngine.CreateRuntime; ResonanceTests section 3 Engine
+11/2026 - ResonanceRT: instance runtime Run/Load/Call; ResonanceTests menu (35 feature .rl scripts)
+11/2026 - ResonanceLang: Syntax.txt + Code Examples.md; lexer (Token/Lexer/Resonance.Lex) for .rl keyword…end language
+11/2026 - ResDesign/Language.txt: ResonanceLang feature map, modern game-script research notes, open design questions
+11/2026 - ResonanceLang: empty net11.0 class library for the custom scripting language (Virtual3D/ResonanceLang; in Virtual3D.slnx)
 10/2026 - State HFSM v2: Entry/Exit/Any/Conduit/Alias/History/Final/Parallel; AfterDelay+Guard triggers; top-down Flow pins
 10/2026 - GraphNode.Tags: editor/scene alias for GameplayTags; tags now serialize in .scene files
 10/2026 - State Editor (HFSM): GameSubState + .stm assets + StateMachineComponent on GameNodes; IWindow editor (Hub / S3DEditor); OnComplete weights + SendEvent interrupts

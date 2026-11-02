@@ -7,6 +7,101 @@ Newest sections at the top. Keep entries short and concrete.
 
 
 ---------------------------------------------------------------------------
+    Resonance scripting (VirtualEngine.Resonance)
+---------------------------------------------------------------------------
+GClass / GStruct (GPU compute):
+  GStruct — plain GPU data layout (fields). GClass — List T Buf Read|Write
+  buffers + GProcess(count, …uniforms) + helper func methods.
+  Process(n, …) from CPU RL: emit GLSL → SPIR-V (VulkanShaderCompiler) →
+  one-shot compute via RlGpuVulkanDispatch; CPU fallback if no device.
+  Built-ins: Vec2/3/4, Matrix3/4, float/int/bool; implicit index = invocation id.
+  Helpers compile into the same compute shader.
+  Mesh.CreateGrid / PrefabGen.CreateGrid + Create > Grid.
+  Dynamic mesh deformation (any project): Mesh.ApplyDynamicVertexPositions /
+    ApplyDynamicVertexPositionsPacked + CommitDynamicVertexStream (host-visible VB).
+  GraphNode HostBridge: EnsureGridMesh, GetMeshVertexPositions,
+    SetMeshVertexPositions / SetMeshVertexPositionsPacked,
+    SetMeshFromComputeWrite(gclass, bufferName), SetComputeWriteUnpack(gclass, bool).
+  GClass: per-instance Process buffers + unpack flag; CachedGlsl + SSBOs;
+    async 1-frame-lag dispatch; CPU Process re-packs Writes onto that instance.
+
+Engine .mod packs live under VirtualEngine/mods/ (copied beside the engine
+assembly). Editor/engine load ONLY these packs — never ResonanceTests project mods.
+
+  Maths: Vec2/3/4, Matrix3/4 with operator overloads
+  Node:  GameNode, GameComponent, NodeInteraction (virtual hooks for .rl override)
+
+  ResonanceEngine.GetModsDirectory()  — engine mods root
+  ResonanceEngine.CreateRuntime(extraRoots…)  — ResonanceRT with engine packs preloaded
+  ResonanceSession.Current            — editor/play host; print → EngineDiagnostics
+  ResonanceSession.BindProject(path)  — on project open: scan tree for *.mod packages
+                                      (mods/Package/*.mod or any package folder), preload
+                                      engine + project mods; .rl loads second on demand
+  ResonanceSession.Update()           — ~2s hot-reload of .mod/.rl (rebuild RT + rebind)
+
+Bridges (scene types): RlGameNode, RlFpsController, RlGameComponent, RlNodeInteraction
+  ScriptPath + ClassName + ScriptPropsJson; lifecycle = C# GameNode/FPS parity.
+  Play E → NodeInteractionSystem.InvokeClicked → RlNodeInteraction.Clicked → RL.
+
+Drop .rl like .cs: GameNode → RlGameNode; FPSController → RlFpsController;
+  GameComponent / NodeInteraction → attach on tree node (multiple of the same kind OK).
+  Inheritance: `class Foo < GameNode`, or `class Bar < C[FPSController]` (CLR base only —
+  HostBridge instance members + override virtuals; `base.Method` without RL re-entry).
+
+C[Type] is inheritance-only (`class X < C[GameNode]`). Bare names like PlayerBag / GameInput
+  fall through LookupName to ResonanceClrTypeResolver (eager O(1) simple-name cache).
+  Maths Quaternion + Matrix4.Extract*/CreateFromQuaternion for aim/carry maths.
+
+Runtime hot path (RlFpsController.Update): syncProps=false (no Push/Pull/JSON);
+  struct RlValue (unboxed number/bool); Environment + arg-list pools; method-lookup cache;
+  CsReflectBridge static member cache + compiled instance getters; CLR name cache on Interpreter.
+
+AST→CLR (no bytecode): RlIlCompiler lowers method ASTs to expression-tree delegates
+  stored on RlClassType.CompiledMethods. TryCallMethod / RlFpsController prefer compiled
+  Update/Stop/GetTargetMoveSpeed/SnapAimToHip. RlAotOps handles fields/peers/host/base;
+  ResonanceSession recompiles on runtime rebuild + each .rl Load.
+
+Properties editor: [RL GameNode] / [RL Component] sections for RL fields
+  (float/bool/string, Maths Vec2/3/4, typed `MyOtherGameNode mut Test` node refs).
+  Node-ref slots accept that RL class or subclass from the scene tree; RL can
+  read/write the linked instance fields (e.g. Test.Pulse).
+
+CsReflectBridge (ResonanceSession HostBridge): cached reflection of C# host
+  members on RlObject.Host (GameNode/GameComponent/NodeInteraction). Ceilings at
+  GameObject. RlMathInterop converts Maths Vec2/3/4 + Matrix3/4 ↔ OpenTK only when
+  crossing host get/set/invoke (e.g. Position = new Vec3(20,50,30)).
+  Unqualified RL calls (Move/AddTag/LookAt) and base.* resolve via HostBridge after
+  RL methods miss. Instance/host fields beat import package names (NodeInteraction
+  host node: prefer GetOwnerNode() — `Node` clashes with `import Node`).
+  `self` and `this` are the same receiver (RL fields/methods + HostBridge).
+  Editor native: set_menu (EditorWindow). No node_* scene natives.
+
+Script editor reflection (ResonanceLang.Reflection.RlReflect / Resonance.Analyze):
+  rt.Reflect.GetMembers / GetCompletions / Analyze — merges RL types with
+  IRlHostBridge.TryListMembers (CsReflectBridge catalogs GameNode/Component/…).
+  TryResolveMemberChain — myNode.myOtherNode.Field IntelliSense across RL + host.
+  Diagnostics carry SourceSpan + codes (RL2xxx semantic). OutlineSymbols for
+  class/field/method outline.
+
+  Hub: ResonanceScript Editor (SResonanceScriptEditor) — Modules (.mod), Scripts
+  (.rl), Editor Modules (.editormod); ICodeView + RlCodeSemanticAnalyzer /
+  ResonanceHighlighter. EnsureAllProjectScriptsLoaded() fills the catalog.
+
+Collections / foreach:
+  `[a,b]` / `new List()` / `new Array(...)` — RL List (mutable) or Array (fixed).
+  `foreach (T? name in expr) … end` — iterates List/Array and any host
+  IEnumerable (List&lt;T&gt;, arrays, Children, GraphChildren, …) via
+  RlHostSequence. Optional type filter skips non-matching elements
+  (e.g. foreach(GameNode c in this.Children) skips components).
+
+Content browser: .rl / .mod → ProceduralIcons.ResonanceScript32 (teal wave).
+
+Demo: C:\GameProjects\RLTests — HostReflectDemo + rl_reflect_*.scene suite
+  (props, methods, flags, LookAt+up, WorldMatrix, peers, hierarchy, component,
+  interaction, stress, roundtrip). README lists each scene.
+
+
+---------------------------------------------------------------------------
     Editor shell content inset (GameUI)
 ---------------------------------------------------------------------------
 When IStateHost.UseCustomShellChrome is on, GameUI draws IEditorShellTitleBar

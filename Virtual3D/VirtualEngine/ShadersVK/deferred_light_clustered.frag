@@ -429,31 +429,25 @@ vec3 ShadowPoint(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
     float receiverDistance = length(fromLight);
     if (receiverDistance <= 1e-5 || receiverDistance >= SoftShadowPointCubeFar(range))
         return vec3(1.0);
-    vec3 dir = PointShadowFaceDir(fromLight / receiverDistance, invResolution);
     int sm = light.ShadowMapIdx;
-
-    float shadowFar = SoftShadowPointCubeFar(range);
-    float biasWorld = PointShadowBias(fromLight, receiverDistance, invResolution);
-    float zReceiver = max(receiverDistance - biasWorld, 0.0) / shadowFar;
-    float dDyn = textureLod(uShadowMaps[nonuniformEXT(sm)], dir, 0.0).r;
-    float d = dDyn;
-    // _padRadius0 > 0: this static point light has a cached world cube plus a mover cube.
-    if (light._padRadius0 > 0.5)
-        d = min(d, textureLod(uShadowMapsStatic[nonuniformEXT(sm)], dir, 0.0).r);
-    // Undefined cube memory is 0 and would black the light. A real caster stores > 0.
-    if (d <= 0.0)
-        d = 1.0;
-    float opaqueVis = zReceiver <= d ? 1.0 : 0.0;
-    float edgeFade = 1.0 - smoothstep(shadowFar * 0.82, shadowFar, receiverDistance);
-    opaqueVis = mix(1.0, opaqueVis, edgeFade);
+    // _padRadius0 > 0: static+mover split. _padRadius1 = soft tier. _padRadius2 = ShadowBias (m).
+    bool useStatic = light._padRadius0 > 0.5;
+    float softTier = clamp(light._padRadius1, 0.0, 3.0);
+    float userBias = max(light._padRadius2, 0.0);
+    float lightRadius = SoftShadowEffectiveLightRadius(light.SourceRadius, range);
+    float opaqueVis = SoftShadowPointCubePcss(
+        uShadowMaps[nonuniformEXT(sm)],
+        fromLight, range, invResolution, lightRadius, softTier,
+        uShadowMapsStatic[nonuniformEXT(sm)], useStatic, userBias, N);
     // Optional soft floor (Tools → Settings → Lighting → Soft Shadow Umbra Floor).
     opaqueVis = ApplySoftUmbraFloor(opaqueVis);
     if (opaqueVis <= 0.001)
         return vec3(0.0);
     // Split cubes keep the color map white. Sampling that 16-bit cube is a full extra fetch.
-    if (light._padRadius0 > 0.5)
+    if (useStatic)
         return vec3(opaqueVis);
 
+    vec3 dir = PointShadowFaceDir(fromLight / max(receiverDistance, 1e-5), invResolution);
     vec3 T = texture(uShadowColorMaps[nonuniformEXT(sm)], dir).rgb;
     float lum = max(dot(T, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
     vec3 chroma = T / lum;
@@ -489,9 +483,10 @@ float Shadow2D(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
     }
     vec2 texelSize = vec2(light.ShadowTexelSizeX, light.ShadowTexelSizeY);
     float lightRadius = SoftShadowEffectiveLightRadius(light.SourceRadius, max(light.Range, 1.0));
+    float softTier = clamp(light._padRadius1, 0.0, 3.0);
     float vis = SoftShadowMap2DPcss(
         uShadowMaps2D[nonuniformEXT(light.ShadowMapIdx)],
-        projCoords, bias, texelSize, lightRadius, viewDepth);
+        projCoords, bias, texelSize, lightRadius, viewDepth, softTier);
     return ApplySoftUmbraFloor(vis);
 }
 

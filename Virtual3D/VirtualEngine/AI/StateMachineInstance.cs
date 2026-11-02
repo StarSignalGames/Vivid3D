@@ -147,14 +147,18 @@ namespace Virtual3D.AI
                 return;
             }
 
-            if (_pendingCompleteFromId != null)
+            // Drain Completes in one tick. Exit nodes only queue the parent Complete —
+            // without this loop a parallel sibling can overwrite that pending id next
+            // frame and leave the machine stranded (LookAround → Exit → hang in Idle anim).
+            int completeGuard = 0;
+            while (_pendingCompleteFromId != null && completeGuard++ < 16)
             {
                 string from = _pendingCompleteFromId;
                 _pendingCompleteFromId = null;
                 if (TryPickOnComplete(from, out string? toId) && toId != null)
                 {
                     TransitionTo(toId);
-                    return;
+                    continue;
                 }
 
                 // Final / Exit with no edge: bubble complete to parent composite
@@ -162,9 +166,11 @@ namespace Virtual3D.AI
                 if (fromNode?.Kind is StateNodeKind.Final or StateNodeKind.Exit
                     && !string.IsNullOrEmpty(fromNode.ParentId))
                 {
-                    RequestComplete(fromNode.ParentId!);
-                    return;
+                    _pendingCompleteFromId = fromNode.ParentId;
+                    continue;
                 }
+
+                break;
             }
 
             while (_pendingEvents.Count > 0)
@@ -301,18 +307,21 @@ namespace Virtual3D.AI
 
         private StateMachineTransitionDef PickWeighted(List<StateMachineTransitionDef> matches)
         {
-            if (matches.Count == 1) return matches[0];
+            // Weight ≤ 0 means disabled (e.g. Search parked at weight 0).
+            var live = matches.Where(t => t.Weight > 0f).ToList();
+            if (live.Count == 0) return matches[0];
+            if (live.Count == 1) return live[0];
             float total = 0f;
-            for (int i = 0; i < matches.Count; i++)
-                total += Math.Max(0.0001f, matches[i].Weight);
+            for (int i = 0; i < live.Count; i++)
+                total += live[i].Weight;
             float roll = NextFloat() * total;
             float acc = 0f;
-            for (int i = 0; i < matches.Count; i++)
+            for (int i = 0; i < live.Count; i++)
             {
-                acc += Math.Max(0.0001f, matches[i].Weight);
-                if (roll <= acc) return matches[i];
+                acc += live[i].Weight;
+                if (roll <= acc) return live[i];
             }
-            return matches[^1];
+            return live[^1];
         }
 
         private string? ResolveDestination(string targetId)
@@ -512,8 +521,13 @@ namespace Virtual3D.AI
             for (int i = _activeChain.Count - 1; i >= common; i--)
                 ExitNode(_activeChain[i]);
 
-            // Leaving a parallel clears region chains
-            _parallelChains.Clear();
+            // Leaving a parallel must Exit region leaves (timers / NavAgent), not just drop them.
+            if (_parallelChains.Count > 0)
+            {
+                foreach (var kv in _parallelChains.ToList())
+                    ExitChain(kv.Value);
+                _parallelChains.Clear();
+            }
 
             _activeChain.Clear();
             _activeChain.AddRange(newChain);

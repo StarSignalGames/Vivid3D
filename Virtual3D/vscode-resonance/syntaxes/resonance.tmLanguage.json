@@ -1,0 +1,107 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Resonance",
+  "scopeName": "source.resonance",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#functions" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.block.resonance",
+          "begin": "##",
+          "end": "##"
+        },
+        {
+          "name": "comment.line.number-sign.resonance",
+          "match": "#.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.resonance",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.resonance",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.resonance",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.resonance",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.resonance",
+          "match": "\\b\\d+(\\.\\d+)?([eE][+-]?\\d+)?\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.resonance",
+          "match": "\\b(if|elif|else|end|foreach|match|when|return|throw|try|catch|finally|await|and|or|not|in|is|of)\\b"
+        },
+        {
+          "name": "keyword.other.resonance",
+          "match": "\\b(module|import|as|class|enum|func|mut|virtual|override|property|get|set|new|self|this|base|operator|ui|print)\\b"
+        },
+        {
+          "name": "constant.language.resonance",
+          "match": "\\b(true|false|null)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "entity.name.type.resonance",
+          "match": "\\b(List|Array|float|int|bool|string)\\b"
+        },
+        {
+          "name": "entity.name.type.class.resonance",
+          "match": "\\b([A-Z][A-Za-z0-9_]*)\\b"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "entity.name.function.resonance",
+          "match": "\\b([a-z_][A-Za-z0-9_]*)\\s*(?=\\()"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.resonance",
+          "match": "(==|!=|<=|>=|<|>|\\+|\\-|\\*|/|%|=|\\.\\.\\.|\\.\\.)"
+        }
+      ]
+    }
+  }
+}

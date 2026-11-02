@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
+using OpenTK.Windowing.GraphicsLibraryFramework;
 using Virtual3D.Core;
 
 namespace Virtual3D.Input
@@ -88,6 +90,12 @@ namespace Virtual3D.Input
             }
         }
 
+        /// <summary>
+        /// When true, the next LightWindow mouse sample re-baselines screen position so a
+        /// Grabbed/pointer-lock transition does not become a huge look yaw (esp. Wayland).
+        /// </summary>
+        public static bool ResetScreenMouseBaseline { get; set; }
+
         /// <summary>Switch mouse mode and sync the host cursor immediately.</summary>
         public static void SetMouseMode(MouseMode mode, IStateHost? host = null)
         {
@@ -95,7 +103,19 @@ namespace Virtual3D.Input
             // Game look needs host grab / warp. Leaving SuppressHostCursorGrab true after
             // main-menu Exit→Play confines deltas to the screen and clamps yaw.
             if (mode == MouseMode.Game)
+            {
                 SuppressHostCursorGrab = false;
+                // Pointer-lock / Grabbed recenters the cursor — swallow that teleport as look.
+                ResetScreenMouseBaseline = true;
+                SuppressMouseDeltaFrames = Math.Max(SuppressMouseDeltaFrames, 4);
+                // Drop any keys held from editor UI / focus so WASD cannot phantom-drive.
+                ClearDigitalInput();
+                SuppressGameplayInputFrames = Math.Max(SuppressGameplayInputFrames, 8);
+                MouseDeltaX = 0f;
+                MouseDeltaY = 0f;
+                ScreenMouseDeltaX = 0f;
+                ScreenMouseDeltaY = 0f;
+            }
             SuppressLookDeltaInGuiMode();
             SyncHostCursor(host ?? GameManager.StateHost);
         }
@@ -158,7 +178,48 @@ namespace Virtual3D.Input
         public static bool[] Keys = new bool[(int)OpenTK.Windowing.GraphicsLibraryFramework.Keys.LastKey];
         private static bool[] _prevKeys = new bool[(int)OpenTK.Windowing.GraphicsLibraryFramework.Keys.LastKey];
 
+        /// <summary>
+        /// Named GLFW keys only. Do NOT poll every int in 0..LastKey — that range is sparse and
+        /// invalid codes have returned false positives on Linux/Wayland (phantom WASD / spin-off).
+        /// </summary>
+        private static readonly OpenTK.Windowing.GraphicsLibraryFramework.Keys[] PollKeys =
+            Enum.GetValues<OpenTK.Windowing.GraphicsLibraryFramework.Keys>()
+                .Where(k => (int)k >= 0 && (int)k < (int)OpenTK.Windowing.GraphicsLibraryFramework.Keys.LastKey)
+                .Distinct()
+                .ToArray();
+
+        /// <summary>Frames to ignore WASD/look after Play (focus / pointer-lock settle).</summary>
+        public static int SuppressGameplayInputFrames { get; set; }
+
         public static float DeltaTime;
+
+        /// <summary>
+        /// Sample keyboard into <see cref="Keys"/>. Clears first, then writes only named key codes.
+        /// Safe on Windows and Linux.
+        /// </summary>
+        public static void PollKeyboard(KeyboardState keyboard)
+        {
+            Array.Clear(Keys);
+            for (int i = 0; i < PollKeys.Length; i++)
+            {
+                var key = PollKeys[i];
+                int idx = (int)key;
+                Keys[idx] = keyboard.IsKeyDown(key);
+            }
+        }
+
+        /// <summary>Zero key + mouse button state (call when entering Play so UI clicks don't stick).</summary>
+        public static void ClearDigitalInput()
+        {
+            Array.Clear(Keys);
+            Array.Clear(_prevKeys);
+            Array.Clear(MouseButtons);
+            Array.Clear(_prevMouseButtons);
+            MouseDeltaX = 0f;
+            MouseDeltaY = 0f;
+            ScreenMouseDeltaX = 0f;
+            ScreenMouseDeltaY = 0f;
+        }
 
         public static Func<string>? GetClipboardFunc;
         public static Action<string>? SetClipboardAction;
@@ -295,7 +356,7 @@ namespace Virtual3D.Input
 
         public static OpenTK.Mathematics.Vector2 GetMovement()
         {
-            if (BlocksGameplayInput)
+            if (BlocksGameplayInput || SuppressGameplayInputFrames > 0)
                 return OpenTK.Mathematics.Vector2.Zero;
 
             if (CurrentInputType == InputType.MouseKB)
@@ -330,15 +391,33 @@ namespace Virtual3D.Input
         public static OpenTK.Mathematics.Vector2 GetLook()
         {
             // GUI cursor must not drive camera look — deltas are also zeroed at sample time.
-            if (BlocksGameplayInput)
+            if (BlocksGameplayInput || SuppressGameplayInputFrames > 0)
                 return OpenTK.Mathematics.Vector2.Zero;
 
             if (CurrentInputType == InputType.MouseKB)
             {
-                return new OpenTK.Mathematics.Vector2(MouseDeltaX, MouseDeltaY);
+                // Drop pathological samples (pointer-lock engage / OS warp) on every platform.
+                const float maxPx = 120f;
+                const float deadzonePx = 0.35f;
+                float dx = MouseDeltaX;
+                float dy = MouseDeltaY;
+                if (MathF.Abs(dx) > maxPx || MathF.Abs(dy) > maxPx)
+                    return OpenTK.Mathematics.Vector2.Zero;
+                if (MathF.Abs(dx) < deadzonePx) dx = 0f;
+                if (MathF.Abs(dy) < deadzonePx) dy = 0f;
+                if (dx == 0f && dy == 0f)
+                    return OpenTK.Mathematics.Vector2.Zero;
+                return new OpenTK.Mathematics.Vector2(dx, dy);
             }
 
             return OpenTK.Mathematics.Vector2.Zero;
+        }
+
+        /// <summary>Call once per frame after polling (decrements play-enter grace).</summary>
+        public static void TickGameplayInputSuppression()
+        {
+            if (SuppressGameplayInputFrames > 0)
+                SuppressGameplayInputFrames--;
         }
 
         #region Named Mapping System

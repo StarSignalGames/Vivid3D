@@ -41,6 +41,7 @@ namespace Virtual3D.UI
         private static Tex2D? _layers;
         private static Tex2D? _graphUpdate;
         private static Tex2D? _script;
+        private static Tex2D? _resonanceScript;
         private static Tex2D? _eye;
         private static Tex2D? _play;
         private static Tex2D? _arrowDown;
@@ -67,6 +68,7 @@ namespace Virtual3D.UI
         private static Tex2D? _folderContentBack32;
         private static Tex2D? _folderContentFront32;
         private static Tex2D? _script32;
+        private static Tex2D? _resonanceScript32;
         private static Tex2D? _image32;
         private static Tex2D? _model32;
         private static Tex2D? _imageIconOverlay32;
@@ -127,6 +129,8 @@ namespace Virtual3D.UI
         /// <summary>Circular refresh arrows — GraphNode.UpdateEnabled (tick/update loop).</summary>
         public static Tex2D GraphUpdate => _graphUpdate ??= CreateGraphUpdateIcon();
         public static Tex2D Script => _script ??= CreateScriptIcon();
+        /// <summary>ResonanceLang <c>.rl</c> script — distinct from C# <see cref="Script"/>.</summary>
+        public static Tex2D ResonanceScript => _resonanceScript ??= CreateResonanceScriptIcon();
         public static Tex2D Eye => _eye ??= CreateEyeIcon();
         public static Tex2D Play
         {
@@ -229,6 +233,8 @@ namespace Virtual3D.UI
         /// <summary>Folder front flap overlay (drawn on top of peek icons).</summary>
         public static Tex2D FolderContentFront32 => _folderContentFront32 ??= CreateFolderContentFrontIcon32();
         public static Tex2D Script32 => _script32 ??= CreateScriptIcon32();
+        /// <summary>Content-browser icon for ResonanceLang <c>.rl</c> scripts.</summary>
+        public static Tex2D ResonanceScript32 => _resonanceScript32 ??= CreateResonanceScriptIcon32();
         public static Tex2D Image32 => _image32 ??= CreateImageIcon32();
         public static Tex2D Model32 => _model32 ??= CreateModelIcon32();
         public static Tex2D ImageIconOverlay32 => _imageIconOverlay32 ??= CreateImageIconOverlay32();
@@ -1076,7 +1082,35 @@ namespace Virtual3D.UI
                 PutPixel(data, 9, 7, 255);
                 PutPixel(data, 10, 8, 255);
                 PutPixel(data, 9, 9, 255);
-            }, 190, 140, 255); // violet
+            }, 190, 140, 255); // violet — C#
+        }
+
+        /// <summary>Page + sine-ish wave — ResonanceLang .rl (teal, not C# violet).</summary>
+        private static Tex2D CreateResonanceScriptIcon()
+        {
+            return CreateIcon(data =>
+            {
+                // page outline
+                DrawLine(data, 3, 1, 11, 1, 220);
+                DrawLine(data, 11, 1, 13, 3, 220);
+                DrawLine(data, 13, 3, 13, 14, 220);
+                DrawLine(data, 3, 14, 13, 14, 220);
+                DrawLine(data, 3, 1, 3, 14, 220);
+                DrawLine(data, 11, 1, 11, 3, 220);
+                DrawLine(data, 11, 3, 13, 3, 220);
+
+                // resonance wave (≈ sine through mid page)
+                PutPixel(data, 5, 8, 255);
+                PutPixel(data, 6, 7, 255);
+                PutPixel(data, 7, 6, 255);
+                PutPixel(data, 8, 7, 255);
+                PutPixel(data, 9, 8, 255);
+                PutPixel(data, 10, 9, 255);
+                PutPixel(data, 11, 8, 255);
+                PutPixel(data, 6, 9, 200);
+                PutPixel(data, 8, 9, 200);
+                PutPixel(data, 10, 7, 200);
+            }, 64, 200, 190); // teal
         }
 
         private static Tex2D CreateEyeIcon()

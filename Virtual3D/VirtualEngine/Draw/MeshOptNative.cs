@@ -1,40 +1,22 @@
 using System;
-using System.IO;
-using System.Reflection;
 using System.Runtime.InteropServices;
 
 namespace Virtual3D.Draw
 {
     internal static unsafe class MeshOptNative
     {
-        private const string DllName = "LFCAccelerator.dll";
+        private const string DllName = NativeLibNames.LFCAccelerator;
 
         /// <summary>Why the native library did not load. Empty when the probe succeeded.</summary>
-        public static string LoadError { get; private set; } = "";
+        public static string LoadError
+        {
+            get => NativeLibraryBootstrap.LFCAcceleratorLoadError;
+            private set => NativeLibraryBootstrap.LFCAcceleratorLoadError = value ?? "";
+        }
 
         static MeshOptNative()
         {
-            NativeLibrary.SetDllImportResolver(typeof(MeshOptNative).Assembly, ResolveLibrary);
-        }
-
-        static IntPtr ResolveLibrary(string libraryName, Assembly assembly, DllImportSearchPath? searchPath)
-        {
-            if (!libraryName.Contains("LFCAccelerator", StringComparison.OrdinalIgnoreCase))
-                return IntPtr.Zero;
-            string dir = AppContext.BaseDirectory;
-            string ffx = Path.Combine(dir, "amd_fidelityfx_vk.dll");
-            if (File.Exists(ffx))
-                NativeLibrary.TryLoad(ffx, out _);
-            string path = Path.Combine(dir, DllName);
-            if (!File.Exists(path))
-            {
-                LoadError = "missing " + path;
-                return IntPtr.Zero;
-            }
-            if (NativeLibrary.TryLoad(path, out IntPtr handle))
-                return handle;
-            LoadError = "could not load " + path;
-            return IntPtr.Zero;
+            NativeLibraryBootstrap.EnsureRegistered();
         }
 
         public const uint SimplifyLockBorder = 1u << 0;

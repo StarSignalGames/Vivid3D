@@ -15,7 +15,8 @@ namespace Virtual3D.Core
 
     public static class ProjectInfo
     {
-        private static string _currentProjectPath = @"C:\GameProjects\YProject";
+        // No Windows-only default — hub / CLI / editor_config set a real path.
+        private static string _currentProjectPath = "";
 
         /// <summary>
         /// The root directory of the currently loaded game project.

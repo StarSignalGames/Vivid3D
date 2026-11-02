@@ -27,8 +27,13 @@ float LmTraditionalShadow(vec3 worldPos, vec3 normal, vec3 lightDirection, RTLig
         float range = max(light.Range, 0.01);
         vec3 fromLight = worldPos - light.Position;
         float lightRadius = SoftShadowEffectiveLightRadiusLm(light.SourceRadius, range);
+        float softTier = clamp(light._padRadius1, 0.0, 3.0);
+        if (softTier < 0.5)
+            softTier = 2.0; // LM path defaults to Mid when Smooth was never authored
+        float userBias = max(light._padRadius2, 0.0);
         return SoftShadowPointCubePcss(
-            lmShadowCubes[light.ShadowMapIdx], fromLight, range, invResolution, lightRadius);
+            lmShadowCubes[light.ShadowMapIdx], fromLight, range, invResolution, lightRadius,
+            softTier, lmShadowCubes[light.ShadowMapIdx], false, userBias, normal);
     }
     vec4 clip = light.ShadowProj * light.ShadowView * vec4(worldPos, 1.0);
     vec3 p = clip.xyz / max(clip.w, 0.00001);
@@ -38,8 +43,11 @@ float LmTraditionalShadow(vec3 worldPos, vec3 normal, vec3 lightDirection, RTLig
     vec2 texel = vec2(light.ShadowTexelSizeX, light.ShadowTexelSizeY);
     float viewDepth = max(abs(clip.w), 0.1);
     float lightRadius = SoftShadowEffectiveLightRadiusLm(light.SourceRadius, max(light.Range, 1.0));
+    float softTier = clamp(light._padRadius1, 0.0, 3.0);
+    if (softTier < 0.5)
+        softTier = 2.0;
     return SoftShadowMap2DPcss(
-        lmShadowMaps2D[light.ShadowMapIdx], p, bias, texel, lightRadius, viewDepth);
+        lmShadowMaps2D[light.ShadowMapIdx], p, bias, texel, lightRadius, viewDepth, softTier);
 }
 
 mat4 LmCsmMatrix(DirectionalCsmEntry entry, int cascade)

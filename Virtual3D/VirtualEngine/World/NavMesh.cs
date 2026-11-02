@@ -10,6 +10,11 @@ namespace Virtual3D.World
     {
         public List<Vector3> Path;
         public float Cost;
+        /// <summary>
+        /// True when A* reached the goal cell/vertex. False for empty paths and
+        /// best-effort partial paths toward an unreachable target.
+        /// </summary>
+        public bool ReachedGoal;
     }
 
     public class NavMesh
@@ -45,6 +50,14 @@ namespace Virtual3D.World
         /// Rejects ceiling (or other decks) that share XZ with the walkable floor.
         /// </summary>
         public float MaxVerticalDelta { get; set; } = 1.75f;
+
+        /// <summary>
+        /// Max |ΔY| between adjacent walkable cells for A* / reachability flood.
+        /// Keeps prop tops (cans) from joining the floor component when they sit within
+        /// <see cref="MaxVerticalDelta"/> but are not a legal step.
+        /// Synced from <see cref="NavMeshSettings.MaxClimb"/> on bake/load when available.
+        /// </summary>
+        public float MaxClimb { get; set; } = 0.35f;
 
         public bool HasWalkabilityMap => _walkability != null && _mapW > 0 && _mapH > 0;
 
@@ -185,7 +198,7 @@ namespace Virtual3D.World
         public PathResult FindPath(Vector3 start, Vector3 end, Func<Vector3, float>? influenceFunc = null)
         {
             if (Vertices.Count == 0)
-                return new PathResult { Path = new List<Vector3>(), Cost = float.MaxValue };
+                return EmptyPath();
 
             if (_adjacency.Count == 0)
                 BuildAdjacency();
@@ -203,6 +216,329 @@ namespace Virtual3D.World
 
             // Fallback: limited vertex A* (should rarely run once walkability exists).
             return FindPathOnVertices(start, end, influenceFunc);
+        }
+
+        /// <summary>
+        /// True when a complete path exists from <paramref name="start"/> to <paramref name="end"/>
+        /// (same connected walkable component). Isolated islands are unreachable.
+        /// </summary>
+        public bool IsReachable(Vector3 start, Vector3 end)
+            => FindPath(start, end).ReachedGoal;
+
+        /// <summary>
+        /// Random walkable point on the same connected component as <paramref name="from"/>,
+        /// within horizontal distance [<paramref name="minDist"/>, <paramref name="maxDist"/>].
+        /// Never returns isolated islands (e.g. nav speckles on prop tops).
+        /// </summary>
+        public bool TryRandomReachablePoint(
+            Vector3 from,
+            float minDist,
+            float maxDist,
+            out Vector3 point,
+            float floorBand = 0.85f)
+        {
+            point = default;
+            if (Vertices.Count == 0)
+                return false;
+
+            EnsureWalkability();
+            _pathPreferredY = from.Y;
+
+            // Floor under the agent — prefer walkability cell height on the agent's deck.
+            // Closest-vertex with a wide vertical band often snaps onto nearby can tops.
+            float climb = MathF.Max(0.05f, MaxClimb);
+            float floorY = ResolveAgentFloorY(from, floorBand);
+
+            float minSq = MathF.Max(0f, minDist) * MathF.Max(0f, minDist);
+            float maxSq = MathF.Max(minDist, maxDist) * MathF.Max(minDist, maxDist);
+            var rng = Random.Shared;
+
+            // Deck band for collection = climb (not the wide floorBand) so can tops
+            // inside MaxVerticalDelta never join the agent's connected component.
+            float deckBand = MathF.Min(floorBand, climb);
+
+            if (HasWalkabilityMap
+                && TryCollectReachableCellsInRange(from, floorY, deckBand, minSq, maxSq, out var inRange)
+                && inRange.Count > 0)
+            {
+                for (int attempt = 0; attempt < Math.Min(24, inRange.Count); attempt++)
+                {
+                    var (cx, cz) = inRange[rng.Next(inRange.Count)];
+                    Vector3 candidate = CellToWorld(cx, cz);
+                    if (IsReachable(from, candidate))
+                    {
+                        point = candidate;
+                        return true;
+                    }
+                }
+            }
+
+            // Soften: any reachable same-floor cell beyond a short step (small rooms / tight aisles).
+            float softMinSq = 1.5f * 1.5f;
+            if (HasWalkabilityMap
+                && TryCollectReachableCellsInRange(from, floorY, deckBand, softMinSq, float.MaxValue, out var anyFar)
+                && anyFar.Count > 0)
+            {
+                for (int attempt = 0; attempt < Math.Min(24, anyFar.Count); attempt++)
+                {
+                    var (cx, cz) = anyFar[rng.Next(anyFar.Count)];
+                    Vector3 candidate = CellToWorld(cx, cz);
+                    if (IsReachable(from, candidate))
+                    {
+                        point = candidate;
+                        return true;
+                    }
+                }
+            }
+
+            // Vertex fallback when walkability is missing.
+            var candidates = new List<int>(128);
+            for (int i = 0; i < Vertices.Count; i++)
+            {
+                Vector3 v = Vertices[i];
+                if (MathF.Abs(v.Y - floorY) > deckBand)
+                    continue;
+                if (v.Y > floorY + climb)
+                    continue;
+                float flat = HorizontalDistSq(from, v);
+                if (flat < softMinSq)
+                    continue;
+                candidates.Add(i);
+            }
+
+            for (int attempt = 0; attempt < Math.Min(80, candidates.Count * 2 + 8); attempt++)
+            {
+                if (candidates.Count == 0)
+                    break;
+                int idx = candidates[rng.Next(candidates.Count)];
+                Vector3 v = Vertices[idx];
+                if (IsReachable(from, v))
+                {
+                    point = v;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Ground Y for the agent: walkability cell on the same deck, else closest vert
+        /// preferring below the pivot (rejects nearby raised prop tops).
+        /// </summary>
+        private float ResolveAgentFloorY(Vector3 from, float floorBand)
+        {
+            float climb = MathF.Max(0.05f, MaxClimb);
+            // Foot height estimate — character pivots sit ~1m above the nav deck.
+            float footHintY = from.Y - 1.0f;
+            // Tight band around the feet — do not accept can tops nearer the torso.
+            float footBand = MathF.Max(floorBand, climb);
+
+            if (HasWalkabilityMap
+                && TryWorldToCell(from, out int fx, out int fz)
+                && FindNearestWalkablePreferLowest(fx, fz, out fx, out fz, footHintY, footBand))
+            {
+                float hy = _cellHeight[fx, fz];
+                if (!float.IsInfinity(hy) && hy > -1e20f)
+                    return hy;
+            }
+
+            // Prefer verts at or below the pivot within climb of the foot hint.
+            int best = -1;
+            float bestDist = float.MaxValue;
+            for (int i = 0; i < Vertices.Count; i++)
+            {
+                Vector3 v = Vertices[i];
+                float dyFoot = v.Y - footHintY;
+                if (MathF.Abs(dyFoot) > footBand)
+                    continue;
+                if (v.Y > footHintY + climb)
+                    continue;
+                float dx = v.X - from.X;
+                float dz = v.Z - from.Z;
+                float d = dx * dx + dz * dz + dyFoot * dyFoot * 0.15f;
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    best = i;
+                }
+            }
+            if (best >= 0)
+                return Vertices[best].Y;
+
+            int footVert = FindClosestVertex(new Vector3(from.X, footHintY, from.Z), footBand);
+            return footVert >= 0 ? Vertices[footVert].Y : from.Y;
+        }
+
+        /// <summary>
+        /// Like <see cref="FindNearestWalkable(int,int,out int,out int,float,float)"/> but when several
+        /// cells share a ring, prefer the lowest Y (true floor over can tops).
+        /// </summary>
+        private bool FindNearestWalkablePreferLowest(
+            int ix, int iz, out int ox, out int oz, float preferredY, float maxDy)
+        {
+            ox = ix;
+            oz = iz;
+            float band = MathF.Max(0.05f, maxDy);
+
+            float bestY = float.MaxValue;
+            bool found = false;
+            int bestX = ix, bestZ = iz;
+
+            void Consider(int x, int z)
+            {
+                if (!_walkability[x, z])
+                    return;
+                float hy = _cellHeight[x, z];
+                if (float.IsInfinity(hy) || hy < -1e20f)
+                    return;
+                if (MathF.Abs(hy - preferredY) > band)
+                    return;
+                if (!found || hy < bestY)
+                {
+                    bestY = hy;
+                    bestX = x;
+                    bestZ = z;
+                    found = true;
+                }
+            }
+
+            if ((uint)ix < (uint)_mapW && (uint)iz < (uint)_mapH)
+                Consider(ix, iz);
+            if (found)
+            {
+                ox = bestX;
+                oz = bestZ;
+                return true;
+            }
+
+            int maxRing = Math.Min(256, Math.Max(_mapW, _mapH));
+            for (int ring = 1; ring <= maxRing; ring++)
+            {
+                found = false;
+                bestY = float.MaxValue;
+                int x0 = ix - ring, x1 = ix + ring, z0 = iz - ring, z1 = iz + ring;
+                for (int x = x0; x <= x1; x++)
+                {
+                    for (int z = z0; z <= z1; z++)
+                    {
+                        if (x != x0 && x != x1 && z != z0 && z != z1)
+                            continue;
+                        if ((uint)x >= (uint)_mapW || (uint)z >= (uint)_mapH)
+                            continue;
+                        Consider(x, z);
+                    }
+                }
+                if (found)
+                {
+                    ox = bestX;
+                    oz = bestZ;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Flood from the agent cell; collect same-deck walkable cells in the distance band.
+        /// Uses cached cell heights (no per-cell <see cref="CellToWorld"/> during the flood).
+        /// Steps require <see cref="MaxClimb"/> so disconnected can-top islands stay unreachable.
+        /// </summary>
+        private bool TryCollectReachableCellsInRange(
+            Vector3 from,
+            float floorY,
+            float floorBand,
+            float minDistSq,
+            float maxDistSq,
+            out List<(int x, int z)> cells)
+        {
+            cells = new List<(int x, int z)>(256);
+            if (!HasWalkabilityMap)
+                return false;
+            if (!TryWorldToCell(from, out int sx, out int sz))
+                return false;
+            // Snap onto the agent's deck — never a nearby raised island (cans).
+            if (!FindNearestWalkable(sx, sz, out sx, out sz, floorY, floorBand))
+                return false;
+
+            float climb = MathF.Max(0.05f, MaxClimb);
+            float startY = _cellHeight[sx, sz];
+            if (!float.IsInfinity(startY) && startY > -1e20f
+                && MathF.Abs(startY - floorY) > floorBand)
+                return false;
+
+            int cellsCount = _mapW * _mapH;
+            var visited = new byte[cellsCount];
+            var stack = new Stack<int>(256);
+            int startId = CellId(sx, sz);
+            stack.Push(startId);
+            visited[startId] = 1;
+
+            ReadOnlySpan<int> dx = stackalloc int[] { 1, -1, 0, 0, 1, 1, -1, -1 };
+            ReadOnlySpan<int> dz = stackalloc int[] { 0, 0, 1, -1, 1, -1, 1, -1 };
+            float cell = MathF.Max(_mapCellSize, 0.05f);
+
+            while (stack.Count > 0)
+            {
+                int id = stack.Pop();
+                int cx = id % _mapW;
+                int cz = id / _mapW;
+
+                float cellY = _cellHeight[cx, cz];
+                bool sameDeck = !float.IsInfinity(cellY) && cellY > -1e20f
+                    && MathF.Abs(cellY - floorY) <= floorBand
+                    && cellY <= floorY + climb;
+
+                if (sameDeck)
+                {
+                    float wx = _mapMin.X + cx * cell;
+                    float wz = _mapMin.Y + cz * cell;
+                    float ddx = wx - from.X;
+                    float ddz = wz - from.Z;
+                    float flat = ddx * ddx + ddz * ddz;
+                    if (flat >= minDistSq && flat <= maxDistSq)
+                        cells.Add((cx, cz));
+                }
+
+                float curH = cellY;
+                for (int n = 0; n < 8; n++)
+                {
+                    int nx = cx + dx[n];
+                    int nz = cz + dz[n];
+                    if ((uint)nx >= (uint)_mapW || (uint)nz >= (uint)_mapH)
+                        continue;
+                    if (!_walkability[nx, nz])
+                        continue;
+                    if (n >= 4 && (!_walkability[cx + dx[n], cz] || !_walkability[cx, cz + dz[n]]))
+                        continue;
+
+                    float ny = _cellHeight[nx, nz];
+                    if (float.IsInfinity(ny) || ny < -1e20f)
+                        continue;
+                    // Same agent deck only.
+                    if (MathF.Abs(ny - floorY) > floorBand)
+                        continue;
+                    // Legal step — blocks floor↔can edges that share a wide vertical band.
+                    if (!float.IsInfinity(curH) && curH > -1e20f
+                        && MathF.Abs(ny - curH) > climb)
+                        continue;
+
+                    int nid = CellId(nx, nz);
+                    if (visited[nid] != 0)
+                        continue;
+                    visited[nid] = 1;
+                    stack.Push(nid);
+                }
+            }
+
+            return cells.Count > 0;
+        }
+
+        private static float HorizontalDistSq(Vector3 a, Vector3 b)
+        {
+            float dx = a.X - b.X;
+            float dz = a.Z - b.Z;
+            return dx * dx + dz * dz;
         }
 
         public List<Vector3> SmoothPath(List<Vector3> path, Func<Vector3, float>? influenceFunc = null) => path;
@@ -388,9 +724,16 @@ namespace Virtual3D.World
             if (!TryWorldToCell(end, out int ex, out int ez))
                 return EmptyPath();
 
-            if (!FindNearestWalkable(sx, sz, out sx, out sz))
+            float climb = MathF.Max(0.05f, MaxClimb);
+            // Prefer the deck under the feet (pivot is ~1m up) so nearby can tops lose.
+            float footY = _pathPreferredY - 1.0f;
+            float footBand = MathF.Max(climb, 0.40f);
+            if (!FindNearestWalkablePreferLowest(sx, sz, out sx, out sz, footY, MathF.Max(footBand, MaxVerticalDelta)))
                 return EmptyPath();
-            if (!FindNearestWalkable(ex, ez, out ex, out ez))
+            float startH = _cellHeight[sx, sz];
+            // Snap the goal onto the start deck within climb — not a can island at that XZ.
+            float endPreferredY = !float.IsInfinity(startH) && startH > -1e20f ? startH : footY;
+            if (!FindNearestWalkablePreferLowest(ex, ez, out ex, out ez, endPreferredY, footBand))
                 return EmptyPath();
 
             if (sx == ex && sz == ez)
@@ -398,7 +741,8 @@ namespace Virtual3D.World
                 return new PathResult
                 {
                     Path = new List<Vector3> { CellToWorld(sx, sz), CellToWorld(ex, ez) },
-                    Cost = 0f
+                    Cost = 0f,
+                    ReachedGoal = true
                 };
             }
 
@@ -461,11 +805,13 @@ namespace Virtual3D.World
                     float worldCost = path.Count > 1
                         ? (path[^1] - path[0]).Length
                         : 0f;
-                    return new PathResult { Path = path, Cost = worldCost };
+                    return new PathResult { Path = path, Cost = worldCost, ReachedGoal = true };
                 }
 
                 int gHere = _gCost[current];
 
+                float curH = _cellHeight[cx, cz];
+                float pathClimb = MathF.Max(0.05f, MaxClimb);
                 for (int n = 0; n < 8; n++)
                 {
                     int nx = cx + dx[n];
@@ -476,6 +822,12 @@ namespace Virtual3D.World
                         continue;
                     // No corner-cutting through blocked diagonals.
                     if (n >= 4 && (!_walkability[cx + dx[n], cz] || !_walkability[cx, cz + dz[n]]))
+                        continue;
+                    // Block steps onto raised clutter (can tops) or drops that exceed climb.
+                    float nextH = _cellHeight[nx, nz];
+                    if (!float.IsInfinity(curH) && !float.IsInfinity(nextH)
+                        && curH > -1e20f && nextH > -1e20f
+                        && MathF.Abs(nextH - curH) > pathClimb)
                         continue;
 
                     int nid = CellId(nx, nz);
@@ -494,14 +846,14 @@ namespace Virtual3D.World
                 }
             }
 
-            // Unreachable / search capped — return the furthest progress toward the goal.
+            // Unreachable / search capped — best-effort partial (ReachedGoal = false).
             if (bestId != startId || bestH == 0)
             {
                 var partial = ReconstructGridPath(bestId, start);
                 float worldCost = partial.Count > 1
                     ? (partial[^1] - partial[0]).Length
                     : 0f;
-                return new PathResult { Path = partial, Cost = worldCost };
+                return new PathResult { Path = partial, Cost = worldCost, ReachedGoal = false };
             }
 
             return EmptyPath();
@@ -520,7 +872,8 @@ namespace Virtual3D.World
                 return new PathResult
                 {
                     Path = new List<Vector3> { Vertices[startNode], Vertices[endNode] },
-                    Cost = 0f
+                    Cost = 0f,
+                    ReachedGoal = true
                 };
             }
 
@@ -550,7 +903,7 @@ namespace Virtual3D.World
                 if (current == endNode)
                 {
                     var path = ReconstructPath(cameFrom, current);
-                    return new PathResult { Path = path, Cost = gScore[current] };
+                    return new PathResult { Path = path, Cost = gScore[current], ReachedGoal = true };
                 }
                 if (!_adjacency.TryGetValue(current, out var neighbors))
                     continue;
@@ -580,7 +933,8 @@ namespace Virtual3D.World
                 return new PathResult
                 {
                     Path = partial,
-                    Cost = gScore.TryGetValue(bestNode, out float c) ? c : float.MaxValue
+                    Cost = gScore.TryGetValue(bestNode, out float c) ? c : float.MaxValue,
+                    ReachedGoal = false
                 };
             }
 
@@ -588,7 +942,7 @@ namespace Virtual3D.World
         }
 
         private static PathResult EmptyPath() =>
-            new() { Path = new List<Vector3>(), Cost = float.MaxValue };
+            new() { Path = new List<Vector3>(), Cost = float.MaxValue, ReachedGoal = false };
 
         private void EnsurePathScratch(int cells)
         {
@@ -641,10 +995,34 @@ namespace Virtual3D.World
         }
 
         private bool FindNearestWalkable(int ix, int iz, out int ox, out int oz)
+            => FindNearestWalkable(ix, iz, out ox, out oz, preferredY: float.NaN, maxDy: float.PositiveInfinity);
+
+        /// <summary>
+        /// Nearest walkable cell. When <paramref name="preferredY"/> is finite, only cells
+        /// within <paramref name="maxDy"/> of that height count — stops snapping onto
+        /// disconnected can-top islands beside the agent.
+        /// </summary>
+        private bool FindNearestWalkable(
+            int ix, int iz, out int ox, out int oz, float preferredY, float maxDy)
         {
             ox = ix;
             oz = iz;
-            if ((uint)ix < (uint)_mapW && (uint)iz < (uint)_mapH && _walkability[ix, iz])
+            bool useY = !float.IsNaN(preferredY) && !float.IsInfinity(preferredY);
+            float band = MathF.Max(0.05f, maxDy);
+
+            bool Accept(int x, int z)
+            {
+                if (!_walkability[x, z])
+                    return false;
+                if (!useY)
+                    return true;
+                float hy = _cellHeight[x, z];
+                if (float.IsInfinity(hy) || hy < -1e20f)
+                    return false;
+                return MathF.Abs(hy - preferredY) <= band;
+            }
+
+            if ((uint)ix < (uint)_mapW && (uint)iz < (uint)_mapH && Accept(ix, iz))
                 return true;
 
             int maxRing = Math.Min(256, Math.Max(_mapW, _mapH));
@@ -659,7 +1037,7 @@ namespace Virtual3D.World
                             continue;
                         if ((uint)x >= (uint)_mapW || (uint)z >= (uint)_mapH)
                             continue;
-                        if (!_walkability[x, z])
+                        if (!Accept(x, z))
                             continue;
                         ox = x;
                         oz = z;
@@ -886,5 +1264,20 @@ namespace Virtual3D.World
         public bool UseGPU { get; set; } = true;
         public float AgentRadius { get; set; } = 0.5f;
         public float OffsetY { get; set; } = 0.05f;
+        /// <summary>
+        /// Max |ΔY| across the agent footprint (steps / gentle slopes).
+        /// Also used when stitching and pruning islands.
+        /// </summary>
+        public float MaxClimb { get; set; } = 0.35f;
+        /// <summary>
+        /// Drop isolated walkable regions smaller than this many cells.
+        /// 0 = auto from agent radius / cell size (kills can-top speckles).
+        /// </summary>
+        public int MinRegionCells { get; set; } = 0;
+        /// <summary>
+        /// Surfaces this tall or shorter above nearby ground are clutter (cans/crates),
+        /// not walkable decks. Real upper floors must sit higher than this.
+        /// </summary>
+        public float MaxLowObstacleHeight { get; set; } = 0.55f;
     }
 }

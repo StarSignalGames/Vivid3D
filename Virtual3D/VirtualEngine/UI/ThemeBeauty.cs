@@ -111,8 +111,8 @@ namespace Virtual3D.UI
             PropHeaderNormalColor = new Vector4(0.14f, 0.11f, 0.22f, 1.0f);
             PropHeaderHoverColor = new Vector4(0.18f, 0.14f, 0.30f, 1.0f);
             PropHeaderTextColor = new Vector4(0.90f, 0.85f, 0.95f, 1.0f);
-            PropRowLabelBgColor = new Vector4(0.08f, 0.07f, 0.12f, 1.0f);
-            PropRowValueBgColor = new Vector4(0.11f, 0.09f, 0.17f, 1.0f);
+            PropRowLabelBgColor = new Vector4(0.22f, 0.16f, 0.32f, 1.0f);
+            PropRowValueBgColor = new Vector4(0.34f, 0.26f, 0.46f, 1.0f);
             PropListHeaderTextColor = new Vector4(0.85f, 0.35f, 0.85f, 1.0f);
 
             // Content Browser Aurora Colors

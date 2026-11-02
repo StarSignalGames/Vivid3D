@@ -11,12 +11,17 @@ namespace Virtual3D.Draw
     /// </summary>
     internal static class VirtualRenderNative
     {
-        private const string DllName = "VirtualRender.dll";
+        private const string DllName = NativeLibNames.VirtualRender;
         private const uint AbiVersion = 1;
 
         private static int _loadState;
         private static ulong _boundDevice;
         private static bool _logged;
+
+        static VirtualRenderNative()
+        {
+            NativeLibraryBootstrap.EnsureRegistered();
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct DeviceDesc
@@ -99,7 +104,10 @@ namespace Virtual3D.Draw
                 _loadState = -1;
                 if (!_logged)
                 {
-                    Console.WriteLine("[VirtualRender] VirtualRender.dll not found; raster stays in C#.");
+                    string detail = NativeLibraryBootstrap.VirtualRenderLoadError;
+                    Console.WriteLine(string.IsNullOrEmpty(detail)
+                        ? $"[VirtualRender] {NativeLibNames.VirtualRenderFile} not found; raster stays in C#."
+                        : $"[VirtualRender] {detail}; raster stays in C#.");
                     _logged = true;
                 }
             }
@@ -108,7 +116,7 @@ namespace Virtual3D.Draw
                 _loadState = -1;
                 if (!_logged)
                 {
-                    Console.WriteLine("[VirtualRender] VirtualRender.dll is missing the shell exports; raster stays in C#.");
+                    Console.WriteLine($"[VirtualRender] {NativeLibNames.VirtualRenderFile} is missing the shell exports; raster stays in C#.");
                     _logged = true;
                 }
             }

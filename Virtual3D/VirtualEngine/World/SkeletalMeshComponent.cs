@@ -67,12 +67,33 @@ namespace Virtual3D.World
         [Browsable(false)]
         public Matrix4[] BoneMatrices { get; set; }
 
+        /// <summary>
+        /// <see cref="Renderer.FrameCount"/> when <see cref="BlendSpacePlayer"/> (or similar)
+        /// filled <see cref="BoneMatrices"/> via direct FK — skip GraphNode-based rebuild.
+        /// </summary>
+        [Browsable(false)]
+        public long DirectSkinPoseFrame { get; set; } = -1;
+
+        /// <summary>World-space joint positions for cull AABB (same frame as DirectSkinPoseFrame).</summary>
+        [Browsable(false)]
+        public Vector3[]? JointWorldPositions { get; private set; }
+
+        [Browsable(false)]
+        public long JointWorldPositionsFrame { get; set; } = -1;
+
         private long _lastUpdateFrame = -1;
 
         public SkeletalMeshComponent()
         {
             BoneMatrices = new Matrix4[100];
             for (int i = 0; i < 100; i++) BoneMatrices[i] = Matrix4.Identity;
+        }
+
+        public Vector3[] EnsureJointWorldPositions(int count)
+        {
+            if (JointWorldPositions == null || JointWorldPositions.Length < count)
+                JointWorldPositions = new Vector3[count];
+            return JointWorldPositions;
         }
 
         public override void OnRender()
@@ -109,7 +130,12 @@ namespace Virtual3D.World
         public void UpdateBoneMatrices()
         {
             if (Skeleton == null || Owner == null) return;
-            
+
+            // BlendSpace (and other direct FK writers) already filled BoneMatrices this frame.
+            if (DirectSkinPoseFrame == Renderer.FrameCount)
+                return;
+
+            long t0 = Virtual3D.Core.SkeletalSkinningProfiler.Begin();
             GraphNode root = ModelRoot ?? Owner;
             Matrix4 rootWorld = root.WorldMatrix;
             // Zero / near-zero node scale (e.g. typing "0.2" in properties) makes the
@@ -131,6 +157,8 @@ namespace Virtual3D.World
                     BoneMatrices[i] = Matrix4.Identity;
                 }
             }
+            Virtual3D.Core.SkeletalSkinningProfiler.End(
+                Virtual3D.Core.SkeletalSkinningProfiler.Bucket.CompUpdateBoneMatrices, t0);
         }
 
         private static bool TryInvertAffine(Matrix4 m, out Matrix4 inverse)

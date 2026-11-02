@@ -381,10 +381,18 @@ namespace Virtual3D.Vulkan
             var fence = InFlightFence;
             if (!nonBlocking)
             {
-                Result waitRes = _ctx.Vk.WaitForFences(_ctx.Device, 1, &fence, true, ulong.MaxValue);
+                // Join previous PresentSrc only — do NOT Reset here. Transfer resets InFlightFence
+                // immediately before PresentSrc submit. Resetting in Acquire left the fence
+                // NotReady; PresentSrc then fell back to the sync fence and never signaled
+                // InFlightFence, so the next WaitForFences(ulong.MaxValue) hung forever (Linux splash).
+                Result waitRes = _ctx.Vk.WaitForFences(_ctx.Device, 1, &fence, true, 2_000_000_000UL);
+                if (waitRes == Result.Timeout)
+                {
+                    Console.WriteLine("[Vulkan] Acquire: InFlightFence wait timed out (2s) — skipping frame.");
+                    return (0, Result.Timeout);
+                }
                 if (waitRes != Result.Success)
                     return (0, waitRes);
-                _ctx.Vk.ResetFences(_ctx.Device, 1, &fence);
             }
             else
             {

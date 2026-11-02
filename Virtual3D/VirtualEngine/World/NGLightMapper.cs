@@ -26,7 +26,12 @@ namespace Virtual3D.World
         // ============================================================================
         // xatlas P/Invoke bindings
         // ============================================================================
-        private const string DLL_NAME = "LFCAccelerator.dll";
+        private const string DLL_NAME = Virtual3D.Draw.NativeLibNames.LFCAccelerator;
+
+        static NGLightMapper()
+        {
+            Virtual3D.Draw.NativeLibraryBootstrap.EnsureRegistered();
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         public struct xatlasChartOptions

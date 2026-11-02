@@ -309,38 +309,34 @@ namespace Virtual3D.UI
                 paneSize = new Vector2(Size.X, _paneSize);
             }
 
-            bool isPaneHovered = _isPaneHovered;
-            if (GameUI.CurrentTheme.FlatChrome)
-            {
-                renderer.DrawRect(panePos, paneSize, PaneColor, null);
-                if (isPaneHovered || _isDragging)
-                {
-                    Vector2 linePos = Orientation == SplitterOrientation.Horizontal
-                        ? new Vector2(panePos.X + paneSize.X * 0.5f - 1f, panePos.Y)
-                        : new Vector2(panePos.X, panePos.Y + paneSize.Y * 0.5f - 1f);
-                    Vector2 lineSize = Orientation == SplitterOrientation.Horizontal
-                        ? new Vector2(2f, paneSize.Y)
-                        : new Vector2(paneSize.X, 2f);
-                    renderer.DrawRect(linePos, lineSize, PaneHoverColor, null);
-                }
-                base.OnRender(renderer, font);
-                return;
-            }
-            renderer.DrawRect(panePos, paneSize, (isPaneHovered || _isDragging) ? PaneHoverColor : PaneColor, null);
+            bool gripHot = _isPaneHovered || _isDragging;
+            var theme = GameUI.CurrentTheme;
+            Vector4 fill = gripHot ? PaneHoverColor : PaneColor;
+            // Flat chrome: keep a quiet idle gap, but light the whole grip on hover (not a 2px tick).
+            if (theme.FlatChrome && !gripHot)
+                fill = PaneColor;
+            else if (theme.FlatChrome && gripHot)
+                fill = PaneHoverColor;
 
-            // Draw Grip Dots
-            Vector4 dotCol = (isPaneHovered || _isDragging) ? Vector4.One : new Vector4(0.5f, 0.5f, 0.5f, 1.0f);
+            renderer.DrawRect(panePos, paneSize, fill, null);
+
+            // Grip dots — brighter when hot so hover is obvious before LMB.
+            Vector4 dotCol = gripHot
+                ? (theme.IsLight ? new Vector4(0.15f, 0.15f, 0.18f, 1f) : Vector4.One)
+                : (theme.IsLight ? new Vector4(0.55f, 0.55f, 0.58f, 0.9f) : new Vector4(0.55f, 0.55f, 0.58f, 1f));
             if (Orientation == SplitterOrientation.Horizontal)
             {
                 float midY = panePos.Y + paneSize.Y * 0.5f;
+                float cx = panePos.X + paneSize.X * 0.5f - 1f;
                 for (int i = -2; i <= 2; i++)
-                    renderer.DrawRect(new Vector2(panePos.X + 2, midY + i * 8), new Vector2(2, 2), dotCol, null);
+                    renderer.DrawRect(new Vector2(cx, midY + i * 7f), new Vector2(2f, 2f), dotCol, null);
             }
             else
             {
                 float midX = panePos.X + paneSize.X * 0.5f;
+                float cy = panePos.Y + paneSize.Y * 0.5f - 1f;
                 for (int i = -2; i <= 2; i++)
-                    renderer.DrawRect(new Vector2(midX + i * 8, panePos.Y + 2), new Vector2(2, 2), dotCol, null);
+                    renderer.DrawRect(new Vector2(midX + i * 7f, cy), new Vector2(2f, 2f), dotCol, null);
             }
 
             base.OnRender(renderer, font);
@@ -349,8 +345,8 @@ namespace Virtual3D.UI
         private bool IsMouseOverPane()
         {
             Vector2 mousePos = LocalMouseHit; // Use local hit test result
-            // Slop area for easier clicking
-            const float slop = 2.0f;
+            // Slop so the thin gap is easy to find for hover + click
+            const float slop = 4.0f;
             float totalSize = (Orientation == SplitterOrientation.Horizontal) ? Size.X : Size.Y;
             float minSplit = MinChildSize;
             float absoluteSplit = _splitPoint * totalSize;
@@ -515,13 +511,14 @@ namespace Virtual3D.UI
                 return base.ProcessInput(inputConsumed);
             }
 
-            // High priority: check if we are over the pane.
-            // If we are, we should get the click BEFORE children to prevent overlap issues
-            bool overPane = !inputConsumed && isInside && IsMouseOverPane();
-            
-            if (overPane)
+            // Geometry hover first (visual + cursor) even if a sibling already consumed —
+            // Dock is processed last, so without this the grip never lights until LMB lock.
+            bool overPane = isInside && IsMouseOverPane();
+            _isPaneHovered = overPane
+                && (GameUI.MouseLockedControl == null || GameUI.MouseLockedControl == this);
+
+            if (overPane && !inputConsumed)
             {
-                _isPaneHovered = true;
                 CursorKind = Orientation == SplitterOrientation.Horizontal
                     ? UICursorKind.SizeWestEast
                     : UICursorKind.SizeNorthSouth;
@@ -531,23 +528,20 @@ namespace Virtual3D.UI
                 {
                     if (GameUI.MouseLockedControl == null) GameUI.MouseLockedControl = this;
                     OnMouseDown(MouseButton.Left);
-                    return true; 
+                    return true;
                 }
-                
-                // Still handle hover highlight even if not clicking
+
                 if (!_isHovered)
                 {
                     _isHovered = true;
                     OnMouseEnter();
                 }
                 OnMouseMove(Input.GameInput.MousePosition);
-                return true; // Consume input so children don't get hovered under the pane slop
+                return true; // Consume so children don't steal hover under the pane slop
             }
-            else
-            {
-                _isPaneHovered = false;
+
+            if (!overPane)
                 CursorKind = null;
-            }
 
             return base.ProcessInput(inputConsumed);
         }

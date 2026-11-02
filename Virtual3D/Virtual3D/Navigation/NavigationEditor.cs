@@ -30,7 +30,7 @@ namespace VirtualEditor.Navigation
         public static bool PreviewNav { get; private set; }
         public static bool ShowNavMeshOverlay { get; set; } = true;
         public static bool ShowInfluences { get; set; } = true;
-        public static bool ShowNavPath { get; set; } = true;
+        public static bool ShowNavPath { get; set; } = false;
 
         /// <summary>True while an editor Navigation Bake job is in flight (status bar).</summary>
         public static bool IsBakeActive { get; private set; }
@@ -161,7 +161,10 @@ namespace VirtualEditor.Navigation
             MaxSlope = s.MaxSlope,
             UseGPU = s.UseGPU,
             AgentRadius = s.AgentRadius,
-            OffsetY = s.OffsetY
+            OffsetY = s.OffsetY,
+            MaxClimb = s.MaxClimb,
+            MinRegionCells = s.MinRegionCells,
+            MaxLowObstacleHeight = s.MaxLowObstacleHeight
         };
 
         private static BakeResult ApplyBakeResult(GameGraph graph, NavMesh? navMesh)

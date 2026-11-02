@@ -4,11 +4,13 @@ using Virtual3D.Core;
 using Virtual3D.Scripting;
 using Virtual3D.UI;
 using Virtual3D.World;
+using VirtualEngine.Resonance;
 
 namespace VirtualEditor.UI
 {
     /// <summary>
     /// Shared drag-drop validation for GameNode / GraphNode / component / interaction / NodeLogic scripts in the 3D editor.
+    /// Also supports Resonance <c>.rl</c> scripts that inherit Node.GameNode / FPSController / GameComponent / NodeInteraction.
     /// </summary>
     public static class GameNodeDropHelper
     {
@@ -35,8 +37,120 @@ namespace VirtualEditor.UI
                 IMessageBox.Show(ui, "Script Drop Failed", message);
         }
 
+        static bool IsResonanceScript(string filePath) =>
+            string.Equals(Path.GetExtension(filePath), ".rl", StringComparison.OrdinalIgnoreCase);
+
+        static string ToProjectRelative(string filePath)
+        {
+            var full = Path.GetFullPath(filePath);
+            var project = ProjectInfo.CurrentProjectPath;
+            if (!string.IsNullOrEmpty(project))
+            {
+                var root = Path.GetFullPath(project);
+                if (full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                {
+                    var rel = full.Substring(root.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    return rel.Replace('\\', '/');
+                }
+            }
+            return full.Replace('\\', '/');
+        }
+
+        public static DropResult TryCreateFromResonanceScript(string filePath, string expectedKind)
+        {
+            if (!ResonanceSession.Current.TryResolveClass(filePath, preferredClass: null,
+                    out var className, out var baseKind, out var error))
+                return DropResult.Fail(error);
+
+            if (!string.Equals(baseKind, expectedKind, StringComparison.Ordinal))
+            {
+                return DropResult.Fail(
+                    $"'{Path.GetFileName(filePath)}' is < {baseKind}, not < {expectedKind}.\n" +
+                    $"Resolved class: {className}");
+            }
+
+            var rel = ToProjectRelative(filePath);
+            switch (baseKind)
+            {
+                case "GameNode":
+                {
+                    // One GameNode script identity per scene node (the node IS the GameNode).
+                    var node = new RlGameNode
+                    {
+                        Name = className,
+                        ScriptPath = rel,
+                        ClassName = className
+                    };
+                    try
+                    {
+                        // Bind early so ScriptProperties schema is ready for the inspector.
+                        node.EnsureBound();
+                        node.OnInit();
+                        node.OnPlacedInEditor();
+                    }
+                    catch (Exception ex)
+                    {
+                        return DropResult.Fail($"OnInit() threw for '{className}':\n{ex.Message}");
+                    }
+                    return DropResult.Ok(node);
+                }
+                case "FPSController":
+                {
+                    var node = new RlFpsController
+                    {
+                        Name = className,
+                        ScriptPath = rel,
+                        ClassName = className
+                    };
+                    try
+                    {
+                        node.EnsureBound();
+                        node.OnInit();
+                        node.OnPlacedInEditor();
+                    }
+                    catch (Exception ex)
+                    {
+                        return DropResult.Fail($"OnInit() threw for '{className}':\n{ex.Message}");
+                    }
+                    return DropResult.Ok(node);
+                }
+                case "GameComponent":
+                {
+                    var comp = new RlGameComponent
+                    {
+                        Name = className,
+                        ScriptPath = rel,
+                        ClassName = className
+                    };
+                    return DropResult.OkComponent(comp);
+                }
+                case "NodeInteraction":
+                {
+                    var ix = new RlNodeInteraction
+                    {
+                        Name = className,
+                        ScriptPath = rel,
+                        ClassName = className
+                    };
+                    return DropResult.OkInteraction(ix);
+                }
+                default:
+                    return DropResult.Fail($"Unsupported Resonance base '{baseKind}'.");
+            }
+        }
+
         public static DropResult TryCreateGraphNodeFromScript(string filePath)
         {
+            if (IsResonanceScript(filePath))
+            {
+                // Prefer FPSController when the script inherits it; otherwise GameNode.
+                if (ResonanceSession.Current.TryResolveClass(filePath, preferredClass: null,
+                        out _, out var kind, out _)
+                    && string.Equals(kind, "FPSController", StringComparison.Ordinal))
+                    return TryCreateFromResonanceScript(filePath, "FPSController");
+                return TryCreateFromResonanceScript(filePath, "GameNode");
+            }
+
             if (!TryResolveScriptType(filePath, out Type? type, out string scriptName, out string error))
                 return DropResult.Fail(error);
 
@@ -84,6 +198,9 @@ namespace VirtualEditor.UI
 
         public static DropResult TryCreateInteractionFromScript(string filePath)
         {
+            if (IsResonanceScript(filePath))
+                return TryCreateFromResonanceScript(filePath, "NodeInteraction");
+
             if (!TryResolveScriptType(filePath, out Type? type, out string scriptName, out string error))
                 return DropResult.Fail(error);
 
@@ -114,6 +231,9 @@ namespace VirtualEditor.UI
 
         public static DropResult TryCreateComponentFromScript(string filePath)
         {
+            if (IsResonanceScript(filePath))
+                return TryCreateFromResonanceScript(filePath, "GameComponent");
+
             if (!TryResolveScriptType(filePath, out Type? type, out string scriptName, out string error))
                 return DropResult.Fail(error);
 

@@ -98,10 +98,11 @@ namespace Virtual3D.UI
         public Vector4 TabInactiveTextColor { get; set; } = new Vector4(0.7f, 0.7f, 0.7f, 1.0f);
 
         // Tab Group and Bar Colors
-        public Vector4 TabGroupBgColor { get; set; } = new Vector4(0.12f, 0.12f, 0.15f, 1.0f);
-        public Vector4 TabBarBgColorTop { get; set; } = new Vector4(0.12f, 0.12f, 0.14f, 1.0f);
-        public Vector4 TabBarBgColorBottom { get; set; } = new Vector4(0.06f, 0.06f, 0.08f, 1.0f);
-        public Vector4 TabBarSeparatorColor { get; set; } = new Vector4(0.2f, 0.2f, 0.25f, 1.0f);
+        public Vector4 TabGroupBgColor { get; set; } = new Vector4(0.071f, 0.075f, 0.086f, 1.0f);
+        // Unified header surface (ThemeModern: Surface); residual must not read as a void.
+        public Vector4 TabBarBgColorTop { get; set; } = new Vector4(0.157f, 0.161f, 0.180f, 1.0f);
+        public Vector4 TabBarBgColorBottom { get; set; } = new Vector4(0.157f, 0.161f, 0.180f, 1.0f);
+        public Vector4 TabBarSeparatorColor { get; set; } = new Vector4(0.196f, 0.204f, 0.227f, 1.0f);
 
         // Splitter Colors
         public Vector4 SplitterColor { get; set; } = new Vector4(0.3f, 0.3f, 0.3f, 1.0f);
@@ -159,8 +160,8 @@ namespace Virtual3D.UI
         public Vector4 PropHeaderNormalColor { get; set; } = new Vector4(0.15f, 0.15f, 0.16f, 1.0f);
         public Vector4 PropHeaderHoverColor { get; set; } = new Vector4(0.20f, 0.20f, 0.22f, 1.0f);
         public Vector4 PropHeaderTextColor { get; set; } = new Vector4(0.85f, 0.85f, 0.85f, 1.0f);
-        public Vector4 PropRowLabelBgColor { get; set; } = new Vector4(0.12f, 0.12f, 0.14f, 1.0f);
-        public Vector4 PropRowValueBgColor { get; set; } = new Vector4(0.18f, 0.18f, 0.20f, 1.0f);
+        public Vector4 PropRowLabelBgColor { get; set; } = new Vector4(0.26f, 0.28f, 0.33f, 1.0f);
+        public Vector4 PropRowValueBgColor { get; set; } = new Vector4(0.40f, 0.42f, 0.48f, 1.0f);
         public Vector4 PropListHeaderTextColor { get; set; } = new Vector4(0.7f, 0.8f, 1.0f, 1.0f);
 
         // Toggle Switch Colors

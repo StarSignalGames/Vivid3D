@@ -320,15 +320,18 @@ namespace Virtual3D.Draw
                 h = MixFloat(h, QuantizeCaster(m.M11));
                 h = MixFloat(h, QuantizeCaster(m.M22));
                 h = MixFloat(h, QuantizeCaster(m.M33));
-                if (!staticCasters && renderable.IsSkeletal && renderable.SkeletalComp?.BoneMatrices != null)
+                // Dynamic skeletal: hash coarse world AABB only — do NOT fold every bone matrix.
+                // Idle blend/anim was dirtying all 6 faces every frame (88k-tri Guard × lights).
+                // Root translation + AABB track patrol; silhouette can lag one step of bone motion.
+                if (!staticCasters && renderable.IsSkeletal)
                 {
-                    var bones = renderable.SkeletalComp.BoneMatrices;
-                    for (int b = 0; b < bones.Length; b++)
-                    {
-                        h = MixFloat(h, QuantizeCaster(bones[b].M41));
-                        h = MixFloat(h, QuantizeCaster(bones[b].M42));
-                        h = MixFloat(h, QuantizeCaster(bones[b].M43));
-                    }
+                    var aabb = ResolveShadowCasterWorldAabb(renderable, transform);
+                    h = MixFloat(h, QuantizeSkeletalShadowAabb(aabb.Min.X));
+                    h = MixFloat(h, QuantizeSkeletalShadowAabb(aabb.Min.Y));
+                    h = MixFloat(h, QuantizeSkeletalShadowAabb(aabb.Min.Z));
+                    h = MixFloat(h, QuantizeSkeletalShadowAabb(aabb.Max.X));
+                    h = MixFloat(h, QuantizeSkeletalShadowAabb(aabb.Max.Y));
+                    h = MixFloat(h, QuantizeSkeletalShadowAabb(aabb.Max.Z));
                 }
                 h ^= (uint)e;
                 count++;
@@ -339,6 +342,13 @@ namespace Virtual3D.Draw
         private static float QuantizeCaster(float v)
         {
             const float step = 0.02f;
+            return MathF.Round(v / step) * step;
+        }
+
+        /// <summary>5 cm steps — idle bone AABB jitter must not redraw point dynamic faces.</summary>
+        private static float QuantizeSkeletalShadowAabb(float v)
+        {
+            const float step = 0.05f;
             return MathF.Round(v / step) * step;
         }
 

@@ -52,6 +52,9 @@ namespace Virtual3D.World
             public float MaxSlope { get; set; } = 45.0f;
             public bool UseGPU { get; set; } = true;
             public float OffsetY { get; set; } = 0.05f;
+            public float MaxClimb { get; set; } = 0.35f;
+            public int MinRegionCells { get; set; } = 0;
+            public float MaxLowObstacleHeight { get; set; } = 0.55f;
 
             public static NavMeshSettingsData FromSettings(NavMeshSettings settings) => new()
             {
@@ -60,7 +63,10 @@ namespace Virtual3D.World
                 AgentRadius = settings.AgentRadius,
                 MaxSlope = settings.MaxSlope,
                 UseGPU = settings.UseGPU,
-                OffsetY = settings.OffsetY
+                OffsetY = settings.OffsetY,
+                MaxClimb = settings.MaxClimb,
+                MinRegionCells = settings.MinRegionCells,
+                MaxLowObstacleHeight = settings.MaxLowObstacleHeight
             };
 
             public void ApplyTo(NavMeshSettings settings)
@@ -71,6 +77,11 @@ namespace Virtual3D.World
                 settings.MaxSlope = MaxSlope;
                 settings.UseGPU = UseGPU;
                 settings.OffsetY = OffsetY;
+                if (MaxClimb > 0f)
+                    settings.MaxClimb = MaxClimb;
+                settings.MinRegionCells = MinRegionCells;
+                if (MaxLowObstacleHeight > 0f)
+                    settings.MaxLowObstacleHeight = MaxLowObstacleHeight;
             }
         }
 
@@ -159,6 +170,9 @@ namespace Virtual3D.World
                 navMesh.BuildAdjacency();
                 navMesh.EnsureWalkability(data.BakeSettings?.CellSize ?? 0.5f);
             }
+
+            float climb = data.BakeSettings?.MaxClimb ?? 0f;
+            navMesh.MaxClimb = climb > 0f ? climb : 0.35f;
 
             graph.NavMesh = navMesh;
             graph.Influences.Clear();

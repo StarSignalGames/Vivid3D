@@ -111,15 +111,25 @@ namespace Virtual3D.UI
         public List<string> FormattedLines { get; set; } = new List<string>();
 
         // ── Semantic / intellisense ──────────────────────────────────────────
-        private readonly CodeSemanticAnalyzer _semantics = new CodeSemanticAnalyzer();
+        private readonly CodeSemanticAnalyzer _csharpSemantics = new CodeSemanticAnalyzer();
         private readonly IIntellisensePopup   _popup;
 
         private float  _semanticDebounce  = 0f;
         private bool   _semanticDirty     = false;
         private const float SemanticDelay = 1.0f;
 
-        // The file path used for Roslyn (so it can resolve `using` namespaces correctly)
+        // The file path used for Roslyn / Resonance (resolve imports / packs)
         public string? FilePath { get; set; }
+
+        /// <summary>When set, used instead of the built-in C# Roslyn analyzer (e.g. Resonance).</summary>
+        public ICodeCompletionProvider? CompletionProvider { get; set; }
+
+        /// <summary>Optional highlighter; default is C#.</summary>
+        public Func<List<string>, CodeTheme, List<string>>? Highlighter { get; set; }
+
+        RoslynCompletionAdapter? _roslynAdapter;
+        ICodeCompletionProvider ActiveCompletions =>
+            CompletionProvider ?? (_roslynAdapter ??= new RoslynCompletionAdapter(_csharpSemantics));
 
         // ── Constructor ──────────────────────────────────────────────────────
         public ICodeView() : base()
@@ -149,8 +159,17 @@ namespace Virtual3D.UI
             if (_popup.IsVisible)
             {
                 string partial = CodeSemanticAnalyzer.GetPartialWord(Lines, _cursorLine, _cursorCol);
-                _popup.UpdateFilter(partial);
-                RepositionPopup();
+                if (CompletionProvider != null)
+                {
+                    // Resonance: rebuild list (member chain / catalog can change with context)
+                    var items = ActiveCompletions.GetCompletions(_cursorLine, _cursorCol, Lines, FilePath);
+                    _popup.Open(items, GetPopupScreenPosition(), partial);
+                }
+                else
+                {
+                    _popup.UpdateFilter(partial);
+                    RepositionPopup();
+                }
             }
         }
 
@@ -170,7 +189,7 @@ namespace Virtual3D.UI
         {
             EnsurePopupInHierarchy();
             string partial   = CodeSemanticAnalyzer.GetPartialWord(Lines, _cursorLine, _cursorCol);
-            var    items     = _semantics.GetCompletions(_cursorLine, _cursorCol, Lines, FilePath);
+            var    items     = ActiveCompletions.GetCompletions(_cursorLine, _cursorCol, Lines, FilePath);
             if (items.Count == 0 && !memberAccess) return;
 
             Vector2 popupPos = GetPopupScreenPosition();
@@ -314,7 +333,7 @@ namespace Virtual3D.UI
                 _semanticDebounce += (float)args.Time;
                 if (_semanticDebounce >= SemanticDelay)
                 {
-                    _semantics.UpdateSourceAsync(Lines, FilePath);
+                    ActiveCompletions.UpdateSourceAsync(Lines, FilePath);
                     _semanticDirty = false;
                 }
             }
@@ -334,7 +353,9 @@ namespace Virtual3D.UI
         // ── Linting ───────────────────────────────────────────────────────────
         public void RunLinting()
         {
-            FormattedLines = CSharpHighlighter.Highlight(Lines, CodeEditorGlobal.Theme);
+            FormattedLines = Highlighter != null
+                ? Highlighter(Lines, CodeEditorGlobal.Theme)
+                : CSharpHighlighter.Highlight(Lines, CodeEditorGlobal.Theme);
         }
 
         // ── Formatted line parser ─────────────────────────────────────────────
@@ -458,5 +479,17 @@ namespace Virtual3D.UI
                 OwnerUI?.Overlays.Remove(_popup);
             base.Dispose();
         }
+    }
+
+    /// <summary>Adapts the built-in Roslyn <see cref="CodeSemanticAnalyzer"/> to <see cref="ICodeCompletionProvider"/>.</summary>
+    sealed class RoslynCompletionAdapter : ICodeCompletionProvider
+    {
+        readonly CodeSemanticAnalyzer _inner;
+        public RoslynCompletionAdapter(CodeSemanticAnalyzer inner) => _inner = inner;
+        public void UpdateSourceAsync(List<string> lines, string? filePath) =>
+            _inner.UpdateSourceAsync(lines, filePath);
+        public List<CodeCompletionItem> GetCompletions(
+            int caretLine, int caretCol, List<string> lines, string? filePath) =>
+            _inner.GetCompletions(caretLine, caretCol, lines, filePath);
     }
 }

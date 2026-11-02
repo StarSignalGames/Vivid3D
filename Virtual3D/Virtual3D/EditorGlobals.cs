@@ -817,6 +817,16 @@ namespace VirtualEditor
             ProjectInfo.CurrentProjectPath = path;
             ResourceManager.InitVFS(path);
 
+            // Resonance: scan project for *.mod packages, preload engine+project mods for .rl
+            try
+            {
+                VirtualEngine.Resonance.ResonanceSession.Current.BindProject(path);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[EditorGlobals] Resonance BindProject failed: {ex.Message}");
+            }
+
             int fixedFiles = Utils.VSProjectGenerator.FixProjectScripts(path);
             if (fixedFiles > 0)
                 Console.WriteLine($"[EditorGlobals] Updated {fixedFiles} project file(s) with legacy namespace references.");

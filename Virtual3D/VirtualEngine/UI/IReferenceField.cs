@@ -145,6 +145,9 @@ namespace Virtual3D.UI
 
         public Action<GraphNode?>? OnValueChanged { get; set; }
 
+        /// <summary>Optional extra filter (e.g. Resonance class name / subclass check).</summary>
+        public Func<GraphNode, bool>? AcceptPredicate { get; set; }
+
         public INodeReferenceField()
         {
             FilterType = typeof(GraphNode);
@@ -155,13 +158,17 @@ namespace Virtual3D.UI
         protected override bool HasValue => _value != null;
         public override void Clear() => Value = null;
 
+        bool Matches(GraphNode node) =>
+            FilterType.IsAssignableFrom(node.GetType())
+            && (AcceptPredicate == null || AcceptPredicate(node));
+
         protected override bool CanAccept(object data) =>
-            data is GraphNode node && FilterType.IsAssignableFrom(node.GetType());
+            data is GraphNode node && Matches(node);
 
         public override void OnDrop(object data)
         {
             _dragOver = false;
-            if (data is GraphNode node && FilterType.IsAssignableFrom(node.GetType()))
+            if (data is GraphNode node && Matches(node))
             {
                 Value = node;
                 GameUI.EndDrag();

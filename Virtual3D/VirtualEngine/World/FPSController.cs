@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using OpenTK.Mathematics;
 using Virtual3D.Draw;
+using Virtual3D.Input;
 using Virtual3D.UI;
 using JoltPhysicsSharp;
 
@@ -54,6 +55,9 @@ namespace Virtual3D.World
         private Vector3 _exitVelocity;
         /// <summary>Smoothed eye height (lerps between stand and crawl).</summary>
         private float _eyeHeightCurrent = -1f;
+        /// <summary>World pose at Play start — held through physics settle so TriMesh depenetration cannot fling the camera.</summary>
+        private Vector3 _playSpawnWorldPosition;
+        private bool _holdPlaySpawnPose;
 
         [ShowInEditor]
         [Category("FPS")]
@@ -283,11 +287,36 @@ namespace Virtual3D.World
                 return;
             }
 
+            // Play-enter: pin pose + zero velocity before Jolt steps so floor contacts
+            // cannot accumulate a permanent lateral fling (Update runs after physics).
+            if (_holdPlaySpawnPose && GameInput.SuppressGameplayInputFrames > 0)
+            {
+                SetWorldPosition(_playSpawnWorldPosition);
+                ForceDynamicBody();
+                StampBody(Vector3.Zero);
+                return;
+            }
+
+            if (_holdPlaySpawnPose && GameInput.SuppressGameplayInputFrames <= 0)
+                _holdPlaySpawnPose = false;
+
             if (!IsClimbing)
                 return;
 
             SetWorldPosition(_climbWorldPosition);
             ForceDynamicBody();
+            StampBody(Vector3.Zero);
+        }
+
+        /// <summary>
+        /// After Jolt writes back pose: re-pin Play spawn while settling so a single
+        /// depenetration step cannot leave the camera outside the level.
+        /// </summary>
+        internal void AfterPhysicsSync()
+        {
+            if (!_holdPlaySpawnPose || GameInput.SuppressGameplayInputFrames <= 0)
+                return;
+            SetWorldPosition(_playSpawnWorldPosition);
             StampBody(Vector3.Zero);
         }
 
@@ -355,16 +384,44 @@ namespace Virtual3D.World
             EnsureSetup();
             ApplyPhysicsMaterialDefaults();
 
-            if (!_yawInitialized)
-            {
-                var rot = LocalRotation;
-                _yaw = MathF.Atan2(rot.M13, rot.M33);
-                _yawInitialized = true;
-            }
+            // Scene JSON persists LookYaw/LookPitch as 0 from property defaults. That used to
+            // mark yaw "initialized", then ApplyLookTransforms replaced authored Euler Y with
+            // identity — Play started facing the wrong way (warehouse → void) before any input.
+            // Always seed from the current local rotation (editor pose / prior SetLookAngles).
+            var rot = LocalRotation;
+            _yaw = MathF.Atan2(rot.M13, rot.M33);
+            _yawInitialized = true;
             _pitch = 0f;
             _jumping = false;
             _eyeHeightCurrent = EyeHeight;
             ApplyLookTransforms();
+        }
+
+        public override void Play()
+        {
+            LinearVelocity = Vector3.Zero;
+            AngularVelocity = Vector3.Zero;
+            _jumping = false;
+
+            // WorldMatrix can still be Identity after load/clear-flag races (editor view uses
+            // EditorCamera, so a stale FPS head at origin goes unnoticed until Play).
+            Matrix4 parentWorld = Parent is GraphNode p ? p.WorldMatrix : Matrix4.Identity;
+            UpdateWorldTransform(parentWorld);
+
+            Vector3 spawn = WorldPosition;
+            // Never pin Play to the origin when authored LocalPosition is clearly in-level.
+            if (spawn.LengthSquared < 1f && LocalPosition.LengthSquared > 1f && Parent == null)
+                spawn = LocalPosition;
+
+            // Lift a hair so the capsule is less likely to start inside the floor TriMesh.
+            spawn += new Vector3(0f, 0.05f, 0f);
+            SetWorldPosition(spawn);
+            _playSpawnWorldPosition = WorldPosition;
+            _holdPlaySpawnPose = true;
+            StampBody(Vector3.Zero);
+            base.Play();
+            // Extra settle: physics runs before Update; keep planted while input grace runs.
+            GameInput.SuppressGameplayInputFrames = Math.Max(GameInput.SuppressGameplayInputFrames, 12);
         }
 
         public override void Stop()
@@ -372,6 +429,9 @@ namespace Virtual3D.World
             IsClimbing = false;
             _climbOwner = null;
             _exitPosePending = false;
+            _holdPlaySpawnPose = false;
+            LinearVelocity = Vector3.Zero;
+            AngularVelocity = Vector3.Zero;
             base.Stop();
         }
 
@@ -399,6 +459,12 @@ namespace Virtual3D.World
             {
                 DrawCapsuleOutline();
                 return;
+            }
+
+            // Play-enter grace: keep physics planted until keyboard poll is trustworthy.
+            if (GameInput.SuppressGameplayInputFrames > 0)
+            {
+                LinearVelocity = new Vector3(0f, LinearVelocity.Y, 0f);
             }
 
             IsCrawling = CurrentInput.IsActionDown("Crouch");
@@ -519,8 +585,8 @@ namespace Virtual3D.World
             }
         }
 
-        /// <summary>Walk / run / crawl target speed for this frame. Games may scale (e.g. aim slowdown).</summary>
-        protected virtual float GetTargetMoveSpeed()
+        /// <summary>Walk / run / crawl target speed for this frame. Games may scale (e.g. aim slowdown). Public so Resonance <c>C[FPSController]</c> scripts can override / call base.</summary>
+        public virtual float GetTargetMoveSpeed()
         {
             if (IsCrawling)
                 return MathF.Max(0.1f, CrawlSpeed);
@@ -565,9 +631,11 @@ namespace Virtual3D.World
 
             float x = v.X;
             float z = v.Z;
+            Vector2 move = CurrentInput.Move;
+            bool hasMove = move.LengthSquared > 1e-6f;
+
             if (grounded && !_jumping)
             {
-                Vector2 move = CurrentInput.Move;
                 Vector3 forward = Forward;
                 forward.Y = 0f;
                 Vector3 right = Right;
@@ -596,7 +664,14 @@ namespace Virtual3D.World
                 x = next.X;
                 z = next.Z;
             }
-            // Air: keep horizontal velocity from takeoff / last grounded frame.
+            else if (!hasMove && !_jumping)
+            {
+                // Air with no WASD: do NOT keep physics contact impulses. TriMesh
+                // depenetration was flinging the capsule sideways forever (Play → void).
+                x = 0f;
+                z = 0f;
+            }
+            // Air + keys / jump: keep horizontal from takeoff or air-strafe wish.
 
             LinearVelocity = new Vector3(x, y, z);
         }
@@ -858,5 +933,11 @@ namespace Virtual3D.World
         /// <summary>True when this controller should drive gameplay (active, visible, not mid-cine).</summary>
         public bool CanDriveGameplay =>
             IsActive && IsEffectivelyVisible(this) && IsEffectivelyUpdateEnabled(this) && !GameCine.IsAnyPlaying;
+
+        /// <summary>0 = hip, 1 = full ADS. Game projects override (NP / RL FPS).</summary>
+        public virtual float WeaponAimBlend => 0f;
+
+        /// <summary>Instant hip restore after an ADS holster finishes.</summary>
+        public virtual void SnapAimToHip() { }
     }
 }

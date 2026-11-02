@@ -611,9 +611,7 @@ namespace Virtual3D.World
             if (model != null && model.RootNode != null)
             {
                 _meshRoot = model.RootNode;
-                _meshRoot.RenderKind = RenderKind;
-                _meshRoot.UseODO = UseODO;
-                _meshRoot.EnvironmentMapping = EnvironmentMapping;
+                ApplyAuthoredRenderFlagsToMeshRoot(_meshRoot);
                 AddChild(_meshRoot);
             }
         }
@@ -626,17 +624,33 @@ namespace Virtual3D.World
         {
             SkeletalMeshPath = ResourceManager.NormalizePath(path);
             TryAdoptExistingMeshRoot();
-            if (_meshRoot != null) return;
+            if (_meshRoot != null)
+            {
+                // Mesh already adopted (e.g. after load) — keep MovementType/RenderKind in sync.
+                ApplyAuthoredRenderFlagsToMeshRoot(_meshRoot);
+                return;
+            }
 
             var model = ResourceManager.LoadModel(path);
             if (model != null && model.RootNode != null)
             {
                 _meshRoot = model.RootNode;
-                _meshRoot.RenderKind = RenderKind;
-                _meshRoot.UseODO = UseODO;
-                _meshRoot.EnvironmentMapping = EnvironmentMapping;
+                ApplyAuthoredRenderFlagsToMeshRoot(_meshRoot);
                 AddChild(_meshRoot);
             }
+        }
+
+        /// <summary>
+        /// Runtime mesh trees are not scene-serialized; copy GameNode flags onto the mesh so
+        /// ECS shadows / MovementType match what the user set on the character.
+        /// </summary>
+        private void ApplyAuthoredRenderFlagsToMeshRoot(GraphNode meshRoot)
+        {
+            meshRoot.RenderKind = RenderKind;
+            meshRoot.UseODO = UseODO;
+            meshRoot.EnvironmentMapping = EnvironmentMapping;
+            meshRoot.CastShadows = CastShadows;
+            meshRoot.SetMovementType(MovementType, bubbleToGameNode: false);
         }
 
         /// <summary>
@@ -687,6 +701,10 @@ namespace Virtual3D.World
         {
             TryAdoptExistingMeshRoot();
             EnsureRuntimeMeshLoaded();
+            // Mesh may already exist (adopted) — EnsureRuntimeMeshLoaded skips SetSkeletalMesh,
+            // so always push authored MovementType / RenderKind onto the runtime tree.
+            if (_meshRoot != null)
+                ApplyAuthoredRenderFlagsToMeshRoot(_meshRoot);
             SetupSkeletalHierarchy();
             RebindBlendSpaceIfNeeded();
         }
@@ -751,6 +769,38 @@ namespace Virtual3D.World
         {
             var mesh = GetRuntimeMeshRootForSerialize();
             return mesh != null ? mesh.RenderKind : RenderKind;
+        }
+
+        /// <summary>
+        /// MovementType to persist. Prefer Dynamic if either the GameNode or its runtime mesh
+        /// was marked Dynamic (mesh trees are skipped on save).
+        /// </summary>
+        internal MovementType GetSerializedMovementType()
+        {
+            MovementType resolved = MovementType;
+            if (resolved != MovementType.Dynamic)
+            {
+                var mesh = GetRuntimeMeshRootForSerialize();
+                if (mesh != null && mesh.MovementType == MovementType.Dynamic)
+                    resolved = MovementType.Dynamic;
+                else if (_meshRoot != null)
+                {
+                    foreach (var n in ModelImporter.GetAllNodes(_meshRoot))
+                    {
+                        if (n.MovementType == MovementType.Dynamic)
+                        {
+                            resolved = MovementType.Dynamic;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            // Keep the GameNode field in sync so reloads / ApplyAuthoredRenderFlags don't wipe Dynamic.
+            if (resolved == MovementType.Dynamic && MovementType != MovementType.Dynamic)
+                SetMovementType(MovementType.Dynamic, bubbleToGameNode: false);
+
+            return resolved;
         }
 
         /// <summary>
@@ -959,8 +1009,20 @@ namespace Virtual3D.World
                 SetStaticMesh(StaticMeshPath);
         }
 
+        /// <summary>
+        /// True for an imported model tree under a GameNode (FBX/etc.), not authored
+        /// scene children. Procedural cubes and nested GameNodes used to match because
+        /// they carry <see cref="StaticMeshComponent"/> — adopt then deleted every
+        /// sibling after the first (rl_movechildren / foreach_scan lost 5 of 6 kids).
+        /// </summary>
         private static bool IsLikelyRuntimeMeshRoot(GraphNode child)
         {
+            if (child.ProceduralPrimitive != ProceduralPrimitiveType.None)
+                return false;
+            // Nested GameNode / RlGameNode are gameplay nodes, never the import mesh root.
+            if (child is GameNode)
+                return false;
+
             bool hasSkeletal = false;
             bool hasStatic = false;
             foreach (var node in ModelImporter.GetAllNodes(child))

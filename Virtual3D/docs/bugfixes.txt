@@ -1,3 +1,34 @@
+02/11/2026 - SetMeshVertexPositions: UpsertGlobalMeshGeometryAll so play ECS atlas shows deformed verts (Upsert alone was overlay-only)
+02/11/2026 - GClass GLSL: helper params (waveY x/z/t) no longer rewritten as pc.* — SPIR-V compile works; Wave mesh animates
+02/11/2026 - Resonance AOT: GProcess not lowered (index Null); nested try unusedRet; GetMember throws for duck-typed Maths; enums/modules/properties via GetNamedMember
+
+02/11/2026 - GClass Process: AOT no longer compiles/calls GProcess as a plain method (index was Null); nested try returns no longer hit unusedRet
+
+02/11/2026 - WaveGridNode: Null→number on Play — mesh verts instead of child-cube Positions; GClassTest1 is one Grid mesh
+02/11/2026 - RlFpsController Stop: no NRE on exit play — CallRl keeps instance for PullFromInstance; EnsureBound no longer clears mid-call
+02/11/2026 - GraphNode.AddComponent: allow multiple of the same kind again (FBX StaticMesh load was blocked)
+02/11/2026 - Code/Resonance editors: Project Tree height fills viewport + content (rows below ~480px were dead)
+02/11/2026 - ResonanceLang: reset Interpreter exec budget per top-level Call (OnUpdate no longer hits "Execution budget exceeded" after ~30s)
+02/11/2026 - RLTests rl_movechild: world-space Position slide (Local Move + spin was spiraling kids back in)
+02/11/2026 - GameNode: TryAdoptExistingMeshRoot no longer treats procedural/GameNode kids as import roots (was deleting all but first mesh child)
+02/11/2026 - S3DEditor: CurrentScenePath only updates after successful open (failed load no longer retitles + risk overwrite)
+02/11/2026 - RLTests: rl_movechildren/rl_foreach_scan — PowerShell quoted negative XYZ broke STJ load (editor kept prior scene); rewrite side-by-side layouts
+02/11/2026 - PropertiesEditor: null Tint/Color Vector3/4 no longer NRE when selecting RL GameNodes
+29/10/2026 - Point soft: authored ShadowBias no longer replaces distance bias (far-wall flicker blob)
+29/10/2026 - Dir VSM: reverted 256²/low-bias experiment (warehouse wall shadows flashing)
+29/10/2026 - Point soft PCF: per-tap depth from receiver geometric plane + radius bias (Low no longer dims lit floors)
+29/10/2026 - Point soft PCF: skip cube-face-crossing taps (Low no longer darkens whole scene)
+29/10/2026 - Point soft: tier/SourceRadius/ShadowBias packed to GPU; Low soft→High sharp; bias for point
+29/10/2026 - Point shadows: High≠Mid (4K soft-max); Smooth/Smoothing Quality in inspector; foot bias ≤2cm
+29/10/2026 - Point shadows: SoftShadowPointCubePcss was 1-tap hard; real Vogel PCF + lower bias
+29/10/2026 - Dir shadows: Quality/Smooth actually change density+filter; Peter-pan bias cut at feet
+29/10/2026 - NavMesh: patrol/path snap prefers floor deck + MaxClimb steps (no can-island targets)
+29/10/2026 - GameNode MovementType Dynamic: persist via GetSerializedMovementType + restore onto mesh
+29/10/2026 - StateMachine: drain Exit→parent Completes same tick; Exit parallel leaves (LookAround hang)
+29/10/2026 - GuardSM: Search weight 0 (Parallel race); LookAround settle epsilon + 10s failsafe
+29/10/2026 - NavMesh.TryRandomReachablePoint: floor-Y resolve + cheap flood (fixes Guard stuck in Idle)
+29/10/2026 - NavMeshBaker: outer ground ring + short-prop AABB reject (kills can-top moat/island)
+29/10/2026 - NavMeshBaker: reject can/prop tops (footprint bump) + prune tiny islands under clutter
 28/10/2026 - Editor shell: true vertex gradient via DrawRectGradientVertical3 (no banded chrome)
 28/10/2026 - Editor shell: stacked silver chrome bands + ease-in falloff (gradient visible in title/menu)
 28/10/2026 - Editor shell: Host set in InitState so title bar lays out on first open; stronger macOS chrome gradient

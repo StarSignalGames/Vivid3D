@@ -20,10 +20,15 @@ namespace Virtual3D.UI
         [DllImport("user32.dll")]
         private static extern IntPtr SetCursor(IntPtr hCursor);
 
-        public static void ApplyArrow() => SetCursor(LoadCursor(IntPtr.Zero, IdcArrow));
+        public static void ApplyArrow()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            SetCursor(LoadCursor(IntPtr.Zero, IdcArrow));
+        }
 
         public static void Apply(UICursorKind kind)
         {
+            if (!OperatingSystem.IsWindows()) return;
             int id = kind switch
             {
                 UICursorKind.IBeam => IdcIbeam,
@@ -39,6 +44,7 @@ namespace Virtual3D.UI
 
         public static void ApplyResizeEdges(WindowResizeEdges edges)
         {
+            if (!OperatingSystem.IsWindows()) return;
             if (edges == WindowResizeEdges.None)
             {
                 ApplyArrow();

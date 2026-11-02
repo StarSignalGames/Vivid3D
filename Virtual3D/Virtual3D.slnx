@@ -13,6 +13,14 @@
     <Platform Solution="Release|Any CPU" Project="x64" />
   </Project>
   <Project Path="LFCAccelerator/LFCAccelerator.vcxproj" Id="d6e42173-7e94-4b2b-a426-fc7887ff9105" />
+  <Project Path="ResonanceLang/ResonanceLang.csproj" Id="238d03df-2617-4aa4-9035-fc36e331603d">
+    <Platform Solution="*|x64" Project="x64" />
+    <Platform Solution="Debug|Any CPU" Project="x64" />
+  </Project>
+  <Project Path="ResonanceTests/ResonanceTests.csproj">
+    <Platform Solution="*|x64" Project="x64" />
+    <Platform Solution="Debug|Any CPU" Project="x64" />
+  </Project>
   <Project Path="SdWorker/SdWorker.csproj">
     <Platform Solution="*|x64" Project="x64" />
     <Platform Solution="Debug|Any CPU" Project="x64" />

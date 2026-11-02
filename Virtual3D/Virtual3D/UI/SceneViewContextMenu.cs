@@ -367,7 +367,7 @@ namespace VirtualEditor.UI
             create.AddItem(new IMenuItem(Loc.T("Add Light"), null) { SubMenu = lights });
 
             var prims = new IVerticalMenu();
-            foreach (string t in new[] { "Cube", "Sphere", "Plane", "Torus", "Capsule", "Pyramid" })
+            foreach (string t in new[] { "Cube", "Sphere", "Plane", "Grid", "Torus", "Capsule", "Pyramid" })
             {
                 string type = t;
                 prims.AddItem(new IMenuItem(Loc.T(type), () => { EditorSceneSpawn.CreatePrimitive(type, at); CloseMenu(); }));

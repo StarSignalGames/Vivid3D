@@ -1,9 +1,7 @@
 using System;
 using System.Collections.Generic;
 using OpenTK.Mathematics;
-using OpenTK.Graphics.OpenGL4;
 using Virtual3D.Core;
-using Virtual3D.Draw;
 
 namespace Virtual3D.World
 {
@@ -43,14 +41,9 @@ namespace Virtual3D.World
         private float _avoidanceWeight = 12.0f;
         private bool _isRegistered = false;
 
-        private Mesh? _pathMesh;
-        private MaterialSimple? _debugMaterial;
-
         public NavAgent()
         {
             Queue = RenderQueue.Transparent;
-            _debugMaterial = new MaterialSimple();
-            _debugMaterial.Color = new Vector4(1.0f, 0.0f, 1.0f, 1.0f); // Bright Magenta
         }
 
         public override void OnAttach()
@@ -85,17 +78,26 @@ namespace Virtual3D.World
             Owner?.Graph?.Agents.Remove(this);
         }
 
-        public void MoveTo(Vector3 target, float speed, bool rotate)
+        /// <summary>
+        /// Path to <paramref name="target"/> only when it is reachable from the agent
+        /// (same connected nav component). Unreachable islands are ignored.
+        /// </summary>
+        /// <returns>True when a complete path was found and following started.</returns>
+        public bool MoveTo(Vector3 target, float speed, bool rotate)
         {
-            if (Owner == null || Owner.Graph == null || Owner.Graph.NavMesh == null) return;
-            if (Owner.Graph.State != GraphState.Playing) return;
+            if (Owner == null || Owner.Graph == null || Owner.Graph.NavMesh == null)
+                return false;
+            // Editor Play sets GraphState.Playing; also accept ProjectInfo play for early SM ticks.
+            if (Owner.Graph.State != GraphState.Playing
+                && ProjectInfo.CurrentRunMode != RunMode.Playing)
+                return false;
 
             _speed = speed;
             _faceMovement = rotate;
             _finalTarget = target;
             
-            // Initial path find
-            Replan(true);
+            // Initial path find — requires ReachedGoal (no best-effort toward islands).
+            Replan(force: true, requireReachable: true);
             _replanTimer = ReplanInterval;
             _currentWaypoint = 0;
             _isMoving = _currentPath.Count > 0;
@@ -106,7 +108,7 @@ namespace Virtual3D.World
 
             _velocity = Vector3.Zero;
 
-            UpdatePathMesh();
+            return _isMoving;
         }
 
         /// <summary>Stops path following and clears crowd registration (called when play mode ends).</summary>
@@ -118,15 +120,13 @@ namespace Virtual3D.World
             _velocity = Vector3.Zero;
             _replanTimer = 0;
             _currentPathCost = 0;
-            _pathMesh = null;
-
             if (Owner?.Graph != null)
                 Owner.Graph.Agents.Remove(this);
 
             _isRegistered = false;
         }
 
-        private void Replan(bool force = false)
+        private void Replan(bool force = false, bool requireReachable = false)
         {
             if (Owner == null || Owner.Graph == null || Owner.Graph.NavMesh == null) return;
             
@@ -143,6 +143,16 @@ namespace Virtual3D.World
                 p => Owner.Graph.GetInfluenceAt(p, this)
             );
 
+            // MoveTo never follows a partial path into an unreachable island.
+            if (requireReachable && !result.ReachedGoal)
+            {
+                _currentPath.Clear();
+                _currentPathCost = 0;
+                _currentWaypoint = 0;
+                _isMoving = false;
+                return;
+            }
+
             bool shouldSwitch = result.Path.Count > 0;
             if (shouldSwitch || _currentPath.Count == 0)
             {
@@ -152,14 +162,6 @@ namespace Virtual3D.World
 
                 if (_currentPath.Count > 1 && (currentPos - _currentPath[0]).Length < 1.0f)
                     _currentWaypoint = 1;
-
-                Owner.Graph.SetDebugNavPath(_currentPath);
-                UpdatePathMesh();
-            }
-            
-            else if (result.Path.Count == 0)
-            {
-                Owner.Graph.SetDebugNavPath(null);
             }
 
             _isMoving = _currentPath.Count > 0;
@@ -189,39 +191,6 @@ namespace Virtual3D.World
                 if (Owner.Graph.GetInfluenceAt(_currentPath[_currentWaypoint + i], this) < -1.0f) return false;
             }
             return true;
-        }
-
-        private void UpdatePathMesh()
-        {
-            if (_currentPath == null || _currentPath.Count < 2)
-            {
-                _pathMesh = null;
-                return;
-            }
-
-            Vertex[] vData = new Vertex[_currentPath.Count];
-            uint[] iData = new uint[_currentPath.Count];
-            for (int i = 0; i < _currentPath.Count; i++)
-            {
-                // Lift path slightly to avoid depth fighting with floor
-                vData[i] = new Vertex(_currentPath[i] + new Vector3(0, 0.15f, 0), Vector3.UnitY, Vector2.Zero, Vector3.UnitX, Vector4.One);
-                iData[i] = (uint)i;
-            }
-
-            _pathMesh = new Mesh(vData, iData);
-            _pathMesh.PrimitiveType = PrimitiveType.LineStrip;
-        }
-
-        public override void OnRender()
-        {
-            if (!_isMoving || _pathMesh == null || _debugMaterial == null) return;
-
-            GL.LineWidth(4.0f);
-            
-            _debugMaterial.Apply(Matrix4.Identity, Renderer.ViewMatrix, Renderer.ProjectionMatrix, Matrix4.Identity);
-            _pathMesh.Draw();
-            
-            GL.LineWidth(1.0f);
         }
 
         public override void Update(float dt)
@@ -258,7 +227,6 @@ namespace Virtual3D.World
             {
                 Replan(false);
                 _replanTimer = ReplanInterval;
-                // No more UpdatePathMesh() here to stop flickering
             }
 
             if (_currentWaypoint >= _currentPath.Count)

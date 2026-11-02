@@ -73,6 +73,7 @@ namespace Virtual3D.World
         private float[] _batchMaxDistHost = Array.Empty<float>();
 
         private readonly List<Collidable> _gpuCollidables = new();
+        private readonly List<Collidable> _skeletalCollidables = new();
         private readonly List<List<Collidable>> _meshBuckets = new();
 
         private struct PickInstance
@@ -241,6 +242,10 @@ namespace Virtual3D.World
                     RefreshTransformsUnlocked();
 
                 _gpuCollidables.Clear();
+                // Skeletal bind-pose BVH is often crumpled at the origin (Tripo/Assimp); GPU
+                // triangle pick against it never hits the drawn skinned mesh. Test skeletal on
+                // CPU/GPU-skinned positions only; keep Vulkan compute for static meshes.
+                _skeletalCollidables.Clear();
                 for (int i = 0; i < _instances.Count; i++)
                 {
                     PickInstance inst = _instances[i];
@@ -255,7 +260,7 @@ namespace Virtual3D.World
                     if (!GameMaths.RayAABBIntersect(start, dir, inst.WorldAABB, out float tAabb) || tAabb > maxDist)
                         continue;
 
-                    _gpuCollidables.Add(new Collidable
+                    var col = new Collidable
                     {
                         Node = inst.Node,
                         Comp = inst.Comp,
@@ -264,55 +269,67 @@ namespace Virtual3D.World
                         TAABB = tAabb,
                         World = inst.World,
                         InvWorld = inst.InvWorld
-                    });
+                    };
+                    if (inst.Comp is SkeletalMeshComponent)
+                        _skeletalCollidables.Add(col);
+                    else
+                        _gpuCollidables.Add(col);
                 }
-
-                if (_gpuCollidables.Count == 0)
-                    return RayCastHit.Miss;
-
-                _gpuCollidables.Sort((a, b) => a.TAABB.CompareTo(b.TAABB));
-                GroupCollidablesByMesh(_gpuCollidables);
 
                 RayCastHit best = RayCastHit.Miss;
                 best.Distance = float.MaxValue;
 
-                foreach (var bucket in _meshBuckets)
+                if (_gpuCollidables.Count > 0)
                 {
-                    if (bucket.Count == 0) continue;
-                    var meshGpu = GetOrCreateMeshGpu(bucket[0].Mesh);
-                    if (meshGpu == null) continue;
+                    _gpuCollidables.Sort((a, b) => a.TAABB.CompareTo(b.TAABB));
+                    GroupCollidablesByMesh(_gpuCollidables);
 
-                    for (int i = 0; i < bucket.Count; i += MaxInsts)
+                    foreach (var bucket in _meshBuckets)
                     {
-                        int count = Math.Min(bucket.Count - i, MaxInsts);
-                        if (!DispatchSingleBucket(meshGpu, bucket, i, count, start, dir))
-                            continue;
+                        if (bucket.Count == 0) continue;
+                        var meshGpu = GetOrCreateMeshGpu(bucket[0].Mesh);
+                        if (meshGpu == null) continue;
 
-                        for (int j = 0; j < count; j++)
+                        for (int i = 0; i < bucket.Count; i += MaxInsts)
                         {
-                            float t = _outTScratch[j];
-                            int nid = _outNodeScratch[j];
-                            if (nid < 0 || t >= maxDist || t >= best.Distance)
-                                continue;
-                            if (!_idToComponent.TryGetValue(nid, out var hitComp))
+                            int count = Math.Min(bucket.Count - i, MaxInsts);
+                            if (!DispatchSingleBucket(meshGpu, bucket, i, count, start, dir))
                                 continue;
 
-                            best = new RayCastHit
+                            for (int j = 0; j < count; j++)
                             {
-                                Hit = true,
-                                Distance = t,
-                                Position = start + dir * t,
-                                HitNode = MeshPickUtility.ResolveSelectionNode(hitComp),
-                                HitComponent = hitComp
-                            };
+                                float t = _outTScratch[j];
+                                int nid = _outNodeScratch[j];
+                                if (nid < 0 || t >= maxDist || t >= best.Distance)
+                                    continue;
+                                if (!_idToComponent.TryGetValue(nid, out var hitComp))
+                                    continue;
+
+                                best = new RayCastHit
+                                {
+                                    Hit = true,
+                                    Distance = t,
+                                    Position = start + dir * t,
+                                    HitNode = MeshPickUtility.ResolveSelectionNode(hitComp),
+                                    HitComponent = hitComp
+                                };
+                            }
                         }
                     }
+
+                    // CPU MeshBVH fallback when GPU miss/fail but AABB candidates exist
+                    // (procedural primitives / sparse scenes / suspended TraceRays).
+                    if (!best.Hit)
+                        best = RayCastCpuFallback(_gpuCollidables, start, dir, maxDist);
                 }
 
-                // CPU MeshBVH fallback when GPU miss/fail but AABB candidates exist
-                // (procedural primitives / sparse scenes / suspended TraceRays).
-                if (!best.Hit)
-                    best = RayCastCpuFallback(_gpuCollidables, start, dir, maxDist);
+                // Always posed-triangle test skeletal candidates (bind BVH is not drawable space).
+                if (_skeletalCollidables.Count > 0)
+                {
+                    RayCastHit skHit = RayCastCpuFallback(_skeletalCollidables, start, dir, maxDist);
+                    if (skHit.Hit && skHit.Distance < best.Distance)
+                        best = skHit;
+                }
 
                 return best.Hit ? best : RayCastHit.Miss;
             }
@@ -324,15 +341,27 @@ namespace Virtual3D.World
             Vector3 dir,
             float maxDist)
         {
+            // Scene GPU pick tests bind-pose BVH; skinned chars need CPU posed tris.
+            // IntersectComponent is gated by AllowCpuMeshPick (off for the GPU path) —
+            // enable only for this fallback so skeletal editor clicks actually hit.
+            bool prevCpu = MeshPickUtility.AllowCpuMeshPick;
+            MeshPickUtility.AllowCpuMeshPick = true;
             RayCastHit best = RayCastHit.Miss;
             best.Distance = float.MaxValue;
-            for (int i = 0; i < collidables.Count; i++)
+            try
             {
-                Collidable c = collidables[i];
-                RayCastHit hit = MeshPickUtility.IntersectComponent(c.Comp, start, dir, maxDist);
-                if (!hit.Hit || hit.Distance >= best.Distance)
-                    continue;
-                best = hit;
+                for (int i = 0; i < collidables.Count; i++)
+                {
+                    Collidable c = collidables[i];
+                    RayCastHit hit = MeshPickUtility.IntersectComponent(c.Comp, start, dir, maxDist);
+                    if (!hit.Hit || hit.Distance >= best.Distance)
+                        continue;
+                    best = hit;
+                }
+            }
+            finally
+            {
+                MeshPickUtility.AllowCpuMeshPick = prevCpu;
             }
             return best;
         }
@@ -363,11 +392,15 @@ namespace Virtual3D.World
             {
                 _joltBodyFilter.Configure(_graph, ignoreNodes, ignoreSubtrees, includeStaticMeshes, includeSkeletalMeshes);
 
-                var origin = new RVector3(start.X, start.Y, start.Z);
-                var direction = new System.Numerics.Vector3(delta.X, delta.Y, delta.Z);
-
                 NarrowPhaseQuery query = physics.NarrowPhaseQuery;
-                if (!query.CastRay(in origin, in direction, out RayCastResult hit, _joltBpFilter, _joltObjFilter, _joltBodyFilter))
+                if (!PhysicsJolt.CastRay(
+                        query,
+                        start,
+                        delta,
+                        out RayCastResult hit,
+                        _joltBpFilter,
+                        _joltObjFilter,
+                        _joltBodyFilter))
                     return RayCastHit.Miss;
 
                 float t = hit.Fraction * maxDist;
@@ -754,27 +787,31 @@ namespace Virtual3D.World
                     if (!c.IsEnabled) continue;
                     Mesh? mesh = null;
                     if (c is StaticMeshComponent sm) mesh = sm.Mesh;
-                    else if (c is SkeletalMeshComponent sk) mesh = sk.Mesh;
+                    else if (c is SkeletalMeshComponent sk)
+                    {
+                        // ModelRoot + bone links — same space as OnRender / skinning.comp.
+                        MeshPickUtility.EnsurePickSetup(sk);
+                        mesh = sk.Mesh;
+                    }
                     if (mesh?.Vertices == null || mesh.Indices == null || mesh.Indices.Length < 3)
                         continue;
 
                     GetOrCreateMeshGpu(mesh);
-                    Matrix4 world = c.Owner?.WorldMatrix ?? node.WorldMatrix;
+                    // Skeletal draws with ModelRoot.WorldMatrix (skinned model-root space),
+                    // not the mesh leaf Owner matrix — Owner often sits under Armature.
+                    Matrix4 world = MeshPickUtility.GetPickWorldMatrix(c);
                     // Prefer a validated inverse — garbage Invert() at large world poses
                     // makes local-space GPU rays miss while the mesh still draws.
                     if (!MeshPickUtility.TryInvertWorld(world, out Matrix4 inv))
                         inv = Matrix4.Identity;
 
-                    // Always derive static-mesh pick bounds from the live world matrix.
-                    // Preferring NodeComponent.WorldAABB is unsafe: default (0,0)-(0,0) passes
-                    // Max>=Min and culls moved/dynamic props before the GPU triangle test.
-                    // Skeletal keeps the bone-expanded component AABB when valid.
-                    BoundingBox aabb = mesh.LocalAABB.Transform(world);
-                    if (c is SkeletalMeshComponent
-                        && c.WorldAABB.Max.X > c.WorldAABB.Min.X + 1e-6f)
-                    {
-                        aabb = c.WorldAABB;
-                    }
+                    // Static: LocalAABB×Owner. Skeletal: posed/bone union (bind LocalAABB alone
+                    // often crumples to the feet and drops pick + frustum when feet leave view).
+                    BoundingBox aabb = c is SkeletalMeshComponent skBounds
+                        ? MeshPickUtility.ComputeApproxWorldBoundsFromBones(skBounds, mesh)
+                        : mesh.LocalAABB.Transform(world);
+                    if (c is SkeletalMeshComponent)
+                        c.WorldAABB = aabb;
 
                     int id = _nextInstanceId++;
                     _idToComponent[id] = c;
@@ -803,17 +840,17 @@ namespace Virtual3D.World
             for (int i = 0; i < _instances.Count; i++)
             {
                 PickInstance inst = _instances[i];
-                GraphNode? owner = inst.Comp.Owner ?? inst.Node;
-                Matrix4 world = owner.WorldMatrix;
+                if (inst.Comp is SkeletalMeshComponent sk)
+                    MeshPickUtility.EnsurePickSetup(sk);
+                Matrix4 world = MeshPickUtility.GetPickWorldMatrix(inst.Comp);
                 if (!MeshPickUtility.TryInvertWorld(world, out Matrix4 inv))
                     inv = Matrix4.Identity;
 
-                BoundingBox aabb = inst.Mesh.LocalAABB.Transform(world);
-                if (inst.Comp is SkeletalMeshComponent
-                    && inst.Comp.WorldAABB.Max.X > inst.Comp.WorldAABB.Min.X + 1e-6f)
-                {
-                    aabb = inst.Comp.WorldAABB;
-                }
+                BoundingBox aabb = inst.Comp is SkeletalMeshComponent skBounds
+                    ? MeshPickUtility.ComputeApproxWorldBoundsFromBones(skBounds, inst.Mesh)
+                    : inst.Mesh.LocalAABB.Transform(world);
+                if (inst.Comp is SkeletalMeshComponent)
+                    inst.Comp.WorldAABB = aabb;
 
                 inst.World = world;
                 inst.InvWorld = inv;

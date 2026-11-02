@@ -128,10 +128,10 @@ namespace Virtual3D.Draw
             try
             {
                 string dir = AppContext.BaseDirectory;
-                string lfc = Sha16(Path.Combine(dir, "LFCAccelerator.dll"));
-                string ffx = Sha16(Path.Combine(dir, "amd_fidelityfx_vk.dll"));
-                Console.WriteLine($"[FSR3] Native DLLs dir={dir}");
-                Console.WriteLine($"[FSR3] Native DLLs LFCAccelerator={lfc} amd_fidelityfx_vk={ffx}");
+                string lfc = Sha16(Path.Combine(dir, NativeLibNames.LFCAcceleratorFile));
+                string ffx = Sha16(Path.Combine(dir, NativeLibNames.FidelityFxVkFile));
+                Console.WriteLine($"[FSR3] Native libs dir={dir}");
+                Console.WriteLine($"[FSR3] Native libs LFCAccelerator={lfc} amd_fidelityfx_vk={ffx}");
             }
             catch (Exception ex)
             {

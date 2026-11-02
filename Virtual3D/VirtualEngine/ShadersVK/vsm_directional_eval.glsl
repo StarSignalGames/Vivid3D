@@ -142,15 +142,10 @@ float EvaluateDirectionalVSM(uint lightIndex, vec3 worldPos, vec3 normal, float 
 
     float worldTexel0 = pageWorld0 / pageRes;
     // lodSlack is this receiver's Flux geometric error in world units.
-    // Each coarser cut stores the max step, not the sum, so a High Performance
-    // facet sits further inside the full-mesh shadow than that one number.
-    // Three covers those steps. A leaf is zero, so a real shadow on the ground
-    // is not lifted. Do not also scale this by the clipmap level.
     float slack = max(lodSlack, 0.0) * 3.0;
-    // Keep slope modest. Vertical crate faces with a large tanTheta used to push
-    // bias past the crate thickness, so backs went lit while the floor (deeper
-    // along the ray) stayed shadowed. Camera move changed which level / normal
-    // won and the leak flickered.
+    // Prefer correct general-purpose bias over sealing every hairline interior leak.
+    // Heavy slope+flux bias past the crate thickness, so backs went lit while the floor (deeper
+    // receiver) stayed dark — classic thin-caster leak.
     float slopeTexels = min(0.5 + tanTheta, 1.5);
     // Comparison bias only — do not move the sample in world space.
     vec3 samplePos = worldPos;
@@ -188,6 +183,7 @@ float EvaluateDirectionalVSM(uint lightIndex, vec3 worldPos, vec3 normal, float 
             visibility = VsmPcf3x3(lightIndex, level, r, u, pageWorld, pageRes,
                                    atlasAxis, originX, originY, receiver, bias);
         } else {
+            // Low / Mid / High — High = more taps, slightly wider disk in finest texels.
             int taps = softTier < 1.5 ? 4 : (softTier < 2.5 ? 8 : 16);
             float radiusTexels = softTier < 1.5 ? 1.5 : (softTier < 2.5 ? 2.5 : 3.5);
             visibility = VsmPcfSoft(lightIndex, level, r, u, pageWorld, pageWorld0, pageRes,

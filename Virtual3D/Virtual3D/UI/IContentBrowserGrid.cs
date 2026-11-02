@@ -38,6 +38,8 @@ namespace VirtualEditor.UI
             return ext switch
             {
                 ".cs" => "script",
+                ".rl" => "rlscript",
+                ".mod" => "rlmod",
                 ".png" or ".jpg" or ".jpeg" or ".tga" => "image",
                 ".fbx" or ".obj" or ".v3d" => "model",
                 ".mp3" or ".wav" => "audio",
@@ -89,6 +91,8 @@ namespace VirtualEditor.UI
             return category switch
             {
                 "script" => ProceduralIcons.Script32,
+                "rlscript" => ProceduralIcons.ResonanceScript32,
+                "rlmod" => ProceduralIcons.ResonanceScript32,
                 "image" => ProceduralIcons.Image32,
                 "model" => ProceduralIcons.Model32,
                 "audio" => ProceduralIcons.Audio32,
@@ -124,6 +128,8 @@ namespace VirtualEditor.UI
             return category switch
             {
                 "script" => "scripts",
+                "rlscript" => "Resonance scripts",
+                "rlmod" => "Resonance mods",
                 "image" => "images",
                 "model" => "models",
                 "audio" => "audio",

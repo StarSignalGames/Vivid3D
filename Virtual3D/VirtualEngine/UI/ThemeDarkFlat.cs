@@ -100,8 +100,9 @@ namespace Virtual3D.UI
             PropHeaderNormalColor = new Vector4(0.07f, 0.07f, 0.08f, 1.0f);
             PropHeaderHoverColor = new Vector4(0.11f, 0.11f, 0.12f, 1.0f);
             PropHeaderTextColor = new Vector4(0.82f, 0.82f, 0.84f, 1.0f);
-            PropRowLabelBgColor = new Vector4(0.055f, 0.055f, 0.065f, 1.0f);
-            PropRowValueBgColor = new Vector4(0.08f, 0.08f, 0.09f, 1.0f);
+            // Mid name / brighter value (quiet cool gray step, ~10–15% lift).
+            PropRowLabelBgColor = new Vector4(0.20f, 0.22f, 0.27f, 1.0f);
+            PropRowValueBgColor = new Vector4(0.34f, 0.36f, 0.42f, 1.0f);
             PropListHeaderTextColor = new Vector4(0.7f, 0.8f, 1.0f, 1.0f);
 
             ContentItemHoverBgTop = new Vector4(1.0f, 1.0f, 1.0f, 0.06f);

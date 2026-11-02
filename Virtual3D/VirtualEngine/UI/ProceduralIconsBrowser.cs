@@ -406,6 +406,29 @@ namespace Virtual3D.UI
             });
         }
 
+        /// <summary>ResonanceLang .rl — sheet + teal wave (not C# &lt;/&gt;).</summary>
+        private static Tex2D CreateResonanceScriptIcon32()
+        {
+            return CreateIcon128(data =>
+            {
+                Col paperTop = new Col(236, 250, 248);
+                Col paperBot = new Col(190, 228, 222);
+                DrawSheet(data, 28, 14, 72, 100, 22, paperTop, paperBot, new Col(90, 150, 145));
+
+                Col wave = new Col(32, 180, 168);
+                Col wave2 = new Col(80, 220, 200);
+                // smooth-ish polyline wave across the page
+                DrawThickLine(data, 40, 70, 52, 52, 5.5f, wave);
+                DrawThickLine(data, 52, 52, 64, 70, 5.5f, wave2);
+                DrawThickLine(data, 64, 70, 76, 52, 5.5f, wave);
+                DrawThickLine(data, 76, 52, 88, 70, 5.5f, wave2);
+                // secondary softer crest
+                DrawThickLine(data, 44, 78, 56, 62, 3.5f, wave2, 0.55f);
+                DrawThickLine(data, 56, 62, 68, 78, 3.5f, wave, 0.55f);
+                DrawThickLine(data, 68, 78, 80, 62, 3.5f, wave2, 0.55f);
+            });
+        }
+
         private static Tex2D CreateImageIcon32()
         {
             return CreateIcon128(data =>

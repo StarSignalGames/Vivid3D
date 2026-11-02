@@ -26,6 +26,13 @@ namespace Virtual3D.UI
         public (float min, float max)? Range { get; set; }
     }
 
+    /// <summary>Properties panel scope: full node/module vs script-authored sections only.</summary>
+    public enum PropertiesViewMode
+    {
+        FullModule,
+        ScriptMode
+    }
+
     public class IPropertiesEditor : UIControl
     {
         private class PropertyBinder
@@ -106,6 +113,8 @@ namespace Virtual3D.UI
             public (float min, float max)? Range { get; set; }
             public PropertyInfo? Info { get; set; }
             public object? TargetObject { get; set; }
+            /// <summary>Optional Resonance node-ref filter (class name / subclass).</summary>
+            public Func<GraphNode, bool>? NodeAcceptPredicate { get; set; }
 
             public bool CanWrite => Info?.CanWrite ?? (Setter != null);
 
@@ -290,6 +299,10 @@ namespace Virtual3D.UI
         private IVBox _rootContainer;
         private IScrollContainer _scroller;
         private IVBox _propertiesContainer;
+        private IHBox _modeBar = null!;
+        private IButton _btnFullModule = null!;
+        private IButton _btnScriptMode = null!;
+        private IHBox _searchArea = null!;
         private TextInput _searchBar;
         private TargetIdentityBanner _targetBanner;
         private IHBox? _modifierActions;
@@ -297,10 +310,27 @@ namespace Virtual3D.UI
         private IButton? _btnApplyModifier;
         private string _searchFilter = "";
         private float _padding = 10f;
+        private const float ModeBarHeight = 34f;
         private const float SearchBarHeight = 40f;
         private const float TargetBannerHeight = 36f;
         private float _labelColumn = PropertyDefaultLabelColumn;
         private const float ModifierActionsHeight = 36f;
+
+        /// <summary>Shared across Properties panels — Full Module vs Script Mode.</summary>
+        private static PropertiesViewMode s_viewMode = PropertiesViewMode.FullModule;
+
+        /// <summary>Current inspect mode (persists for the editor session).</summary>
+        public PropertiesViewMode ViewMode
+        {
+            get => s_viewMode;
+            set
+            {
+                if (s_viewMode == value) return;
+                s_viewMode = value;
+                SyncModeButtons();
+                RebuildUI();
+            }
+        }
         private List<PropertyBinder> _binders = new List<PropertyBinder>();
         private Dictionary<string, bool> _categoryExpanded = new Dictionary<string, bool>();
         private readonly Dictionary<string, bool> _listExpanded = new Dictionary<string, bool>();
@@ -933,6 +963,138 @@ namespace Virtual3D.UI
             return header;
         }
 
+        private void AppendResonanceScriptCategories(Dictionary<string, List<PropertyData>> categories)
+        {
+            if (_target is RlGameNode rlNode)
+            {
+                rlNode.EnsureBound();
+                AppendRlExposedFields(
+                    categories,
+                    $"[RL GameNode] {(!string.IsNullOrEmpty(rlNode.ClassName) ? rlNode.ClassName : rlNode.Name)}",
+                    rlNode.ScriptProperties,
+                    () => rlNode.Graph);
+            }
+
+            if (_target is RlFpsController rlFps)
+            {
+                rlFps.EnsureBound();
+                AppendRlExposedFields(
+                    categories,
+                    $"[RL FPS] {(!string.IsNullOrEmpty(rlFps.ClassName) ? rlFps.ClassName : rlFps.Name)}",
+                    rlFps.ScriptProperties,
+                    () => rlFps.Graph);
+            }
+
+            if (_target is GraphNode gn)
+            {
+                foreach (var comp in gn.Components)
+                {
+                    if (comp is not RlGameComponent rlComp) continue;
+                    rlComp.EnsureBound();
+                    string title = !string.IsNullOrEmpty(rlComp.ClassName) ? rlComp.ClassName : rlComp.Name;
+                    AppendRlExposedFields(
+                        categories,
+                        $"[RL Component] {title} — Script",
+                        rlComp.ScriptProperties,
+                        () => rlComp.Owner?.Graph);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Script Mode keeps RL script sections, Resonance host wiring on RL types,
+        /// and every NodeInteraction block (C# and RL).
+        /// </summary>
+        private void FilterCategoriesForScriptMode(Dictionary<string, List<PropertyData>> categories)
+        {
+            // Inspecting an interaction / RL host directly — its own property set is already script-scoped.
+            if (_target is NodeInteraction or RlGameComponent)
+                return;
+
+            foreach (var key in categories.Keys.ToList())
+            {
+                if (IsScriptModeCategory(key))
+                    continue;
+                categories.Remove(key);
+            }
+        }
+
+        private bool IsScriptModeCategory(string catName)
+        {
+            if (string.Equals(catName, PinnedCategoryName, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            // RL GameNode / Component script fields and host Resonance subsections
+            if (catName.StartsWith("[RL ", StringComparison.Ordinal))
+                return true;
+
+            // All NodeInteraction sections (C# UsePrompt, triggers, etc. + RlNodeInteraction)
+            if (catName.StartsWith("[Interaction]", StringComparison.Ordinal))
+                return true;
+            if (string.Equals(catName, "Interaction", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            // ScriptPath / ClassName on an RlGameNode / RlFpsController root
+            if (string.Equals(catName, "Resonance", StringComparison.OrdinalIgnoreCase)
+                && _target is RlGameNode or RlFpsController)
+                return true;
+
+            return false;
+        }
+
+        private void AppendRlExposedFields(
+            Dictionary<string, List<PropertyData>> categories,
+            string category,
+            VirtualEngine.Resonance.RlScriptProperties props,
+            Func<GameGraph?> getGraph)
+        {
+            foreach (var field in props.Schema)
+            {
+                if (!MatchesSearch(field.Name, category)) continue;
+
+                Type? propType = field.Kind switch
+                {
+                    VirtualEngine.Resonance.RlExposedKind.Float => typeof(float),
+                    VirtualEngine.Resonance.RlExposedKind.Bool => typeof(bool),
+                    VirtualEngine.Resonance.RlExposedKind.String => typeof(string),
+                    VirtualEngine.Resonance.RlExposedKind.Vec2 => typeof(Vector2),
+                    VirtualEngine.Resonance.RlExposedKind.Vec3 => typeof(Vector3),
+                    VirtualEngine.Resonance.RlExposedKind.Vec4 => typeof(Vector4),
+                    VirtualEngine.Resonance.RlExposedKind.NodeRef => typeof(GraphNode),
+                    _ => null
+                };
+                if (propType == null) continue;
+
+                string fieldName = field.Name;
+                string? filter = field.NodeClassFilter;
+                var data = new PropertyData
+                {
+                    Name = fieldName,
+                    Category = category,
+                    PropertyType = propType,
+                    Getter = () =>
+                    {
+                        props.ResolveNodeRefs(getGraph());
+                        return props.Get(fieldName);
+                    },
+                    Setter = field.IsMut
+                        ? (v =>
+                        {
+                            props.Set(fieldName, v);
+                            props.ResolveNodeRefs(getGraph());
+                        })
+                        : null,
+                    NodeAcceptPredicate = field.Kind == VirtualEngine.Resonance.RlExposedKind.NodeRef && filter != null
+                        ? (node => VirtualEngine.Resonance.RlScriptProperties.IsRlClassOrSubclass(node, filter))
+                        : null
+                };
+
+                if (!categories.ContainsKey(category))
+                    categories[category] = new List<PropertyData>();
+                categories[category].Add(data);
+            }
+        }
+
         private static string GetPropertyRangeKey(PropertyData prop)
         {
             if (prop.Info?.DeclaringType != null)
@@ -1091,8 +1253,23 @@ namespace Virtual3D.UI
             _rootContainer = new IVBox { Padding = new Vector4(0), Interval = 0, AutoSizeChildren = false };
             AddChild(_rootContainer);
 
+            // Mode selector — Full Module (everything) vs Script Mode (RL + interactions)
+            _modeBar = new IHBox
+            {
+                Size = new Vector2(250, ModeBarHeight),
+                Padding = new Vector4(10, 4, 10, 2),
+                Interval = 6,
+                AutoSizeChildren = false
+            };
+            _btnFullModule = CreateModeButton(GameUI.L("Full Module"), PropertiesViewMode.FullModule);
+            _btnScriptMode = CreateModeButton(GameUI.L("Script Mode"), PropertiesViewMode.ScriptMode);
+            _modeBar.AddChild(_btnFullModule);
+            _modeBar.AddChild(_btnScriptMode);
+            _rootContainer.AddChild(_modeBar);
+            SyncModeButtons();
+
             // Search Bar Area
-            var searchArea = new IHBox { Size = new Vector2(250, SearchBarHeight), Padding = new Vector4(10, 5, 10, 5), Interval = 5, AutoSizeChildren = false };
+            _searchArea = new IHBox { Size = new Vector2(250, SearchBarHeight), Padding = new Vector4(10, 5, 10, 5), Interval = 5, AutoSizeChildren = false };
             _searchBar = new TextInput { Placeholder = "Search Properties...", Size = new Vector2(230, 28), TextScale = 0.72f };
             _searchBar.OnTextChanged = (text) => {
                 _searchFilter = text.ToLower();
@@ -1108,8 +1285,8 @@ namespace Virtual3D.UI
                     RebuildUI();
                 }
             };
-            searchArea.AddChild(_searchBar);
-            _rootContainer.AddChild(searchArea);
+            _searchArea.AddChild(_searchBar);
+            _rootContainer.AddChild(_searchArea);
 
             _targetBanner = new TargetIdentityBanner
             {
@@ -1190,8 +1367,34 @@ namespace Virtual3D.UI
         }
 
         private float ChromeHeight =>
-            SearchBarHeight + TargetBannerHeight
+            ModeBarHeight + SearchBarHeight + TargetBannerHeight
             + ((_modifierActions != null && _modifierActions.IsVisible) ? ModifierActionsHeight : 0f);
+
+        private IButton CreateModeButton(string text, PropertiesViewMode mode)
+        {
+            var btn = new IButton
+            {
+                Text = text,
+                Size = new Vector2(108, 26),
+                TextScale = 0.72f,
+                TintIcon = false,
+                SelectionColor = new Vector4(0.22f, 0.48f, 0.82f, 1f),
+                Color = new Vector4(0.18f, 0.18f, 0.22f, 1f),
+                HoverColor = new Vector4(0.26f, 0.26f, 0.32f, 1f),
+                Tooltip = mode == PropertiesViewMode.FullModule
+                    ? GameUI.L("Show all module / node / component properties")
+                    : GameUI.L("Show only script sections (RL GameNode / Component / Interaction + C# NodeInteractions)")
+            };
+            btn.OnClick = () => ViewMode = mode;
+            return btn;
+        }
+
+        private void SyncModeButtons()
+        {
+            if (_btnFullModule == null || _btnScriptMode == null) return;
+            _btnFullModule.IsSelected = s_viewMode == PropertiesViewMode.FullModule;
+            _btnScriptMode.IsSelected = s_viewMode == PropertiesViewMode.ScriptMode;
+        }
 
         public override float GetContentHeight()
         {
@@ -1217,9 +1420,16 @@ namespace Virtual3D.UI
             {
                 _rootContainer.Size = rootSize;
                 float headerH = ChromeHeight;
-                if (_rootContainer.Children.Count > 0)
+                float halfW = Math.Max(80f, (rootSize.X - 20f - 6f) * 0.5f);
+                if (_modeBar != null)
                 {
-                    _rootContainer.Children[0].Size = new Vector2(rootSize.X, SearchBarHeight); // Search area
+                    _modeBar.Size = new Vector2(rootSize.X, ModeBarHeight);
+                    if (_btnFullModule != null) _btnFullModule.Size = new Vector2(halfW, 26);
+                    if (_btnScriptMode != null) _btnScriptMode.Size = new Vector2(halfW, 26);
+                }
+                if (_searchArea != null)
+                {
+                    _searchArea.Size = new Vector2(rootSize.X, SearchBarHeight);
                     _searchBar.Size = new Vector2(rootSize.X - 20, 26);
                 }
                 _targetBanner.Size = new Vector2(rootSize.X, TargetBannerHeight);
@@ -1863,7 +2073,14 @@ namespace Virtual3D.UI
                             && typeof(NodeComponent).IsAssignableFrom(p.DeclaringType));
 
                         string compHeaderName = $"[Component] {compType.Name}";
-                        if (comp.Name != "Component" && comp.Name != "Object" && !string.IsNullOrEmpty(comp.Name))
+                        if (comp is RlGameComponent rlCompHdr)
+                        {
+                            string rlName = !string.IsNullOrEmpty(rlCompHdr.ClassName)
+                                ? rlCompHdr.ClassName
+                                : (string.IsNullOrEmpty(rlCompHdr.Name) ? "RlGameComponent" : rlCompHdr.Name);
+                            compHeaderName = $"[RL Component] {rlName}";
+                        }
+                        else if (comp.Name != "Component" && comp.Name != "Object" && !string.IsNullOrEmpty(comp.Name))
                         {
                             compHeaderName = $"[Component] {compType.Name} ({comp.Name})";
                         }
@@ -1905,6 +2122,9 @@ namespace Virtual3D.UI
                 if (ixOwner != null && _extraTargets.Count == 0)
                     AppendInteractionCategories(ixOwner, categories);
 
+                if (_extraTargets.Count == 0)
+                    AppendResonanceScriptCategories(categories);
+
                 if (_extraTargets.Count > 0)
                 {
                     foreach (var cat in categories.Keys.ToList())
@@ -1938,15 +2158,21 @@ namespace Virtual3D.UI
                 }
             }
 
+            if (s_viewMode == PropertiesViewMode.ScriptMode)
+                FilterCategoriesForScriptMode(categories);
+
             // --- RENDER CATEGORIES ---
             var sortedCategoryNames = categories.Keys.ToList();
             sortedCategoryNames.Sort((a, b) => {
+                bool isRlA = a.StartsWith("[RL ", StringComparison.Ordinal);
+                bool isRlB = b.StartsWith("[RL ", StringComparison.Ordinal);
                 bool isCompA = a.StartsWith("[Component]");
                 bool isCompB = b.StartsWith("[Component]");
-                bool isIxA = a.StartsWith("[Interaction]");
-                bool isIxB = b.StartsWith("[Interaction]");
-                int groupA = isCompA ? 1 : isIxA ? 2 : 0;
-                int groupB = isCompB ? 1 : isIxB ? 2 : 0;
+                bool isIxA = a.StartsWith("[Interaction]") || string.Equals(a, "Interaction", StringComparison.OrdinalIgnoreCase);
+                bool isIxB = b.StartsWith("[Interaction]") || string.Equals(b, "Interaction", StringComparison.OrdinalIgnoreCase);
+                // Script mode order: RL hosts → interactions → remaining; full mode keeps prior groups.
+                int groupA = isRlA ? 0 : isIxA ? 1 : isCompA ? 2 : 3;
+                int groupB = isRlB ? 0 : isIxB ? 1 : isCompB ? 2 : 3;
                 if (groupA != groupB) return groupA.CompareTo(groupB);
 
                 int idxA = preferredOrder.IndexOf(a);
@@ -3509,9 +3735,11 @@ namespace Virtual3D.UI
                     string match = Text.Substring(index, HighlightText.Length);
                     Vector2 beforeSize = font.MeasureString(before, TextScale);
                     Vector2 matchSize = font.MeasureString(match, TextScale);
-                    float x0 = 0f;
+                    float x0 = LeftPadding;
                     if (HorizontalAlignment == UIAlignment.Right)
                         x0 = Math.Max(0f, Size.X - font.MeasureString(Text, TextScale).X);
+                    else if (HorizontalAlignment == UIAlignment.Center)
+                        x0 = Math.Max(0f, (Size.X - font.MeasureString(Text, TextScale).X) * 0.5f);
                     
                     if (GameUI.CurrentTheme.FlatChrome)
                         renderer.DrawRoundedRect(new Vector2(x0 + beforeSize.X - 1f, 1f), new Vector2(matchSize.X + 2f, Size.Y - 2f), HighlightColor, 3f);
@@ -3602,26 +3830,47 @@ namespace Virtual3D.UI
         }
 
         private const float PropertyLabelLeftPadding = 15f;
+        private const float PropertyLabelMinLeftPadding = 4f;
         private const float PropertyPinGutter = 22f;
         private const float PropertyLabelValueGap = 5f;
-        private const float PropertyMinValueWidth = 72f;
+        private const float PropertyMinValueWidth = 96f;
         private const float PropertyDefaultLabelColumn = 160f;
         private const float PropertyLabelTextScale = 0.68f;
+
+        private static float MeasurePropertyLabelText(string labelText)
+        {
+            Font? font = GameUI.CurrentFont ?? GameUI.CurrentTheme?.Font;
+            if (font == null || string.IsNullOrEmpty(labelText))
+                return 0f;
+            // +1px slack so rounding / hinting does not clip the last glyph.
+            return font.MeasureString(labelText, PropertyLabelTextScale).X + 1f;
+        }
 
         /// <summary>
         /// Label column width so value controls start at least <see cref="PropertyLabelValueGap"/>
         /// px after the measured property name (Inter and long DisplayName-safe).
+        /// Capped so the value side keeps <see cref="PropertyMinValueWidth"/>.
         /// </summary>
         private static float ComputePropertyLabelColumnWidth(string labelText, float rowWidth)
         {
-            Font? font = GameUI.CurrentFont ?? GameUI.CurrentTheme?.Font;
-            float measured = 0f;
-            if (font != null && !string.IsNullOrEmpty(labelText))
-                measured = font.MeasureString(labelText, PropertyLabelTextScale).X;
-
+            float measured = MeasurePropertyLabelText(labelText);
             bool flat = GameUI.CurrentTheme.FlatChrome;
             float reserve = flat ? PropertyPinGutter : PropertyLabelValueGap;
-            return PropertyLabelLeftPadding + measured + reserve;
+            float needed = PropertyLabelLeftPadding + measured + reserve;
+            float maxCol = Math.Max(64f, rowWidth - PropertyMinValueWidth);
+            return Math.Min(needed, maxCol);
+        }
+
+        /// <summary>
+        /// Prefer the default left pad; when the name would clip against the value/pin edge,
+        /// slide the label left (down to <see cref="PropertyLabelMinLeftPadding"/>).
+        /// </summary>
+        private static float ResolvePropertyLabelLeftPad(float measuredText, float labelWidth, float rightReserve)
+        {
+            float needed = PropertyLabelLeftPadding + measuredText + rightReserve;
+            if (needed <= labelWidth + 0.5f)
+                return PropertyLabelLeftPadding;
+            return Math.Max(PropertyLabelMinLeftPadding, labelWidth - rightReserve - measuredText);
         }
 
         private void EnsureCategoryExpansionDefault(string catName, int categoryCount)
@@ -3685,7 +3934,8 @@ namespace Virtual3D.UI
             }
             if (flat && col < 1f)
                 col = PropertyLabelLeftPadding + PropertyPinGutter + 48f;
-            _labelColumn = col;
+            float maxCol = Math.Max(64f, rowW - PropertyMinValueWidth);
+            _labelColumn = Math.Min(col, maxCol);
         }
 
         private static void MarkMeshMaterialOverride(object targetObj, Virtual3D.Draw.Material? material, string propertyName)
@@ -3919,6 +4169,14 @@ namespace Virtual3D.UI
                 bool pinHot = hovered && IsPinHit(LocalMouseHit);
                 if (resetHot || pinHot) CursorKind = UICursorKind.Hand;
                 else if (CursorKind == UICursorKind.Hand) CursorKind = null;
+
+                // Full row split: quieter name column + brighter value column (pro inspector ramp).
+                float labelW = Math.Clamp(LabelWidth, 0f, Size.X);
+                if (labelW > 0.5f)
+                    renderer.DrawRect(Vector2.Zero, new Vector2(labelW, Size.Y), theme.PropRowLabelBgColor, null);
+                float valueW = Size.X - labelW;
+                if (valueW > 0.5f)
+                    renderer.DrawRect(new Vector2(labelW, 0f), new Vector2(valueW, Size.Y), theme.PropRowValueBgColor, null);
 
                 Vector4 accent = theme.ButtonSelectedBorderColor;
                 Vector4 wash = theme.PropHeaderHoverColor;
@@ -4460,12 +4718,15 @@ namespace Virtual3D.UI
             row.AddChild(bg);
             
 
-            // Label column — width follows measured text + gap before value controls
+            // Label column — full left strip bg is drawn by PropertyRowBackground; slide left if needed
             float labelY = (rowHeight - 18) / 2f;
             var description = prop.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()?.Description;
-            float labelPad = PropertyLabelLeftPadding;
-            float labelRightReserve = GameUI.CurrentTheme.FlatChrome ? PropertyPinGutter : PropertyLabelValueGap;
+            bool flatChrome = GameUI.CurrentTheme.FlatChrome;
+            float labelRightReserve = flatChrome ? PropertyPinGutter : PropertyLabelValueGap;
+            float measuredName = MeasurePropertyLabelText(formattedName);
+            float labelPad = ResolvePropertyLabelLeftPad(measuredName, labelWidth, labelRightReserve);
             float labelTextWidth = Math.Max(20f, labelWidth - labelPad - labelRightReserve);
+            bool nameFits = measuredName <= labelTextWidth + 0.5f;
             var label = new HighlightedTextLabel { 
                 Text = formattedName, 
                 HighlightText = _searchFilter,
@@ -4473,16 +4734,18 @@ namespace Virtual3D.UI
                 Size = new Vector2(labelTextWidth, 18), 
                 TextScale = PropertyLabelTextScale,
                 HorizontalAlignment = UIAlignment.Left,
-                TextColor = GameUI.CurrentTheme.FlatChrome ? GameUI.CurrentTheme.PropListHeaderTextColor : GameUI.CurrentTheme.TextColor,
+                TextColor = GameUI.CurrentTheme.TextColor,
                 Tooltip = string.IsNullOrEmpty(description) ? null : GameUI.L(description),
-                ClipsContent = true
+                ClipsContent = !nameFits
             };
             row.AddChild(label);
 
-            // Color Swatch Detection
+            // Color Swatch Detection (RL Tint/Color fields may be null until initialized)
             if ((propType == typeof(Vector3) || propType == typeof(Vector4)) && (prop.Name.Contains("Color") || prop.Name.Contains("Tint") || prop.Name.Contains("Color4")))
             {
-                Vector4 colorVal = (propType == typeof(Vector3)) ? new Vector4((Vector3)val!, 1.0f) : (Vector4)val!;
+                Vector4 colorVal = propType == typeof(Vector3)
+                    ? new Vector4(val is Vector3 v3 ? v3 : Vector3.One, 1.0f)
+                    : (val is Vector4 v4 ? v4 : Vector4.One);
                 var swatch = new ColorSwatch { Position = new Vector2(labelWidth + 4f, (rowHeight - 14) / 2f), Size = new Vector2(14, 14), Color = colorVal };
                 swatch.OnClick = () => OpenColorPicker(prop, swatch);
                 row.AddChild(swatch);
@@ -4731,8 +4994,11 @@ namespace Virtual3D.UI
                     FilterType = propType!,
                     Placeholder = $"Drop a {propType!.Name}",
                     Value = val as GraphNode,
-                    Icon = ResolveGraphNodeReferenceIcon(propType!)
+                    Icon = ResolveGraphNodeReferenceIcon(propType!),
+                    AcceptPredicate = prop.NodeAcceptPredicate
                 };
+                if (prop.NodeAcceptPredicate != null)
+                    nodeField.Placeholder = "Drop matching RL GameNode";
                 nodeField.OnValueChanged = (node) =>
                 {
                     var targetObjLocal = prop.TargetObject ?? _target;
@@ -4740,6 +5006,8 @@ namespace Virtual3D.UI
                     if (ReferenceEquals(oldVal, node)) return;
                     // Accept GraphNode / GameNode / SoundNode (any GraphNode subclass) into typed slots.
                     if (node != null && !propType!.IsInstanceOfType(node))
+                        return;
+                    if (node != null && prop.NodeAcceptPredicate != null && !prop.NodeAcceptPredicate(node))
                         return;
                     CaptureMultiEditBaselines(prop);
                     WritePropertyToAllTargets(prop, node);
@@ -5244,16 +5512,14 @@ namespace Virtual3D.UI
                 
                 var xIn = CreateVectorInput(vrow, v.X, itemW, new Vector4(0.8f, 0.2f, 0.2f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float x)) {
-                        var val2 = (Vector2)prop.GetValue(_target)!;
-                        var final = new Vector2(x, val2.Y);
-                        WritePropertyToAllTargets(prop, final);
+                        var val2 = prop.GetValue(_target) as Vector2? ?? Vector2.Zero;
+                        WritePropertyToAllTargets(prop, new Vector2(x, val2.Y));
                     }
                 }, prop, mixX, 'X');
                 var yIn = CreateVectorInput(vrow, v.Y, itemW, new Vector4(0.2f, 0.8f, 0.2f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) {
-                        var val2 = (Vector2)prop.GetValue(_target)!;
-                        var final = new Vector2(val2.X, y);
-                        WritePropertyToAllTargets(prop, final);
+                        var val2 = prop.GetValue(_target) as Vector2? ?? Vector2.Zero;
+                        WritePropertyToAllTargets(prop, new Vector2(val2.X, y));
                     }
                 }, prop, mixY, 'Y');
                 
@@ -5267,13 +5533,13 @@ namespace Virtual3D.UI
                 float itemW = (valWidth - 10) / 3;
                 var vrow = new IHBox { Size = new Vector2(valWidth, 24), Interval = 5, AutoSizeChildren = false };
                 var xIn = CreateVectorInput(vrow, v.X, itemW, new Vector4(0.8f, 0.2f, 0.2f, 1.0f), (t) => {
-                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float x)) { var curVal = (Vector3)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector3(x, curVal.Y, curVal.Z)); }
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float x)) { var curVal = prop.GetValue(_target) as Vector3? ?? Vector3.Zero; WritePropertyToAllTargets(prop, new Vector3(x, curVal.Y, curVal.Z)); }
                 }, prop, isMixed || IsVectorComponentMixed(prop, 0), 'X');
                 var yIn = CreateVectorInput(vrow, v.Y, itemW, new Vector4(0.2f, 0.8f, 0.2f, 1.0f), (t) => {
-                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) { var curVal = (Vector3)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector3(curVal.X, y, curVal.Z)); }
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) { var curVal = prop.GetValue(_target) as Vector3? ?? Vector3.Zero; WritePropertyToAllTargets(prop, new Vector3(curVal.X, y, curVal.Z)); }
                 }, prop, isMixed || IsVectorComponentMixed(prop, 1), 'Y');
                 var zIn = CreateVectorInput(vrow, v.Z, itemW, new Vector4(0.2f, 0.2f, 0.8f, 1.0f), (t) => {
-                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float z)) { var curVal = (Vector3)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector3(curVal.X, curVal.Y, z)); }
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float z)) { var curVal = prop.GetValue(_target) as Vector3? ?? Vector3.Zero; WritePropertyToAllTargets(prop, new Vector3(curVal.X, curVal.Y, z)); }
                 }, prop, isMixed || IsVectorComponentMixed(prop, 2), 'Z');
                 
                 binders.Add(new PropertyBinder { Property = prop, Control = xIn, VectorIndex = 0, Background = bg });
@@ -5287,16 +5553,16 @@ namespace Virtual3D.UI
                 float itemW = (valWidth - 15) / 4;
                 var vrow = new IHBox { Size = new Vector2(valWidth, 24), Interval = 5, AutoSizeChildren = false };
                 var xIn = CreateVectorInput(vrow, v.X, itemW, new Vector4(0.8f, 0.2f, 0.2f, 1.0f), (t) => {
-                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float x)) { var curVal = (Vector4)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector4(x, curVal.Y, curVal.Z, curVal.W)); }
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float x)) { var curVal = prop.GetValue(_target) as Vector4? ?? Vector4.Zero; WritePropertyToAllTargets(prop, new Vector4(x, curVal.Y, curVal.Z, curVal.W)); }
                 }, prop, isMixed || IsVectorComponentMixed(prop, 0), 'X');
                 var yIn = CreateVectorInput(vrow, v.Y, itemW, new Vector4(0.2f, 0.8f, 0.2f, 1.0f), (t) => {
-                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) { var curVal = (Vector4)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector4(curVal.X, y, curVal.Z, curVal.W)); }
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) { var curVal = prop.GetValue(_target) as Vector4? ?? Vector4.Zero; WritePropertyToAllTargets(prop, new Vector4(curVal.X, y, curVal.Z, curVal.W)); }
                 }, prop, isMixed || IsVectorComponentMixed(prop, 1), 'Y');
                 var zIn = CreateVectorInput(vrow, v.Z, itemW, new Vector4(0.2f, 0.2f, 0.8f, 1.0f), (t) => {
-                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float z)) { var curVal = (Vector4)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector4(curVal.X, curVal.Y, z, curVal.W)); }
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float z)) { var curVal = prop.GetValue(_target) as Vector4? ?? Vector4.Zero; WritePropertyToAllTargets(prop, new Vector4(curVal.X, curVal.Y, z, curVal.W)); }
                 }, prop, isMixed || IsVectorComponentMixed(prop, 2), 'Z');
                 var wIn = CreateVectorInput(vrow, v.W, itemW, new Vector4(0.8f, 0.8f, 0.8f, 1.0f), (t) => {
-                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float w)) { var curVal = (Vector4)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector4(curVal.X, curVal.Y, curVal.Z, w)); }
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float w)) { var curVal = prop.GetValue(_target) as Vector4? ?? Vector4.Zero; WritePropertyToAllTargets(prop, new Vector4(curVal.X, curVal.Y, curVal.Z, w)); }
                 }, prop, isMixed || IsVectorComponentMixed(prop, 3), 'W');
                 
                 binders.Add(new PropertyBinder { Property = prop, Control = xIn, VectorIndex = 0, Background = bg });

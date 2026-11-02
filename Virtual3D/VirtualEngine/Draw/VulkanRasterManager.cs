@@ -1090,7 +1090,8 @@ namespace Virtual3D.Draw
             var worldAabb = renderable.WorldAABB;
             bool invalid = (worldAabb.Min == Vector3.Zero && worldAabb.Max == Vector3.Zero)
                 || worldAabb.Min.X > worldAabb.Max.X
-                || float.IsNaN(worldAabb.Min.X) || float.IsNaN(worldAabb.Max.X);
+                || float.IsNaN(worldAabb.Min.X) || float.IsNaN(worldAabb.Max.X)
+                || (worldAabb.Max - worldAabb.Min).LengthSquared < 0.35f * 0.35f;
 
             if (!invalid)
             {
@@ -1101,7 +1102,7 @@ namespace Virtual3D.Draw
                 return worldAabb;
             }
 
-            // Fallback only when bake hasn't written bounds yet.
+            // Fallback only when bake hasn't written bounds yet (or wrote a feet-sized box).
             if (renderable.SkeletalComp != null)
                 return MeshPickUtility.ComputeApproxWorldBoundsFromBones(renderable.SkeletalComp, renderable.Mesh);
 
@@ -1109,6 +1110,26 @@ namespace Virtual3D.Draw
                 return renderable.Mesh.LocalAABB.Transform(transform.WorldMatrix);
 
             return worldAabb;
+        }
+
+        private static BoundingBox ResolveInstanceWorldCullAabb(in ERenderable renderable, Matrix4 model)
+        {
+            if (renderable.IsSkeletal)
+            {
+                var aabb = renderable.WorldAABB;
+                bool invalid = (aabb.Min == Vector3.Zero && aabb.Max == Vector3.Zero)
+                    || aabb.Min.X > aabb.Max.X
+                    || float.IsNaN(aabb.Min.X)
+                    || (aabb.Max - aabb.Min).LengthSquared < 0.35f * 0.35f;
+                if (!invalid)
+                    return aabb;
+                if (renderable.SkeletalComp != null)
+                    return MeshPickUtility.ComputeApproxWorldBoundsFromBones(renderable.SkeletalComp, renderable.Mesh);
+            }
+
+            if (renderable.Mesh != null)
+                return renderable.Mesh.LocalAABB.Transform(model);
+            return default;
         }
 
         private Pipeline            _gizmoPipeline;
@@ -3461,6 +3482,12 @@ namespace Virtual3D.Draw
             string vsmEval = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "vsm_directional_eval.glsl");
             if (File.Exists(vsmEval))
                 srcTicks = Math.Max(srcTicks, File.GetLastWriteTimeUtc(vsmEval).Ticks);
+            string softPcss = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "soft_shadow_pcss.glsl");
+            if (File.Exists(softPcss))
+                srcTicks = Math.Max(srcTicks, File.GetLastWriteTimeUtc(softPcss).Ticks);
+            string pointSample = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "point_shadow_sample.glsl");
+            if (File.Exists(pointSample))
+                srcTicks = Math.Max(srcTicks, File.GetLastWriteTimeUtc(pointSample).Ticks);
             bool needLean = !File.Exists(lean) || File.GetLastWriteTimeUtc(lean).Ticks < srcTicks;
             bool needVol = !File.Exists(vol) || File.GetLastWriteTimeUtc(vol).Ticks < srcTicks;
             if (!needLean && !needVol)
@@ -3842,6 +3869,22 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
+        /// After CPU <see cref="Mesh.ReplaceGeometry"/> / <see cref="Mesh.SetVertexPositions"/> +
+        /// <see cref="VulkanRTManager.UpsertImportedMesh"/>, copy verts into the play-mode
+        /// global atlas slot (ECS draws from the atlas, not the per-mesh cache).
+        /// Same vertex/index counts only — topology changes should <see cref="InvalidateMeshAll"/>.
+        /// </summary>
+        public static void UpsertGlobalMeshGeometryAll(Mesh mesh)
+        {
+            if (mesh == null) return;
+            VulkanRasterManager[] snapshot;
+            lock (_instances)
+                snapshot = _instances.ToArray();
+            foreach (var rm in snapshot)
+                rm.UpsertGlobalMeshGeometry(mesh);
+        }
+
+        /// <summary>
         /// Drop packed atlas entries so a new/loaded scene can re-upload into the same GPU buffers.
         /// Call after GPU idle; in-flight draws must not still read the old packing.
         /// </summary>
@@ -4139,6 +4182,75 @@ namespace Virtual3D.Draw
                 _odoIndexBuffer = null;
                 LastOdoRegisteredClusterCount = 0;
             }
+        }
+
+        /// <summary>
+        /// Re-copy an already-registered mesh's vertices into the global atlas (in place).
+        /// Requires matching vertex/index counts; otherwise drops the atlas entry.
+        /// </summary>
+        public void UpsertGlobalMeshGeometry(Mesh mesh)
+        {
+            if (mesh == null || _globalVertexBuffer == null || _rt == null)
+                return;
+            if (System.Threading.Thread.CurrentThread.ManagedThreadId != _mainThreadId)
+                return;
+
+            uint vCount = (uint)mesh.Vertices.Length;
+            uint iCount = (uint)mesh.Indices.Length;
+            if (vCount == 0 || iCount == 0)
+                return;
+
+            MeshData meshData;
+            uint atlasIndexCount;
+            lock (_globalMeshToIndex)
+            {
+                if (!TryGetGlobalMeshEntry(mesh, out uint meshIdx, out meshData, out atlasIndexCount))
+                    return;
+
+                if (atlasIndexCount != iCount)
+                {
+                    InvalidateMesh(mesh);
+                    return;
+                }
+
+                int idx = (int)meshIdx;
+                uint nextVOffset = (idx + 1 < _globalMeshData.Count)
+                    ? _globalMeshData[idx + 1].VertexOffset
+                    : (uint)_globalVertexCount;
+                uint slotVerts = nextVOffset - meshData.VertexOffset;
+                if (slotVerts != vCount)
+                {
+                    InvalidateMesh(mesh);
+                    return;
+                }
+            }
+
+            if (!_rt.TryGetCachedMesh(mesh, out var res) || res.VertexBuffer == null)
+                return;
+
+            _rt.ExecuteOneTimeCommands(cmd =>
+            {
+                var vRegion = new BufferCopy
+                {
+                    SrcOffset = 0,
+                    DstOffset = (ulong)meshData.VertexOffset * (ulong)sizeof(RTVertex),
+                    Size = (ulong)vCount * (ulong)sizeof(RTVertex)
+                };
+                Hal(cmd).CopyBuffer(
+                    HalBuffer(res.VertexBuffer, Virtual3D.Graphics.GPUBufferUsage.Staging),
+                    _globalVertexBuffer!,
+                    vRegion.SrcOffset, vRegion.DstOffset, vRegion.Size);
+
+                var barrier = new Virtual3D.Graphics.Barrier
+                {
+                    Buffer = _globalVertexBuffer,
+                    Before = Virtual3D.Graphics.ResourceState.TransferDst,
+                    After = Virtual3D.Graphics.ResourceState.ShaderRead,
+                    SrcStages = Virtual3D.Graphics.PipelineStageMask.Transfer,
+                    DstStages = Virtual3D.Graphics.PipelineStageMask.AllCommands
+                };
+                Hal(cmd).PipelineBarrier(new[] { barrier });
+            });
         }
 
 
@@ -5999,6 +6111,8 @@ namespace Virtual3D.Draw
 
         private List<InstanceData> _instanceDataList = new List<InstanceData>();
         private List<int> _instanceEntityIds = new List<int>();
+        /// <summary>Parallel to <see cref="_instanceDataList"/> — world cull AABB (skeletal uses posed/bone union).</summary>
+        private List<BoundingBox> _instanceWorldCullAabb = new List<BoundingBox>();
         /// <summary>Parallel to <see cref="_instanceDataList"/> — ECS entity index per vis-buffer instance.</summary>
         public ReadOnlySpan<int> InstanceEntityIds => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_instanceEntityIds);
         private List<RTMaterialData> _resolveMaterialList = new List<RTMaterialData>();
@@ -6626,6 +6740,7 @@ namespace Virtual3D.Draw
         {
             _instanceDataList.Clear();
             _instanceEntityIds.Clear();
+            _instanceWorldCullAabb.Clear();
             _instanceGridIndices.Clear();
             _instanceVertexList.Clear();
             _noCullInstanceVertexList.Clear();
@@ -6683,6 +6798,7 @@ namespace Virtual3D.Draw
         /// shadow caster's world pose moves by a meaningful amount. Exact matrix compares were
         /// failing every play frame from BakeToECS float noise, so spot/point maps never skipped
         /// while edit (no physics) could still reuse them — even with the editor camera moving.
+        /// Does NOT clear point split static/dynamic face caches — those use per-face hashes.
         /// </summary>
         private void InvalidateTraditionalShadowMapsIfCastersMoved(ECSRegistry registry)
         {
@@ -6690,8 +6806,8 @@ namespace Virtual3D.Draw
                 return;
 
             // FreezeTraditionalShadowCache is for FSR history during gizmo drag — not shadows.
-            // Static casters are skipped below; Dynamic must invalidate every pose change
-            // (including play-mode NavAgent walks and edit-mode gizmo drags).
+            // Static casters are skipped below; Dynamic root pose must invalidate traditional maps
+            // (NavAgent walks). Bone-only skeletal anim does not change WorldMatrix — leave maps.
             EnsureShadowCasterEntityList(registry);
 
             bool moved = false;
@@ -7478,12 +7594,28 @@ namespace Virtual3D.Draw
             if (renderable.IsSkeletal && renderable.SkeletalComp != null
                 && _rt.TryGetCachedSkeletalInstance(renderable.SkeletalComp, out var skInst) && skInst != null)
             {
+                // Frozen bind-pose debug: draw the already-skinned rest SSBO (no ping-pong predict).
+                if (GameRenderer.DebugBindPoseNoSkinning && skInst.FrozenBindPoseSkinValid)
+                {
+                    vertexAddr = skInst.CurrentBuffer.GetDeviceAddress();
+                    prevVertexAddr = vertexAddr;
+                    return true;
+                }
+
                 // Skinning increments CurrentBufferIndex then writes CurrentBuffer. When resolve
                 // buffers are built before the graphics-CB skinning pass, point at the buffer that
                 // will receive this frame's skinned vertices.
                 int writeIdx = (skInst.CurrentBufferIndex + 1) % 2;
                 vertexAddr = skInst.SkinnedVertexBuffers[writeIdx].GetDeviceAddress();
                 prevVertexAddr = skInst.SkinnedVertexBuffers[skInst.CurrentBufferIndex].GetDeviceAddress();
+                return true;
+            }
+
+            // CPU/GClass-deformed meshes: host-visible Upsert VB (no per-frame atlas GPU copy).
+            if (mesh.DynamicVertexStream && _rt.TryGetCachedMesh(mesh, out var dynRes) && dynRes.VertexBuffer != null)
+            {
+                vertexAddr = dynRes.VertexBuffer.GetDeviceAddress();
+                prevVertexAddr = vertexAddr;
                 return true;
             }
 
@@ -7625,6 +7757,8 @@ namespace Virtual3D.Draw
                 inst.VertexAddress = vertexAddr;
                 inst.PrevVertexAddress = prevVertexAddr;
                 _instanceDataList[i] = inst;
+                if ((uint)i < (uint)_instanceWorldCullAabb.Count)
+                    _instanceWorldCullAabb[i] = ResolveInstanceWorldCullAabb(renderable, model);
                 Interlocked.Increment(ref patched);
 
                 if (i < culledCount)
@@ -7677,6 +7811,7 @@ namespace Virtual3D.Draw
         /// </summary>
         private int RefreshSkeletalInstanceVertexAddresses(ECSRegistry registry)
         {
+            long t0 = Virtual3D.Core.SkeletalSkinningProfiler.Begin();
             int patched = 0;
             int n = _instanceEntityIds.Count;
             CpuParallel.For(n, i =>
@@ -7695,6 +7830,8 @@ namespace Virtual3D.Draw
                 Interlocked.Increment(ref patched);
             });
 
+            Virtual3D.Core.SkeletalSkinningProfiler.End(
+                Virtual3D.Core.SkeletalSkinningProfiler.Bucket.RefreshSkinnedAddresses, t0);
             return patched;
         }
 
@@ -8002,17 +8139,30 @@ namespace Virtual3D.Draw
                             FirstInstance = (uint)grpStart
                         });
 
-                        // Full mesh LocalAABB — same BB source as GPU BVH. Do not substitute
-                        // subsampled meshlet spheres for frustum (they miss clear-view pieces).
-                        var min = grpMesh.LocalAABB.Min;
-                        var max = grpMesh.LocalAABB.Max;
-
+                        // Local-space AABB for instance_cull.comp (× Model). Skeletal uses
+                        // posed/bone world AABB pulled back into model space — bind LocalAABB
+                        // alone often crumples to the feet and culls the whole character.
                         for (int k = grpStart; k < j; k++)
                         {
                             uint id = (drawIdx << 20) | ((uint)k & 0xFFFFF);
                             var vtx = _instanceVertexList[k];
                             vtx.InstanceID = id;
                             _instanceVertexList[k] = vtx;
+
+                            Vector3 min = grpMesh.LocalAABB.Min;
+                            Vector3 max = grpMesh.LocalAABB.Max;
+                            if ((uint)k < (uint)_instanceWorldCullAabb.Count
+                                && MeshPickUtility.TryInvertWorld(_instanceDataList[k].Model, out Matrix4 invModel))
+                            {
+                                BoundingBox localCull = _instanceWorldCullAabb[k].Transform(invModel);
+                                Vector3 ext = localCull.Max - localCull.Min;
+                                if (ext.LengthSquared > (max - min).LengthSquared * 1.01f
+                                    || ext.LengthSquared > 0.35f * 0.35f)
+                                {
+                                    min = localCull.Min;
+                                    max = localCull.Max;
+                                }
+                            }
 
                             _meshBoundsList.Add(new MeshGroupBounds
                             {
@@ -8090,6 +8240,19 @@ namespace Virtual3D.Draw
 
         private void UpdateResolveBuffers(ECSRegistry registry, System.Collections.Generic.IReadOnlyList<int> visibleEntities, Matrix4 view, int frameIdx)
         {
+            long tResolve = Virtual3D.Core.SkeletalSkinningProfiler.Begin();
+            bool anySkeletal = false;
+            for (int si = 0; si < registry.EntityCount; si++)
+            {
+                if (registry.EntityActive[si]
+                    && (registry.ComponentMask[si] & ECSRegistry.MaskRenderable) != 0
+                    && registry.Renderables[si].IsSkeletal)
+                {
+                    anySkeletal = true;
+                    break;
+                }
+            }
+
             bool sceneUnchanged = TrySceneCacheMatches(registry, visibleEntities);
             bool structureUnchanged = sceneUnchanged || TrySceneStructureMatches(registry, visibleEntities);
             bool odoOrPoolStale = InstancePoolOrOdoStaleForRenderKinds(registry);
@@ -8141,14 +8304,17 @@ namespace Virtual3D.Draw
 
             if (sceneUnchanged && view == _lastResolveView && !cameraMovedForLod && _resolveBufferValidMask == ResolveBufferBothFramesValid)
             {
-                // Skeletal meshes toggle skinned vertex buffers every frame; refresh instance pool
-                // addresses even when world transforms are unchanged (idle / in-place animation).
+                // Skeletal SSBO ping-pong: skin pass refreshes VertexAddress after dispatch
+                // (RefreshSkeletalInstanceVertexAddresses + UploadResolveTransformPatches).
+                // Do NOT full transform-patch here — that invalidated the other slot every
+                // frame and cliffs FPS with lights off (~400→140 for a few chars).
                 if (RegistryHasSkeletalRenderables(registry))
                 {
-                    if (structureUnchanged && TryApplyGpuTransformPatch(registry, visibleEntities, view))
-                        return;
+                    _lastResolveRebuildMode = "skeletal-addr";
+                    return;
                 }
-                else if (GameRenderer.MeshLodEnabled)
+
+                if (GameRenderer.MeshLodEnabled)
                 {
                     _lastResolveRebuildMode = "skipped";
                     RefreshActiveTriangleCount(registry, view);
@@ -8467,6 +8633,7 @@ namespace Virtual3D.Draw
                             Flags = instFlags
                         });
                         _instanceEntityIds.Add(entityIdx);
+                        _instanceWorldCullAabb.Add(ResolveInstanceWorldCullAabb(renderable, model));
                         _instanceGridIndices.Add(gi);
 
                         uint noCullId = (noCullDrawIdx << 20) | (globalInstIdx & 0xFFFFF);
@@ -8500,6 +8667,7 @@ namespace Virtual3D.Draw
                             Flags = instFlags
                         });
                         _instanceEntityIds.Add(entityIdx);
+                        _instanceWorldCullAabb.Add(ResolveInstanceWorldCullAabb(renderable, model));
                         _instanceGridIndices.Add(gi);
 
                         uint drawIdx = (uint)currentDrawIdx;
@@ -8560,6 +8728,13 @@ namespace Virtual3D.Draw
             finally
             {
                 CompleteOdoPatch();
+                Virtual3D.Core.SkeletalSkinningProfiler.NoteResolveMode(_lastResolveRebuildMode);
+                if (anySkeletal)
+                {
+                    Virtual3D.Core.SkeletalSkinningProfiler.End(
+                        Virtual3D.Core.SkeletalSkinningProfiler.Bucket.ResolveSkeletalRelated, tResolve);
+                }
+                Virtual3D.Core.SkeletalSkinningProfiler.EndFrame();
             }
         }
 
@@ -9615,7 +9790,11 @@ namespace Virtual3D.Draw
             _shadowCasterListFrame = -1;
             _earlyShadowSubmittedThisFrame = false;
             _earlySkinDoneThisFrame = false;
-            bool canEarlyShadows = SignalRasterFinishedSemaphore
+            // No CastShadows lights → skip early CB entirely (was still GPU-skinning every
+            // skeletal for a no-op shadow pass; main CB skins once for visibility).
+            bool anyShadowCastingLight = RegistryHasShadowCastingLight(registry, activeLightIndices);
+            bool canEarlyShadows = anyShadowCastingLight
+                && SignalRasterFinishedSemaphore
                 && !_minimalToolPreview
                 && hasSceneGeo
                 && _halShadowCommandBuffers[_frameIndex] != null;
@@ -9682,6 +9861,8 @@ namespace Virtual3D.Draw
             // When early shadow CB already skinned, skip — same-queue FIFO makes writes visible.
             if (!_earlySkinDoneThisFrame && RegistryHasSkeletalRenderables(registry))
             {
+                // Pick readback only on the main skin pass when explicitly enabled — never on
+                // every caller blindly (shadow path below must stay copyPickReadback: false).
                 _rt.RecordRasterSkeletalSkinning(cmd, registry, _frameIndex, copyPickReadback: VulkanRTManager.EnableSkeletalPickGpuReadback);
 
                 RefreshSkeletalInstanceVertexAddresses(registry);
@@ -9869,7 +10050,10 @@ namespace Virtual3D.Draw
                     _rasterDescriptorDirty[_frameIndex] &= ~RasterDescriptorDirty.Skybox;
                 }
                 RenderSkybox(cmd, vulkanProj, view);
-                RenderGrid(cmd, vulkanProj, view);
+                // Editor floor grid is centered at world origin — hide in Play so a bad
+                // camera pose is not mistaken for "standing on a white floor outside".
+                if (!ProjectInfo.IsPlaySession)
+                    RenderGrid(cmd, vulkanProj, view);
                 TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);
             }
 
@@ -10052,6 +10236,19 @@ namespace Virtual3D.Draw
         /// Record + submit the early shadow CB (dedicated pool). Safe to run on an
         /// <see cref="EngineJobSystem"/> worker while the main record thread prepares MSAA resources.
         /// </summary>
+        private static bool RegistryHasShadowCastingLight(ECSRegistry registry, List<int> lightIndices)
+        {
+            if (lightIndices == null || lightIndices.Count == 0)
+                return false;
+            for (int i = 0; i < lightIndices.Count; i++)
+            {
+                var light = registry.Lights[lightIndices[i]];
+                if (light.CastShadows && light.ShadowMapIdx >= 0)
+                    return true;
+            }
+            return false;
+        }
+
         private void RecordAndSubmitEarlyShadowCb(
             ECSRegistry registry,
             List<int> activeLightIndices,
@@ -10064,9 +10261,12 @@ namespace Virtual3D.Draw
             Hal(shadowCmd).Begin();
             try
             {
-                if (RegistryHasSkeletalRenderables(registry))
+                // Defensive: caller should skip when no casting lights; never skin for a no-op.
+                bool needShadows = RegistryHasShadowCastingLight(registry, activeLightIndices);
+                if (needShadows && RegistryHasSkeletalRenderables(registry))
                 {
-                    _rt.RecordRasterSkeletalSkinning(shadowCmd, registry, _frameIndex, copyPickReadback: VulkanRTManager.EnableSkeletalPickGpuReadback);
+                    // Never GPU→CPU pick readback on the shadow skin pass (doubled the stall).
+                    _rt.RecordRasterSkeletalSkinning(shadowCmd, registry, _frameIndex, copyPickReadback: false);
                     RefreshSkeletalInstanceVertexAddresses(registry);
                     UploadResolveTransformPatchesForRecording();
                     VulkanSync.MemoryBarrier(_vk, shadowCmd,
@@ -10084,7 +10284,8 @@ namespace Virtual3D.Draw
                 _currentFar = far;
                 _currentView = view;
                 _currentProj = proj;
-                RenderShadowsECS(shadowCmd, activeLightIndices, registry);
+                if (needShadows)
+                    RenderShadowsECS(shadowCmd, activeLightIndices, registry);
                 UpdateShadowDescriptors(_frameIndex);
                 _rt.UpdateLightBuffer(registry);
                 Hal(shadowCmd).End();

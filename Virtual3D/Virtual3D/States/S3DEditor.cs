@@ -146,6 +146,14 @@ namespace VirtualEditor.States
             Virtual3D.Scripting.ScriptManager.Instance.IncludeEditorScripts = true;
             Virtual3D.Scripting.ScriptManager.Instance.Init(scriptsDir);
             Virtual3D.Scripting.ScriptManager.Instance.OnScriptsReloaded += OnScriptsReloaded;
+            try
+            {
+                VirtualEngine.Resonance.ResonanceSession.Current.BindProject(scriptsDir);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[S3DEditor] Resonance BindProject failed: {ex.Message}");
+            }
 
             int fbW = Window.FramebufferSize.X;
             int fbH = Window.FramebufferSize.Y;
@@ -1110,6 +1118,17 @@ namespace VirtualEditor.States
             _editorPluginManager ??= new EditorPluginManager();
             _editorPluginManager.DiscoverPlugins();
             _editorPluginManager.RegisterMenuItems(_mainMenu, ShowWindow);
+
+            var resonance = VirtualEngine.Resonance.ResonanceSession.Current;
+            resonance.Reloaded -= OnResonanceEditorModsReloaded;
+            resonance.Reloaded += OnResonanceEditorModsReloaded;
+        }
+
+        private void OnResonanceEditorModsReloaded()
+        {
+            if (_mainMenu == null || _editorPluginManager == null)
+                return;
+            _editorPluginManager.Refresh(_mainMenu, ShowWindow);
         }
 
         private void SetupChrome()
@@ -1386,6 +1405,7 @@ namespace VirtualEditor.States
             primitiveMenu.AddItem(new IMenuItem { Text = Loc.T("Cube"), OnClick = () => CreatePrimitiveNode("Cube") });
             primitiveMenu.AddItem(new IMenuItem { Text = Loc.T("Sphere"), OnClick = () => CreatePrimitiveNode("Sphere") });
             primitiveMenu.AddItem(new IMenuItem { Text = Loc.T("Plane"), OnClick = () => CreatePrimitiveNode("Plane") });
+            primitiveMenu.AddItem(new IMenuItem { Text = Loc.T("Grid"), OnClick = () => CreatePrimitiveNode("Grid") });
             primitiveMenu.AddItem(new IMenuItem { Text = Loc.T("Torus"), OnClick = () => CreatePrimitiveNode("Torus") });
             primitiveMenu.AddItem(new IMenuItem { Text = Loc.T("Capsule"), OnClick = () => CreatePrimitiveNode("Capsule") });
             primitiveMenu.AddItem(new IMenuItem { Text = Loc.T("Pyramid"), OnClick = () => CreatePrimitiveNode("Pyramid") });
@@ -2113,7 +2133,10 @@ namespace VirtualEditor.States
             // Model/texture purge runs inside LoadSceneFromJson after roots are cleared and
             // ReleaseSceneGpuResources — do not dispose caches while the old graph is still live.
             Virtual3D.IO.V3dSceneLoader.ClearFileAssetsCache();
-            EditorGlobals.CurrentScenePath = Virtual3D.Core.ResourceManager.NormalizePath(path);
+            // Do not set CurrentScenePath until load succeeds — a failed open used to leave the
+            // title on the new file while the graph stayed on the previous scene (and Save could
+            // overwrite the new path with the old hierarchy).
+            string? previousScenePath = EditorGlobals.CurrentScenePath;
 
             string displayName = Virtual3D.Core.ResourceManager.ResolveSceneDisplayName(path);
             string loadingStatus = $"Loading {displayName}";
@@ -2217,8 +2240,12 @@ namespace VirtualEditor.States
                     {
                         if (!_editorDestroying && result != null)
                             ApplyLoadedSceneResult(result, path);
-                        else if (loadError != null && !_editorDestroying)
-                            Console.WriteLine($"[S3DEditor] Scene load error retained: {loadError.Message}");
+                        else if (!_editorDestroying)
+                        {
+                            EditorGlobals.CurrentScenePath = previousScenePath;
+                            if (loadError != null)
+                                Console.WriteLine($"[S3DEditor] Scene load error retained: {loadError.Message}");
+                        }
                     }
                     finally
                     {
@@ -2254,6 +2281,7 @@ namespace VirtualEditor.States
                 EditorGlobals.ActiveGameCamera = FindCameraByNameInGraph(EditorGlobals.CurrentGraph, result.ActiveGameCameraNodeName);
             }
 
+            EditorGlobals.CurrentScenePath = Virtual3D.Core.ResourceManager.NormalizePath(path);
             Console.WriteLine($"[S3DEditor] Opened scene: {path}");
             SceneNotes.LoadSidecar(path);
             _sceneViewWindow?.NotifySceneEnvironmentChanged();
@@ -2925,6 +2953,8 @@ namespace VirtualEditor.States
 
             // Update ScriptManager to process file system watcher compile events
             Virtual3D.Scripting.ScriptManager.Instance.Update();
+            // Resonance .mod / .rl hot-reload
+            VirtualEngine.Resonance.ResonanceSession.Current.Update();
 
             _totalTime += dt;
 
@@ -3308,6 +3338,7 @@ namespace VirtualEditor.States
             if (type == "Cube") primNode = PrefabGen.CreateCube(1.0f);
             else if (type == "Sphere") primNode = PrefabGen.CreateSphere(0.5f);
             else if (type == "Plane") primNode = PrefabGen.CreatePlane(1.0f);
+            else if (type == "Grid") primNode = PrefabGen.CreateGrid();
             else if (type == "Torus") primNode = PrefabGen.CreateTorus(0.8f, 0.2f);
             else if (type == "Capsule") primNode = PrefabGen.CreateCapsule(0.3f, 1.0f);
             else if (type == "Pyramid") primNode = PrefabGen.CreatePyramid(1.0f, 1.0f);

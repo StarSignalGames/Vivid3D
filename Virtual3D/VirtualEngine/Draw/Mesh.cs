@@ -62,6 +62,12 @@ namespace Virtual3D.Draw
         /// <summary>Editor overlays (viewport grid, etc.) must not cast or register for shadow maps.</summary>
         public bool ExcludeFromShadows { get; set; }
 
+        /// <summary>
+        /// When true, raster prefers the host-visible imported VB (updated via Upsert) over the
+        /// device-local global atlas — for per-frame CPU/GClass deformation without atlas GPU copies.
+        /// </summary>
+        public bool DynamicVertexStream { get; set; }
+
         /// <summary>Flag to indicate if this is a temporary interactive mesh that should be disposed after use.</summary>
         public bool IsInteractive { get; set; }
 
@@ -472,6 +478,136 @@ namespace Virtual3D.Draw
                 GL.DeleteVertexArray(_vao);
                 if (_visVao != 0) { GL.DeleteVertexArray(_visVao); GL.DeleteBuffer(_visInstanceVbo); }
             }
+        }
+
+        /// <summary>
+        /// Flat XZ grid mesh (Y up). <paramref name="segmentsX"/>/<paramref name="segmentsZ"/> are
+        /// quad counts — vertex count is (segmentsX+1)×(segmentsZ+1).
+        /// </summary>
+        public static Mesh CreateGrid(int segmentsX = 16, int segmentsZ = 16, float sizeX = 6f, float sizeZ = 6f)
+        {
+            segmentsX = Math.Max(1, segmentsX);
+            segmentsZ = Math.Max(1, segmentsZ);
+            int vx = segmentsX + 1;
+            int vz = segmentsZ + 1;
+            var vertices = new Vertex[vx * vz];
+            float hx = sizeX * 0.5f;
+            float hz = sizeZ * 0.5f;
+            for (int z = 0; z < vz; z++)
+            {
+                float v = (float)z / segmentsZ;
+                float pz = -hz + v * sizeZ;
+                for (int x = 0; x < vx; x++)
+                {
+                    float u = (float)x / segmentsX;
+                    float px = -hx + u * sizeX;
+                    vertices[z * vx + x] = new Vertex(
+                        new Vector3(px, 0f, pz),
+                        Vector3.UnitY,
+                        new Vector2(u, v),
+                        Vector3.UnitX,
+                        Vector4.One);
+                }
+            }
+
+            var indices = new uint[segmentsX * segmentsZ * 6];
+            int ii = 0;
+            for (int z = 0; z < segmentsZ; z++)
+            {
+                for (int x = 0; x < segmentsX; x++)
+                {
+                    uint i0 = (uint)(z * vx + x);
+                    uint i1 = i0 + 1;
+                    uint i2 = (uint)((z + 1) * vx + x);
+                    uint i3 = i2 + 1;
+                    // CCW from +Y (Vulkan FrontFace=CCW).
+                    indices[ii++] = i0; indices[ii++] = i2; indices[ii++] = i1;
+                    indices[ii++] = i1; indices[ii++] = i2; indices[ii++] = i3;
+                }
+            }
+
+            return new Mesh(vertices, indices);
+        }
+
+        /// <summary>
+        /// Overwrite vertex positions in place (same MeshId). Caller must re-upload GPU buffers.
+        /// Mutates the existing <see cref="Vertices"/> array (no realloc) and refreshes AABB.
+        /// </summary>
+        public void SetVertexPositions(Vector3[] positions)
+        {
+            if (positions == null || positions.Length != Vertices.Length)
+                throw new ArgumentException("positions length must match Vertices.Length", nameof(positions));
+            var verts = Vertices;
+            for (int i = 0; i < verts.Length; i++)
+                verts[i].Position = positions[i];
+            LocalAABB = ComputeAABB(verts);
+        }
+
+        /// <summary>
+        /// Apply packed std430 xyz(w) (stride typically 16) into vertex positions. Same MeshId.
+        /// Does not upload — call <see cref="CommitDynamicVertexStream"/> when the GPU should see it.
+        /// </summary>
+        public void SetVertexPositionsFromPacked(byte[] data, int count, int stride = 16)
+        {
+            if (data == null || stride < 12)
+                throw new ArgumentException("packed positions require stride >= 12", nameof(stride));
+            var verts = Vertices;
+            int n = Math.Min(count, verts.Length);
+            n = Math.Min(n, data.Length / stride);
+            for (int i = 0; i < n; i++)
+            {
+                int o = i * stride;
+                verts[i].Position = new Vector3(
+                    BitConverter.ToSingle(data, o),
+                    BitConverter.ToSingle(data, o + 4),
+                    BitConverter.ToSingle(data, o + 8));
+            }
+            LocalAABB = ComputeAABB(verts);
+        }
+
+        /// <summary>Obsolete name — use <see cref="SetVertexPositionsFromPacked"/>.</summary>
+        public void SetVertexPositionsFromVec4Bytes(byte[] data, int count, int stride = 16) =>
+            SetVertexPositionsFromPacked(data, count, stride);
+
+        /// <summary>
+        /// Mark <see cref="DynamicVertexStream"/> and upload the host-visible VB (Vulkan Upsert).
+        /// Project-wide path for per-frame deformation (CPU, compute write buffers, tools).
+        /// </summary>
+        public void CommitDynamicVertexStream()
+        {
+            DynamicVertexStream = true;
+            var rt = VulkanRTManager.Current;
+            if (rt == null)
+                return;
+            rt.GetOrImportMesh(this);
+            rt.UpsertImportedMesh(this);
+        }
+
+        /// <summary>
+        /// Set positions from a packed xyz(w) buffer and commit the dynamic vertex stream.
+        /// </summary>
+        public void ApplyDynamicVertexPositionsPacked(byte[] data, int count, int stride = 16)
+        {
+            SetVertexPositionsFromPacked(data, count, stride);
+            CommitDynamicVertexStream();
+        }
+
+        /// <summary>
+        /// Set positions from Vector3[] and commit the dynamic vertex stream.
+        /// </summary>
+        public void ApplyDynamicVertexPositions(Vector3[] positions)
+        {
+            SetVertexPositions(positions);
+            CommitDynamicVertexStream();
+        }
+
+        static Vector4 UnpackColor(uint packed)
+        {
+            float r = (packed & 255u) / 255f;
+            float g = ((packed >> 8) & 255u) / 255f;
+            float b = ((packed >> 16) & 255u) / 255f;
+            float a = ((packed >> 24) & 255u) / 255f;
+            return new Vector4(r, g, b, a);
         }
 
         /// <summary>

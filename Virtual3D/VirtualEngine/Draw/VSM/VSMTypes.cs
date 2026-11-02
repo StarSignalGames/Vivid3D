@@ -7,6 +7,9 @@ namespace Virtual3D.Draw.VSM
 {
     public static class VSMLimits
     {
+        /// <summary>
+        /// Texels per virtual page. Atlas is AtlasPagesX×PageResolution on a side.
+        /// </summary>
         public const int PageResolution = 128;
         public const int AtlasPagesX = 32;
         public const int AtlasPagesY = 32;
@@ -27,7 +30,7 @@ namespace Virtual3D.Draw.VSM
         public const int PageBudget = 2;
         public const float Level0Half = 32f;
         /// <summary>Bump when clipmap page sizing / coverage rules change so lights rebuild.</summary>
-        public const int ClipmapLayoutVersion = 29;
+        public const int ClipmapLayoutVersion = 31;
         /// <summary>Counters: 4 header uints, 256 overlap, 256 drawn, then the page-texel draw counts.</summary>
         public const uint CounterBytes = 16u + 256u * 8u + 16u;
         public const uint LodStaticCountOffset = 16u + 256u * 8u;

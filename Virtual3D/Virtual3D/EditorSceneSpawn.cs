@@ -188,6 +188,7 @@ namespace VirtualEditor
                 "Cube" => PrefabGen.CreateCube(1.0f),
                 "Sphere" => PrefabGen.CreateSphere(0.5f),
                 "Plane" => PrefabGen.CreatePlane(1.0f),
+                "Grid" => PrefabGen.CreateGrid(),
                 "Torus" => PrefabGen.CreateTorus(0.8f, 0.2f),
                 "Capsule" => PrefabGen.CreateCapsule(0.3f, 1.0f),
                 "Pyramid" => PrefabGen.CreatePyramid(1.0f, 1.0f),

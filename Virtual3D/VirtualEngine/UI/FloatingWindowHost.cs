@@ -237,11 +237,8 @@ namespace Virtual3D.UI
             if (_disposed || !_panel.IsVisible)
                 return;
 
-            for (int i = 0; i < GameInput.Keys.Length; i++)
-            {
-                if (i < (int)Keys.LastKey)
-                    GameInput.Keys[i] = KeyboardState.IsKeyDown((Keys)i);
-            }
+            // Named keys only — sparse 0..LastKey IsKeyDown casts phantom-press on Linux.
+            GameInput.PollKeyboard(KeyboardState);
         }
 
         public void PollEvents()
@@ -519,11 +516,8 @@ namespace Virtual3D.UI
             GameInput.MouseButtons[(int)MouseButton.Button4] = IsMouseDownGlobally(VkXButton1);
             GameInput.MouseButtons[(int)MouseButton.Button5] = IsMouseDownGlobally(VkXButton2);
 
-            for (int i = 0; i < GameInput.Keys.Length; i++)
-            {
-                if (i < (int)Keys.LastKey)
-                    GameInput.Keys[i] = KeyboardState.IsKeyDown((Keys)i);
-            }
+            // Named keys only — sparse 0..LastKey IsKeyDown casts phantom-press on Linux.
+            GameInput.PollKeyboard(KeyboardState);
         }
 
         private void ProcessPanelOverlaysInput()

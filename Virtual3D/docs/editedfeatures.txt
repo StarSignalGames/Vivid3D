@@ -1,3 +1,47 @@
+02/11/2026 - SetMeshFromComputeWrite / SetComputeWriteUnpack take the GClass instance (per-object Process buffers)
+02/11/2026 - Mesh/GraphNode: project-wide dynamic deform APIs (ApplyDynamicVertexPositions*, SetMeshFromComputeWrite, SetComputeWriteUnpack); drop GClass-named helpers
+02/11/2026 - GClass Process: CPU path re-packs Write buffers into LastProcessBuffers (parity with GPU for mesh apply)
+02/11/2026 - GClass: async 1-frame-lag dispatch (no stall on this frame’s fence); ApplyLastGClassWriteToMesh skips RL unpack
+02/11/2026 - GClass/mesh deform: cache GLSL+SSBOs+pack; DynamicVertexStream host-VB (no atlas sync); in-place unpack/positions
+02/11/2026 - WaveDemo: mesh_* natives removed; EnsureGridMesh / Get|SetMeshVertexPositions via HostBridge + RL Vec4 capture
+02/11/2026 - Resonance AOT: Maths operator* try/catch compiles; enum/module/property member reads aligned with interpreter
+02/11/2026 - GClass Process: built-in invocation id renamed i → index; WaveDemo uses Mesh.CreateGrid + mesh_* natives
+
+02/11/2026 - Properties editor: mid name column + brighter full value column; labels slide left when long names would clip
+02/11/2026 - ResonanceTests: non-interactive batch of all Language/General/Engine/Host tests; require entry-script AST→CLR; summary lists failed filenames
+02/11/2026 - ResonanceLang AOT: free-fn compile, print/natives, try/match/foreach/index/List, unqualified host calls, construct aliases
+02/11/2026 - ResonanceLang runtime: struct RlValue, env/arg pools, static CLR caches, skip per-frame Push/JSON (FPS Update path)
+02/11/2026 - Resonance: C[Type] inheritance-only; bare PlayerBag/GameInput via shared O(1) CLR catalog; enums as numbers
+
+02/11/2026 - FPSController: GetTargetMoveSpeed public for Resonance C[FPSController] override/base
+
+02/11/2026 - FPSController: virtual WeaponAimBlend + SnapAimToHip for NP/RL aim consumers
+02/11/2026 - ResonanceScript Editor: Modules/Scripts/Editor Modules keep project folder structure
+02/11/2026 - ResonanceScript Editor: third tree category Editor Modules (*.editormod)
+02/11/2026 - RLTests: rl_movechildren.scene + rl_movechild.rl — foreach 6 children, accelerating Move
+02/11/2026 - ResonanceTests: Language This/List/Foreach + §4 Host/Bridge suite; ResDesign snippets for bridge/foreach/List/RlReflect
+02/11/2026 - ResonanceLang: foreach + List/Array; HostBridge exposes any C# IEnumerable as Sequence; RLTests rl_foreach_scan
+02/11/2026 - ResonanceLang: `this` (=self) + RlReflect IntelliSense/analyze API (RL+HostBridge catalogs, span diagnostics)
+02/11/2026 - ResonanceLang: unqualified calls (Move/AddTag) + base.Host methods hit CsReflectBridge; instance fields beat import package names
+02/11/2026 - RLTests: CsReflectBridge suite — props/methods/flags/LookAt+up/Matrix4/roundtrip/peers/hierarchy/component/interaction/stress scenes
+02/11/2026 - Resonance: CsReflectBridge + RlMathInterop (Vec/Matrix ↔ OpenTK at host boundary); drop node_* natives
+02/11/2026 - Properties: Full Module / Script Mode toggle — Script keeps RL sections + all NodeInteractions
+02/11/2026 - RL GameNode/Component: Properties (float/Vec2-4/node refs); multiple components of same kind allowed; RLTests noderef
+02/11/2026 - Resonance: project .mod scan on open + .mod/.rl hot-reload; ResonanceScript icons for .rl/.mod
+02/11/2026 - ResonanceLang: `new` resolves import aliases (e.g. Matrix4 as M4); test Physics Vec2 → SimVec2 (no clash with Maths)
+02/11/2026 - ResDesign/Code Examples.md: What/Why/Notes per feature; .mod package + ResonanceRT preload
+02/11/2026 - ResonanceRT: preload all mods/*/*.mod at construction; General tests use library packages
+02/11/2026 - ResonanceTests: section menu (1 Language / 2 General) + 25 integrated demos
+02/11/2026 - ResonanceLang: SourceSpan lexer + AST/parser (unary/binary exprs, modules); Parse API
+02/11/2026 - ResDesign: Code Examples.md (renamed from .txt for Markdown preview)
+02/11/2026 - ResDesign/Language.txt: locked ResonanceLang v1 direction (answers + decide-best rulings)
+29/10/2026 - Point soft shadows: thin penumbra (solid umbra); SourceRadius=0 no auto-blur; PCSS harden
+29/10/2026 - Point/Spot: Smooth + SoftShadowsQuality (Vogel 8/16/32); High cubes allow 4K ceiling
+29/10/2026 - Dir VSM: restored 128² pages + prior Level0Half/soft/bias (256²+low bias caused wall shadow flash)
+29/10/2026 - NavAgent: removed magenta path debug mesh / DebugNavPath feed (ShowNavPath off by default)
+28/10/2026 - Dock panes: quieter dark title hairline; splitter grip lights on hover (not only while dragging)
+28/10/2026 - Dock panes: square body when docked (no rounded card); title accent line spans full header width
+28/10/2026 - Dock panes: unified header — single tab is a full-width caption; multi tabs are flush segments (no pill on black void)
 28/10/2026 - Editor shell: title/menu/toolbar + dropdowns follow Modern Dark/Light wholesale (no forced silver)
 28/10/2026 - Editor shell: ContentInsetTop / LayoutShellContent push hub, fullscreen play, and editors below custom title bar
 28/10/2026 - Editor shell: medium-gray chrome gradient (less white top, darker bottom)
@@ -219,6 +263,8 @@
 07/10/2026 - Play menus: ArePlaySystemsPaused freezes GlobalEventHost waits while inventory/system UI is open
 07/10/2026 - Create Build / Rebuild: cook pack-local Ultra .tex at exact PNG/JPG size (ignore editor Mid/Low sidecars)
 07/10/2026 - Create Build / Rebuild: embed Ultra (full-res) .tex sidecars so GamePlayer can downscale at runtime
+29/10/2026 - NavMesh/NavAgent: reachable-only targets (TryRandomReachablePoint, MoveTo requires ReachedGoal)
+29/10/2026 - NavMesh.PathResult.ReachedGoal; IsReachable; no MoveTo onto disconnected islands
 07/10/2026 - NavMesh bake: recast down through overlapping upper geo so pier floors fill under bridge edges
 07/10/2026 - Script compile MessageBox: defer until chrome ready; force visible overlay (not OS-float host)
 07/10/2026 - S3DEditor: compile Code/Editor + EditorWindows plugins; failures show in console + MessageBox

@@ -6,7 +6,7 @@ namespace Virtual3D.UI
 {
     public partial class IWindow
     {
-        protected enum ToolbarButtonStyle
+        protected internal enum ToolbarButtonStyle
         {
             Neutral,
             Primary,
@@ -41,7 +41,7 @@ namespace Virtual3D.UI
             public ILabel ValueLabel { get; }
         }
 
-        protected void ApplyStandardChrome(Vector2 size, string title, Vector4? background = null)
+        protected internal void ApplyStandardChrome(Vector2 size, string title, Vector4? background = null)
         {
             Title = title;
             Size = size;
@@ -68,7 +68,7 @@ namespace Virtual3D.UI
                 ToolBar.Size = new Vector2(Size.X, ToolBar.Size.Y);
         }
 
-        protected IToolBar CreateToolbar(float height = 36f, float interval = 6f)
+        protected internal IToolBar CreateToolbar(float height = 36f, float interval = 6f)
         {
             return new IToolBar
             {
@@ -95,7 +95,7 @@ namespace Virtual3D.UI
             return button;
         }
 
-        protected IButton AddToolbarButton(IToolBar toolbar, string text, ToolbarButtonStyle style, Action? onClick = null)
+        protected internal IButton AddToolbarButton(IToolBar toolbar, string text, ToolbarButtonStyle style, Action? onClick = null)
         {
             var (color, hoverColor) = style switch
             {
@@ -123,7 +123,7 @@ namespace Virtual3D.UI
             return button;
         }
 
-        protected IVBox CreateVBox(Vector2 size, float pad = 0f, float interval = 0f, float sidebarPadding = 0f)
+        protected internal IVBox CreateVBox(Vector2 size, float pad = 0f, float interval = 0f, float sidebarPadding = 0f)
         {
             float inset = sidebarPadding > 0f ? sidebarPadding : pad;
             return new IVBox
@@ -135,7 +135,7 @@ namespace Virtual3D.UI
             };
         }
 
-        protected IHBox CreateHBox(Vector2 size, float interval = 0f)
+        protected internal IHBox CreateHBox(Vector2 size, float interval = 0f)
         {
             return new IHBox
             {
@@ -145,17 +145,17 @@ namespace Virtual3D.UI
             };
         }
 
-        protected IInsetPanel CreateInset(Vector2 size)
+        protected internal IInsetPanel CreateInset(Vector2 size)
         {
             return new IInsetPanel { Size = size };
         }
 
-        protected UIControl CreateGap(float height)
+        protected internal UIControl CreateGap(float height)
         {
             return new UIControl { Size = new Vector2(1, height), CanBeEdited = false };
         }
 
-        protected ILabel CreateSectionHeader(string text, float width = 220f)
+        protected internal ILabel CreateSectionHeader(string text, float width = 220f)
         {
             return new ILabel(text)
             {
@@ -167,7 +167,7 @@ namespace Virtual3D.UI
             };
         }
 
-        protected ILabel CreateLabel(string text, float width, float textScale = 0.78f, bool muted = false)
+        protected internal ILabel CreateLabel(string text, float width, float textScale = 0.78f, bool muted = false)
         {
             var theme = GameUI.CurrentTheme;
             return new ILabel(text)
@@ -231,7 +231,7 @@ namespace Virtual3D.UI
             return new SliderRow(slider, valueLabel);
         }
 
-        protected ICheckbox AddCheckboxRow(IVBox parent, string label, Action<bool>? onChanged = null, float rowWidth = 240f)
+        protected internal ICheckbox AddCheckboxRow(IVBox parent, string label, Action<bool>? onChanged = null, float rowWidth = 240f)
         {
             var row = CreateHBox(new Vector2(rowWidth, 24), interval: 8f);
             row.VerticalAlignment = VAlignment.Center;
@@ -245,7 +245,7 @@ namespace Virtual3D.UI
             return checkbox;
         }
 
-        protected SplitLayout CreateSplitLayout(
+        protected internal SplitLayout CreateSplitLayout(
             float sidebarWidth = 272f,
             float statusHeight = 30f,
             float pad = 12f,
@@ -288,7 +288,7 @@ namespace Virtual3D.UI
             };
         }
 
-        protected void MountSplitLayout(SplitLayout layout, UIControl mainContent, float mainInset = 2f)
+        protected internal void MountSplitLayout(SplitLayout layout, UIControl mainContent, float mainInset = 2f)
         {
             layout.MainInset = mainInset;
             mainContent.Position = new Vector2(1, 1);
@@ -297,7 +297,7 @@ namespace Virtual3D.UI
             layout.Root.OnUpdateAction = _ => LayoutSplit(layout, mainContent);
         }
 
-        protected void LayoutSplit(SplitLayout layout, UIControl mainContent)
+        protected internal void LayoutSplit(SplitLayout layout, UIControl mainContent)
         {
             Vector2 area = GetContentAreaSize();
             layout.Root.Position = Vector2.Zero;

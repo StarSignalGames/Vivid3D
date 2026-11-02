@@ -5,7 +5,12 @@ namespace Virtual3D.Draw
 {
     public static class FSR3Native
     {
-        private const string DLL_NAME = "LFCAccelerator.dll";
+        private const string DLL_NAME = NativeLibNames.LFCAccelerator;
+
+        static FSR3Native()
+        {
+            NativeLibraryBootstrap.EnsureRegistered();
+        }
 
         [DllImport(DLL_NAME, CallingConvention = CallingConvention.Cdecl)]
         public static extern int FSR_Init(

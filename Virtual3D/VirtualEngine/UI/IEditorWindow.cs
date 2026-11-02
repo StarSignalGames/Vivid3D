@@ -87,12 +87,16 @@ namespace Virtual3D.UI
             return window;
         }
 
+        /// <summary>Invoked after C# plugin singletons are cleared (RL hosts subscribe).</summary>
+        public static event Action? SingletonsCleared;
+
         public static void ClearSingletons()
         {
             foreach (var window in _singletonInstances.Values)
                 window.IsVisible = false;
 
             _singletonInstances.Clear();
+            SingletonsCleared?.Invoke();
         }
 
         private static string GetPluginKey(Type pluginType)

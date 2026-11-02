@@ -68,6 +68,9 @@ namespace Virtual3D.Core
         private bool _isSplashInitComplete = false;
         private bool _hasShownSplash = false;
         private double _splashElapsed = 0;
+        private bool _splashTickedThisFrame;
+        /// <summary>True after <see cref="TickSplash"/> advanced time this frame (avoids double-count).</summary>
+        protected bool SplashTickedThisFrame => _splashTickedThisFrame;
         private WindowState _preSplashState = WindowState.Maximized;
         private bool _splashRestoresEditorChrome;
 
@@ -169,7 +172,9 @@ namespace Virtual3D.Core
         [DllImport("glfw3", EntryPoint = "glfwGetWin32Window", CallingConvention = CallingConvention.Cdecl)]
         public static unsafe extern IntPtr GetWin32Window(Window* window);
 
-        public unsafe IntPtr NativeHandle => GetWin32Window(WindowPtr);
+        /// <summary>Win32 HWND when on Windows; otherwise Zero (use OpenTK/GLFW mouse + Location).</summary>
+        public unsafe IntPtr NativeHandle =>
+            OperatingSystem.IsWindows() ? GetWin32Window(WindowPtr) : IntPtr.Zero;
 
         public new Vector2i Location
         {
@@ -264,19 +269,23 @@ namespace Virtual3D.Core
             WindowBorder = WindowBorder.Hidden;
             ClientSize = new Vector2i(splashWidth, splashHeight);
 
-            try
+            // Wayland: GetMonitorFromWindow / Location query window position → GLFW error.
+            if (!GlfwPlatformBootstrap.IsWayland)
             {
-                var monitor = Monitors.GetMonitorFromWindow(this);
-                int screenWidth = monitor.ClientArea.Max.X - monitor.ClientArea.Min.X;
-                int screenHeight = monitor.ClientArea.Max.Y - monitor.ClientArea.Min.Y;
-                Location = new Vector2i(
-                    monitor.ClientArea.Min.X + (screenWidth - splashWidth) / 2,
-                    monitor.ClientArea.Min.Y + (screenHeight - splashHeight) / 2
-                );
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[Splash] Warning: Could not center window: {ex.Message}");
+                try
+                {
+                    var monitor = Monitors.GetMonitorFromWindow(this);
+                    int screenWidth = monitor.ClientArea.Max.X - monitor.ClientArea.Min.X;
+                    int screenHeight = monitor.ClientArea.Max.Y - monitor.ClientArea.Min.Y;
+                    Location = new Vector2i(
+                        monitor.ClientArea.Min.X + (screenWidth - splashWidth) / 2,
+                        monitor.ClientArea.Min.Y + (screenHeight - splashHeight) / 2
+                    );
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[Splash] Warning: Could not center window: {ex.Message}");
+                }
             }
 
             string? imagePath = ProjectBuildBranding.ResolveSplashAbsolutePath();
@@ -288,7 +297,20 @@ namespace Virtual3D.Core
             try
             {
                 if (File.Exists(imagePath))
+                {
                     _splashImage = new Draw.Tex2D(imagePath);
+                }
+                else
+                {
+                    Console.WriteLine($"[Splash] Image not found at '{imagePath}' — window will clear-color until boot ends.");
+                    // Last-resort: editor icon so Wayland/Linux builds without copied splash aren't blank.
+                    string iconFallback = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "editor/v3dicon.png");
+                    if (File.Exists(iconFallback))
+                    {
+                        Console.WriteLine($"[Splash] Using fallback: {iconFallback}");
+                        _splashImage = new Draw.Tex2D(iconFallback);
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -355,6 +377,31 @@ namespace Virtual3D.Core
         {
             Console.WriteLine("[Splash] EndSplash requested.");
             _isSplashInitComplete = true;
+        }
+
+        /// <summary>
+        /// Advance splash clock and end when ready. Prefer OnUpdateFrame; OnRenderFrame
+        /// calls with advanceTime only when Update did not tick this frame (Wayland).
+        /// </summary>
+        protected void TickSplash(double dt, bool advanceTime = true)
+        {
+            if (!_isSplashActive)
+                return;
+
+            if (advanceTime)
+            {
+                _splashElapsed += dt;
+                _splashTickedThisFrame = true;
+            }
+
+            bool skipRequested = KeyboardState.IsAnyKeyDown || MouseState.IsAnyButtonDown;
+            bool standalone = ProjectInfo.IsStandaloneGamePlayer && !_splashRestoresEditorChrome;
+            // Editor boot splash: leave quickly once init signals. Project splash keeps the longer brand hold.
+            double minHold = _splashRestoresEditorChrome ? 0.5 : 10.0;
+            bool canEnd = _isSplashInitComplete
+                && (_splashElapsed >= minHold || skipRequested || (standalone && _splashElapsed >= 0.35));
+            if (canEnd)
+                EndSplashInternal();
         }
 
         private void EndSplashInternal()
@@ -650,17 +697,7 @@ namespace Virtual3D.Core
 
             if (_isSplashActive)
             {
-                _splashElapsed += args.Time;
-                // No video update needed for static image splash
-
-                bool skipRequested = KeyboardState.IsAnyKeyDown || MouseState.IsAnyButtonDown;
-
-                bool standalone = ProjectInfo.IsStandaloneGamePlayer && !_splashRestoresEditorChrome;
-                bool canEnd = _isSplashInitComplete
-                    && (_splashElapsed >= 10.0 || skipRequested || (standalone && _splashElapsed >= 0.35));
-                if (canEnd)
-                    EndSplashInternal();
-
+                TickSplash(args.Time);
                 // FPS Calculation (EMA — matches main update path)
                 _fpsTimer += args.Time;
                 _fpsCount++;
@@ -704,15 +741,20 @@ namespace Virtual3D.Core
                 // OS cursor position every update — OpenTK MouseState.Delta is often 0 at
                 // uncapped editor rates, so RMB look would skip 50–100px of motion.
                 Vector2 currentScreenMouse = UiCoordinates.GetCursorScreenPosition();
-                if (_firstMouseUpdate)
+                if (_firstMouseUpdate || GameInput.ResetScreenMouseBaseline)
                 {
                     _lastScreenMouse = currentScreenMouse;
                     _firstMouseUpdate = false;
+                    GameInput.ResetScreenMouseBaseline = false;
+                    GameInput.ScreenMouseDeltaX = 0f;
+                    GameInput.ScreenMouseDeltaY = 0f;
                 }
-
-                GameInput.ScreenMouseDeltaX = currentScreenMouse.X - _lastScreenMouse.X;
-                GameInput.ScreenMouseDeltaY = currentScreenMouse.Y - _lastScreenMouse.Y;
-                _lastScreenMouse = currentScreenMouse;
+                else
+                {
+                    GameInput.ScreenMouseDeltaX = currentScreenMouse.X - _lastScreenMouse.X;
+                    GameInput.ScreenMouseDeltaY = currentScreenMouse.Y - _lastScreenMouse.Y;
+                    _lastScreenMouse = currentScreenMouse;
+                }
                 GameInput.ScreenMouseX = currentScreenMouse.X;
                 GameInput.ScreenMouseY = currentScreenMouse.Y;
 
@@ -722,14 +764,21 @@ namespace Virtual3D.Core
                 // Only trust MouseState.Delta when the host is actually Grabbed — Mode=Game
                 // alone with a free/hidden cursor yields Delta≈0 and kills FPS look.
                 bool hostGrabbed = CursorState == CursorState.Grabbed;
-                bool useGrabbedDelta = hostGrabbed
-                    && (GameInput.IsGameMouseLocked || GameInput.EditorLookCursorGrabbed);
+                bool playLocked = GameInput.IsGameMouseLocked;
+                bool editorGrabbed = GameInput.EditorLookCursorGrabbed;
+                bool useGrabbedDelta = hostGrabbed && (playLocked || editorGrabbed);
                 if (useGrabbedDelta)
                 {
                     GameInput.MouseDeltaX = MouseState.Delta.X;
                     GameInput.MouseDeltaY = MouseState.Delta.Y;
-                    // Transition / OpenTK miss: fall back to screen travel if Delta is quiet.
-                    if (MathF.Abs(GameInput.MouseDeltaX) < 1e-4f
+                    // Screen fallback is for editor pin-look when OpenTK Delta is quiet.
+                    // Never use it for play lock / Wayland: grab recenters the pointer and that
+                    // jump would yaw the FPS camera off into empty space.
+                    bool allowScreenFallback = editorGrabbed
+                        && !playLocked
+                        && !GlfwPlatformBootstrap.IsWayland;
+                    if (allowScreenFallback
+                        && MathF.Abs(GameInput.MouseDeltaX) < 1e-4f
                         && MathF.Abs(GameInput.MouseDeltaY) < 1e-4f
                         && (MathF.Abs(GameInput.ScreenMouseDeltaX) > 0.01f
                             || MathF.Abs(GameInput.ScreenMouseDeltaY) > 0.01f))
@@ -738,6 +787,13 @@ namespace Virtual3D.Core
                         GameInput.MouseDeltaY = GameInput.ScreenMouseDeltaY;
                     }
                 }
+                else if (playLocked)
+                {
+                    // Play look needs Grabbed relative motion only. Falling back to screen
+                    // deltas (esp. Wayland virtual cursor coords) yaws continuously into void.
+                    GameInput.MouseDeltaX = 0f;
+                    GameInput.MouseDeltaY = 0f;
+                }
                 else
                 {
                     GameInput.MouseDeltaX = GameInput.ScreenMouseDeltaX;
@@ -745,6 +801,15 @@ namespace Virtual3D.Core
                 }
                 GameInput.ConsumeMouseDeltaSuppression();
                 GameInput.SuppressLookDeltaInGuiMode();
+                // Sanity: a single-frame teleport must never drive FPS look (any OS).
+                const float maxLookDeltaPx = 120f;
+                if (playLocked
+                    && (MathF.Abs(GameInput.MouseDeltaX) > maxLookDeltaPx
+                        || MathF.Abs(GameInput.MouseDeltaY) > maxLookDeltaPx))
+                {
+                    GameInput.MouseDeltaX = 0f;
+                    GameInput.MouseDeltaY = 0f;
+                }
                 GameInput.MouseScrollDelta = MouseState.ScrollDelta;
 
                 for (int i = 0; i < GameInput.MouseButtons.Length; i++)
@@ -755,13 +820,9 @@ namespace Virtual3D.Core
                     }
                 }
 
-                for (int i = 0; i < GameInput.Keys.Length; i++)
-                {
-                    if (i < (int)OpenTK.Windowing.GraphicsLibraryFramework.Keys.LastKey)
-                    {
-                        GameInput.Keys[i] = KeyboardState.IsKeyDown((OpenTK.Windowing.GraphicsLibraryFramework.Keys)i);
-                    }
-                }
+                // Named GLFW keys only (sparse enum — integer fill caused Linux phantom WASD).
+                GameInput.PollKeyboard(KeyboardState);
+                GameInput.TickGameplayInputSuppression();
             }
 
             // Same poll the FPS controller consumes. Apply editor look here, before the UI walk.
@@ -880,7 +941,11 @@ namespace Virtual3D.Core
                 return;
             }
 
-            
+            // Wayland can starve OnUpdateFrame; advance splash only if Update did not this frame.
+            if (_isSplashActive && !_splashTickedThisFrame)
+                TickSplash(args.Time);
+            _splashTickedThisFrame = false;
+
             base.OnRenderFrame(args);
 
             bool useDx12 = Virtual3D.Graphics.Graphics.IsInitialized
@@ -949,17 +1014,20 @@ namespace Virtual3D.Core
                 {
                     _splashImage.EnsureGpuUpload();
 
+                    // Use framebuffer pixels (Wayland scaling: Size can diverge from swapchain).
+                    int fw = FramebufferSize.X;
+                    int fh = FramebufferSize.Y;
                     if (_cursorRenderer == null)
-                        _cursorRenderer = new Draw.Draw2D(FramebufferSize.X, FramebufferSize.Y);
-                    
-                    _cursorRenderer.Resize(Size.X, Size.Y);
+                        _cursorRenderer = new Draw.Draw2D(fw, fh);
+
+                    _cursorRenderer.Resize(fw, fh);
                     _cursorRenderer.Begin();
-                    _cursorRenderer.DrawRect(Vector2.Zero, new Vector2(Size.X, Size.Y), Vector4.One, _splashImage);
+                    _cursorRenderer.DrawRect(Vector2.Zero, new Vector2(fw, fh), Vector4.One, _splashImage);
 
                     // Top and bottom black bars
-                    float barHeight = Size.Y * 0.12f + 25.0f;
-                    _cursorRenderer.DrawRect(Vector2.Zero, new Vector2(Size.X, barHeight), new Vector4(0, 0, 0, 1), null);
-                    _cursorRenderer.DrawRect(new Vector2(0, Size.Y - barHeight), new Vector2(Size.X, barHeight), new Vector4(0, 0, 0, 1), null);
+                    float barHeight = fh * 0.12f + 25.0f;
+                    _cursorRenderer.DrawRect(Vector2.Zero, new Vector2(fw, barHeight), new Vector4(0, 0, 0, 1), null);
+                    _cursorRenderer.DrawRect(new Vector2(0, fh - barHeight), new Vector2(fw, barHeight), new Vector4(0, 0, 0, 1), null);
 
                     // Loading Throbber (3 bouncing dots)
                     float time = (float)SplashElapsed;
@@ -968,7 +1036,7 @@ namespace Virtual3D.Core
                         float yOff = (float)System.Math.Sin(time * 5.0 + i * 1.5) * 8.0f;
                         float lerpAmount = ((float)System.Math.Sin(time * 3.0 + i * 1.5) + 1.0f) * 0.5f;
                         Vector4 dotColor = Vector4.Lerp(new Vector4(0.0f, 0.3f, 0.8f, 1.0f), new Vector4(0.6f, 0.9f, 1.0f, 1.0f), lerpAmount);
-                        _cursorRenderer.DrawRoundedRect(new Vector2(Size.X - 80 + i * 20, Size.Y - (barHeight * 0.5f) + yOff), new Vector2(10, 10), dotColor, 5.0f);
+                        _cursorRenderer.DrawRoundedRect(new Vector2(fw - 80 + i * 20, fh - (barHeight * 0.5f) + yOff), new Vector2(10, 10), dotColor, 5.0f);
                     }
 
                     _cursorRenderer.End();

@@ -2315,6 +2315,7 @@ namespace Virtual3D.Core
 
                 // Mesh children are skipped below — persist the kind the user set on the mesh.
                 data.RenderKind = gameNode.GetSerializedRenderKind().ToString();
+                data.MovementType = gameNode.GetSerializedMovementType().ToString();
                 var meshKinds = gameNode.CollectMeshRenderKindsForSerialize();
                 if (meshKinds != null && meshKinds.Count > 0)
                     data.MeshRenderKinds = meshKinds;
@@ -3900,7 +3901,7 @@ namespace Virtual3D.Core
                                 int legacyRes = GetPropInt(data.Properties, "ShadowResolution", LightShadowQualityUtil.MidPixels);
                                 comp.ShadowResolution = legacyRes;
                             }
-                            comp.Smooth = GetPropBool(data.Properties, "Smooth", false);
+                            comp.Smooth = GetPropBool(data.Properties, "Smooth", true);
                             if (data.Properties.TryGetValue("SoftShadowsQuality", out var softObj)
                                 && Enum.TryParse(softObj?.ToString(), ignoreCase: true, out SoftShadowsQuality softQuality))
                                 comp.SoftShadowsQuality = softQuality;
@@ -3959,10 +3960,13 @@ namespace Virtual3D.Core
                              Type? compType = Virtual3D.Scripting.ScriptManager.Instance.GetScriptType(data.Type);
                              if (compType == null)
                              {
-                                 // Try fallback assembly type lookup
-                                 compType = Type.GetType(data.Type) ?? 
+                                 // Try fallback assembly type lookup (incl. engine Resonance bridges)
+                                 compType = Type.GetType(data.Type) ??
                                             AppDomain.CurrentDomain.GetAssemblies()
-                                            .Select(a => a.GetType(data.Type))
+                                            .Select(a =>
+                                                a.GetType(data.Type)
+                                                ?? a.GetType("Virtual3D.World." + data.Type)
+                                                ?? a.GetType("VirtualEngine.Resonance." + data.Type))
                                             .FirstOrDefault(t => t != null);
                              }
                              if (compType == null)

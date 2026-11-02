@@ -63,6 +63,16 @@ namespace Virtual3D.UI
 
         public static Vector2 GetCursorScreenPosition()
         {
+            if (!OperatingSystem.IsWindows())
+            {
+                // Wayland has no global window position; keep client-space mouse as "screen".
+                if (Virtual3D.Core.GlfwPlatformBootstrap.IsWayland)
+                    return new Vector2(GameInput.MouseX, GameInput.MouseY);
+                if (GameManager.StateHost is LightWindow lw)
+                    return new Vector2(lw.Location.X + GameInput.MouseX, lw.Location.Y + GameInput.MouseY);
+                return new Vector2(GameInput.ScreenMouseX, GameInput.ScreenMouseY);
+            }
+
             GetCursorPos(out WinPoint pt);
             return new Vector2(pt.X, pt.Y);
         }
@@ -76,8 +86,34 @@ namespace Virtual3D.UI
 
         public static void SetCursorScreenPosition(Vector2 screen)
         {
-            SetCursorPos((int)MathF.Round(screen.X), (int)MathF.Round(screen.Y));
-            SyncScreenMouse();
+            if (OperatingSystem.IsWindows())
+            {
+                SetCursorPos((int)MathF.Round(screen.X), (int)MathF.Round(screen.Y));
+                SyncScreenMouse();
+                return;
+            }
+
+            // Wayland forbids cursor warp unless the pointer is locked; editor look uses Grabbed
+            // relative deltas instead (see SceneView.TickEditorLook). Sync bookkeeping only.
+            if (Virtual3D.Core.GlfwPlatformBootstrap.IsWayland)
+            {
+                GameInput.ScreenMouseX = screen.X;
+                GameInput.ScreenMouseY = screen.Y;
+                return;
+            }
+
+            // X11: warp via OpenTK client MousePosition (glfwSetCursorPos).
+            if (GameManager.StateHost is LightWindow lw)
+            {
+                float clientX = screen.X - lw.Location.X;
+                float clientY = screen.Y - lw.Location.Y;
+                lw.MousePosition = new Vector2(clientX, clientY);
+                GameInput.MouseX = clientX;
+                GameInput.MouseY = clientY;
+            }
+
+            GameInput.ScreenMouseX = screen.X;
+            GameInput.ScreenMouseY = screen.Y;
         }
 
         /// <summary>
@@ -87,6 +123,9 @@ namespace Virtual3D.UI
         /// </summary>
         public static bool TryWrapCursorAtMonitorEdges(Vector2 movementDelta, int margin = 4)
         {
+            if (!OperatingSystem.IsWindows())
+                return false;
+
             // No outward motion → never teleport (avoids wrap loops while idle on an edge).
             bool pushLeft = movementDelta.X < -0.01f;
             bool pushRight = movementDelta.X > 0.01f;
@@ -151,6 +190,15 @@ namespace Virtual3D.UI
 
         public static Vector2 ClientToScreen(IntPtr hwnd, Vector2 client)
         {
+            if (!OperatingSystem.IsWindows() || hwnd == IntPtr.Zero)
+            {
+                if (Virtual3D.Core.GlfwPlatformBootstrap.IsWayland)
+                    return client;
+                if (GameManager.StateHost is LightWindow lw)
+                    return new Vector2(lw.Location.X + client.X, lw.Location.Y + client.Y);
+                return client;
+            }
+
             var pt = new WinPoint
             {
                 X = (int)MathF.Round(client.X),
@@ -162,6 +210,15 @@ namespace Virtual3D.UI
 
         public static Vector2 ScreenToClient(IntPtr hwnd, Vector2 screen)
         {
+            if (!OperatingSystem.IsWindows() || hwnd == IntPtr.Zero)
+            {
+                if (Virtual3D.Core.GlfwPlatformBootstrap.IsWayland)
+                    return screen;
+                if (GameManager.StateHost is LightWindow lw)
+                    return new Vector2(screen.X - lw.Location.X, screen.Y - lw.Location.Y);
+                return screen;
+            }
+
             var pt = new WinPoint
             {
                 X = (int)MathF.Round(screen.X),
@@ -173,7 +230,9 @@ namespace Virtual3D.UI
 
         public static Vector2 GetMainWindowClientMouse()
         {
-            if (GameManager.StateHost is LightWindow lw && lw.NativeHandle != IntPtr.Zero)
+            if (OperatingSystem.IsWindows()
+                && GameManager.StateHost is LightWindow lw
+                && lw.NativeHandle != IntPtr.Zero)
                 return ScreenToClient(lw.NativeHandle, GetCursorScreenPosition());
             return new Vector2(GameInput.MouseX, GameInput.MouseY);
         }
@@ -185,6 +244,12 @@ namespace Virtual3D.UI
         public static bool IsMouseOverWindowHwnd(IntPtr hwnd)
         {
             if (hwnd == IntPtr.Zero) return false;
+            if (!OperatingSystem.IsWindows())
+            {
+                // OS floating windows are Windows-only; treat the main OpenTK window as under the cursor.
+                return true;
+            }
+
             GetCursorPos(out WinPoint pt);
             IntPtr hit = WindowFromPoint(pt);
             return IsSameOrChildWindow(hit, hwnd);
@@ -203,8 +268,14 @@ namespace Virtual3D.UI
 
         public static Vector2 MainClientToScreen(Vector2 client)
         {
-            if (GameManager.StateHost is LightWindow lw && lw.NativeHandle != IntPtr.Zero)
+            if (OperatingSystem.IsWindows()
+                && GameManager.StateHost is LightWindow lw
+                && lw.NativeHandle != IntPtr.Zero)
                 return ClientToScreen(lw.NativeHandle, client);
+            if (Virtual3D.Core.GlfwPlatformBootstrap.IsWayland)
+                return client;
+            if (GameManager.StateHost is LightWindow host)
+                return new Vector2(host.Location.X + client.X, host.Location.Y + client.Y);
             return client;
         }
 

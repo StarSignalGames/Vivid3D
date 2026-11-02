@@ -86,20 +86,25 @@ namespace Virtual3D.Graphics.Vulkan
             return flags;
         }
 
-        public static ImageLayout ToVk(ResourceState state) => state switch
+        public static ImageLayout ToVk(ResourceState state)
         {
-            ResourceState.Undefined => ImageLayout.Undefined,
-            ResourceState.General => ImageLayout.General,
-            ResourceState.ShaderRead => ImageLayout.ShaderReadOnlyOptimal,
-            ResourceState.ShaderWrite => ImageLayout.General,
-            ResourceState.ColorAttachment => ImageLayout.ColorAttachmentOptimal,
-            ResourceState.DepthAttachment => ImageLayout.DepthStencilAttachmentOptimal,
-            ResourceState.TransferSrc => ImageLayout.TransferSrcOptimal,
-            ResourceState.TransferDst => ImageLayout.TransferDstOptimal,
-            ResourceState.Present => ImageLayout.PresentSrcKhr,
-            ResourceState.DepthRead => ImageLayout.DepthStencilReadOnlyOptimal,
-            _ => ImageLayout.Undefined
-        };
+            ImageLayout layout = state switch
+            {
+                ResourceState.Undefined => ImageLayout.Undefined,
+                ResourceState.General => ImageLayout.General,
+                ResourceState.ShaderRead => ImageLayout.ShaderReadOnlyOptimal,
+                ResourceState.ShaderWrite => ImageLayout.General,
+                ResourceState.ColorAttachment => ImageLayout.ColorAttachmentOptimal,
+                ResourceState.DepthAttachment => ImageLayout.DepthStencilAttachmentOptimal,
+                ResourceState.TransferSrc => ImageLayout.TransferSrcOptimal,
+                ResourceState.TransferDst => ImageLayout.TransferDstOptimal,
+                ResourceState.Present => ImageLayout.PresentSrcKhr,
+                ResourceState.DepthRead => ImageLayout.DepthStencilReadOnlyOptimal,
+                _ => ImageLayout.Undefined
+            };
+            // Match barrier endpoints when VK_KHR_unified_image_layouts is enabled.
+            return Virtual3D.Vulkan.VulkanSync.NormalizeLayout(layout);
+        }
 
         public static PipelineStageFlags2 ToVk(PipelineStageMask mask)
         {

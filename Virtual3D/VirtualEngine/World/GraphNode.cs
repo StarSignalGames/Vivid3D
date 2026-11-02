@@ -53,7 +53,9 @@ namespace Virtual3D.World
         Plane,
         Torus,
         Capsule,
-        Pyramid
+        Pyramid,
+        /// <summary>Subdivided XZ grid mesh (not a lattice of cubes).</summary>
+        Grid
     }
 
     /// <summary>
@@ -253,19 +255,44 @@ namespace Virtual3D.World
         public MovementType MovementType
         {
             get => _movementType;
-            set
+            set => SetMovementType(value, bubbleToGameNode: true);
+        }
+
+        /// <summary>
+        /// Sets movement type. When <paramref name="bubbleToGameNode"/> is true and this node
+        /// lives under a <see cref="GameNode"/> mesh tree, the GameNode is updated too so the
+        /// value survives scene save (runtime mesh children are not serialized).
+        /// </summary>
+        internal void SetMovementType(MovementType value, bool bubbleToGameNode)
+        {
+            if (_movementType == value)
             {
-                if (_movementType != value)
+                // Still push onto children so a GameNode Dynamic applies to a freshly loaded mesh.
+                foreach (var child in GraphChildren)
+                    child.SetMovementType(value, bubbleToGameNode: false);
+                return;
+            }
+
+            _movementType = value;
+            foreach (var child in GraphChildren)
+                child.SetMovementType(value, bubbleToGameNode: false);
+
+            if (bubbleToGameNode)
+            {
+                for (GraphNode? walk = Parent as GraphNode; walk != null; walk = walk.Parent as GraphNode)
                 {
-                    _movementType = value;
-                    foreach (var child in GraphChildren)
-                        child.MovementType = value;
-                    if (Graph != null)
+                    if (walk is GameNode gn)
                     {
-                        Graph.IsDirty = true;
-                        GameRenderer.InvalidateAllCaches();
+                        gn.SetMovementType(value, bubbleToGameNode: false);
+                        break;
                     }
                 }
+            }
+
+            if (Graph != null)
+            {
+                Graph.IsDirty = true;
+                GameRenderer.InvalidateAllCaches();
             }
         }
 
@@ -839,6 +866,44 @@ namespace Virtual3D.World
         [ShowInEditor]
         [Category("Transform")]
         public Vector3 LocalPosition { get => _localPosition; set { if (_localPosition != value) { _localPosition = value; MarkTransformDirty(); } } }
+
+        /// <summary>
+        /// 3D local position for scripting / Reflection bridges. Hides <see cref="GameObject.Position"/> (Vector2).
+        /// </summary>
+        [Browsable(false)]
+        public new Vector3 Position
+        {
+            get => LocalPosition;
+            set => LocalPosition = value;
+        }
+
+        Vector4 _meshTint = Vector4.One;
+
+        /// <summary>Albedo tint applied to child mesh materials (scripting / Resonance).</summary>
+        [Browsable(false)]
+        public Vector4 Tint
+        {
+            get => _meshTint;
+            set
+            {
+                _meshTint = value;
+                ApplyMeshTint(value);
+            }
+        }
+
+        void ApplyMeshTint(Vector4 color)
+        {
+            foreach (var child in Children)
+            {
+                if (child is not StaticMeshComponent smc || smc.Material == null)
+                    continue;
+                if (smc.Material is MaterialPBR pbr)
+                    pbr.AlbedoColor = color;
+                else if (smc.Material is MaterialStandard ms)
+                    ms.AlbedoColor = color;
+                smc.HasCustomMaterial = true;
+            }
+        }
         
         [Browsable(false)]
         public Matrix4 LocalRotation 
@@ -999,6 +1064,110 @@ namespace Virtual3D.World
             {
                 LocalPosition += delta;
             }
+        }
+
+        /// <summary>
+        /// Ensure a StaticMeshComponent with a grid mesh (HostBridge / Resonance).
+        /// Creates or replaces geometry when segment counts or size require it.
+        /// </summary>
+        public void EnsureGridMesh(int segmentsX = 16, int segmentsZ = 16, float size = 6f)
+        {
+            segmentsX = Math.Max(1, segmentsX);
+            segmentsZ = Math.Max(1, segmentsZ);
+            if (size <= 0f) size = 6f;
+
+            var smc = GetComponent<StaticMeshComponent>();
+            if (smc == null)
+            {
+                smc = AddComponent<StaticMeshComponent>();
+                smc.Material = new MaterialPBR();
+            }
+
+            int wantVerts = (segmentsX + 1) * (segmentsZ + 1);
+            if (smc.Mesh == null ||
+                smc.Mesh.Vertices.Length != wantVerts ||
+                ProceduralPrimitive != ProceduralPrimitiveType.Grid)
+            {
+                smc.Mesh = Mesh.CreateGrid(segmentsX, segmentsZ, size, size);
+                ProceduralPrimitive = ProceduralPrimitiveType.Grid;
+                if (smc.Material == null)
+                    smc.Material = new MaterialPBR();
+                VulkanRTManager.Current?.GetOrImportMesh(smc.Mesh);
+            }
+        }
+
+        /// <summary>Current StaticMesh vertex positions (HostBridge / Resonance deformation).</summary>
+        public Vector3[] GetMeshVertexPositions()
+        {
+            var mesh = GetComponent<StaticMeshComponent>()?.Mesh;
+            if (mesh?.Vertices == null || mesh.Vertices.Length == 0)
+                return Array.Empty<Vector3>();
+            var a = new Vector3[mesh.Vertices.Length];
+            for (int i = 0; i < a.Length; i++)
+                a[i] = mesh.Vertices[i].Position;
+            return a;
+        }
+
+        /// <summary>
+        /// Write vertex positions to the StaticMesh and upload the dynamic host-visible VB
+        /// (HostBridge / Resonance / any gameplay). Accepts OpenTK Vector3[] or RL List of
+        /// Maths Vec3/Vec4 via CsReflectBridge.
+        /// </summary>
+        public void SetMeshVertexPositions(Vector3[] positions)
+        {
+            var mesh = GetComponent<StaticMeshComponent>()?.Mesh;
+            if (mesh == null || positions == null)
+                return;
+
+            if (positions.Length != mesh.Vertices.Length)
+            {
+                var full = new Vector3[mesh.Vertices.Length];
+                for (int i = 0; i < full.Length; i++)
+                    full[i] = mesh.Vertices[i].Position;
+                int n = Math.Min(positions.Length, full.Length);
+                for (int i = 0; i < n; i++)
+                    full[i] = positions[i];
+                positions = full;
+            }
+
+            mesh.ApplyDynamicVertexPositions(positions);
+        }
+
+        /// <summary>
+        /// Write packed xyz(w) bytes (std430 stride, typically 16) to the StaticMesh and
+        /// upload the dynamic host-visible VB. Project-wide deformation path for compute
+        /// Write buffers, tools, or any packed source — not tied to a specific GClass.
+        /// </summary>
+        public void SetMeshVertexPositionsPacked(byte[] data, int count, int stride = 16)
+        {
+            var mesh = GetComponent<StaticMeshComponent>()?.Mesh;
+            if (mesh == null || data == null)
+                return;
+            mesh.ApplyDynamicVertexPositionsPacked(data, count, stride);
+        }
+
+        /// <summary>
+        /// After <paramref name="compute"/>.<c>Process</c>: apply a named Write buffer (packed)
+        /// from that GClass instance to this mesh. Buffer names are defined by the GClass.
+        /// </summary>
+        public bool SetMeshFromComputeWrite(ResonanceLang.Runtime.RlObject compute, string bufferName)
+        {
+            if (compute == null || string.IsNullOrEmpty(bufferName))
+                return false;
+            if (!ResonanceLang.Gpu.RlGpuRuntime.TryGetWriteBuffer(compute, bufferName, out var blob))
+                return false;
+            SetMeshVertexPositionsPacked(blob.Data, blob.ElementCount, blob.Stride);
+            return true;
+        }
+
+        /// <summary>
+        /// Per GClass instance: when false, that instance's <c>Process</c> keeps Write buffers
+        /// packed only (no RL List unpack). Pair with <see cref="SetMeshFromComputeWrite"/>.
+        /// </summary>
+        public void SetComputeWriteUnpack(ResonanceLang.Runtime.RlObject compute, bool unpackToScriptLists)
+        {
+            if (compute == null) return;
+            ResonanceLang.Gpu.RlGpuRuntime.SetUnpackWrites(compute, unpackToScriptLists);
         }
 
         [Browsable(false)]
@@ -1585,8 +1754,25 @@ namespace Virtual3D.World
 
         public void AddComponent(NodeComponent component)
         {
+            if (!CanAddComponent(component, out var error))
+                throw new InvalidOperationException(error);
             AddChild(component);
             component.OnAttach();
+        }
+
+        /// <summary>
+        /// Whether <paramref name="component"/> can be attached. Multiple components of the same
+        /// kind are allowed (meshes, lights, RL scripts, etc.).
+        /// </summary>
+        public bool CanAddComponent(NodeComponent component, out string error)
+        {
+            error = "";
+            if (component == null)
+            {
+                error = "Component is null.";
+                return false;
+            }
+            return true;
         }
 
         public T? GetComponent<T>() where T : NodeComponent

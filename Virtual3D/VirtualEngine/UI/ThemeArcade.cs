@@ -110,8 +110,8 @@ namespace Virtual3D.UI
             PropHeaderNormalColor = new Vector4(0.85f, 0.35f, 0.05f, 1.0f);
             PropHeaderHoverColor = new Vector4(0.95f, 0.45f, 0.10f, 1.0f);
             PropHeaderTextColor = new Vector4(1.0f, 0.95f, 0.85f, 1.0f);
-            PropRowLabelBgColor = new Vector4(0.25f, 0.1f, 0.03f, 1.0f);
-            PropRowValueBgColor = new Vector4(0.30f, 0.12f, 0.04f, 1.0f);
+            PropRowLabelBgColor = new Vector4(0.42f, 0.18f, 0.05f, 1.0f);
+            PropRowValueBgColor = new Vector4(0.58f, 0.28f, 0.10f, 1.0f);
             PropListHeaderTextColor = new Vector4(1.0f, 0.7f, 0.2f, 1.0f);
 
             // Content Browser arcade colors

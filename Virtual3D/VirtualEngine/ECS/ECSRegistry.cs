@@ -127,8 +127,8 @@ namespace Virtual3D.ECS
             Lights[entity].InnerAngle = 30.0f;
             Lights[entity].OuterAngle = 45.0f;
             Lights[entity].ShadowResolution = LightShadowQualityUtil.MidPixels;
-            Lights[entity].SoftShadows = false;
-            Lights[entity].SoftShadowsQuality = SoftShadowsQuality.Mid;
+            Lights[entity].SoftShadows = true;
+            Lights[entity].SoftShadowsQuality = SoftShadowsQuality.High;
             Lights[entity].ShadowBias = 0.005f;
             Lights[entity].CastShadows = true;
             Lights[entity].ShadowView = Matrix4.Identity;

@@ -305,6 +305,32 @@ namespace Virtual3D.World
             catch { }
         }
 
+        /// <summary>Force the physics body to Dynamic (used when picking up Carryables).</summary>
+        public void ForceDynamicPhysics()
+        {
+            if (!TryGetBodyInterface(out var bi) || !PhysicsBodyID.HasValue) return;
+            try
+            {
+                bi.SetMotionType(PhysicsBodyID.Value, JoltPhysicsSharp.MotionType.Dynamic, JoltPhysicsSharp.Activation.Activate);
+            }
+            catch { }
+        }
+
+        /// <summary>Physics-body rotation if available, otherwise world-matrix rotation.</summary>
+        public Quaternion GetPhysicsRotation()
+        {
+            if (TryGetBodyInterface(out var bi) && PhysicsBodyID.HasValue)
+            {
+                try
+                {
+                    var q = bi.GetRotation(PhysicsBodyID.Value);
+                    return new Quaternion(q.X, q.Y, q.Z, q.W);
+                }
+                catch { }
+            }
+            return WorldMatrix.ExtractRotation();
+        }
+
         /// <summary>Apply a continuous force in world space.</summary>
         public void AddForce(Vector3 force) =>
             AddForce(force, TransformSpace.World);

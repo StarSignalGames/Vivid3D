@@ -1,0 +1,314 @@
+ResonanceLang — Language design map
+====================================
+Status: decisions locked for v1 direction (see §8)
+Product: Virtual3D editor / VirtualEngine / GamePlayer
+Project: Virtual3D/ResonanceLang (net11.0)
+Folder:  Virtual3D/ResDesign/
+Extension: .rl
+
+This file maps language features, modern game-scripting research, locked
+decisions, and designer-approved “decide best” rulings.
+
+
+
+---------------------------------------------------------------------------
+1. Core identity (LOCKED)
+---------------------------------------------------------------------------
+ResonanceLang is the main gameplay / tooling scripting language for Virtual3D.
+It runs in the editor and in GamePlayer. Authors: everyone (engine team,
+NegativePlus, modders).
+
+It does not replace VirtualEngine C# internals, but scripts must call into
+C# classes/methods so they can use real engine features. C# remains the host
+implementation language; Resonance is the primary authoring language on top.
+
+Pillars:
+  - Object-oriented: classes, single inheritance, properties + fields
+  - Generics (C#-like) + function overloading + operator overloading
+  - Dynamic typing with optional annotations + inference
+  - Mutable / immutable bindings and functions
+  - Function guards + expression guards (if / match)
+  - Bytecode VM, hot reload, full sandbox + execution budgets
+  - Full module system (import Module.Type)
+
+
+
+---------------------------------------------------------------------------
+2. Locked feature map
+---------------------------------------------------------------------------
+
+2.1 Modules & files
+  - .rl files are modules: may define multiple classes, functions, enums
+  - Import:  import MyModule.MyClass
+             import MyModule          (bring module / selected exports)
+  - Modules are the packaging unit for reuse across gameplay and tools
+
+2.2 Object model
+  Classes             Yes — primary user type (no separate user struct types in v1)
+  Inheritance         Single inheritance
+  Composition         Preferred for gameplay (components on nodes); inheritance
+                      for shared behavior / specialization (see Q20 ruling)
+  Interfaces          Deferred (not required for v1 cut)
+  Dispatch            Final-by-default; explicit virtual / override to open
+  Members             Fields + properties (get/set)
+  Operators           Overloading allowed in v1
+  Cleanup             Dispose pattern (host-aware; deterministic where possible)
+
+2.3 Generics
+  C#-like: type parameters on types/functions, constraints, runtime generics
+  suitable for a dynamic + annotated language (boxed / checked at call sites
+  where needed). Full variance polish can follow MVP.
+
+2.4 Typing
+  Dynamic by default (Ruby/GDScript feel)
+  Optional type annotations; inference on locals AND signatures where marked
+  Null exists (nullable references)
+  Enums: simple named enums in v1 (ADTs later if needed)
+  Math (Vec/Quat/Color/Transform): libraries later — not language primitives
+
+2.5 Syntax feel (C# + Ruby)
+  Block form: keyword … end   (func end, class end, if end, match end, …)
+  Lowercase keywords
+  Semicolons optional
+  Binding mutability example (designer):
+      float mut x = 25.5
+      float x = 25.5          # immutable binding (default)
+  Function mutability: mut func / func (imm default for funcs — see §2.6)
+
+2.6 Mutability & effects (rulings)
+  Bindings: default immutable; `mut` makes a mutable binding
+            Type may appear before name:  float mut x = 25.5
+  Functions: default immutable (may read; may call host read-capable APIs)
+             `mut func` may write mut bindings / fields and call write APIs
+  Q27: imm forbids writes through reachable script state AND host write
+       capabilities. Read-only host calls are allowed. (Capability-checked.)
+  Q28: Effect surface is the capability set, not a heavy effect algebra in v1:
+       WorldRead, WorldWrite, Ui, Io, Random (+ Editor for editor-only).
+       mut/imm is the author-facing rule; capabilities enforce host side.
+  Q29: No deep-freeze graph in v1. Immutability is binding + function +
+       capability deep enough for safety; optional Freeze later if needed.
+
+2.7 Guards & failure (rulings)
+  Q30: Function guards support boolean `when` clauses AND pattern guards
+  Q31: Failed function guard does not run the body — raises GuardError
+       (catchable). Failed expression guard in if/match simply does not match
+  Q32: Expression guards only in if / match (not everywhere)
+  Q33: No speculative execution / rollback
+  Q34: Exceptions exist alongside guards (guards = expected gates;
+       exceptions = error path). GuardError is a normal exception type
+  Q35: Postconditions / class invariants — deferred past v1
+
+2.8 Concurrency & time (rulings)
+  Q36: Yes — frame-tied coroutines (await frame / host delay)
+  Q37: No Verse-style sync/race in language v1; host can add later
+  Q38: Timers/delays via host API (usable from await), not new syntax
+  Q39: No script-side OS threads; host jobs only
+  Q40: Deterministic mode — design hooks later; not v1 requirement
+
+2.9 Runtime (LOCKED)
+  Q41: Custom bytecode VM
+  Q42: Hot reload in play mode (version swap; re-resolve by name)
+  Q43: Full capability sandbox (default-deny host API)
+  Q44: Execution budgets (instruction and/or time); interrupt runaways
+  Q45: Editor debugging: stack traces, breakpoints, step-through — yes
+  Q46: CsReflectBridge + RlReflect for C# interop / IntelliSense; no raw unsafe
+       host escape beyond HostBridge ceilings (GameObject)
+
+2.10 Host integration (rulings)
+  Q47: Attach via ResonanceScript (or equiv) component on GameNode;
+       plus free-standing modules; plus editor tool entrypoints
+  Q48: Explicit binds preferred (no silent magic). Optional @bind("path")
+       annotation later for convenience
+  Q49: Wrap engine .event / C# events; thin subscribe sugar in language
+  Q50: Yes — annotated fields/properties can show in inspector when the
+       script is a component
+  Q51: Resonance → C# required (engine features). C# → Resonance via host
+       runner / invoke API (call script methods, raise script events)
+  Q52: Editor-only capabilities stripped / denied in GamePlayer
+  Q53: Coexist with Logic Graph / HFSM / Material graphs; graphs may invoke
+       Resonance later. Resonance does not replace those systems in v1
+
+2.11 Tooling / evolution (defaults until overridden)
+  Q55: Stdlib v1: List/Array + foreach (host IEnumerable too), string, Maths pack,
+       random later (capability-gated)
+  Q56: Asset refs: path strings first; typed handles as library/API matures
+  Q57: Loc: host string tables; no special syntax in v1
+  Q58: In-editor highlight / complete / lint — yes, primary
+  Q59: External IDE — nice-later, not blocking MVP
+  Q60: Formatter + linter when syntax stabilizes
+  Q61: Doc comments yes; generated API docs when host bindings stabilize
+  Q62: See Roadmap sketch below
+  Q63: Allow breaking changes while pre-1.0
+  Q64: Public name: ResonanceLang (short: Resonance; files .rl)
+
+
+
+---------------------------------------------------------------------------
+3. Modern game-scripting techniques (research notes)
+---------------------------------------------------------------------------
+Sources surveyed (2024–2026 industry / open designs):
+  - GDScript — gradual typing, annotations vs keywords
+  - Luau — isolated VMs, frozen globals, interrupt budgets
+  - Verse — failable control flow, concurrency (we take guards, not rollback)
+  - daslang — host boundary performance lessons
+  - Capability hosts — grant at load, default-deny
+  - Bytecode VM + hot-reload version swap patterns
+
+Adopted for Resonance:
+  Bytecode VM + budgets + capability sandbox + hot reload
+  mut/imm + guards (not full Verse speculative machine)
+  Frame coroutines via host scheduler
+  C# interop as first-class host bridge (engine features)
+
+
+
+---------------------------------------------------------------------------
+4. Resonance-specific fit (Virtual3D)
+---------------------------------------------------------------------------
+Runs in:
+  - Virtual3D editor (tooling + play-in-editor)
+  - GamePlayer (shipped gameplay scripts)
+
+Host bindings (planned):
+  GameNode, GameComponent, FrameDefer / FramePhase, GameUI, .event,
+  StateMachineComponent, scenes, assets, and other C# engine APIs via interop
+
+Capability tiers:
+  Editor  ⊃  Player   (editor APIs never available in GamePlayer)
+
+
+
+---------------------------------------------------------------------------
+5. Syntax sketch (illustrative — Ruby blocks + C# shape)
+---------------------------------------------------------------------------
+
+  # enemies.rl  (module)
+  import Engine.GameNode
+  import Combat.DamageInfo
+
+  enum EnemyKind
+      Grunt
+      Elite
+  end
+
+  class Enemy < Character
+      float mut health = 100.0
+      float maxHealth = 100.0
+
+      property float Health
+          get
+              return health
+          end
+          mut set
+              health = value
+          end
+      end
+
+      func isAlive()
+          return health > 0.0
+      end
+
+      mut func takeDamage(amount)
+          when amount > 0.0
+          when isAlive()
+          health = health - amount
+      end
+
+      mut func tryHeal(item)
+          if item != null match item
+              when MedKit m when m.charges > 0
+                  health = min(health + m.heal, maxHealth)
+                  m.charges = m.charges - 1
+              end
+          end
+      end
+
+      mut func dispose()
+          # release handles / unregister
+      end
+  end
+
+  mut func spawn(kind)
+      # overload 1
+  end
+
+  mut func spawn(kind, at)
+      # overload 2
+  end
+
+
+  # usage elsewhere
+  import Enemies.Enemy
+  import Enemies.EnemyKind
+
+
+
+---------------------------------------------------------------------------
+6. Non-goals (v1)
+---------------------------------------------------------------------------
+  - Raw filesystem / network / process access without capabilities
+  - Replacing VirtualEngine C# implementation
+  - C# feature parity
+  - Speculative rollback / Verse transactional memory
+  - Script-owned OS threads
+  - User-defined structs (classes only for now)
+  - Math types as language primitives (libraries later)
+  - Deep freeze graphs, full ADTs, interfaces — later
+
+
+
+---------------------------------------------------------------------------
+7. Questions (answered)
+---------------------------------------------------------------------------
+Identity:     Q1 all | Q2 main + C# interop | Q3 editor+GamePlayer | Q4 .rl
+              Q5 multi-type modules
+Syntax:       Q6–7 keyword…end | Q8 lowercase | Q9 optional ; | Q10 C#/Ruby
+Types:        Q11 dynamic | Q12 null | Q13 classes only | Q14 math libs later
+              Q15 enums | Q16 infer locals+signatures | Q17–18 C#-like generics
+OOP:          Q19 single inheritance | Q20 composition-first + inherit for reuse
+              Q21 final-by-default | Q22 props+fields | Q23 ops yes | Q24 Dispose
+Mutability:   Q25–26 type + mut binding (float mut x = 25.5); imm default
+              Q27–29 see §2.6 rulings
+Guards:       Q30–35 see §2.7 (Q33 no rollback; Q35 deferred)
+Concurrency:  Q36–40 see §2.8
+Runtime:      Q41 VM | Q42 hot reload | Q43–44 sandbox+budgets | Q45 debug yes
+              Q46 limited reflection
+Host:         Q47–53 see §2.10
+Modules:      Q54 full modules + import Module.Type | Q55–64 see §2.11
+
+
+
+---------------------------------------------------------------------------
+8. Decision log
+---------------------------------------------------------------------------
+02/11/2026 — First full answer pass from designer; “decide best” rulings
+             applied for mutability, guards, concurrency, host, tooling.
+02/11/2026 — Runtime fixed: bytecode VM, hot reload, full sandbox, budgets.
+02/11/2026 — Modules: multi-type .rl files; import MyModule.MyClass.
+02/11/2026 — Syntax.txt defined; Code Examples.md added (update with every feature).
+02/11/2026 — Implementation start: ResonanceLang lexer + Resonance.Lex API.
+02/11/2026 — Robust SourceSpan tokens; AST + parser (exprs incl. unary minus); Resonance.Parse.
+02/11/2026 — Instance runtime ResonanceRT (per-instance state); Run("script.rl") calls main.
+02/11/2026 — ResonanceTests: menu + one .rl per feature (35/35 via ResonanceRT).
+02/11/2026 — Mods: mods/<Pkg>/*.mod preloaded on new ResonanceRT(modsPath); .rl = end-user scripts.
+02/11/2026 — Code Examples.md: What/Why/Notes per feature; ModPackage + ResonanceRT preload docs.
+
+
+
+---------------------------------------------------------------------------
+9. MVP roadmap (suggested next)
+---------------------------------------------------------------------------
+  Phase A  Lexer/parser for keyword…end, modules, classes, funcs, enums
+  Phase B  Bytecode emitter + VM (stack), budgets, basic debug stack traces
+  Phase C  mut/imm bindings + function guards + if/match guards
+  Phase D  Hot reload + module import graph
+  Phase E  C# interop bridge + capability host + ResonanceScript component
+  Phase F  Editor language services (highlight, complete, breakpoints)
+
+Design files:
+  ResDesign/Syntax.txt           — v1 syntax (defined)
+  ResDesign/Code Examples.md     — one snippet per feature (keep in sync)
+  ResDesign/Runtime.txt          — VM / budgets (next)
+  ResDesign/HostApi.txt          — engine bindings
+  ResDesign/Roadmap.txt
+)

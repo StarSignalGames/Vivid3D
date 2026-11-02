@@ -1443,6 +1443,8 @@ namespace Virtual3D.World
             return n.Equals("FPS Controller", StringComparison.OrdinalIgnoreCase)
                 || n.Equals("FPSController", StringComparison.OrdinalIgnoreCase)
                 || n.Equals("NPFpsController", StringComparison.OrdinalIgnoreCase)
+                || n.Equals("RNFPSController", StringComparison.OrdinalIgnoreCase)
+                || n.Equals("RlFpsController", StringComparison.OrdinalIgnoreCase)
                 || n.StartsWith("FPS Controller ", StringComparison.OrdinalIgnoreCase);
         }
 

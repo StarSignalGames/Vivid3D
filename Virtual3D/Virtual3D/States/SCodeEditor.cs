@@ -551,7 +551,15 @@ namespace VirtualEditor.States
             }
             if (_treeView != null && _projectTreeWindow != null)
             {
-                _treeView.Size = new Vector2(_projectTreeWindow.Size.X - 15, _treeView.Size.Y);
+                // Match Scene Graph: height must cover all rows (≥ content) and fill the viewport.
+                // Previously only width was synced, so Size.Y stayed ~480 and rows/hits below failed.
+                float offset = _projectTreeWindow.GetContentOffset();
+                float viewportH = Math.Max(0f, _projectTreeWindow.Size.Y - offset - 4f);
+                float treeW = Math.Max(0f, _projectTreeWindow.Size.X - 8f);
+                float treeH = Math.Max(_treeView.GetContentHeight(), viewportH);
+                _treeView.Position = new Vector2(4, 4);
+                if (Math.Abs(_treeView.Size.X - treeW) > 0.5f || Math.Abs(_treeView.Size.Y - treeH) > 0.5f)
+                    _treeView.Size = new Vector2(treeW, treeH);
             }
         }
 

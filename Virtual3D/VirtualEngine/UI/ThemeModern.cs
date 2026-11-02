@@ -86,14 +86,15 @@ namespace Virtual3D.UI
             WindowBorderColor = p.Border;
             WindowTitleTextColor = p.Text;
 
+            // Unified pane header: strip = surface; active tab = panel (merges with content).
             TabActiveTopColor = p.Panel; TabActiveBottomColor = p.Panel;
-            TabInactiveTopColor = p.Gap; TabInactiveBottomColor = p.Gap;
+            TabInactiveTopColor = p.Surface; TabInactiveBottomColor = p.Surface;
             TabActiveHeaderLineColor = p.Accent;
             TabActiveTextColor = p.Text;
             TabInactiveTextColor = p.TextMuted;
 
             TabGroupBgColor = p.Gap;
-            TabBarBgColorTop = p.Gap; TabBarBgColorBottom = p.Gap;
+            TabBarBgColorTop = p.Surface; TabBarBgColorBottom = p.Surface;
             TabBarSeparatorColor = p.Border;
 
             SplitterColor = p.Gap;
@@ -145,8 +146,14 @@ namespace Virtual3D.UI
             PropHeaderNormalColor = p.Surface;
             PropHeaderHoverColor = p.Hover;
             PropHeaderTextColor = p.Text;
-            PropRowLabelBgColor = p.Panel;
-            PropRowValueBgColor = p.Panel;
+            // Cool desaturated two-step ramp (Unity-style subtle layering):
+            // mid name column, brighter value column so the editable side reads first.
+            PropRowLabelBgColor = isLight
+                ? new Vector4(0.82f, 0.85f, 0.91f, 1f)
+                : new Vector4(0.28f, 0.30f, 0.36f, 1f);
+            PropRowValueBgColor = isLight
+                ? new Vector4(0.94f, 0.95f, 0.98f, 1f)
+                : new Vector4(0.42f, 0.45f, 0.52f, 1f);
             PropListHeaderTextColor = p.TextMuted;
 
             ToggleOffBgTopColor = p.Input; ToggleOffBgBottomColor = p.Input;

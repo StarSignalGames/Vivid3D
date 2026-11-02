@@ -50,11 +50,14 @@ namespace Virtual3D.UI
 
         public const float TabBarHeight = 30f;
         private const float TabStripPadX = 8f;
-        private const float SingleTabNudgeX = -3f;
-        private const float TabGap = 4f;
+        private const float TabTitlePadX = 12f;
+        /// <summary>Flush multi-tab segments (no pill gaps that leave a black void).</summary>
+        private const float TabGap = 0f;
         private const float TabTitleScale = 0.68f;
         private const float CloseSize = 12f;
-        private const float CloseInset = 6f;
+        private const float CloseInset = 8f;
+
+        private bool IsSingleTabHeader => Windows.Count <= 1;
         private const float AutoHideDoubleClickSec = 0.35f;
         private float _clock;
         private int _lastAutoHidePressIndex = -1;
@@ -93,8 +96,12 @@ namespace Virtual3D.UI
 
         private float MeasureTabWidth(int index, Font? font)
         {
+            // VS Code "single" mode: one tab owns the full header width (caption + close).
+            if (IsSingleTabHeader)
+                return Math.Max(1f, Size.X);
+
             float textW = font != null ? font.MeasureString(Windows[index].Title, TabTitleScale).X : 56f;
-            return 12f + textW + CloseInset + CloseSize + 8f;
+            return TabTitlePadX + textW + CloseInset + CloseSize + 8f;
         }
 
         private WindowDockManager? FindDockManager()
@@ -207,18 +214,22 @@ namespace Virtual3D.UI
             }
         }
 
-        private float TabStripStartX => TabStripPadX + (Windows.Count <= 1 ? SingleTabNudgeX : 0f);
+        private float TabStripStartX => IsSingleTabHeader ? 0f : TabStripPadX;
 
+        /// <summary>
+        /// Right edge of the tab cluster. Trailing space to <see cref="Size"/>.X is the
+        /// unified header drag / dock-drop zone (same surface, not a void).
+        /// </summary>
         public float GetTabsTotalWidth()
         {
-            float currentX = 0f;
+            if (IsSingleTabHeader)
+                return Math.Max(1f, Size.X);
+
             // Must match DrawTabStrip / ProcessInput tab width (CurrentFont), not NarrationFont.
             Font? font = GameUI.CurrentFont ?? GameUI.NarrationFont;
-            currentX = TabStripStartX;
+            float currentX = TabStripStartX;
             for (int i = 0; i < Windows.Count; i++)
-            {
                 currentX += MeasureTabWidth(i, font) + TabGap;
-            }
             return currentX;
         }
 
@@ -474,7 +485,11 @@ namespace Virtual3D.UI
 
         private void GetCloseRect(float tabX, float tabWidth, out float x, out float y)
         {
-            x = tabX + tabWidth - CloseInset - CloseSize;
+            // Single-tab caption: close anchors to the far right of the header.
+            if (IsSingleTabHeader)
+                x = Size.X - CloseInset - CloseSize;
+            else
+                x = tabX + tabWidth - CloseInset - CloseSize;
             y = _stripTop + (TabBarHeight - CloseSize) * 0.5f;
         }
 
@@ -630,52 +645,63 @@ namespace Virtual3D.UI
         }
 
         /// <summary>
-        /// Flat strip: floating rounded pills on the gap colour. Active tab is a surface pill
-        /// with a sliding accent underline. Close is a small red rectangle.
+        /// Unified pane header (Dockview / VS Code single): continuous surface, not pills on a void.
+        /// One tab → full-width caption; many → flush segments + trailing drag zone.
         /// Tab widths must stay identical to <see cref="ProcessInput"/> hit testing.
         /// </summary>
         private void DrawFlatTabStrip(Draw2D renderer, Font? font, UITheme theme, float tabBarHeight)
         {
-            renderer.DrawRect(new Vector2(0f, _stripTop), new Vector2(Size.X, tabBarHeight), theme.TabBarBgColorTop, null);
+            // Continuous header fill (residual = same surface, never a gap hole).
+            Vector4 headerBg = IsSingleTabHeader ? theme.TabActiveTopColor : theme.TabBarBgColorTop;
+            renderer.DrawRect(new Vector2(0f, _stripTop), new Vector2(Size.X, tabBarHeight), headerBg, null);
             renderer.DrawRect(new Vector2(0f, _stripTop + tabBarHeight - 1f), new Vector2(Size.X, 1f), theme.TabBarSeparatorColor, null);
 
+            if (IsSingleTabHeader)
+            {
+                DrawSingleTabCaption(renderer, font, theme, tabBarHeight);
+                return;
+            }
+
             float currentX = TabStripStartX;
-            const float radius = 8f;
-            const float insetY = 3f;
             for (int i = 0; i < Windows.Count; i++)
             {
                 var win = Windows[i];
                 float tabWidth = MeasureTabWidth(i, font);
                 bool isActive = i == ActiveTabIndex;
                 float hoverT = i < _tabHoverT.Count ? _tabHoverT[i] : 0f;
-                Vector2 pillPos = new Vector2(currentX, _stripTop + insetY);
-                Vector2 pillSize = new Vector2(tabWidth, tabBarHeight - insetY * 2f);
+                Vector2 segPos = new Vector2(currentX, _stripTop);
+                Vector2 segSize = new Vector2(tabWidth, tabBarHeight);
 
                 bool pinned = AutoHideBottom && _pinned.Contains(win);
                 if (isActive)
                 {
-                    renderer.DrawRoundedRect(pillPos, pillSize, theme.TabActiveTopColor, radius);
+                    // Flush with content below (panel colour joins the body).
+                    renderer.DrawRect(segPos, segSize, theme.TabActiveTopColor, null);
                 }
                 else if (pinned)
                 {
                     Vector4 p = theme.TabActiveTopColor;
-                    renderer.DrawRoundedRect(pillPos, pillSize, new Vector4(p.X, p.Y, p.Z, (theme.IsLight ? 0.55f : 0.45f) * p.W), radius);
+                    renderer.DrawRect(segPos, segSize, new Vector4(p.X, p.Y, p.Z, (theme.IsLight ? 0.55f : 0.45f) * p.W), null);
                 }
                 else if (hoverT > 0.002f)
                 {
                     Vector4 h = theme.MenuHoverBgColor;
-                    renderer.DrawRoundedRect(pillPos, pillSize, new Vector4(h.X, h.Y, h.Z, h.W * hoverT), radius);
+                    renderer.DrawRect(segPos, segSize, new Vector4(h.X, h.Y, h.Z, h.W * hoverT), null);
                 }
+
                 if (pinned)
                 {
                     Vector4 accent = theme.TabActiveHeaderLineColor;
-                    renderer.DrawRoundedRect(pillPos + new Vector2(4f, pillSize.Y * 0.32f), new Vector2(3f, pillSize.Y * 0.36f), accent, 1f);
+                    renderer.DrawRoundedRect(
+                        new Vector2(currentX + 5f, _stripTop + tabBarHeight * 0.32f),
+                        new Vector2(3f, tabBarHeight * 0.36f), accent, 1f);
                 }
 
                 if (font != null)
                 {
-                    float ty = pillPos.Y + (pillSize.Y - font.Height * TabTitleScale) * 0.5f + font.Ascent * TabTitleScale;
-                    font.DrawString(renderer, win.Title, new Vector2(currentX + 12f, ty), TabTitleScale,
+                    float ty = _stripTop + (tabBarHeight - font.Height * TabTitleScale) * 0.5f
+                        + font.Ascent * TabTitleScale;
+                    font.DrawString(renderer, win.Title, new Vector2(currentX + TabTitlePadX, ty), TabTitleScale,
                         isActive ? theme.TabActiveTextColor : theme.TabInactiveTextColor);
                 }
 
@@ -688,6 +714,14 @@ namespace Virtual3D.UI
                         closeVis, closeHover, theme.IsLight);
                 }
 
+                // Hairline between flush segments (skip after last).
+                if (i < Windows.Count - 1)
+                {
+                    float sx = currentX + tabWidth;
+                    renderer.DrawRect(new Vector2(sx, _stripTop + 6f), new Vector2(1f, tabBarHeight - 12f),
+                        theme.TabBarSeparatorColor, null);
+                }
+
                 currentX += tabWidth + TabGap;
             }
 
@@ -695,10 +729,81 @@ namespace Virtual3D.UI
             {
                 float ix = _indicatorX >= 0f ? _indicatorX : GetTabLeftX(ActiveTabIndex);
                 float iw = _indicatorX >= 0f ? _indicatorW : MeasureTabWidth(ActiveTabIndex, font);
-                float underlineY = _stripTop + tabBarHeight - insetY - 3f;
-                renderer.DrawRoundedRect(new Vector2(ix + 10f, underlineY), new Vector2(Math.Max(0f, iw - 20f), 2f),
-                    theme.TabActiveHeaderLineColor, 1f);
+                float underlineY = _stripTop + tabBarHeight - 1f;
+                // Quiet rule darker than the header surface (not accent blue).
+                renderer.DrawRect(new Vector2(ix, underlineY), new Vector2(Math.Max(0f, iw), 1f),
+                    HeaderRuleColor(theme.TabActiveTopColor), null);
             }
+        }
+
+        /// <summary>Hairline under the dock title — darker than the header fill, not accent.</summary>
+        private static Vector4 HeaderRuleColor(Vector4 headerFill)
+        {
+            const float t = 0.42f;
+            return new Vector4(
+                headerFill.X * (1f - t),
+                headerFill.Y * (1f - t),
+                headerFill.Z * (1f - t),
+                1f);
+        }
+
+        /// <summary>Full-bleed caption when the group has a single docked window.</summary>
+        private void DrawSingleTabCaption(Draw2D renderer, Font? font, UITheme theme, float tabBarHeight)
+        {
+            var win = Windows[0];
+            bool pinned = AutoHideBottom && _pinned.Contains(win);
+
+            if (pinned)
+            {
+                Vector4 accent = theme.TabActiveHeaderLineColor;
+                renderer.DrawRoundedRect(
+                    new Vector2(TabTitlePadX - 6f, _stripTop + tabBarHeight * 0.32f),
+                    new Vector2(3f, tabBarHeight * 0.36f), accent, 1f);
+            }
+
+            if (font != null)
+            {
+                float ty = _stripTop + (tabBarHeight - font.Height * TabTitleScale) * 0.5f
+                    + font.Ascent * TabTitleScale;
+                float maxTitleW = Math.Max(20f, Size.X - TabTitlePadX - CloseInset - CloseSize - 12f);
+                string title = win.Title ?? "";
+                if (font.MeasureString(title, TabTitleScale).X > maxTitleW)
+                    title = EllipsizeTitle(font, title, TabTitleScale, maxTitleW);
+                font.DrawString(renderer, title, new Vector2(TabTitlePadX, ty), TabTitleScale, theme.TabActiveTextColor);
+            }
+
+            float closeVis = _tabCloseT.Count > 0 ? _tabCloseT[0] : 1f;
+            if (closeVis > 0.02f)
+            {
+                GetCloseRect(0f, Size.X, out float closeBtnX, out float closeBtnY);
+                float closeHover = _tabCloseHoverT.Count > 0 ? _tabCloseHoverT[0] : 0f;
+                ChromeGlyphs.DrawTabCloseRect(renderer, new Vector2(closeBtnX, closeBtnY), CloseSize,
+                    closeVis, closeHover, theme.IsLight);
+            }
+
+            // Quiet full-width rule (darker than the caption fill).
+            float underlineY = _stripTop + tabBarHeight - 1f;
+            renderer.DrawRect(new Vector2(0f, underlineY), new Vector2(Size.X, 1f),
+                HeaderRuleColor(theme.TabActiveTopColor), null);
+        }
+
+        private static string EllipsizeTitle(Font font, string text, float scale, float maxW)
+        {
+            if (string.IsNullOrEmpty(text) || font.MeasureString(text, scale).X <= maxW)
+                return text;
+            const string ellipsis = "…";
+            float ellW = font.MeasureString(ellipsis, scale).X;
+            if (ellW >= maxW) return ellipsis;
+            int lo = 0, hi = text.Length;
+            while (lo < hi)
+            {
+                int mid = (lo + hi + 1) / 2;
+                if (font.MeasureString(text.Substring(0, mid), scale).X + ellW <= maxW)
+                    lo = mid;
+                else
+                    hi = mid - 1;
+            }
+            return lo <= 0 ? ellipsis : text.Substring(0, lo) + ellipsis;
         }
 
         /// <summary>

@@ -1,0 +1,379 @@
+ResonanceLang — Syntax (v1 draft)
+=================================
+Status: defined for implementation start
+Extensions:
+  .rl   end-user / game / tool scripts (ResonanceRT.Run)
+  .mod  library units under mods/<PackageName>/ (preloaded at RT creation)
+Companion: Language.txt (semantics) · Code Examples.md (per-feature explained snippets)
+
+Rule: whenever a language feature is added or changed, update
+      Code Examples.md with What/Why + one self-contained snippet for that feature.
+
+
+
+---------------------------------------------------------------------------
+1. Lexical
+---------------------------------------------------------------------------
+Encoding: UTF-8
+Comments:
+  # line comment to end of line
+  ## block comment ##   (non-nesting for v1)
+
+Identifiers:  [A-Za-z_][A-Za-z0-9_]*
+  Modules / types conventionally PascalCase
+  Locals / params conventionally camelCase or snake_case (style, not enforced)
+
+Keywords (reserved, lowercase):
+  import module class enum func end
+  mut virtual override
+  if else elif foreach match when
+  return throw try catch finally
+  in                          # foreach … in …
+  await null true false
+  get set property
+  new self this base
+  and or not
+  is as
+  # this == self (receiver: RL fields/methods + HostBridge)
+
+Soft / contextual (not always reserved): dispose  (method name convention)
+
+Operators / punctuators:
+  + - * / %
+  == != < <= > >=
+  = += -= *= /=
+  ( ) [ ] . , : < >     # < > also generics
+  | &                   # reserved; bitwise later if needed
+  ..                    # reserved range later
+
+Semicolons: optional statement terminators.
+
+Numbers:
+  42  42.0  .5  3.14  1e-3  1e+2
+  (ints and floats; dynamic runtime may collapse numeric kinds)
+  Signed forms like -2 are TWO tokens (Minus + Number); unary is parsed, not lexed.
+
+Strings:
+  "hello"   escape: \\ \" \n \r \t
+  (raw / interpolated strings — later)
+
+Boolean / null: true false null
+
+
+
+---------------------------------------------------------------------------
+2. Module packages (.mod) and scripts (.rl)
+---------------------------------------------------------------------------
+Layout:
+  mods/
+    Combat/
+      combat.mod          # package name = folder name
+      weapons.mod         # optional; all *.mod loaded A→Z
+
+ResonanceRT(modsPath) preloads EVERY package folder at construction.
+Exports are available as short names (Hero) and Package.Export (Combat.Hero).
+
+A .rl / .mod file is one compilation unit. Name defaults to file name unless:
+
+  module Combat
+
+  import Combat                 # optional (already preloaded); alias/docs
+  import Combat.Hero
+  import Combat.MedKit as Kit
+
+  # top-level: enums, classes, funcs
+  ...
+
+Imports:
+  import Module                 # package handle in local name
+  import Module.Type            # bind one export
+  import Module.Type as Alias   # rename
+
+Top-level order: module? → imports* → declarations*
+
+.mod files must NOT rely on being the process entrypoint (no required main).
+.rl scripts typically define func main() for ResonanceRT.Run.
+
+
+
+---------------------------------------------------------------------------
+3. Declarations
+---------------------------------------------------------------------------
+
+3.1 Enum
+  enum EnemyKind
+      Grunt
+      Elite
+      Boss
+  end
+
+3.2 Class
+  class Name
+  class Name < Base
+  class Name < Base of T, U          # generics (C#-like)
+  virtual class Name                 # open for inheritance (else final)
+
+  Body members until end:
+    fields, properties, funcs, nested types (later), operator funcs
+
+3.3 Field / local binding
+  Forms (type optional — dynamic):
+    name = expr
+    mut name = expr
+    Type name = expr
+    Type mut name = expr
+
+  Examples:
+    health = 100
+    mut health = 100
+    float health = 100.0
+    float mut health = 100.0
+
+  Default: immutable binding. `mut` required to reassign.
+
+3.4 Property
+  property Name
+      get
+          ...
+      end
+      mut set                    # omit set for read-only; mut set if setter writes
+          ...                    # implicit `value` parameter
+      end
+  end
+
+  Typed form:
+  property float Health
+      get
+          return health
+      end
+      mut set
+          health = value
+      end
+  end
+
+3.5 Function
+  func name(params)
+      body
+  end
+
+  mut func name(params)          # may write / call write-capable host
+  virtual func name(params)
+  override func name(params)
+  mut virtual func name(params)
+  override mut func name(params)
+
+  Generics:
+  func max of T(a, b)
+      ...
+  end
+
+  Parameters:
+    a
+    mut a
+    float a
+    float mut a
+    a = defaultExpr
+
+  Return: dynamic unless annotated later; `return` / `return expr`
+
+  Overloading: same name, different arity and/or parameter type annotations
+
+3.6 Function guards
+  After parameter list, before body, zero or more:
+    when <bool-expr>
+    when <pattern>              # pattern guard on an in-scope name / param
+
+  Example:
+  mut func takeDamage(amount)
+      when amount > 0
+      when isAlive()
+      health = health - amount
+  end
+
+  Failed guard → raise GuardError (body not executed)
+
+3.7 Operator overload
+  func operator +(other)
+      ...
+  end
+  mut func operator +=(other)
+      ...
+  end
+
+
+
+---------------------------------------------------------------------------
+4. Statements
+---------------------------------------------------------------------------
+  binding
+  expr                              # call / assign as expression stmt
+  return
+  return expr
+  throw expr
+  await expr                        # frame coroutine / host delay
+  if … end
+  match … end
+  try … catch … finally … end
+
+Assignment (LHS must be mut binding, mut field, or property setter):
+  x = expr
+  x += expr   (etc.)
+
+if:
+  if cond
+      ...
+  elif cond
+      ...
+  else
+      ...
+  end
+
+  Expression / pattern guards only inside if / match:
+  if item != null
+      ...
+  end
+
+  if item is MedKit m when m.charges > 0
+      ...
+  end
+
+match:
+  match expr
+      when Pattern
+          ...
+      when Pattern when boolExpr
+          ...
+      else
+          ...
+  end
+
+try:
+  try
+      ...
+  catch e
+      ...
+  finally
+      ...
+  end
+
+
+
+---------------------------------------------------------------------------
+5. Expressions (precedence high → low)
+---------------------------------------------------------------------------
+  primary     literal | list-literal | self | this | base | ident | (expr) | new Type(args)
+  list-literal  [ expr, … ]            # → mutable List
+  new List(…) / new Array(…)           # Array is fixed-length
+  postfix     call(args)  member.access  index[expr]
+  unary       not  -  +          # right-assoc; enables 5 + -2
+  mul         * / %
+  add         + -
+  
+Source spans:
+  Every token and AST node carries Start/End line:column:index (SourceSpan)
+  so tools can underline / select exact ranges.
+  cmp         == != < <= > >=
+  cast        is Type [name]   as Type
+  logic       and  or
+  assign      =  += …          (statement-level preferred)
+
+new:
+  new Enemy()
+  new Enemy(kind, at)
+
+call:
+  foo(1, 2)
+  obj.method(a)
+
+
+
+---------------------------------------------------------------------------
+6. Patterns (if / match / function when)
+---------------------------------------------------------------------------
+  _
+  null
+  literal
+  Type
+  Type name                     # bind
+  name                          # match equal / bind (context-dependent)
+
+Combined with `when boolExpr` after a pattern.
+
+
+
+---------------------------------------------------------------------------
+6b. foreach
+---------------------------------------------------------------------------
+  foreach item in collection
+      ...
+  end
+
+  foreach(GameNode child in this.Children)
+      child.Move(...)
+  end
+
+collection: RL List/Array, or any C# IEnumerable from HostBridge
+  (List<T>, T[], Children, GraphChildren, …).
+Optional type name filters elements (skips non-matching host/RL types).
+
+
+---------------------------------------------------------------------------
+7. C# interop (syntax surface)
+---------------------------------------------------------------------------
+CsReflectBridge (IRlHostBridge) binds RlObject.Host → public C# members
+up to GameObject. Maths Vec/Matrix convert only at that boundary.
+
+  import Node
+  class Spinner < GameNode
+      override func OnUpdate(dt)
+          this.Position = new Vec3(0, 1, 0)
+          this.Move(new Vec3(0, dt, 0))
+          Move(new Vec3(0, 0, dt))          # unqualified also hits host
+          foreach(GameNode c in this.Children)
+              c.Tint = new Vec4(1, 0, 0, 1)
+          end
+      end
+  end
+
+`self` and `this` are the same receiver (RL fields + HostBridge).
+Script editor: Resonance.Analyze / rt.Reflect (completions + span diagnostics).
+
+
+---------------------------------------------------------------------------
+8. Coroutines
+---------------------------------------------------------------------------
+  await Host.nextFrame()
+  await Host.delay(0.5)
+
+`await` only valid inside async-capable funcs (all mut/imm funcs may await
+in v1 unless marked otherwise later).
+
+
+
+---------------------------------------------------------------------------
+9. Grammar sketch (EBNF-ish)
+---------------------------------------------------------------------------
+  module          = [ "module" Ident ] { importDecl } { declaration }
+  importDecl      = "import" dottedIdent [ "as" Ident ]
+  declaration     = enumDecl | classDecl | funcDecl
+  enumDecl        = "enum" Ident { Ident } "end"
+  classDecl       = [ "virtual" ] "class" Ident [ "<" Ident ] [ typeParams ]
+                    { member } "end"
+  member          = fieldDecl | propertyDecl | funcDecl
+  funcDecl        = [ "mut" ] [ "virtual" | "override" ] "func"
+                    ( Ident | "operator" Op ) [ typeParams ] "(" [ params ] ")"
+                    { guard } { statement } "end"
+  guard           = "when" ( expression | pattern [ "when" expression ] )
+  block           = { statement } "end"
+
+(Full parser rules live in code; this sketch guides the first implementation.)
+
+
+
+---------------------------------------------------------------------------
+10. Out of scope for this syntax pass
+---------------------------------------------------------------------------
+  Interfaces, structs, ADTs, macros, sync/race, deep freeze,
+  significant-indentation blocks, required semicolons,
+  math primitive types, speculative rollback.
+)

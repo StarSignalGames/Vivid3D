@@ -2,7 +2,7 @@ using Silk.NET.Vulkan;
 
 namespace Virtual3D.Draw.VSM
 {
-    /// <summary>Shared physical atlas and the free-list of 128×128 pages.</summary>
+    /// <summary>Shared physical atlas and the free-list of <see cref="VSMLimits.PageResolution"/>² pages.</summary>
     public unsafe sealed class VSMPagePool
     {
         public Image Atlas;

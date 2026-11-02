@@ -250,11 +250,12 @@ namespace Virtual3D.Core
         /// </summary>
         public static int SoftMaxCubeFacePixels()
         {
+            // Prefer 4K so per-light High is actually denser than Mid. Unknown caps /
+            // ≥4 GiB DEVICE_LOCAL → 4K; smaller heaps stay at 2K.
             if (DeviceLocalHeapBytes == ulong.MaxValue)
-                return LightShadowQualityUtil.MidPixels; // 2K until caps are known
-            // ≥8 GiB → allow 4K faces; otherwise stay at 2K.
-            const ulong eightGiB = 8ul * 1024ul * 1024ul * 1024ul;
-            return DeviceLocalHeapBytes >= eightGiB
+                return LightShadowQualityUtil.HighPixels;
+            const ulong fourGiB = 4ul * 1024ul * 1024ul * 1024ul;
+            return DeviceLocalHeapBytes >= fourGiB
                 ? LightShadowQualityUtil.HighPixels
                 : LightShadowQualityUtil.MidPixels;
         }
@@ -1346,8 +1347,13 @@ namespace Virtual3D.Core
             }
             if (type == Light3DType.Point)
             {
-                int tierMax = GpuGraphicsCaps.ResolvedPointCubePixels(tier);
-                return Math.Clamp(Math.Min(requested, tierMax), LightShadowQualityUtil.RetroPixels, tierMax);
+                // Per-light Shadow Quality drives face size. Settings tier used to be a
+                // second ceiling that mapped High→2K (same as Mid). Only VRAM soft-max caps.
+                int softMax = GpuGraphicsCaps.SoftMaxCubeFacePixels();
+                int gpuMax = (int)Math.Min(GpuGraphicsCaps.MaxImageDimensionCube, (uint)softMax);
+                int capped = Math.Min(requested, gpuMax);
+                return GpuGraphicsCaps.FloorShadowTier(
+                    Math.Clamp(capped, LightShadowQualityUtil.RetroPixels, gpuMax));
             }
 
             int spotMax = GpuGraphicsCaps.ResolvedSpotPixels(tier);
@@ -1364,11 +1370,12 @@ namespace Virtual3D.Core
         /// </summary>
         public static int ToPointShadowPixels(ShadowQuality quality) => quality switch
         {
-            ShadowQuality.Ultra => LightShadowQualityUtil.HighPixels, // 4K target; GPU/VRAM may clamp to 2K
-            ShadowQuality.High => LightShadowQualityUtil.MidPixels,
-            ShadowQuality.Mid => LightShadowQualityUtil.LowPixels,
-            ShadowQuality.Low => LightShadowQualityUtil.RetroPixels,
-            _ => LightShadowQualityUtil.LowPixels
+            // Ceiling for per-light Shadow Quality. High/Ultra allow 4K faces (VRAM may still clamp).
+            ShadowQuality.Ultra => LightShadowQualityUtil.HighPixels,
+            ShadowQuality.High => LightShadowQualityUtil.HighPixels,
+            ShadowQuality.Mid => LightShadowQualityUtil.MidPixels,
+            ShadowQuality.Low => LightShadowQualityUtil.LowPixels,
+            _ => LightShadowQualityUtil.MidPixels
         };
 
         /// <summary>Target edge size for spot / single 2D shadow maps at a Settings tier (before GPU clamp).</summary>

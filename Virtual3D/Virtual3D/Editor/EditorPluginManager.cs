@@ -6,6 +6,7 @@ using System.Text;
 using Virtual3D.Core;
 using Virtual3D.Scripting;
 using Virtual3D.UI;
+using VirtualEngine.Resonance;
 
 namespace VirtualEditor.EditorPlugins
 {
@@ -20,6 +21,12 @@ namespace VirtualEditor.EditorPlugins
         {
             _plugins.Clear();
 
+            DiscoverCsharpPlugins();
+            DiscoverResonancePlugins();
+        }
+
+        void DiscoverCsharpPlugins()
+        {
             var assembly = ScriptManager.Instance.CurrentAssembly;
             if (assembly == null)
             {
@@ -95,6 +102,22 @@ namespace VirtualEditor.EditorPlugins
                 ShowPluginError("Editor Plugin Discovery Failed", loadFailures.ToString());
         }
 
+        void DiscoverResonancePlugins()
+        {
+            try
+            {
+                var mods = ResonanceSession.Current.DiscoverEditorMods();
+                foreach (var mod in mods)
+                {
+                    _plugins.Add(EditorPluginInfo.FromResonance(mod.ScriptPath, mod.ClassName, mod.MenuPath, mod.Title));
+                }
+            }
+            catch (Exception ex)
+            {
+                EngineDiagnostics.PrintError($"[EditorPluginManager] Resonance editor discovery failed: {ex.Message}");
+            }
+        }
+
         public void RegisterMenuItems(IMainMenu mainMenu, Action<IWindow> showWindow)
         {
             if (mainMenu == null)
@@ -108,16 +131,17 @@ namespace VirtualEditor.EditorPlugins
                 {
                     try
                     {
-                        var window = IEditorWindow.Open(plugin.Type);
+                        var window = plugin.Open();
                         showWindow(window);
                     }
                     catch (Exception ex)
                     {
+                        string name = plugin.DisplayName;
                         EngineDiagnostics.PrintError(
-                            $"[EditorPluginManager] Failed to open plugin {plugin.Type.Name}: {ex.Message}");
+                            $"[EditorPluginManager] Failed to open plugin {name}: {ex.Message}");
                         ShowPluginError(
                             "Editor Plugin Failed",
-                            $"Could not open {plugin.Type.Name}:\n\n{ex.Message}");
+                            $"Could not open {name}:\n\n{ex.Message}");
                     }
                 });
 
@@ -163,6 +187,7 @@ namespace VirtualEditor.EditorPlugins
             return !type.IsAbstract
                 && !type.IsInterface
                 && type != typeof(IEditorWindow)
+                && type != typeof(RlEditorWindow)
                 && typeof(IEditorWindow).IsAssignableFrom(type);
         }
 
@@ -247,9 +272,34 @@ namespace VirtualEditor.EditorPlugins
             Singleton = singleton;
         }
 
-        public Type Type { get; }
+        EditorPluginInfo(string scriptPath, string className, string menuPath, string title)
+        {
+            ScriptPath = scriptPath;
+            ClassName = className;
+            MenuPath = menuPath;
+            Title = title;
+            Singleton = true;
+        }
+
+        public static EditorPluginInfo FromResonance(string scriptPath, string className, string menuPath, string title) =>
+            new(scriptPath, className, menuPath, title);
+
+        public Type? Type { get; }
+        public string? ScriptPath { get; }
+        public string? ClassName { get; }
         public string MenuPath { get; }
         public string Title { get; }
         public bool Singleton { get; }
+
+        public bool IsResonance => !string.IsNullOrEmpty(ScriptPath);
+
+        public string DisplayName => IsResonance ? (ClassName ?? "RlEditorWindow") : (Type?.Name ?? "EditorWindow");
+
+        public IEditorWindow Open()
+        {
+            if (IsResonance)
+                return RlEditorWindow.Open(ScriptPath!, ClassName ?? "");
+            return IEditorWindow.Open(Type!);
+        }
     }
 }

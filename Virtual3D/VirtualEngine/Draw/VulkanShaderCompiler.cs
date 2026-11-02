@@ -90,10 +90,37 @@ namespace Virtual3D.Draw
                     foreach (string versionDir in Directory.GetDirectories(root)
                                  .OrderByDescending(static d => d, StringComparer.OrdinalIgnoreCase))
                     {
-                        string unixBin = Path.Combine(versionDir, "bin", "glslangValidator");
-                        if (seen.Add(unixBin))
-                            yield return unixBin;
+                        // LunarG Linux tarball: VulkanSDK/<ver>/x86_64/bin/glslangValidator
+                        // (also accept flat <ver>/bin for custom layouts).
+                        foreach (string unixBin in new[]
+                                 {
+                                     Path.Combine(versionDir, "x86_64", "bin", "glslangValidator"),
+                                     Path.Combine(versionDir, "aarch64", "bin", "glslangValidator"),
+                                     Path.Combine(versionDir, "bin", "glslangValidator"),
+                                 })
+                        {
+                            if (seen.Add(unixBin))
+                                yield return unixBin;
+                        }
                     }
+                }
+
+                // Distro packages (openSUSE / Fedora / Debian): tools on PATH or /usr/bin.
+                foreach (string pathDir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+                {
+                    if (string.IsNullOrWhiteSpace(pathDir)) continue;
+                    string candidate = Path.Combine(pathDir.Trim(), "glslangValidator");
+                    if (seen.Add(candidate))
+                        yield return candidate;
+                }
+                foreach (string fixedPath in new[]
+                         {
+                             "/usr/bin/glslangValidator",
+                             "/usr/local/bin/glslangValidator",
+                         })
+                {
+                    if (seen.Add(fixedPath))
+                        yield return fixedPath;
                 }
             }
         }
@@ -105,9 +132,17 @@ namespace Virtual3D.Draw
             if (seen.Add(windows))
                 yield return windows;
 
-            string unix = Path.Combine(root, "bin", "glslangValidator");
-            if (seen.Add(unix))
-                yield return unix;
+            // VULKAN_SDK on Linux is usually …/1.4.x.x/x86_64 (bin next to include/lib).
+            foreach (string unix in new[]
+                     {
+                         Path.Combine(root, "bin", "glslangValidator"),
+                         Path.Combine(root, "x86_64", "bin", "glslangValidator"),
+                         Path.Combine(root, "aarch64", "bin", "glslangValidator"),
+                     })
+            {
+                if (seen.Add(unix))
+                    yield return unix;
+            }
         }
 
         public static string GetShaderPath(string filename)

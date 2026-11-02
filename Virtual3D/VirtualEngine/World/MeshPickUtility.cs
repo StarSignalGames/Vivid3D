@@ -208,8 +208,8 @@ namespace Virtual3D.World
         {
             Matrix4 rootWorld = GetPickWorldMatrix(sk);
 
-            // CPU BoneMatrices match skinning.comp. GPU pick readback is bind-pose or a
-            // frame behind (editor clicks do not wait on the in-flight copy).
+            // CPU BoneMatrices match skinning.comp. Prefer TryBuildGpuSkinnedWorldPositions when
+            // the editor has refreshed the pick readback (same verts the raster path drew).
 
             Vector3[] posedRoot = BuildPosedVertices(sk, mesh);
             var posedWorld = new Vector3[posedRoot.Length];
@@ -217,6 +217,26 @@ namespace Virtual3D.World
                 posedWorld[i] = Vector3.TransformPosition(posedRoot[i], rootWorld);
 
             return posedWorld;
+        }
+
+        /// <summary>
+        /// World-space positions from the last GPU skinning pass (model-root SSBO × ModelRoot).
+        /// Null when readback is disabled or the cache has not been filled yet.
+        /// </summary>
+        public static Vector3[]? TryBuildGpuSkinnedWorldPositions(SkeletalMeshComponent sk, Mesh mesh)
+        {
+            if (!VulkanRTManager.EnableSkeletalPickGpuReadback)
+                return null;
+            var rt = VulkanRTManager.Current;
+            if (rt == null || mesh.Vertices == null)
+                return null;
+            if (!rt.TryGetSkeletalPickPositions(sk, out Vector3[]? rootPos)
+                || rootPos == null
+                || rootPos.Length != mesh.Vertices.Length)
+                return null;
+
+            Matrix4 rootWorld = GetPickWorldMatrix(sk);
+            return TransformPositions(rootPos, rootWorld);
         }
 
         /// <summary>
@@ -265,9 +285,11 @@ namespace Virtual3D.World
 
             if (comp is SkeletalMeshComponent skeletal)
             {
-
-                // Live CPU skinning with bones updated in RayCast — matches skinning.comp math.
-                Vector3[] posedWorld = BuildPosedVerticesWorld(skeletal, mesh);
+                // Prefer GPU-skinned model-root positions (same SSBO the draw uses). Bind-pose
+                // verts on Tripo/Assimp assets are often crumpled near the origin (~1cm), so
+                // LocalAABB/BVH triangle pick against bind data can never hit the drawn mesh.
+                Vector3[] posedWorld = TryBuildGpuSkinnedWorldPositions(skeletal, mesh)
+                    ?? BuildPosedVerticesWorld(skeletal, mesh);
                 return IntersectPosedTrianglesWorld(comp, mesh, worldStart, worldDir, maxDist, posedWorld);
             }
 
@@ -483,37 +505,113 @@ namespace Virtual3D.World
         }
 
         /// <summary>
-        /// Cheap cull AABB from bone joint world positions + pad. Avoids posed-triangle
-        /// skinning. Prefer this for frustum culling; use <see cref="ComputeWorldBounds"/> for picking.
+        /// World cull/pick AABB for skeletal meshes.
+        /// Unions bind-pose <see cref="Mesh.LocalAABB"/>×ModelRoot with bone joint positions.
+        /// Falls back to posed-vertex bounds when both are degenerate — Tripo/Assimp assets often
+        /// crumple bind verts near the origin, and bone-only boxes then sit on the feet so frustum
+        /// cull drops the whole character when the feet leave the screen.
         /// </summary>
         public static BoundingBox ComputeApproxWorldBoundsFromBones(SkeletalMeshComponent sk, Mesh? mesh = null)
         {
-            Vector3 min = new(float.MaxValue);
-            Vector3 max = new(float.MinValue);
-            bool any = false;
-
-            foreach (var kvp in sk.BoneNodes)
+            long t0 = Virtual3D.Core.SkeletalSkinningProfiler.Begin();
+            try
             {
-                GraphNode? bone = kvp.Value;
-                if (bone == null) continue;
-                Vector3 p = bone.WorldPosition;
-                min = Vector3.ComponentMin(min, p);
-                max = Vector3.ComponentMax(max, p);
-                any = true;
-            }
+                EnsurePickSetup(sk);
+                mesh ??= sk.Mesh;
+                Matrix4 rootWorld = GetPickWorldMatrix(sk);
 
-            if (!any)
+                Vector3 min = new(float.MaxValue);
+                Vector3 max = new(float.MinValue);
+                bool any = false;
+
+                void IncludePoint(Vector3 p)
+                {
+                    min = Vector3.ComponentMin(min, p);
+                    max = Vector3.ComponentMax(max, p);
+                    any = true;
+                }
+
+                void IncludeBox(BoundingBox box)
+                {
+                    // Reject empty / inverted boxes.
+                    if (!(box.Max.X >= box.Min.X) || !(box.Max.Y >= box.Min.Y) || !(box.Max.Z >= box.Min.Z))
+                        return;
+                    Vector3 ext = box.Max - box.Min;
+                    if (ext.LengthSquared < 1e-8f)
+                        return;
+                    IncludePoint(box.Min);
+                    IncludePoint(box.Max);
+                    // Corners matter under rotation — Transform already expanded; Min/Max merge is enough
+                    // after LocalAABB.Transform. For safety include the other extremes.
+                    IncludePoint(new Vector3(box.Min.X, box.Min.Y, box.Max.Z));
+                    IncludePoint(new Vector3(box.Min.X, box.Max.Y, box.Min.Z));
+                    IncludePoint(new Vector3(box.Max.X, box.Min.Y, box.Min.Z));
+                    IncludePoint(new Vector3(box.Max.X, box.Max.Y, box.Min.Z));
+                    IncludePoint(new Vector3(box.Max.X, box.Min.Y, box.Max.Z));
+                    IncludePoint(new Vector3(box.Min.X, box.Max.Y, box.Max.Z));
+                }
+
+                // 1) Bind-pose mesh in ModelRoot space (same matrix as OnRender / skinning.comp).
+                if (mesh != null)
+                    IncludeBox(mesh.LocalAABB.Transform(rootWorld));
+
+                // 2) Live bone joints (posed skeleton). Prefer direct-FK joint cache from
+                // BlendSpace (GraphNode bone worlds are stale when ApplyClip is skipped).
+                if (sk.JointWorldPositions != null
+                    && sk.JointWorldPositionsFrame == Renderer.FrameCount)
+                {
+                    for (int j = 0; j < sk.JointWorldPositions.Length; j++)
+                        IncludePoint(sk.JointWorldPositions[j]);
+                }
+                else if (sk.BoneNodes != null)
+                {
+                    foreach (var kvp in sk.BoneNodes)
+                    {
+                        GraphNode? bone = kvp.Value;
+                        if (bone == null) continue;
+                        IncludePoint(bone.WorldPosition);
+                    }
+                }
+
+                if (!any)
+                {
+                    Vector3 origin = GetPickRoot(sk).WorldPosition;
+                    return new BoundingBox(origin - new Vector3(1f), origin + new Vector3(1f));
+                }
+
+                BoundingBox merged = new(min, max);
+                Vector3 mergedExt = merged.Max - merged.Min;
+                // Never full-mesh CPU skin here — this runs from BakeToECS every frame. Tripo bind
+                // AABBs are ~1cm; if bones are missing/collapsed, inflate a character-sized box.
+                const float minUsefulExtent = 0.35f;
+                if (mergedExt.LengthSquared < minUsefulExtent * minUsefulExtent)
+                {
+                    Vector3 origin = GetPickRoot(sk).WorldPosition;
+                    const float humanPad = 1.1f;
+                    return new BoundingBox(origin - new Vector3(humanPad), origin + new Vector3(humanPad));
+                }
+
+                // Flesh / hair / weapons extend past joint centers and bind AABB.
+                Vector3 pad = new(0.55f + BroadPhasePad);
+                return new BoundingBox(merged.Min - pad, merged.Max + pad);
+            }
+            finally
             {
-                Mesh? m = mesh ?? sk.Mesh;
-                if (m != null)
-                    return m.LocalAABB.Transform(GetPickWorldMatrix(sk));
-                Vector3 origin = GetPickRoot(sk).WorldPosition;
-                return new BoundingBox(origin - new Vector3(0.5f), origin + new Vector3(0.5f));
+                Virtual3D.Core.SkeletalSkinningProfiler.End(
+                    Virtual3D.Core.SkeletalSkinningProfiler.Bucket.BakeSkeletalAabb, t0);
             }
+        }
 
-            // Flesh / feet / hands extend past joint centers.
-            Vector3 pad = new(0.4f + BroadPhasePad);
-            return new BoundingBox(min - pad, max + pad);
+        /// <summary>
+        /// Model-root-local AABB for GPU instance cull (<c>instance_cull.comp</c> transforms by Model).
+        /// </summary>
+        public static BoundingBox ComputeSkeletalLocalCullBounds(SkeletalMeshComponent sk, Mesh? mesh = null)
+        {
+            BoundingBox world = ComputeApproxWorldBoundsFromBones(sk, mesh);
+            Matrix4 rootWorld = GetPickWorldMatrix(sk);
+            if (!TryInvertWorld(rootWorld, out Matrix4 invRoot))
+                return mesh?.LocalAABB ?? default;
+            return world.Transform(invRoot);
         }
 
         public static bool IsPickable(NodeComponent comp)

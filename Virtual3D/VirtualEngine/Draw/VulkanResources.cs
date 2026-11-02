@@ -277,6 +277,11 @@ namespace Virtual3D.Draw
         /// descriptor set would make the recorded raster dispatch write the other slot.
         /// </summary>
         public int LastRasterSkinFrame = -1;
+        /// <summary>
+        /// When <see cref="GameRenderer.DebugBindPoseNoSkinning"/> is on, skin once into
+        /// <see cref="CurrentBuffer"/> then skip further dispatches until invalidated.
+        /// </summary>
+        public bool FrozenBindPoseSkinValid;
 
         public VulkanBuffer CurrentBuffer => SkinnedVertexBuffers[CurrentBufferIndex];
         public VulkanBuffer PrevBuffer => SkinnedVertexBuffers[(CurrentBufferIndex + 1) % 2];

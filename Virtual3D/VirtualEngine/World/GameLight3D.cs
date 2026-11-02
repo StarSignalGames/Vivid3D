@@ -13,8 +13,8 @@ namespace Virtual3D.World
     }
 
     /// <summary>
-    /// Per-light traditional shadow map resolution (spot / directional / point cube faces).
-    /// High=4K, Mid=2K, Low=1K, Retro=0.5K.
+    /// Per-light shadow density. Point/spot use atlas pixels (High=4K…).
+    /// Directional clipmaps use near-window size (page resolution stays 128).
     /// </summary>
     public enum LightShadowQuality
     {
@@ -25,8 +25,8 @@ namespace Virtual3D.World
     }
 
     /// <summary>
-    /// Vogel-disk PCF sample count for directional soft shadows (when Smooth is on).
-    /// High=16, Mid=8, Low=4 taps, rotated with interleaved gradient noise.
+    /// Vogel-disk PCF for directional / point / spot soft shadows (when Smooth is on).
+    /// High/Mid/Low change tap count and disk radius — rotated per pixel.
     /// </summary>
     public enum SoftShadowsQuality
     {
@@ -88,7 +88,7 @@ namespace Virtual3D.World
     {
         private LightShadowQuality _shadowQuality = LightShadowQuality.Mid;
         private int _shadowResolution = LightShadowQualityUtil.MidPixels;
-        private SoftShadowsQuality _softShadowsQuality = SoftShadowsQuality.Mid;
+        private SoftShadowsQuality _softShadowsQuality = SoftShadowsQuality.High;
 
         [Browsable(false)]
         public int ShadowMapIdx { get; set; } = -1;
@@ -113,7 +113,7 @@ namespace Virtual3D.World
 
         [ShowInEditor]
         [Category("Shadows")]
-        [Description("Physical radius of the light source in world units (PCSS contact-hardening). 0 = engine default soft penumbra (~2.5% of Range). Try 0.15–0.5 for soft area lights.")]
+        [Description("Area-light radius (m) for contact-hardening penumbra. 0 = sharp umbra with tier soft edge only. Try 0.02–0.08 for a soft rim; larger values look blurry.")]
         public float SourceRadius { get; set; } = 0.0f;
 
         [ShowInEditor]
@@ -137,12 +137,28 @@ namespace Virtual3D.World
 
         [ShowInEditor]
         [Category("Shadows")]
+        [DisplayName("Smooth Shadows")]
+        [Description("Soft penumbra via Vogel-disk PCF (rotated per pixel). Off = hard 1-tap. Point/Spot/Directional.")]
+        public bool Smooth { get; set; } = true;
+
+        [ShowInEditor]
+        [Category("Shadows")]
+        [DisplayName("Smoothing Quality")]
+        [Description("Vogel filter when Smooth Shadows is on. High=more taps / thin edge (not blurrier). Mid is usually best for solid+soft.")]
+        public SoftShadowsQuality SoftShadowsQuality
+        {
+            get => _softShadowsQuality;
+            set => _softShadowsQuality = value;
+        }
+
+        [ShowInEditor]
+        [Category("Shadows")]
         [Description("Static caches the unmoving world into the point-light cube. Moving redraws the whole cube because the light itself can move.")]
         public LightMobility Mobility { get; set; } = LightMobility.Static;
 
         [ShowInEditor]
         [Category("Shadows")]
-        [Description("Shadow map resolution for this light (Point/Spot/Directional). High=4K, Mid=2K, Low=1K, Retro=0.5K.")]
+        [Description("Shadow density. Point/Spot: High=4K…Retro=0.5K. Directional: High≈1cm clipmap texels (sharpest near window), Mid/Low/Retro widen coverage.")]
         public LightShadowQuality ShadowQuality
         {
             get => _shadowQuality;
@@ -168,21 +184,8 @@ namespace Virtual3D.World
 
         [ShowInEditor]
         [Category("Shadows")]
-        [Description("Directional only: soft penumbra via Vogel-disk PCF (rotated per pixel). Off keeps hard clipmap edges.")]
-        public bool Smooth { get; set; }
-
-        [ShowInEditor]
-        [Category("Shadows")]
-        [Description("Directional soft-shadow filter quality when Smooth is on. High=16, Mid=8, Low=4 Vogel taps.")]
-        public SoftShadowsQuality SoftShadowsQuality
-        {
-            get => _softShadowsQuality;
-            set => _softShadowsQuality = value;
-        }
-
-        [ShowInEditor]
-        [Category("Shadows")]
-        [Description("Directional clipmap receiver bias (world units). Lower seals wall seams; raise if acne appears. Default 0.005.")]
+        [DisplayName("Shadow Bias")]
+        [Description("Extra receiver bias in metres (raises the auto distance-scaled floor; never replaces it). Directional default 0.005. Raise if acne.")]
         public float ShadowBias { get; set; } = 0.005f;
 
         [ShowInEditor]
@@ -225,15 +228,7 @@ namespace Virtual3D.World
                 || propertyName == nameof(ShadowBias)))
                 return false;
 
-            if (Type != Light3DType.Directional
-                && (propertyName == nameof(Smooth)
-                    || propertyName == nameof(SoftShadowsQuality)
-                    || propertyName == nameof(ShadowBias)))
-                return false;
-
-            if (propertyName == nameof(SoftShadowsQuality) && !Smooth)
-                return false;
-
+            // Always show Smooth / Smoothing Quality / Shadow Bias when casting.
             return base.IsPropertyVisible(propertyName);
         }
 

@@ -149,6 +149,7 @@ namespace Virtual3D.Draw
 
         private static Scene? ImportAssimpFromFile(string filePath, Action<string>? stage = null)
         {
+            NativeLibraryBootstrap.EnsureRegistered();
             stage?.Invoke($"creating AssimpContext (fast FBX config, flags={FastImportFlags})...");
             var context = new AssimpContext();
             ConfigureAssimpForFastImport(context);
@@ -163,6 +164,7 @@ namespace Virtual3D.Draw
 
         private static Scene? ImportAssimpFromStream(Stream stream, string extension)
         {
+            NativeLibraryBootstrap.EnsureRegistered();
             var context = new AssimpContext();
             ConfigureAssimpForFastImport(context);
             return context.ImportFileFromStream(stream, FastImportFlags, extension);
@@ -872,6 +874,8 @@ namespace Virtual3D.Draw
 
             // Only rediscover sibling maps when Assimp (or a packed RM tip) authored at least one
             // path. Untextured FBX materials must stay lit-only — never invent maps from Content/.
+            // Exception: meshStem + local dirs only (Guard1_albedo next to Guard1.fbx). Tripo/DefaultMaterial
+            // often embeds no diffuse path; skeletal import still requires albedo beside the mesh.
             bool hadAssimpMapTip =
                 !string.IsNullOrWhiteSpace(albedoPath)
                 || !string.IsNullOrWhiteSpace(normalPath)
@@ -900,6 +904,16 @@ namespace Virtual3D.Draw
 
                 if (packedMetalRoughPath != null)
                     TextureImporter.ApplyPackedMetallicRoughnessMaps(mat, packedMetalRoughPath, searchDirs, "ModelImporter");
+            }
+            else if (!string.IsNullOrWhiteSpace(meshStem) && mat.AlbedoMap == null)
+            {
+                // Local searchDirs only (model dir + parents) — no full-project recurse.
+                TextureImporter.ApplyMissingPBRMaps(
+                    mat,
+                    baseMapPath: null,
+                    searchDirs,
+                    "ModelImporter",
+                    meshStem: meshStem);
             }
 
             TrackPBRMapTextures(mat, model);
@@ -1089,7 +1103,8 @@ namespace Virtual3D.Draw
                             || n.Contains("mat", StringComparison.OrdinalIgnoreCase)
                             || n.Equals("maps", StringComparison.OrdinalIgnoreCase)
                             || n.Equals("textures", StringComparison.OrdinalIgnoreCase)
-                            || n.Equals("materials", StringComparison.OrdinalIgnoreCase))
+                            || n.Equals("materials", StringComparison.OrdinalIgnoreCase)
+                            || n.EndsWith(".fbm", StringComparison.OrdinalIgnoreCase))
                             Add(sub);
                     }
                 }

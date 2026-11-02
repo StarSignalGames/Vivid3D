@@ -75,11 +75,13 @@ namespace Virtual3D.UI
         }
 
         /// <summary>
-        /// While dragging, always read LMB from Win32 so release is detected across OS windows.
+        /// While dragging, read LMB from Win32 so release is detected across OS windows.
+        /// No-op on Linux/macOS — OpenTK already owns mouse buttons (user32.dll is unavailable).
         /// </summary>
         public static void SyncGlobalMouseButtonsDuringDrag()
         {
             if (GameUI.DragData == null) return;
+            if (!OperatingSystem.IsWindows()) return;
             int left = (int)MouseButton.Left;
             GameInput.MouseButtons[left] = (GetAsyncKeyState(VkLButton) & 0x8000) != 0;
         }

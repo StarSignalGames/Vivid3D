@@ -1,0 +1,91 @@
+{
+  "name": "resonance-lang",
+  "displayName": "ResonanceLang",
+  "description": "Language support for Resonance (.rl / .mod / .editormod): syntax highlighting, linting, completions, hover, outline via ResonanceLsp.",
+  "version": "0.1.0",
+  "publisher": "virtual3d",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters"
+  ],
+  "keywords": [
+    "resonance",
+    "rl",
+    "virtual3d"
+  ],
+  "activationEvents": [
+    "onLanguage:resonance"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "resonance",
+        "aliases": [
+          "Resonance",
+          "ResonanceLang",
+          "rl"
+        ],
+        "extensions": [
+          ".rl",
+          ".mod",
+          ".editormod"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "resonance",
+        "scopeName": "source.resonance",
+        "path": "./syntaxes/resonance.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "ResonanceLang",
+      "properties": {
+        "resonance.lsp.path": {
+          "type": "string",
+          "default": "",
+          "description": "Absolute path to ResonanceLsp executable. Empty = use the bundled server for this platform."
+        },
+        "resonance.mods.extraPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Extra mods directories passed to the language server (project/engine packs)."
+        },
+        "resonance.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Traces the communication between VS Code and the Resonance language server."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package --no-dependencies --allow-missing-repository"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^2.32.0",
+    "typescript": "^5.3.3"
+  }
+}

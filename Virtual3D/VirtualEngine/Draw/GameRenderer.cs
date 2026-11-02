@@ -756,6 +756,26 @@ namespace Virtual3D.Draw
         /// <summary>When false, traditional shadow maps are rebuilt every frame for moving lights/casters.</summary>
         public static bool EnableShadowMapCache { get; set; } = true;
 
+        private static bool _debugBindPoseNoSkinning = true;
+
+        /// <summary>
+        /// Debug: freeze blend-space and run GPU skin once into rest pose, then reuse that SSBO
+        /// (no per-frame skin). Isolates ongoing skin cost. Raw atlas bind verts are NOT used —
+        /// Tripo/Assimp rest mesh is crumpled until skinned with bind bone matrices.
+        /// Currently ON for skin-cost verification — set false to restore live animation.
+        /// </summary>
+        public static bool DebugBindPoseNoSkinning
+        {
+            get => _debugBindPoseNoSkinning;
+            set
+            {
+                if (_debugBindPoseNoSkinning == value)
+                    return;
+                _debugBindPoseNoSkinning = value;
+                VulkanRTManager.Current?.InvalidateFrozenBindPoseSkin();
+            }
+        }
+
         /// <summary>
         /// Editor gizmo drag: keep last traditional shadow maps (skip caster-move invalidation).
         /// Cleared on mouse-up so the next frame rebuilds once.

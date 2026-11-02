@@ -32,7 +32,7 @@
 
   <Target Name="BuildReleaseDotNetInstallTools"
           AfterTargets="Build"
-          Condition="'$(Configuration)' == 'Debug'">
+          Condition="'$(Configuration)' == 'Debug' And '$(OS)' == 'Windows_NT'">
     <MSBuild Projects="$(MSBuildThisFileDirectory)..\GamePlayer\GamePlayer.csproj"
              Properties="Configuration=Release;Platform=x64"
              Targets="Build" />

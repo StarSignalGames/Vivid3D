@@ -3352,7 +3352,7 @@ namespace VirtualEditor.UI
             base.OnDragEnter(data);
             if (data is Virtual3D.UI.DragContent dragContent)
             {
-                if (dragContent.Extension == ".fbx" || dragContent.Extension == ".v3d" || dragContent.Extension == ".cs" || dragContent.Extension == ".pk3"
+                if (dragContent.Extension == ".fbx" || dragContent.Extension == ".v3d" || dragContent.Extension == ".cs" || dragContent.Extension == ".rl" || dragContent.Extension == ".pk3"
                     || dragContent.Extension == ".node"
                     || ParticleFXNode.IsParticleFxPath(dragContent.FilePath)
                     || string.Equals(dragContent.Extension, ".particlefx.json", StringComparison.OrdinalIgnoreCase)
@@ -3477,7 +3477,7 @@ namespace VirtualEditor.UI
                         Console.WriteLine($"[SceneView] Failed to load V3D scene: {dragContent.FilePath}");
                     }
                 }
-                else if (dragContent.Extension == ".cs")
+                else if (dragContent.Extension == ".cs" || dragContent.Extension == ".rl")
                 {
                     Vector3 spawnPos = Vector3.Zero;
                     if (EditorCamera != null)

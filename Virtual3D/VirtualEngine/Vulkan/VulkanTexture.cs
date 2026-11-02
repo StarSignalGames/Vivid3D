@@ -378,7 +378,13 @@ namespace Virtual3D.Vulkan
                     ImageOffset       = new Offset3D(x, y, 0),
                     ImageExtent       = new Extent3D((uint)w, (uint)h, 1)
                 };
-                cmd.CmdCopyBufferToImage(stagingBuffer.Buffer, _image, ImageLayout.TransferDstOptimal, 1, &region);
+                // Barriers collapse TransferDst→General under unified layouts; copy must match.
+                cmd.CmdCopyBufferToImage(
+                    stagingBuffer.Buffer,
+                    _image,
+                    VulkanSync.NormalizeLayout(ImageLayout.TransferDstOptimal),
+                    1,
+                    &region);
 
                 var barrierShader = new ImageMemoryBarrier
                 {
@@ -414,7 +420,14 @@ namespace Virtual3D.Vulkan
                 ImageExtent = new Extent3D(width, height, 1)
             };
 
-            cmd.CmdCopyBufferToImage(buffer, image, ImageLayout.TransferDstOptimal, 1, &region);
+            // TransitionImageLayout/SubmitBarriers normalize TransferDst→General when
+            // VK_KHR_unified_image_layouts is on; the copy layout must match.
+            cmd.CmdCopyBufferToImage(
+                buffer,
+                image,
+                VulkanSync.NormalizeLayout(ImageLayout.TransferDstOptimal),
+                1,
+                &region);
         }
 
         private void GenerateMipmaps(VulkanCommandBuffer cmd)
@@ -480,7 +493,9 @@ namespace Virtual3D.Vulkan
                     DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, i, 0, 1)
                 };
 
-                _ctx.Vk.CmdBlitImage(cmd.Handle, _image, ImageLayout.TransferSrcOptimal, _image, ImageLayout.TransferDstOptimal, 1, &blit, Filter.Linear);
+                ImageLayout blitSrc = VulkanSync.NormalizeLayout(ImageLayout.TransferSrcOptimal);
+                ImageLayout blitDst = VulkanSync.NormalizeLayout(ImageLayout.TransferDstOptimal);
+                _ctx.Vk.CmdBlitImage(cmd.Handle, _image, blitSrc, _image, blitDst, 1, &blit, Filter.Linear);
 
                 barrier.OldLayout = ImageLayout.TransferSrcOptimal;
                 barrier.NewLayout = ImageLayout.ShaderReadOnlyOptimal;

@@ -392,7 +392,7 @@ namespace Virtual3D.Draw.VSM
                     var drawPush = DepthPush(light, 1);
                     _vk.CmdPushConstants(cmd, _depthLayout, ShaderStageFlags.VertexBit, 0, (uint)sizeof(VSMDepthPush), &drawPush);
                     // Mild caster bias — strong slope bias stored casters too deep and
-                    // lit thin self-shadow (crate backs) while the floor stayed dark.
+                    // punched lit holes through thin props / crate lids.
                     _vk.CmdSetDepthBias(cmd, 0.5f, 0f, 1.25f);
                     _vk.CmdDrawIndexedIndirectCount(cmd, light.StaticCommands!.Buffer, 0, light.Counters!.Buffer, 8, VSMLimits.MaxCommands, 20);
                     var dynamicSet = _dynamicDepthSets[depthSlot];
@@ -487,7 +487,8 @@ namespace Virtual3D.Draw.VSM
 
         private static bool SameCaster(in VSMInstanceGpu a, in VSMInstanceGpu b)
         {
-            if (a.VertexAddress != b.VertexAddress || a.FirstIndex != b.FirstIndex || a.IndexCount != b.IndexCount)
+            // Ignore VertexAddress — skinned SSBOs ping-pong; identity is mesh slice + bounds.
+            if (a.FirstIndex != b.FirstIndex || a.IndexCount != b.IndexCount)
                 return false;
             return Near(a.BoundsMin, b.BoundsMin) && Near(a.BoundsMax, b.BoundsMax);
         }
@@ -783,7 +784,11 @@ namespace Virtual3D.Draw.VSM
 
         private static ulong MixGeometry(ulong hash, in VSMSceneObject obj)
         {
-            hash = Mix(hash, obj.VertexAddress);
+            // Dynamic skeletal ping-pongs skinned SSBOs every skin pass. Hashing the
+            // live VertexAddress forced dynamicMoved every frame → overlapping pages
+            // redraw forever (static ForcePageRebuild stays off, but chars still thrash).
+            if (!obj.IsDynamic)
+                hash = Mix(hash, obj.VertexAddress);
             hash = Mix(hash, obj.IndexCount);
             return Mix(hash, obj.FirstIndex);
         }
@@ -793,12 +798,15 @@ namespace Virtual3D.Draw.VSM
             hash = MixGeometry(hash, obj);
             // Quantize so float noise from AABB rebuilds does not thrash staticChanged
             // every frame (that cleared+redrew pages forever → shimmer).
-            hash = Mix(hash, Quantize(obj.BoundsMin.X, 0.001f));
-            hash = Mix(hash, Quantize(obj.BoundsMin.Y, 0.001f));
-            hash = Mix(hash, Quantize(obj.BoundsMin.Z, 0.001f));
-            hash = Mix(hash, Quantize(obj.BoundsMax.X, 0.001f));
-            hash = Mix(hash, Quantize(obj.BoundsMax.Y, 0.001f));
-            hash = Mix(hash, Quantize(obj.BoundsMax.Z, 0.001f));
+            // Dynamic casters use a coarser AABB step (bridge snaps skeletal to 5 cm).
+            float aabbStep = obj.IsDynamic ? 0.05f : 0.001f;
+            float modelTransStep = obj.IsDynamic ? 0.02f : 0.001f;
+            hash = Mix(hash, Quantize(obj.BoundsMin.X, aabbStep));
+            hash = Mix(hash, Quantize(obj.BoundsMin.Y, aabbStep));
+            hash = Mix(hash, Quantize(obj.BoundsMin.Z, aabbStep));
+            hash = Mix(hash, Quantize(obj.BoundsMax.X, aabbStep));
+            hash = Mix(hash, Quantize(obj.BoundsMax.Y, aabbStep));
+            hash = Mix(hash, Quantize(obj.BoundsMax.Z, aabbStep));
             hash = Mix(hash, Quantize(obj.Model.M11, 1e-4f));
             hash = Mix(hash, Quantize(obj.Model.M12, 1e-4f));
             hash = Mix(hash, Quantize(obj.Model.M13, 1e-4f));
@@ -808,9 +816,9 @@ namespace Virtual3D.Draw.VSM
             hash = Mix(hash, Quantize(obj.Model.M31, 1e-4f));
             hash = Mix(hash, Quantize(obj.Model.M32, 1e-4f));
             hash = Mix(hash, Quantize(obj.Model.M33, 1e-4f));
-            hash = Mix(hash, Quantize(obj.Model.M41, 0.001f));
-            hash = Mix(hash, Quantize(obj.Model.M42, 0.001f));
-            hash = Mix(hash, Quantize(obj.Model.M43, 0.001f));
+            hash = Mix(hash, Quantize(obj.Model.M41, modelTransStep));
+            hash = Mix(hash, Quantize(obj.Model.M42, modelTransStep));
+            hash = Mix(hash, Quantize(obj.Model.M43, modelTransStep));
             return hash;
         }
 
