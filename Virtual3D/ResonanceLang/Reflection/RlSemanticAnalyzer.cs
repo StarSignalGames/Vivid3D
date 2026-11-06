@@ -165,6 +165,10 @@ public sealed class RlSemanticAnalyzer
                 locals[fe.ItemName] = fe.ElementTypeName;
                 foreach (var s in fe.Body) WalkStmt(s, enclosingClass, locals, members);
                 break;
+            case WhileStmt w:
+                WalkExpr(w.Condition, enclosingClass, locals, members);
+                foreach (var s in w.Body) WalkStmt(s, enclosingClass, locals, members);
+                break;
             case ReturnStmt r when r.Value != null:
                 WalkExpr(r.Value, enclosingClass, locals, members);
                 break;

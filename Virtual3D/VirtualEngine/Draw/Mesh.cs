@@ -317,6 +317,27 @@ namespace Virtual3D.Draw
             }
         }
 
+        /// <summary>Recompute bounds from the CPU <see cref="Vertices"/> copy.</summary>
+        public void RecomputeBounds() => LocalAABB = ComputeAABB(Vertices);
+
+        /// <summary>
+        /// Refresh bounds from a position array without touching <see cref="Vertices"/>. Used by the per-frame
+        /// deformation fast path, which writes positions straight to the GPU buffer.
+        /// </summary>
+        public void SetLocalBoundsFromPositions(Vector3[] positions)
+        {
+            if (positions == null || positions.Length == 0)
+                return;
+            Vector3 min = positions[0];
+            Vector3 max = positions[0];
+            for (int i = 1; i < positions.Length; i++)
+            {
+                min = Vector3.ComponentMin(min, positions[i]);
+                max = Vector3.ComponentMax(max, positions[i]);
+            }
+            LocalAABB = new Virtual3D.Core.BoundingBox(min, max);
+        }
+
         private static Virtual3D.Core.BoundingBox ComputeAABB(Vertex[] vertices)
         {
             if (vertices == null || vertices.Length == 0)
@@ -353,7 +374,7 @@ namespace Virtual3D.Draw
             int leafCount = BVH.GetLeafCount();
             double avg = leafCount > 0 ? (triCount / (double)leafCount) : 0;
 
-            Console.WriteLine($"[BLAS] Built {(useHierarchy ? "Hierarchical" : "Flat")} BVH for Mesh {MeshId} in {sw.Elapsed.TotalMilliseconds:F4}ms");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[BLAS] Built {(useHierarchy ? "Hierarchical" : "Flat")} BVH for Mesh {MeshId} in {sw.Elapsed.TotalMilliseconds:F4}ms");
             Console.WriteLine($"       Tris: {triCount}, Nodes: {nodeCount}, Avg Tris/Leaf: {avg:F1}");
         }
 

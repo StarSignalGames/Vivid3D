@@ -27,7 +27,7 @@ namespace Virtual3D.Draw
             {
                 if (File.Exists(candidate))
                 {
-                    Console.WriteLine($"[ShaderCompiler] Using glslangValidator: {candidate}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ShaderCompiler] Using glslangValidator: {candidate}");
                     return candidate;
                 }
             }
@@ -222,14 +222,14 @@ namespace Virtual3D.Draw
             if (TryLoadShaderFromOrderedSources(normalized, out byte[]? data, out string? source))
             {
                 if (ProjectInfo.UseShippedEnginePack)
-                    Console.WriteLine($"[ShaderLoader] {normalized} <- {source} ({data!.Length} bytes)");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ShaderLoader] {normalized} <- {source} ({data!.Length} bytes)");
                 return data;
             }
 
             if (TryCompileMissingSpv(normalized, out data))
             {
                 if (ProjectInfo.UseShippedEnginePack)
-                    Console.WriteLine($"[ShaderLoader] {normalized} <- runtime compile fallback ({data!.Length} bytes)");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ShaderLoader] {normalized} <- runtime compile fallback ({data!.Length} bytes)");
                 return data;
             }
 
@@ -344,7 +344,7 @@ namespace Virtual3D.Draw
                     && IsValidSpirv(diskSpv)
                     && diskSpv.Length != packed!.Length)
                 {
-                    Console.WriteLine(
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                         $"[ShaderLoader] {normalized}: packed engine.content ({packed.Length} bytes) differs from output/ShadersVK ({diskSpv.Length} bytes) — using disk SPIR-V.");
                     data = diskSpv;
                     return true;
@@ -500,10 +500,19 @@ namespace Virtual3D.Draw
                 || File.GetLastWriteTimeUtc(srcPath) > File.GetLastWriteTimeUtc(spvPath)
                 || GlslIncludesNewerThan(srcPath, spvPath))
             {
-                Console.WriteLine($"[ShaderCompiler] Recompiling {Path.GetFileName(srcPath)} (source newer than SPIR-V).");
                 Compile(srcPath, spvPath);
+                NoteShaderRecompiled(Path.GetFileName(srcPath));
                 ClearShaderPathCache();
             }
+        }
+
+        static int _shadersRecompiled;
+
+        /// <summary>Counts a recompiled shader; prints one summary line every 20 (no per-shader spam).</summary>
+        public static void NoteShaderRecompiled(string name)
+        {
+            if (++_shadersRecompiled % 20 == 0)
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ShaderCompiler] {_shadersRecompiled} shaders recompiled so far (latest: {name})");
         }
 
         private static bool GlslIncludesNewerThan(string srcPath, string spvPath)
@@ -571,7 +580,7 @@ namespace Virtual3D.Draw
             string absPath = Path.Combine(shaderDir, filename);
             if (File.Exists(absPath))
             {
-                Console.WriteLine($"[ShaderLoader] Resolved: {absPath}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ShaderLoader] Resolved: {absPath}");
                 _shaderPathCache[filename] = absPath;
                 return absPath;
             }
@@ -619,7 +628,7 @@ namespace Virtual3D.Draw
             if (!_splashCompiled)
             {
                 _splashCompiled = true;
-                Console.WriteLine("[ShaderCompiler] Compiling splash/UI shaders synchronously...");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[ShaderCompiler] Compiling splash/UI shaders synchronously...");
             }
 
             string[] splashShaders =
@@ -677,7 +686,7 @@ namespace Virtual3D.Draw
             if (!compiledFlag)
             {
                 compiledFlag = true;
-                Console.WriteLine($"[ShaderCompiler] Checking for {label} shader updates in {shaderDir}...");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ShaderCompiler] Checking for {label} shader updates in {shaderDir}...");
             }
 
             var sourceFiles = Directory.GetFiles(shaderDir, "*.*")
@@ -728,7 +737,7 @@ namespace Virtual3D.Draw
 
             if (compileCount == 0)
             {
-                Console.WriteLine($"[ShaderCompiler] All {label} shaders are up to date.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ShaderCompiler] All {label} shaders are up to date.");
             }
             else
             {
@@ -752,7 +761,7 @@ namespace Virtual3D.Draw
             if (!sourceNewer && !includeNewer)
                 return false;
 
-            Console.WriteLine("[ShaderCompiler] Compiling rt_gen.rgen -> rt_gen_ser.rgen.spv (USE_SER)...");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[ShaderCompiler] Compiling rt_gen.rgen -> rt_gen_ser.rgen.spv (USE_SER)...");
             CompileShader(src, target, out _, null, "USE_SER=1");
             return true;
         }
@@ -762,7 +771,7 @@ namespace Virtual3D.Draw
             if (IsLegacyUnusedDeferredShader(src))
                 return;
 
-            Console.WriteLine($"[ShaderCompiler] Compiling {Path.GetFileName(src)} -> {Path.GetFileName(target)}...");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ShaderCompiler] Compiling {Path.GetFileName(src)} -> {Path.GetFileName(target)}...");
 
             // Use --target-env spirv1.6 for glslang; -I enables #include for shared headers
             string includeDir = Path.GetDirectoryName(src) ?? SHADER_DIR;

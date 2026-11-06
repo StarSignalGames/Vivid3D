@@ -105,6 +105,22 @@ namespace Virtual3D.World
                 }
             }
 
+            // Resonance: class Foo < C[CustomEvent]  or  class Foo < CustomEvent
+            var rlRegex = new System.Text.RegularExpressions.Regex(
+                @"\bclass\s+(\w+)\s*<\s*(?:C\[)?CustomEvent\]?",
+                System.Text.RegularExpressions.RegexOptions.Multiline);
+            foreach (string file in Directory.GetFiles(dir, "*.rl", SearchOption.AllDirectories))
+            {
+                string text;
+                try { text = File.ReadAllText(file); }
+                catch { continue; }
+                foreach (System.Text.RegularExpressions.Match match in rlRegex.Matches(text))
+                {
+                    if (match.Success)
+                        names.Add(match.Groups[1].Value);
+                }
+            }
+
             return names.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
@@ -137,6 +153,20 @@ namespace Virtual3D.World
         public static CustomEvent? CreateInstance(string? className)
         {
             if (string.IsNullOrWhiteSpace(className)) return null;
+
+            try
+            {
+                var session = VirtualEngine.Resonance.ResonanceSession.Current;
+                if (session.TryFindScriptForClass(className, out var rlPath, out _) &&
+                    session.IsRlClassOfKind(className, "CustomEvent"))
+                {
+                    return new RlCustomEvent(rlPath, className);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[CustomEvent] RL resolve failed for '{className}': {ex.Message}");
+            }
 
             Type? type = ScriptManager.Instance.GetScriptType(className);
             if (type == null)

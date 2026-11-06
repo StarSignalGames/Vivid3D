@@ -1,0 +1,4 @@
+﻿GUI stage 1 (DrawQuad solid-fill atlas) - first window, play session UI
+before: tex 1905, scissor 560, flushes 11551 (none), draw2d-flush 17595us
+after:  tex 1091, scissor 325, flushes 6814 (none), draw2d-flush 11963us
+steady HUD window: ~390 fps, unchanged

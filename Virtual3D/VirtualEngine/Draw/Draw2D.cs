@@ -32,6 +32,26 @@ namespace Virtual3D.Draw
         public Vector4 Color;
     }
 
+    /// <summary>One screen-space line for <see cref="Draw2D.DrawLinesBatched"/> (single GPU batch).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Draw2DLineSeg
+    {
+        public float AX;
+        public float AY;
+        public float BX;
+        public float BY;
+
+        public Draw2DLineSeg(Vector2 a, Vector2 b)
+        {
+            AX = a.X; AY = a.Y; BX = b.X; BY = b.Y;
+        }
+
+        public Draw2DLineSeg(float ax, float ay, float bx, float by)
+        {
+            AX = ax; AY = ay; BX = bx; BY = by;
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct PushConstantsBlur
     {
@@ -1461,8 +1481,10 @@ namespace Virtual3D.Draw
             if (!_isRecording)
                 return;
 
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             ExecutePendingCommands();
             GpuFlushOnly();
+            Virtual3D.Core.GuiFrameProfiler.AddTimer("draw2d-flush", System.Diagnostics.Stopwatch.GetTimestamp() - t0);
         }
 
         private void GpuFlushOnly()
@@ -1766,8 +1788,39 @@ namespace Virtual3D.Draw
             DrawRectGradient(position, size, colorLeft, colorRight, tex, Vector2.Zero, Vector2.One, mode);
         }
 
+        // UI font whose atlas holds the opaque white block. Solid rectangles sample it, so they share
+        // a texture with that font's text and do not split batches on every text string.
+        private Tex2D? _uiAtlasTex;
+        private Vector2 _uiWhiteMin;
+        private Vector2 _uiWhiteMax;
+
+        /// <summary>Set the UI font whose atlas supplies solid-rectangle fills (null = plain white texture).</summary>
+        public void SetUiAtlas(Font? font)
+        {
+            if (font == null || font.AtlasTexture == null)
+            {
+                _uiAtlasTex = null;
+                return;
+            }
+            _uiAtlasTex = font.AtlasTexture;
+            _uiWhiteMin = new Vector2(font.WhiteUMin, font.WhiteVMin);
+            _uiWhiteMax = new Vector2(font.WhiteUMax, font.WhiteVMax);
+        }
+
+        private void ResolveSolidFill(ref Tex2D? tex, ref Vector2 uvMin, ref Vector2 uvMax)
+        {
+            if (tex != null || _uiAtlasTex == null)
+                return;
+            if (uvMin != Vector2.Zero || uvMax != Vector2.One)
+                return;
+            tex = _uiAtlasTex;
+            uvMin = _uiWhiteMin;
+            uvMax = _uiWhiteMax;
+        }
+
         public void DrawRectGradient(Vector2 position, Vector2 size, Vector4 colorLeft, Vector4 colorRight, Tex2D? tex, Vector2 uvMin, Vector2 uvMax, BlendMode mode = BlendMode.Alpha)
         {
+            ResolveSolidFill(ref tex, ref uvMin, ref uvMax);
             ulong textureId = ResolveTextureId(tex, out _);
             _cmdWriter.DrawRectGradient(
                 position.X, position.Y, size.X, size.Y,
@@ -1781,6 +1834,7 @@ namespace Virtual3D.Draw
 
         public void DrawRectGradientVertical(Vector2 position, Vector2 size, Vector4 colorTop, Vector4 colorBottom, Tex2D? tex, Vector2 uvMin, Vector2 uvMax, BlendMode mode = BlendMode.Alpha)
         {
+            ResolveSolidFill(ref tex, ref uvMin, ref uvMax);
             ulong textureId = ResolveTextureId(tex, out _);
             _cmdWriter.DrawRectGradientVertical(
                 position.X, position.Y, size.X, size.Y,
@@ -1836,10 +1890,13 @@ namespace Virtual3D.Draw
                 }
             }
 
+            // Solid rotated rectangles use the UI atlas white pixel, as rectangles and quads do.
+            Vector2 uvMin = Vector2.Zero, uvMax = Vector2.One;
+            ResolveSolidFill(ref tex, ref uvMin, ref uvMax);
             ulong textureId = ResolveTextureId(tex, out _);
             _cmdWriter.DrawRectRotated(
                 position.X, position.Y, size.X, size.Y, color,
-                textureId, rotation, origin, (int)mode);
+                textureId, rotation, origin, (int)mode, uvMin.X, uvMin.Y, uvMax.X, uvMax.Y);
         }
 
         /// <summary>
@@ -1931,6 +1988,138 @@ namespace Virtual3D.Draw
             _cmdWriter.DrawFullscreenQuad();
         }
 
+        /// <summary>
+        /// HUD helper: box with the bottom-right corner chamfered, filled plus a thin outline.
+        /// One call replaces ~11 script-side draw calls (host-call overhead dominated HUD cost).
+        /// </summary>
+        public void DrawChamferBox(float x, float y, float w, float h, float cut, Vector4 fill, Vector4 edge)
+        {
+            float c = cut;
+            float cap = MathF.Min(w, h) * 0.45f;
+            if (c > cap) c = cap;
+
+            DrawRect(new Vector2(x, y), new Vector2(w - c, h), fill, null, BlendMode.Alpha);
+            DrawRect(new Vector2(x + w - c, y), new Vector2(c, h - c), fill, null, BlendMode.Alpha);
+            DrawQuad(new Vector2(x + w - c, y + h - c), new Vector2(x + w, y + h - c),
+                new Vector2(x + w - c, y + h), new Vector2(x + w - c, y + h), fill, null);
+
+            float t = MathF.Min(w, h) * 0.04f;
+            if (t < 1.2f) t = 1.2f;
+            if (t > 2.2f) t = 2.2f;
+
+            Stroke(new Vector2(x, y), new Vector2(x + w, y), edge, t);
+            Stroke(new Vector2(x + w, y), new Vector2(x + w, y + h - c), edge, t);
+            Stroke(new Vector2(x + w, y + h - c), new Vector2(x + w - c, y + h), edge, t);
+            Stroke(new Vector2(x + w - c, y + h), new Vector2(x, y + h), edge, t);
+            Stroke(new Vector2(x, y + h), new Vector2(x, y), edge, t);
+        }
+
+        /// <summary>HUD helper: compass octagon background, outline and edge vignettes (one host call).</summary>
+        public void DrawCompassChrome(float w, float h)
+        {
+            float cutX = Math.Clamp(h * 0.35f, 4f, 10f);
+            float cutY = cutX * 0.55f;
+            var top = new Vector4(0.04f, 0.09f, 0.14f, 0.72f);
+            var bot = new Vector4(0.02f, 0.05f, 0.09f, 0.78f);
+            var mid = (top + bot) * 0.5f;
+            float span = MathF.Max(1f, w - cutX * 2f);
+            DrawRectGradientVertical(new Vector2(cutX, 0f), new Vector2(span, h), top, bot, null, BlendMode.Alpha);
+            float sideH = MathF.Max(1f, h - cutY * 2f);
+            DrawRect(new Vector2(0f, cutY), new Vector2(cutX, sideH), mid, null, BlendMode.Alpha);
+            DrawRect(new Vector2(w - cutX, cutY), new Vector2(cutX, sideH), mid, null, BlendMode.Alpha);
+            DrawQuad(new Vector2(cutX, 0f), new Vector2(cutX, cutY), new Vector2(0f, cutY), new Vector2(0f, cutY), top, null);
+            DrawQuad(new Vector2(w - cutX, 0f), new Vector2(w, cutY), new Vector2(w - cutX, cutY), new Vector2(w - cutX, cutY), top, null);
+            DrawQuad(new Vector2(0f, h - cutY), new Vector2(cutX, h - cutY), new Vector2(cutX, h), new Vector2(cutX, h), bot, null);
+            DrawQuad(new Vector2(w - cutX, h - cutY), new Vector2(w, h - cutY), new Vector2(w - cutX, h), new Vector2(w - cutX, h), bot, null);
+
+            float t = Math.Clamp(h * 0.06f, 1.15f, 1.75f);
+            float inset = t * 0.5f;
+            float iw = MathF.Max(8f, w - inset * 2f);
+            float ih = MathF.Max(8f, h - inset * 2f);
+            float icx = MathF.Max(0f, cutX - inset);
+            float icy = MathF.Max(0f, cutY - inset);
+            var col = new Vector4(0.30f, 0.85f, 1.0f, 0.78f);
+            float ix = inset, iy = inset;
+            Stroke(new Vector2(ix + icx, iy), new Vector2(ix + iw - icx, iy), col, t);
+            Stroke(new Vector2(ix + iw - icx, iy), new Vector2(ix + iw, iy + icy), col, t);
+            Stroke(new Vector2(ix + iw, iy + icy), new Vector2(ix + iw, iy + ih - icy), col, t);
+            Stroke(new Vector2(ix + iw, iy + ih - icy), new Vector2(ix + iw - icx, iy + ih), col, t);
+            Stroke(new Vector2(ix + iw - icx, iy + ih), new Vector2(ix + icx, iy + ih), col, t);
+            Stroke(new Vector2(ix + icx, iy + ih), new Vector2(ix, iy + ih - icy), col, t);
+            Stroke(new Vector2(ix, iy + ih - icy), new Vector2(ix, iy + icy), col, t);
+            Stroke(new Vector2(ix, iy + icy), new Vector2(ix + icx, iy), col, t);
+
+            float vigW = MathF.Max(18f, w * 0.12f);
+            float vigY = cutY + 1f;
+            float vigH = MathF.Max(1f, h - cutY * 2f - 2f);
+            float leftW = MathF.Min(cutX + vigW * 0.35f, vigW);
+            var v0 = new Vector4(0.01f, 0.03f, 0.06f, 0.55f);
+            var v1 = new Vector4(0.01f, 0.03f, 0.06f, 0f);
+            DrawRectGradient(new Vector2(0f, vigY), new Vector2(leftW, vigH), v0, v1, null, BlendMode.Alpha);
+            DrawRectGradient(new Vector2(w - leftW, vigY), new Vector2(leftW, vigH), v1, v0, null, BlendMode.Alpha);
+        }
+
+        static float CompassWrap(float d)
+        {
+            d %= 360f;
+            if (d > 180f) d -= 360f;
+            if (d < -180f) d += 360f;
+            return d;
+        }
+
+        static float CompassEdgeFade(float x, float cx)
+        {
+            float halfW = MathF.Max(1f, cx);
+            float t = MathF.Abs(x - cx) / halfW;
+            float u = Math.Clamp((t - 0.52f) / 0.46f, 0f, 1f);
+            return 1f - u * u * (3f - 2f * u);
+        }
+
+        /// <summary>HUD helper: compass tick marks for a heading in degrees (one host call).</summary>
+        public void DrawCompassTicks(float w, float h, float heading)
+        {
+            float cx = w * 0.5f;
+            float pxPerDeg = w / 118f;
+            float half = 59f;
+            int first = (int)MathF.Floor((heading - half - 15f) / 15f);
+            int last = (int)MathF.Ceiling((heading + half + 15f) / 15f);
+            for (int i = first; i <= last; i++)
+            {
+                float delta = CompassWrap(i * 15f - heading);
+                if (MathF.Abs(delta) > half + 2f) continue;
+                float x = cx + delta * pxPerDeg;
+                float fade = CompassEdgeFade(x, cx);
+                if (fade < 0.04f) continue;
+                bool major = i % 6 == 0, midTick = i % 2 == 0;
+                float tickH = h * 0.18f, thick = 1.05f, amp = 0.45f;
+                if (major) { tickH = h * 0.42f; thick = 1.35f; amp = 1f; }
+                else if (midTick) { tickH = h * 0.28f; amp = 0.75f; }
+                var col = new Vector4(0.28f, 0.72f, 0.92f, 0.55f * fade * amp);
+                DrawRect(new Vector2(x - thick * 0.5f, h * 0.52f), new Vector2(thick, tickH), col, null, BlendMode.Alpha);
+            }
+        }
+
+        /// <summary>HUD helper: compass centre pip (one host call).</summary>
+        public void DrawCompassPip(float w, float h)
+        {
+            float cx = w * 0.5f;
+            float tipY = h * 0.38f;
+            float half = Math.Clamp(h * 0.12f, 3.5f, 6f);
+            var pip = new Vector4(0.55f, 0.95f, 1.0f, 1f);
+            DrawQuad(new Vector2(cx - half, 2f), new Vector2(cx + half, 2f), new Vector2(cx, tipY), new Vector2(cx, tipY), pip, null);
+            DrawRect(new Vector2(cx - 0.575f, tipY + 1f), new Vector2(1.15f, h - tipY - 4f),
+                new Vector4(pip.X, pip.Y, pip.Z, 0.65f), null, BlendMode.Alpha);
+        }
+
+        void Stroke(Vector2 a, Vector2 b, Vector4 color, float thickness)
+        {
+            float dx = b.X - a.X, dy = b.Y - a.Y;
+            float len = MathF.Sqrt(dx * dx + dy * dy);
+            if (len < 0.01f) return;
+            DrawRectRotated(a, new Vector2(len, thickness), color, MathF.Atan2(dy, dx),
+                new Vector2(0f, thickness * 0.5f), null, BlendMode.Alpha);
+        }
+
         public void DrawQuad(Vector2 p1, Vector2 p2, Vector2 p3, Vector2 p4, Vector4 color, Tex2D? tex = null)
         {
             DrawQuad(p1, p2, p3, p4, color, tex, Vector2.Zero, Vector2.One);
@@ -1938,6 +2127,9 @@ namespace Virtual3D.Draw
 
         public void DrawQuad(Vector2 p1, Vector2 p2, Vector2 p3, Vector2 p4, Vector4 color, Tex2D? tex, Vector2 uvMin, Vector2 uvMax, BlendMode mode = BlendMode.Alpha)
         {
+            // Solid quads use the UI atlas's white pixel (same as rectangles), so they batch with text instead of
+            // alternating texture every time a glyph and a fill are drawn.
+            ResolveSolidFill(ref tex, ref uvMin, ref uvMax);
             ulong textureId = ResolveTextureId(tex, out _);
             _cmdWriter.DrawQuad(p1, p2, p3, p4, color, textureId, uvMin, uvMax, (int)mode);
         }
@@ -2019,6 +2211,30 @@ namespace Virtual3D.Draw
                 CompensateThinUiStroke(ref thickness, ref color, strong);
             }
             _cmdWriter.DrawLine(start, end, color, thickness);
+        }
+
+        /// <summary>Queue a line with no thin-stroke atan2 (mini-map / debug batches).</summary>
+        public void DrawLineRaw(Vector2 start, Vector2 end, Vector4 color, float thickness = 1.5f)
+        {
+            _cmdWriter.DrawLine(start, end, color, thickness);
+        }
+
+        /// <summary>
+        /// Pile many screen-space line segments into one Draw2D command (glyph-scratch style).
+        /// Expands to one GPU triangle batch on flush — not N <see cref="DrawLine"/> slots.
+        /// Skips per-line thin-stroke atan2 — use thickness ≥ ~1.5 for mini-maps.
+        /// </summary>
+        public unsafe void DrawLinesBatched(ReadOnlySpan<Draw2DLineSeg> lines, Vector4 color, float thickness = 1.5f)
+        {
+            if (lines.Length == 0)
+                return;
+
+            int offset;
+            fixed (Draw2DLineSeg* ptr = lines)
+            {
+                offset = _state.AppendLineScratch(ptr, lines.Length);
+            }
+            _cmdWriter.DrawLines(color, thickness, offset, lines.Length);
         }
 
         public void DrawStreak(Vector2 start, Vector2 end, float width, Vector4 color, Tex2D? tex = null, BlendMode mode = BlendMode.Alpha)

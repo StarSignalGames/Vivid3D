@@ -9,6 +9,15 @@ Newest sections at the top. Keep entries short and concrete.
 ---------------------------------------------------------------------------
     Resonance scripting (VirtualEngine.Resonance)
 ---------------------------------------------------------------------------
+HUD / HostBridge (RL widgets):
+  RlHudBase.MountedUI is the play GameUI (HudBase.HostUI stays protected).
+  AddRlHudRoot / RemoveRlHudRoot add code HUD roots. Overlays use MountedUI.AddOverlay.
+  RlUIControl.InvokeRl(method, args) calls another widget's RL method.
+  RlUIControl.OnMouseDown forwards MouseButton. OnRender exposes CurrentRenderDraw / CurrentRenderFont.
+  CallEditor / Call box CLR args (structs, enums as numbers) instead of ToString.
+  HostBridge accepts public structs (GameNotifyEntry) as method args and return values.
+  NodeInteractionSystem.ProjectToScreen returns Vector2? (null when behind the camera).
+
 GClass / GStruct (GPU compute):
   GStruct — plain GPU data layout (fields). GClass — List T Buf Read|Write
   buffers + GProcess(count, …uniforms) + helper func methods.
@@ -43,14 +52,24 @@ Bridges (scene types): RlGameNode, RlFpsController, RlGameComponent, RlNodeInter
   ScriptPath + ClassName + ScriptPropsJson; lifecycle = C# GameNode/FPS parity.
   Play E → NodeInteractionSystem.InvokeClicked → RlNodeInteraction.Clicked → RL.
 
+Also: RlHudBase (SceneHud → .rl HudBase), RlUIControl (C[UIControl] + OnRender Draw2D),
+  RlInGameUI (C[InGameUI]), RlGameGlobal (fallback after C# GameGlobal), RlCustomEvent
+  (.rl CustomEvent + Event Editor discovery). SceneSerializer prefers RL NodeInteraction /
+  GameComponent when a matching .rl exists (scenes can keep Type: DoorInteraction).
+  ScriptManager / ResonanceSession skip project `dorment/` (reference-only C#).
+
 Drop .rl like .cs: GameNode → RlGameNode; FPSController → RlFpsController;
   GameComponent / NodeInteraction → attach on tree node (multiple of the same kind OK).
   Inheritance: `class Foo < GameNode`, or `class Bar < C[FPSController]` (CLR base only —
   HostBridge instance members + override virtuals; `base.Method` without RL re-entry).
+  Also C[HudBase], C[UIControl], C[InGameUI], C[GameGlobal], C[CustomEvent].
 
 C[Type] is inheritance-only (`class X < C[GameNode]`). Bare names like PlayerBag / GameInput
   fall through LookupName to ResonanceClrTypeResolver (eager O(1) simple-name cache).
   Maths Quaternion + Matrix4.Extract*/CreateFromQuaternion for aim/carry maths.
+  `new TypeName()` also constructs catalog CLR types (e.g. SecurityKeypadBindOptions);
+  HostBridge treats non-delegate class DTOs as convertible (opaque Host round-trip).
+  NodeInteraction RL: prefer GetOwnerNode(); do not call base.Clicked (host is not IRlClrBaseHost).
 
 Runtime hot path (RlFpsController.Update): syncProps=false (no Push/Pull/JSON);
   struct RlValue (unboxed number/bool); Environment + arg-list pools; method-lookup cache;

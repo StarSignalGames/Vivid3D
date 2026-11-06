@@ -107,7 +107,7 @@ namespace Virtual3D.IO
             if (!TryLoadExistingPackIndex(indexPath, contentPath, wantVersion,
                     out Dictionary<string, YpakEntry> oldEntries, out string? fallbackReason))
             {
-                Console.WriteLine($"[ContentSystem] Incremental pack falling back to full pack: {fallbackReason}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ContentSystem] Incremental pack falling back to full pack: {fallbackReason}");
                 PackDirectory(sourceDir, outputDir, onProgress, packOptions);
                 var items = BuildProjectPackItems(sourceDir, contentPath, indexPath);
                 return new IncrementalPackResult
@@ -632,7 +632,7 @@ namespace Virtual3D.IO
                                 RelativePath = relativeTex,
                                 DataLess = false
                             });
-                            Console.WriteLine($"[ContentSystem] Packing {relativeTex} (full-res pack cache)");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ContentSystem] Packing {relativeTex} (full-res pack cache)");
                         }
 
                         if (included.Add(relativeImage))
@@ -643,7 +643,7 @@ namespace Virtual3D.IO
                                 RelativePath = relativeImage,
                                 DataLess = true
                             });
-                            Console.WriteLine($"[ContentSystem] Packing {relativeImage} (dataless stub → {relativeTex})");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ContentSystem] Packing {relativeImage} (dataless stub → {relativeTex})");
                         }
                         continue;
                     }
@@ -702,7 +702,7 @@ namespace Virtual3D.IO
             if (File.Exists(contentPath)) File.Delete(contentPath);
             if (File.Exists(indexPath)) File.Delete(indexPath);
             PackEngineFolders(exeDir, contentPath, indexPath);
-            Console.WriteLine($"[ContentSystem] engine.content rebuilt at {contentPath}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ContentSystem] engine.content rebuilt at {contentPath}");
         }
 
         public static void CheckAndBuildEngineContent(string exeDir)
@@ -741,7 +741,7 @@ namespace Virtual3D.IO
                         if (version < ContentEncryption.YpakVersionEncrypted)
                         {
                             rebuildNeeded = true;
-                            Console.WriteLine("[ContentSystem] engine.content is not encrypted (YPAK v2). Rebuilding with encryption...");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[ContentSystem] engine.content is not encrypted (YPAK v2). Rebuilding with encryption...");
                         }
                     }
                 }
@@ -780,7 +780,7 @@ namespace Virtual3D.IO
                     if (validLocalFiles.Count != packedFiles.Count)
                     {
                         rebuildNeeded = true;
-                        Console.WriteLine($"[ContentSystem] File count mismatch (local: {validLocalFiles.Count}, packed: {packedFiles.Count}). Rebuilding...");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ContentSystem] File count mismatch (local: {validLocalFiles.Count}, packed: {packedFiles.Count}). Rebuilding...");
                     }
                     else
                     {
@@ -790,7 +790,7 @@ namespace Virtual3D.IO
                             if (!packedFiles.TryGetValue(relative, out long packedTime))
                             {
                                 rebuildNeeded = true;
-                                Console.WriteLine($"[ContentSystem] New file detected: {relative}. Rebuilding...");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ContentSystem] New file detected: {relative}. Rebuilding...");
                                 break;
                             }
 
@@ -798,7 +798,7 @@ namespace Virtual3D.IO
                             if (Math.Abs(localTime - packedTime) > TimeSpan.FromMilliseconds(10).Ticks && localTime > packedTime)
                             {
                                 rebuildNeeded = true;
-                                Console.WriteLine($"[ContentSystem] Updated file detected: {relative}. Rebuilding...");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ContentSystem] Updated file detected: {relative}. Rebuilding...");
                                 break;
                             }
                         }
@@ -816,7 +816,7 @@ namespace Virtual3D.IO
                 try
                 {
                     PackEngineFolders(exeDir, contentPath, indexPath);
-                    Console.WriteLine("[ContentSystem] engine.content rebuild completed successfully.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[ContentSystem] engine.content rebuild completed successfully.");
                 }
                 catch (Exception ex)
                 {
@@ -903,15 +903,13 @@ namespace Virtual3D.IO
                 if (!missing && !stale)
                     continue;
 
-                string reason = missing ? "missing" : "stale";
-                Console.WriteLine($"[ContentSystem] Recompiling {reason} {logPrefix} SPIR-V for {Path.GetFileName(src)}...");
                 if (!Virtual3D.Draw.VulkanShaderCompiler.CompileShader(src, spv, out string errors))
                 {
                     Console.WriteLine($"[ContentSystem] WARNING: Failed to compile {src}: {errors}");
                     continue;
                 }
 
-                Console.WriteLine($"[ContentSystem] Wrote {spv}");
+                Virtual3D.Draw.VulkanShaderCompiler.NoteShaderRecompiled(Path.GetFileName(src));
             }
         }
 
@@ -1069,7 +1067,7 @@ namespace Virtual3D.IO
                     string reason = !cacheExists
                         ? "missing-cache"
                         : (!cacheCurrent ? "stale-cache-version" : "source-newer-than-cache");
-                    Console.WriteLine($"[ContentSystem] Auto-Cooking {relativePath} ({reason})...");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ContentSystem] Auto-Cooking {relativePath} ({reason})...");
                     try
                     {
                         if (cacheExists)
@@ -1093,7 +1091,7 @@ namespace Virtual3D.IO
                 if (File.Exists(cachePath))
                 {
                     string status = recookNeeded ? "recooked-then-packed" : "packed-cooked";
-                    Console.WriteLine($"[ContentSystem] Packing Binary Induction Cache for {relativePath} ({status})");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ContentSystem] Packing Binary Induction Cache for {relativePath} ({status})");
                     return new PayloadReadResult
                     {
                         Payload = File.ReadAllBytes(cachePath),
@@ -1155,7 +1153,7 @@ namespace Virtual3D.IO
                     return destPath;
                 }
 
-                Console.WriteLine(
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                     $"[ContentSystem] Pack-cooking full-res Ultra .tex: {relativeImage} ({image.Width}x{image.Height})");
 
                 // Ultra = same WxH as the PNG/JPG — never reuse editor Mid/Low project sidecars.

@@ -1,0 +1,53 @@
+﻿Best of 3 full runs per case (fastest value kept), ns per operation
+     31.60  rl-general method call
+      3.40  rl-general field read/write
+    113.30  rl-general list add + foreach
+     67.60  rl-general string concat
+      2.00  rl-general loop overhead (baseline)
+      0.31  rl-hot baseline local assignment
+     13.97  rl-hot script peer call, 1 arg
+     22.77  rl-hot script peer call, 3 args
+      7.27  rl-hot field self field read+write
+     27.71  rl-hot host self this.HasTag(string)
+     27.16  rl-hot host value h.HasTag(string)
+     47.08  rl-hot host value h.Move(Vec3)
+     22.96  rl-hot host value h.Name read
+     21.32  rl-hot host value h.Name write
+     58.98  rl-hot host value h.Position read (Vec3 out)
+     56.95  rl-hot vec3 new Vec3(x,y,z)
+     68.33  rl-hot vec3 Vec3 + Vec3
+     21.71  rl-hot math MathF.Sqrt
+     27.35  rl-hot list list Add
+     38.49  rl-hot string string concat
+      0.46  rl-hot control if compare (taken)
+      0.27  rl-host baseline local assignment
+      7.92  rl-host self Noop()
+     20.00  rl-host self Scale(float)
+     22.49  rl-host self Add(int,int)
+     78.66  rl-host self Draw(vec2,vec2,vec4)
+     92.48  rl-host self Draw6(vec,vec,vec4,float,bool,string)
+     17.61  rl-host self Defaults(float) (default arg)
+     28.75  rl-host self Params(float,float,float)
+     52.29  rl-host self Pos() (Vec2 return)
+     15.33  rl-host self SetMode(enum)
+      8.31  rl-host value h.Noop()
+     19.58  rl-host value h.Scale(float)
+     23.35  rl-host value h.Add(int,int)
+     78.06  rl-host value h.Draw(vec2,vec2,vec4)
+     94.10  rl-host value h.Draw6(vec,vec,vec4,float,bool,string)
+     18.74  rl-host value h.Defaults(float) (default arg)
+     30.58  rl-host value h.Params(float,float,float)
+     52.64  rl-host value h.Pos() (Vec2 return)
+     16.23  rl-host value h.SetMode(enum)
+     86.42  rl-host value h.DrawTex(vec,vec,vec4,null,enum) (HUD shape)
+     62.68  rl-host value h.DrawObj(vec, object) (non-null object)
+     27.99  rl-host value h.HasTag(string) (node)
+     27.17  rl-host self this.HasTag(string) (node)
+     47.39  rl-host value h.Move(Vec3) (node)
+     16.41  rl-host unqualified Noop() (no receiver)
+     23.70  rl-host static MathF.Max(float,float)
+     26.45  rl-host property read float (Level)
+     23.07  rl-host property write float (Level)
+     56.33  rl-host property read Vec2 (Origin)
+     22.42  rl-host property read Name (node)
+     20.55  rl-host property write Name (node)

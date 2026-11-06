@@ -873,6 +873,64 @@ namespace Virtual3D.World
         [System.ComponentModel.Browsable(false)]
         public string? SourceScenePath { get; set; }
 
+        // Do NOT key this on StructureVersion — Flux/LOD bumps that every frame on NYBridge.
+        Dictionary<string, GraphNode>? _stableIdIndex;
+
+        /// <summary>O(1) StableId lookup. Built once per graph load; call <see cref="InvalidateStableIdIndex"/> after structural edits if needed.</summary>
+        public bool TryFindByStableId(string? stableId, out GraphNode? node)
+        {
+            node = null;
+            if (string.IsNullOrWhiteSpace(stableId))
+                return false;
+            EnsureStableIdIndex();
+            if (_stableIdIndex != null
+                && (_stableIdIndex.TryGetValue(stableId, out var hit)
+                    || TryFindStableIdIgnoreCase(stableId, out hit)))
+            {
+                node = hit;
+                return true;
+            }
+            return false;
+        }
+
+        public void InvalidateStableIdIndex() => _stableIdIndex = null;
+
+        bool TryFindStableIdIgnoreCase(string stableId, out GraphNode hit)
+        {
+            hit = null!;
+            if (_stableIdIndex == null)
+                return false;
+            foreach (var kv in _stableIdIndex)
+            {
+                if (string.Equals(kv.Key, stableId, StringComparison.OrdinalIgnoreCase))
+                {
+                    hit = kv.Value;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        void EnsureStableIdIndex()
+        {
+            if (_stableIdIndex != null)
+                return;
+            _stableIdIndex = new Dictionary<string, GraphNode>(StringComparer.Ordinal);
+            foreach (var root in Roots)
+                IndexStableIdsRecursive(root, _stableIdIndex);
+        }
+
+        static void IndexStableIdsRecursive(GraphNode node, Dictionary<string, GraphNode> map)
+        {
+            if (!string.IsNullOrEmpty(node.StableId))
+                map[node.StableId] = node;
+            for (int i = 0; i < node.Children.Count; i++)
+            {
+                if (node.Children[i] is GraphNode child)
+                    IndexStableIdsRecursive(child, map);
+            }
+        }
+
         /// <summary>Project-relative .navigation last applied to this graph.</summary>
         [System.ComponentModel.Browsable(false)]
         public string? NavigationPath { get; set; }
@@ -1496,12 +1554,12 @@ namespace Virtual3D.World
     {
         if (!(node is TerrainData terrainData))
         {
-            Console.WriteLine("[Physics] PhysicsType.Terrain requires a TerrainData node ('" + node.Name + "').");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Physics] PhysicsType.Terrain requires a TerrainData node ('" + node.Name + "').");
             return null;
         }
         if (terrainData.HeightmapWidth < 2 || terrainData.HeightmapHeight < 2)
         {
-            Console.WriteLine("[Physics] Terrain '" + node.Name + "' heightmap is too small for a height field.");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Physics] Terrain '" + node.Name + "' heightmap is too small for a height field.");
             return null;
         }
         float[] array = terrainData.CreatePhysicsHeightField(out var sampleCount, out var localOffset, out var localScale);
@@ -1753,6 +1811,9 @@ namespace Virtual3D.World
     {
         State = GraphState.Stopped;
         LastPhysicsStepMs = 0f;
+        FPSController.InvalidateFindPlayerCache();
+        CurrentScene.InvalidateTagQueryCache();
+        InvalidateStableIdIndex();
         ResetNavigation();
         SceneGuiSettings.Clear();
         GameManager.StateHost?.ThemeMusic.Stop();
@@ -1839,6 +1900,45 @@ namespace Virtual3D.World
         _bvhNeedsRebuild = true;
     }
 
+    private readonly HashSet<GraphNode> _bvhLocalMoved = new();
+    private readonly List<NodeComponent> _bvhLocalComps = new();
+
+    // Set when a non-carried renderable moved; the frustum path then does one full refit.
+    private bool _bvhMotionPending;
+
+    /// <summary>A carried node's renderables moved; its BVH leaf is refit on the next <see cref="FlushBvhLocalMotion"/>.</summary>
+    internal void NoteBvhLocalMoved(GraphNode node) => _bvhLocalMoved.Add(node);
+
+    internal void NoteBvhMotion() => _bvhMotionPending = true;
+
+    /// <summary>
+    /// Refit the BVH leaves of carried nodes that moved since the last flush. Only their own
+    /// AABBs and ancestor bounds are touched. Skipped when a full rebuild is already pending.
+    /// </summary>
+    public void FlushBvhLocalMotion()
+    {
+        if (_bvhLocalMoved.Count == 0)
+            return;
+
+        _bvhLocalComps.Clear();
+        foreach (GraphNode node in _bvhLocalMoved)
+        {
+            foreach (NodeComponent comp in node.Components)
+            {
+                if (comp is StaticMeshComponent || comp is SkeletalMeshComponent || comp is WaterComponent)
+                    _bvhLocalComps.Add(comp);
+            }
+        }
+        _bvhLocalMoved.Clear();
+
+        if (_bvhNeedsRebuild || BVH.Root == null || _bvhLocalComps.Count == 0)
+            return;
+
+        RefreshRenderableWorldAABBsUnlocked(_bvhLocalComps, onlyMoved: false);
+        for (int i = 0; i < _bvhLocalComps.Count; i++)
+            BVH.RefitComponent(_bvhLocalComps[i]);
+    }
+
     /// <summary>
     /// Drop ScenePick GPU mesh buffers after roots are cleared/replaced so pick BLAS
     /// from the previous scene does not linger until the next AddRoot.
@@ -1882,6 +1982,13 @@ namespace Virtual3D.World
     /// a stale Identity WorldMatrix after load/clear-flag races.
     /// </summary>
     public void RefreshPickWorldTransforms()
+    {
+        long pickT = Virtual3D.Core.FrameTimingLog.Start();
+        try { RefreshPickWorldTransformsCore(); }
+        finally { Virtual3D.Core.FrameTimingLog.Add("pickRefresh", pickT); }
+    }
+
+    private void RefreshPickWorldTransformsCore()
     {
         foreach (var root in Roots)
         {
@@ -2963,7 +3070,14 @@ namespace Virtual3D.World
             if (StructureDirty || BVH.Root == null || _bvhNeedsRebuild)
                 RebuildBVH();
             else
-                RefitBVHAfterMotion();
+            {
+                FlushBvhLocalMotion();
+                if (_bvhMotionPending)
+                {
+                    _bvhMotionPending = false;
+                    RefitBVHAfterMotion();
+                }
+            }
 
             BVH.TraverseFrustum(frustum, comp =>
             {
@@ -3041,6 +3155,10 @@ namespace Virtual3D.World
             {
                 RebuildBVH();
             }
+            else
+            {
+                FlushBvhLocalMotion();
+            }
 
             // 2. Reset visibility via BVH traversal
             
@@ -3065,7 +3183,9 @@ namespace Virtual3D.World
             LastVisibleCount = visibleCount;
             sw.Stop();
 
-            if (Renderer.FrameCount % 60 == 0)
+            // Hot-path Console.WriteLine every 60 frames hitching play (~1 Hz at 60 view FPS)
+            // while translating — left as diagnostics-only.
+            if (EngineDiagnostics.EnableConsoleProfiling && Renderer.FrameCount % 60 == 0)
             {
                 if (visibleCount == 0 && AllRenderables.Count > 0)
                 {
@@ -3118,6 +3238,8 @@ namespace Virtual3D.World
                 }
 
                 _bvhNeedsRebuild = false;
+                _bvhMotionPending = false;
+                _bvhLocalMoved.Clear();
             }
         }
 
@@ -3408,7 +3530,8 @@ namespace Virtual3D.World
             r.EnvironmentMapping = smc.Owner.EnvironmentMapping;
             r.IsSkeletal = false;
             r.IsMoving = smc.Owner.Moving;
-            r.IsStatic = smc.Owner.IsStatic || smc.Owner.PhysicsType == PhysicsType.Terrain;
+            // Carried nodes move every frame, so they belong in the dynamic GPU BVH forest.
+                r.IsStatic = (smc.Owner.IsStatic || smc.Owner.PhysicsType == PhysicsType.Terrain) && !smc.Owner.BvhLocalMotion;
             r.MovementType = ResolveMovementType(smc.Owner);
             r.CastShadows = smc.CastShadows && smc.Owner.CastShadows;
             r.GpuInstanceGridCount = Math.Max(1, smc.GpuInstanceGridCount);
@@ -3470,7 +3593,8 @@ namespace Virtual3D.World
                 r.UseODO = smc.Owner.UseODO;
                 r.EnvironmentMapping = smc.Owner.EnvironmentMapping;
                 r.IsSkeletal = false;
-                r.IsStatic = smc.Owner.IsStatic || smc.Owner.PhysicsType == PhysicsType.Terrain;
+                // Carried nodes move every frame, so they belong in the dynamic GPU BVH forest.
+                r.IsStatic = (smc.Owner.IsStatic || smc.Owner.PhysicsType == PhysicsType.Terrain) && !smc.Owner.BvhLocalMotion;
                 r.SkeletalComp = null;
                 r.CastShadows = smc.CastShadows && smc.Owner.CastShadows;
                 r.GpuInstanceGridCount = Math.Max(1, smc.GpuInstanceGridCount);

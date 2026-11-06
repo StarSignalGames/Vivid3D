@@ -1045,7 +1045,7 @@ namespace Virtual3D.World
             {
                 if (!Gfx.IsInitialized || Gfx.Backend != GraphicsBackend.Vulkan)
                 {
-                    Console.WriteLine("[ScenePickSystem] Requires Vulkan graphics backend.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[ScenePickSystem] Requires Vulkan graphics backend.");
                     return false;
                 }
 
@@ -1136,7 +1136,7 @@ namespace Virtual3D.World
                 EnsureInstanceCapacity(MaxInsts);
                 EnsureBatchCapacity(MaxBatchRays);
                 _isInitialized = true;
-                Console.WriteLine("[ScenePickSystem] Initialized (Vulkan compute batch + single, fence sync).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[ScenePickSystem] Initialized (Vulkan compute batch + single, fence sync).");
                 return true;
             }
             catch (Exception ex)

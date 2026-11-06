@@ -124,7 +124,7 @@ namespace Virtual3D.Core
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[ResourceManager] ClearModelCache dispose '{kv.Key}': {ex.Message}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] ClearModelCache dispose '{kv.Key}': {ex.Message}");
                 }
             }
             _modelCache.Clear();
@@ -182,12 +182,12 @@ namespace Virtual3D.Core
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[ResourceManager] PurgeSceneTextureCache dispose '{key}': {ex.Message}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] PurgeSceneTextureCache dispose '{key}': {ex.Message}");
                 }
             }
 
             if (purged > 0)
-                Console.WriteLine($"[ResourceManager] PurgeSceneTextureCache: disposed {purged} scene texture(s).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] PurgeSceneTextureCache: disposed {purged} scene texture(s).");
         }
 
         /// <summary>True when <paramref name="path"/> exists in engine.content (e.g. ShadersVK/foo.spv).</summary>
@@ -316,7 +316,7 @@ namespace Virtual3D.Core
         /// </summary>
         public static void InitVFS(string projectPath)
         {
-            Console.WriteLine($"[ResourceManager] InitVFS REQUESTED for path: '{projectPath}'");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] InitVFS REQUESTED for path: '{projectPath}'");
             _vfsIndex.Clear();
             _vfsCache.Clear();
             _vfsContentPath = "";
@@ -328,7 +328,7 @@ namespace Virtual3D.Core
             string indexPath = Path.Combine(dataDir, "data.index");
             string contentPath = Path.Combine(dataDir, "data.content");
 
-            Console.WriteLine($"[ResourceManager] InitVFS Checking Path A: {indexPath}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] InitVFS Checking Path A: {indexPath}");
 
             // If not in resolved data/, check project-local data/ then project root.
             if (!File.Exists(indexPath) || !File.Exists(contentPath))
@@ -347,12 +347,12 @@ namespace Virtual3D.Core
                 Console.WriteLine($"[ResourceManager] InitVFS data/ not found. Checking Path B (Project Root)");
                 indexPath = Path.Combine(projectPath, "data.index");
                 contentPath = Path.Combine(projectPath, "data.content");
-                Console.WriteLine($"[ResourceManager] InitVFS Checking Path B: {indexPath}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] InitVFS Checking Path B: {indexPath}");
             }
 
             if (File.Exists(indexPath) && File.Exists(contentPath))
             {
-                Console.WriteLine($"[ResourceManager] VFS Initialization: Found packages at {contentPath}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] VFS Initialization: Found packages at {contentPath}");
                 try
                 {
                     // Load project pack key when present (encrypted Create Content / game data).
@@ -375,7 +375,7 @@ namespace Virtual3D.Core
                         }
 
                         _vfsContentPath = contentPath;
-                        Console.WriteLine($"[ResourceManager] VFS Initialized. Loaded {fileCount} files from index.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] VFS Initialized. Loaded {fileCount} files from index.");
 
                         // 3. Scan for scripts/materials on disk and add them to the virtual index 
                         // so systems like GetVfsFiles can find them even if they haven't been baked into a PAK yet.
@@ -383,7 +383,7 @@ namespace Virtual3D.Core
                         {
                             try
                             {
-                                Console.WriteLine($"[ResourceManager] Indexing local script files from: {projectPath}");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Indexing local script files from: {projectPath}");
                                 string[] csFiles = Directory.GetFiles(projectPath, "*.cs", SearchOption.AllDirectories);
                                 int addedCount = 0;
                                 foreach (var file in csFiles)
@@ -391,7 +391,7 @@ namespace Virtual3D.Core
                                     // Guard against project path changing while indexing in the background
                                     if (ProjectInfo.CurrentProjectPath != projectPath)
                                     {
-                                        Console.WriteLine($"[ResourceManager] Background script indexing cancelled: project path changed from '{projectPath}' to '{ProjectInfo.CurrentProjectPath}'");
+                                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Background script indexing cancelled: project path changed from '{projectPath}' to '{ProjectInfo.CurrentProjectPath}'");
                                         return;
                                     }
 
@@ -406,7 +406,7 @@ namespace Virtual3D.Core
                                         addedCount++;
                                     }
                                 }
-                                Console.WriteLine($"[ResourceManager] VFS Virtual Index expanded with {addedCount} local script files.");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] VFS Virtual Index expanded with {addedCount} local script files.");
                             }
                             catch (Exception ex)
                             {
@@ -441,7 +441,7 @@ namespace Virtual3D.Core
                     LoadEngineVfsIndexFromStream(
                         new FileStream(indexPath, FileMode.Open, FileAccess.Read, FileShare.Read));
                     _engineContentPath = contentPath;
-                    Console.WriteLine($"[ResourceManager] Engine VFS Initialized from disk. Loaded {_engineIndex.Count} files.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Engine VFS Initialized from disk. Loaded {_engineIndex.Count} files.");
                 }
                 catch (Exception ex)
                 {
@@ -469,7 +469,7 @@ namespace Virtual3D.Core
 
             _engineContentBlob = contentBytes;
             _engineContentPath = ":embedded:";
-            Console.WriteLine(
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                 $"[ResourceManager] Engine VFS Initialized from embedded pack. Loaded {_engineIndex.Count} files ({contentBytes.Length / (1024 * 1024)} MB).");
         }
 
@@ -717,7 +717,7 @@ namespace Virtual3D.Core
             // (Note: we don't have a direct "free ram" API here without extra refs, so we use a usage threshold)
             if (cacheSize > _maxCacheBytes || currentUsage > _memoryThresholdBytes)
             {
-                Console.WriteLine($"[ResourceManager] Memory pressure detected. Clearing VFS file cache. (Usage: {currentUsage / (1024*1024)}MB)");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Memory pressure detected. Clearing VFS file cache. (Usage: {currentUsage / (1024*1024)}MB)");
                 _vfsCache.Clear();
                 // Do not clear _texCache / _modelCache: materials still hold those instances.
                 // Dropping the dictionary only forces duplicate decode under pressure (OOM spiral).
@@ -780,8 +780,17 @@ namespace Virtual3D.Core
         /// </summary>
         private static IEnumerable<string> EnumerateProjectRelativePathCandidates(string relativePath)
         {
-            string normalized = NormalizePath(relativePath).Replace('/', Path.DirectorySeparatorChar);
+            string forward = NormalizePath(relativePath);
+            string normalized = forward.Replace('/', Path.DirectorySeparatorChar);
             yield return normalized;
+
+            // NegativePlus (and similar) keep designer UI under Code/ui/... while scripts ask for ui/...
+            if (!forward.StartsWith("Code/", StringComparison.OrdinalIgnoreCase) &&
+                !forward.StartsWith("Content/", StringComparison.OrdinalIgnoreCase) &&
+                !forward.StartsWith("game/", StringComparison.OrdinalIgnoreCase))
+            {
+                yield return Path.Combine("Code", normalized);
+            }
 
             if (string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
                 yield break;
@@ -791,7 +800,6 @@ namespace Virtual3D.Core
             if (!folderName.Equals("game", StringComparison.OrdinalIgnoreCase))
                 yield break;
 
-            string forward = NormalizePath(relativePath);
             if (forward.StartsWith("game/", StringComparison.OrdinalIgnoreCase))
             {
                 string stripped = forward.Substring("game/".Length).Replace('/', Path.DirectorySeparatorChar);
@@ -1055,7 +1063,7 @@ namespace Virtual3D.Core
                 }
             }
 
-            Console.WriteLine($"[ResourceManager] Requesting Texture: {relativePath} (Normalized: {normalizedPath}, GuiPreview: {forGuiPreview}, Quality: {(applyTextureQuality ? requiredQuality.ToString() : "n/a")})");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Requesting Texture: {relativePath} (Normalized: {normalizedPath}, GuiPreview: {forGuiPreview}, Quality: {(applyTextureQuality ? requiredQuality.ToString() : "n/a")})");
             ImageLoadException.ThrowIfMissing(relativePath, TextureSourceExists(normalizedPath));
 
             Tex2D loadingTex = Tex2D.CreateLoading();
@@ -1089,7 +1097,7 @@ namespace Virtual3D.Core
                     loadingTex.ReleaseRetainedCpuPixels();
                 }
                 catch { /* GPU may not be ready yet — IImage.EnsureGpuUpload retries */ }
-                Console.WriteLine($"[ResourceManager] Sync GUI texture: {normalizedPath} ({guiW}x{guiH}) via {guiSrc}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Sync GUI texture: {normalizedPath} ({guiW}x{guiH}) via {guiSrc}");
                 return loadingTex;
             }
 
@@ -1111,7 +1119,7 @@ namespace Virtual3D.Core
                                 out int w, out int h, out byte[] rgba, out string source))
                         {
                             loadingTex.SetLoadingData(w, h, rgba);
-                            Console.WriteLine($"[ResourceManager] Loaded VFS texture: {normalizedPath} ({w}x{h}) via {source}");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Loaded VFS texture: {normalizedPath} ({w}x{h}) via {source}");
                             return;
                         }
 
@@ -1120,7 +1128,7 @@ namespace Virtual3D.Core
                                 diskRequiredQuality, out int dw, out int dh, out byte[] drgba, out string dsrc))
                         {
                             loadingTex.SetLoadingData(dw, dh, drgba);
-                            Console.WriteLine($"[ResourceManager] VFS miss → disk texture: {normalizedPath} ({dw}x{dh}) via {dsrc}");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] VFS miss → disk texture: {normalizedPath} ({dw}x{dh}) via {dsrc}");
                             return;
                         }
 
@@ -1160,7 +1168,7 @@ namespace Virtual3D.Core
                             loadingTex.ReleaseRetainedCpuPixels();
                         }
                         catch { /* retry on draw */ }
-                        Console.WriteLine($"[ResourceManager] Sync GUI texture (retry): {normalizedPath} ({outW}x{outH}) via {source}");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Sync GUI texture (retry): {normalizedPath} ({outW}x{outH}) via {source}");
                         return loadingTex;
                     }
                 }
@@ -1177,7 +1185,7 @@ namespace Virtual3D.Core
                             out int outW, out int outH, out byte[] pixels, out string source))
                     {
                         loadingTex.SetLoadingData(outW, outH, pixels);
-                        Console.WriteLine($"[ResourceManager] Successfully background loaded texture: {normalizedPath} ({outW}x{outH}) via {source}");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Successfully background loaded texture: {normalizedPath} ({outW}x{outH}) via {source}");
                         return;
                     }
 
@@ -1196,7 +1204,7 @@ namespace Virtual3D.Core
                             using var ms = new MemoryStream(diskData);
                             var image = StbImageSharp.ImageResultFloat.FromStream(ms, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
                             loadingTex.SetLoadingData(image.Width, image.Height, image.Data);
-                            Console.WriteLine($"[ResourceManager] Successfully background loaded HDR: {normalizedPath} ({image.Width}x{image.Height})");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Successfully background loaded HDR: {normalizedPath} ({image.Width}x{image.Height})");
                             return;
                         }
                     }
@@ -1436,7 +1444,7 @@ namespace Virtual3D.Core
         public static QualityScaledTextureRebuild BeginQualityScaledTextureRebuild(GameGraph? graph = null)
         {
             TextureQuality quality = EngineSettings.Current.TextureQuality;
-            Console.WriteLine($"[ResourceManager] Rebuilding model textures for TextureQuality={quality}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Rebuilding model textures for TextureQuality={quality}");
 
             var list = new List<Tex2D>(256);
             var seen = new HashSet<Tex2D>();
@@ -1551,7 +1559,7 @@ namespace Virtual3D.Core
                 }
 
                 if (IsComplete)
-                    Console.WriteLine($"[ResourceManager] Quality rebuild finished: {_rebuilt} texture(s) at {_quality}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Quality rebuild finished: {_rebuilt} texture(s) at {_quality}");
                 return IsComplete;
             }
         }
@@ -1641,7 +1649,7 @@ namespace Virtual3D.Core
                     tex.LoadedTextureQuality = quality;
                     tex.InvalidateGpu();
                     tex.SetLoadingData(cacheW, cacheH, cacheRgba);
-                    Console.WriteLine($"[ResourceManager] Reloaded .tex at {quality}: {normalizedPath} ({cacheW}x{cacheH})");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Reloaded .tex at {quality}: {normalizedPath} ({cacheW}x{cacheH})");
                     return true;
                 }
 
@@ -1656,7 +1664,7 @@ namespace Virtual3D.Core
                 tex.LoadedTextureQuality = quality;
                 tex.InvalidateGpu();
                 tex.SetLoadingData(outW, outH, pixels);
-                Console.WriteLine($"[ResourceManager] Recooked texture at {quality}: {normalizedPath} ({image.Width}x{image.Height} → {outW}x{outH})");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Recooked texture at {quality}: {normalizedPath} ({image.Width}x{image.Height} → {outW}x{outH})");
                 return true;
             }
 
@@ -1673,11 +1681,11 @@ namespace Virtual3D.Core
                 tex.LoadedTextureQuality = quality;
                 tex.InvalidateGpu();
                 tex.SetLoadingData(w, h, rgba);
-                Console.WriteLine($"[ResourceManager] Reloaded VFS texture at {quality}: {normalizedPath} ({w}x{h}) via {source}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Reloaded VFS texture at {quality}: {normalizedPath} ({w}x{h}) via {source}");
                 return true;
             }
 
-            Console.WriteLine($"[ResourceManager] Quality rebuild skipped (no source): {tex.Path}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Quality rebuild skipped (no source): {tex.Path}");
             return false;
         }
 
@@ -1795,7 +1803,7 @@ namespace Virtual3D.Core
 
         private static ImportedModel? LoadModelPrototype(string relativePath, string normalizedPath, Shader? shaderBound)
         {
-            Console.WriteLine($"[ResourceManager] Requesting Model: {relativePath} (Normalized: {normalizedPath})");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Requesting Model: {relativePath} (Normalized: {normalizedPath})");
             var sw = System.Diagnostics.Stopwatch.StartNew();
             byte[]? data = LoadVFileData(normalizedPath);
             ImportedModel? model = null;
@@ -1815,7 +1823,7 @@ namespace Virtual3D.Core
                     if (model != null)
                     {
                         sw.Stop();
-                        Console.WriteLine($"[ResourceManager] Loaded cooked .lfm: {normalizedPath} - {sw.Elapsed.TotalMilliseconds:F2}ms");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Loaded cooked .lfm: {normalizedPath} - {sw.Elapsed.TotalMilliseconds:F2}ms");
                         SetModelPathRecursive(model.RootNode, model, normalizedPath);
                         long diskBytes = 0;
                         try { diskBytes = new FileInfo(lfmDisk!).Length; } catch { /* ignore */ }
@@ -1852,12 +1860,12 @@ namespace Virtual3D.Core
                         if (model != null)
                         {
                             sw.Stop();
-                            Console.WriteLine($"[ResourceManager] Loaded from local disk cache: {normalizedPath} - {sw.Elapsed.TotalMilliseconds:F2}ms");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Loaded from local disk cache: {normalizedPath} - {sw.Elapsed.TotalMilliseconds:F2}ms");
                         }
                     }
                     else if (File.Exists(diskCachePath) && diskSourceExists)
                     {
-                        Console.WriteLine($"[ResourceManager] Stale .lfm for {normalizedPath} — will recook from source.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Stale .lfm for {normalizedPath} — will recook from source.");
                     }
 
                     // 2. Local disk source when cache missing/stale (before VFS so an edited FBX
@@ -1866,7 +1874,7 @@ namespace Virtual3D.Core
                     {
                         model = ModelImporter.Load(physicalPath, shaderBound);
                         if (model != null)
-                            Console.WriteLine($"[ResourceManager] Successfully loaded disk model: {normalizedPath} (First-Time Cook / Recook)");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Successfully loaded disk model: {normalizedPath} (First-Time Cook / Recook)");
                     }
 
                     // 3. VFS/Content Package (Production / no local source)
@@ -1880,7 +1888,7 @@ namespace Virtual3D.Core
                             if (model != null)
                             {
                                 sw.Stop();
-                                Console.WriteLine($"[ResourceManager] Loaded from content file: {normalizedPath} (Native Induction Path) - {sw.Elapsed.TotalMilliseconds:F2}ms");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Loaded from content file: {normalizedPath} (Native Induction Path) - {sw.Elapsed.TotalMilliseconds:F2}ms");
                             }
                             else
                             {
@@ -1888,7 +1896,7 @@ namespace Virtual3D.Core
                                 ms.Position = 0;
                                 model = ModelImporter.LoadFromStream(ms, ext, modelDir, shaderBound);
                                 sw.Stop();
-                                Console.WriteLine($"[ResourceManager] Successfully loaded VFS model: {normalizedPath} (Assimp Fallback Path) - {sw.Elapsed.TotalMilliseconds:F2}ms");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Successfully loaded VFS model: {normalizedPath} (Assimp Fallback Path) - {sw.Elapsed.TotalMilliseconds:F2}ms");
                             }
                         }
                     }
@@ -1902,7 +1910,7 @@ namespace Virtual3D.Core
                     {
                         model = ModelImporter.Load(physicalPath, shaderBound);
                         if (model != null)
-                            Console.WriteLine($"[ResourceManager] Successfully loaded disk model: {normalizedPath} (Disk Fallback)");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Successfully loaded disk model: {normalizedPath} (Disk Fallback)");
                     }
 
                     if (model == null)
@@ -2232,7 +2240,7 @@ namespace Virtual3D.Core
                 try
                 {
                     json = File.ReadAllText(physicalPath);
-                    Console.WriteLine($"[ResourceManager] Loaded UI from disk: {physicalPath}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Loaded UI from disk: {physicalPath}");
                 }
                 catch (Exception ex)
                 {
@@ -2245,7 +2253,7 @@ namespace Virtual3D.Core
                 json = LoadVFileText(path);
                 if (!string.IsNullOrEmpty(json))
                 {
-                    Console.WriteLine($"[ResourceManager] Loaded UI from VFS: {path}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Loaded UI from VFS: {path}");
                 }
             }
 
@@ -2372,14 +2380,14 @@ namespace Virtual3D.Core
                 Type? type = scriptManager.GetScriptType(className);
                 if (type != null && !typeof(UserMaterial).IsAssignableFrom(type))
                 {
-                    Console.WriteLine($"[ResourceManager] Type '{className}' exists in game scripts but is not a UserMaterial. Compiling material from '{normalizedPath}'...");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Type '{className}' exists in game scripts but is not a UserMaterial. Compiling material from '{normalizedPath}'...");
                     type = null;
                 }
 
                 // 3. Compile from source in an isolated assembly (does not replace game-script assembly)
                 if (type == null)
                 {
-                    Console.WriteLine($"[ResourceManager] Compiling material '{className}' from '{normalizedPath}'...");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Compiling material '{className}' from '{normalizedPath}'...");
                     type = scriptManager.CompileMaterialSource(source, className, normalizedPath);
                 }
 
@@ -2449,7 +2457,7 @@ namespace Virtual3D.Core
                 return false;
 
             File.WriteAllText(fragPath, source.Replace(legacyOverride, "", StringComparison.Ordinal));
-            Console.WriteLine($"[ResourceManager] Patched legacy resolve shader: {fragPath}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Patched legacy resolve shader: {fragPath}");
             return true;
         }
 
@@ -2561,7 +2569,7 @@ namespace Virtual3D.Core
                         {
                             if (VulkanShaderCompiler.CompileShader(fragPath, spvPath, out string errors))
                             {
-                                Console.WriteLine($"[ResourceManager] Compiled user material shader: {spvPath}");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Compiled user material shader: {spvPath}");
                             }
                             else
                             {
@@ -2606,7 +2614,7 @@ namespace Virtual3D.Core
                     if (!string.Equals(source, migrated, StringComparison.Ordinal))
                     {
                         File.WriteAllText(rchitPath, migrated);
-                        Console.WriteLine($"[ResourceManager] Migrated RT chit descriptor set 3→2: {rchitPath}");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Migrated RT chit descriptor set 3→2: {rchitPath}");
                     }
 
                     bool upgradedRt = MaterialCompiler.TryUpgradeRtChitForRtSettings(rchitPath);
@@ -2614,7 +2622,7 @@ namespace Virtual3D.Core
                     {
                         if (VulkanShaderCompiler.CompileShader(rchitPath, chitSpvPath, out string errors))
                         {
-                            Console.WriteLine($"[ResourceManager] Compiled user material chit shader: {chitSpvPath}");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Compiled user material chit shader: {chitSpvPath}");
                         }
                         else
                         {
@@ -2657,7 +2665,7 @@ namespace Virtual3D.Core
                     && (!File.Exists(alphaSpvPath) || File.GetLastWriteTimeUtc(alphaSpvPath) < File.GetLastWriteTimeUtc(alphaFrag)))
                 {
                     if (VulkanShaderCompiler.CompileShader(alphaFrag, alphaSpvPath, out string alphaErrors))
-                        Console.WriteLine($"[ResourceManager] Compiled forward alpha shader: {alphaSpvPath}");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Compiled forward alpha shader: {alphaSpvPath}");
                     else
                         Console.WriteLine($"[ResourceManager] Failed to compile forward alpha '{alphaFrag}': {alphaErrors}");
                 }
@@ -2696,7 +2704,7 @@ namespace Virtual3D.Core
                 && (!File.Exists(shadowSpvPath) || File.GetLastWriteTimeUtc(shadowSpvPath) < File.GetLastWriteTimeUtc(shadowFrag)))
             {
                 if (VulkanShaderCompiler.CompileShader(shadowFrag, shadowSpvPath, out string shadowErrors))
-                    Console.WriteLine($"[ResourceManager] Compiled colored shadow shader: {shadowSpvPath}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Compiled colored shadow shader: {shadowSpvPath}");
                 else
                     Console.WriteLine($"[ResourceManager] Failed to compile colored shadow '{shadowFrag}': {shadowErrors}");
             }
@@ -2735,7 +2743,7 @@ namespace Virtual3D.Core
                 && (!File.Exists(refractSpvPath) || File.GetLastWriteTimeUtc(refractSpvPath) < File.GetLastWriteTimeUtc(refractFrag)))
             {
                 if (VulkanShaderCompiler.CompileShader(refractFrag, refractSpvPath, out string refractErrors))
-                    Console.WriteLine($"[ResourceManager] Compiled refraction shader: {refractSpvPath}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Compiled refraction shader: {refractSpvPath}");
                 else
                     Console.WriteLine($"[ResourceManager] Failed to compile refraction '{refractFrag}': {refractErrors}");
             }
@@ -2748,7 +2756,7 @@ namespace Virtual3D.Core
                 && (!File.Exists(refractVertSpv) || File.GetLastWriteTimeUtc(refractVertSpv) < File.GetLastWriteTimeUtc(refractVert)))
             {
                 if (VulkanShaderCompiler.CompileShader(refractVert, refractVertSpv, out string vertErrors))
-                    Console.WriteLine($"[ResourceManager] Compiled refraction vertex shader: {refractVertSpv}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Compiled refraction vertex shader: {refractVertSpv}");
                 else
                     Console.WriteLine($"[ResourceManager] Failed to compile refraction vert '{refractVert}': {vertErrors}");
             }
@@ -2928,7 +2936,7 @@ namespace Virtual3D.Core
             NavigationSerializer.PersistBinaryUpgradeIfNeeded(path, graph, data);
 
             OnNavigationLoaded?.Invoke(graph, data);
-            Console.WriteLine($"[ResourceManager] Loaded navigation from: {path}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Loaded navigation from: {path}");
             return true;
         }
 
@@ -2994,12 +3002,14 @@ namespace Virtual3D.Core
         /// </summary>
         public static SceneSerializer.LoadSceneResult? LoadScene(GameGraph graph, string path, IGameRenderer? renderer = null, SceneSerializer.SceneLoadOptions? options = null)
         {
+            var swTotal = System.Diagnostics.Stopwatch.StartNew();
             string normalizedPath = NormalizePath(path);
             string? physicalPath = ResolvePhysicalAssetPath(normalizedPath);
             string? json = null;
 
             options?.OnProgress?.Invoke(0.02f, "Reading scene file...");
 
+            var swRead = System.Diagnostics.Stopwatch.StartNew();
             if (!string.IsNullOrEmpty(physicalPath) && File.Exists(physicalPath))
             {
                 try
@@ -3016,11 +3026,24 @@ namespace Virtual3D.Core
             {
                 json = LoadVFileText(normalizedPath);
             }
+            swRead.Stop();
 
             if (!string.IsNullOrEmpty(json))
             {
+                // Prefetch RL catalog once so per-node TryFindScriptForClass is O(1).
+                var swRl = System.Diagnostics.Stopwatch.StartNew();
+                try { VirtualEngine.Resonance.ResonanceSession.Current.EnsureAllProjectScriptsLoaded(); }
+                catch (Exception ex) { EngineDiagnostics.PrintError($"[ResourceManager] RL prefetch: {ex.Message}"); }
+                swRl.Stop();
+
                 options?.OnProgress?.Invoke(0.06f, "Parsing scene...");
-                return SceneSerializer.LoadSceneFromJson(graph, json, renderer, path, options);
+                var swParse = System.Diagnostics.Stopwatch.StartNew();
+                var result = SceneSerializer.LoadSceneFromJson(graph, json, renderer, path, options);
+                swParse.Stop();
+                swTotal.Stop();
+                EngineDiagnostics.Print(
+                    $"[ResourceManager] LoadScene '{Path.GetFileName(path)}': read {swRead.ElapsedMilliseconds}ms, RL prefetch {swRl.ElapsedMilliseconds}ms, deserialize {swParse.ElapsedMilliseconds}ms, total {swTotal.ElapsedMilliseconds}ms");
+                return result;
             }
 
             return null;
@@ -3076,7 +3099,7 @@ namespace Virtual3D.Core
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[ResourceManager] FindSceneFileByDisplayName: {ex.Message}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] FindSceneFileByDisplayName: {ex.Message}");
             }
 
             return null;
@@ -3172,6 +3195,22 @@ namespace Virtual3D.Core
         /// </summary>
         public static Virtual3D.States.State? GetState(string name)
         {
+            try
+            {
+                var session = VirtualEngine.Resonance.ResonanceSession.Current;
+                if (session.TryFindScriptForClass(name, out var rlPath, out _))
+                {
+                    if (session.IsRlClassOfKind(name, "GameState"))
+                        return new Virtual3D.World.RlGameState(rlPath, name);
+                    if (session.IsRlClassOfKind(name, "State"))
+                        return new Virtual3D.World.RlState(rlPath, name);
+                }
+            }
+            catch (Exception ex)
+            {
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] RL state resolve for '{name}': {ex.Message}");
+            }
+
             // 1. Check if type is already loaded in current assemblies
             var scriptManager = Virtual3D.Scripting.ScriptManager.Instance;
             Type? type = scriptManager.GetScriptType(name);

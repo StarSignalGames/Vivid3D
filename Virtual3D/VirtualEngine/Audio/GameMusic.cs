@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Runtime.InteropServices;
 using System.Collections.Concurrent;
+using Virtual3D.Core;
 
 namespace Virtual3D.Audio
 {
@@ -61,6 +62,9 @@ namespace Virtual3D.Audio
         /// <summary>True while a stream channel is actively playing.</summary>
         public bool IsPlaying => _activeChannel != null && _activeChannel.IsPlaying;
 
+        /// <summary>True while PCM is decoding / waiting for main-thread StartPlayback.</summary>
+        public bool IsLoading => _isAsyncLoading;
+
         private List<SoftwareAudioFilter> _dspChain = new List<SoftwareAudioFilter>();
         
         private CancellationTokenSource? _activeCts;
@@ -106,7 +110,7 @@ namespace Virtual3D.Audio
 
                 var data = GameSound.DecodeFile(key);
                 _pcmCache[key] = data;
-                Console.WriteLine($"[GameMusic] Precached: {key}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameMusic] Precached: {key}");
             }
             catch (Exception ex)
             {
@@ -184,8 +188,8 @@ namespace Virtual3D.Audio
                         return;
                     }
 
-                    StartPlayback(data, filters, initialVolume, seek);
-                    _isAsyncLoading = false;
+                    // OpenAL GenSource must run on the context thread (main).
+                    ScheduleStartPlayback(data, filters, initialVolume, seek, generation, key);
                 }
                 catch (Exception ex)
                 {
@@ -195,8 +199,35 @@ namespace Virtual3D.Audio
             });
         }
 
+        void ScheduleStartPlayback(
+            RawSoundData data,
+            List<SoftwareAudioFilter> filters,
+            float initialVolume,
+            float startSeconds,
+            int generation,
+            string key)
+        {
+            void Start()
+            {
+                if (generation != _playbackGeneration || _currentPath != key)
+                {
+                    _isAsyncLoading = false;
+                    return;
+                }
+                StartPlayback(data, filters, initialVolume, startSeconds);
+                _isAsyncLoading = false;
+            }
+
+            if (GameAudio.IsMainThread)
+                Start();
+            else
+                FrameDefer.Once(FramePhase.BeforeUpdate, Start);
+        }
+
         private void StartPlayback(RawSoundData data, List<SoftwareAudioFilter> filters, float initialVolume, float startSeconds = 0f)
         {
+            GameAudio.EnsureContextCurrent();
+
             var channel = new StreamChannel();
             channel.ConfigureAs2D(); // Music / VO streams are always 2D
             channel.Volume = Math.Max(0f, initialVolume);
@@ -216,7 +247,10 @@ namespace Virtual3D.Audio
             bool threadStopRequested = false;
             _signalStopToActiveThread = () => threadStopRequested = true;
 
+            // StreamLoop only queues PCM; GenSource already happened on the main thread.
             Task.Run(() => StreamLoop(data, channel, filters, cts.Token, () => threadStopRequested, IsLooping, startSeconds));
+
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameMusic] Playing '{_currentPath}' vol={initialVolume:0.##} dur={_clipDuration:0.#}s");
 
             if (_isFadePending) FadeTo(_pendingFadeTarget, _pendingFadeTime);
             else
@@ -226,7 +260,7 @@ namespace Virtual3D.Audio
                 _fadeElapsed = 0;
             }
 
-            Console.WriteLine($"[GameMusic] Started streaming playback: {_currentPath}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameMusic] Started streaming playback: {_currentPath}");
         }
 
         /// <summary>

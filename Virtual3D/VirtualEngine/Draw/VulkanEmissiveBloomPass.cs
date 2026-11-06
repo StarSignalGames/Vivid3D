@@ -231,7 +231,7 @@ namespace Virtual3D.Draw
                 }
 
                 _bloomPipelinesReady = true;
-                Console.WriteLine("[VulkanRaster] Emissive bloom: prefilter + separable blur + composite.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VulkanRaster] Emissive bloom: prefilter + separable blur + composite.");
             }
             catch (Exception ex)
             {
@@ -382,7 +382,7 @@ namespace Virtual3D.Draw
             var vertSet = _bloomBlurVertDescriptorSets[frameIdx];
             if (horizSet.Handle == 0 || vertSet.Handle == 0)
             {
-                Console.WriteLine($"[VulkanRaster] Bloom blur: descriptor set handle is 0 (frame={frameIdx}) — skipping update.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRaster] Bloom blur: descriptor set handle is 0 (frame={frameIdx}) — skipping update.");
                 _bloomPipelinesReady = false;
                 Renderer.EnableEmissiveBloom = false;
                 return true;

@@ -77,7 +77,7 @@ namespace Virtual3D.Draw
                 vr_set_pass_mask(PassVisBuffer | PassResolve | PassShadow | PassDeferred | PassCluster | PassWater | PassHiZ);
                 if (!_logged)
                 {
-                    Console.WriteLine("[VirtualRender] DLL resident. Vis-buffer, resolve, shadow maps, deferred shading, cluster compute, water surfaces, and Hi-Z record in C++; descriptor writes go through the DLL. Swapchain stays in C#.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VirtualRender] DLL resident. Vis-buffer, resolve, shadow maps, deferred shading, cluster compute, water surfaces, and Hi-Z record in C++; descriptor writes go through the DLL. Swapchain stays in C#.");
                     _logged = true;
                 }
             }
@@ -95,7 +95,7 @@ namespace Virtual3D.Draw
                 _loadState = vr_abi_version() == AbiVersion ? 1 : -1;
                 if (_loadState < 0 && !_logged)
                 {
-                    Console.WriteLine("[VirtualRender] DLL ABI mismatch; raster stays in C#.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VirtualRender] DLL ABI mismatch; raster stays in C#.");
                     _logged = true;
                 }
             }
@@ -216,11 +216,11 @@ namespace Virtual3D.Draw
             try
             {
                 vr_set_pass_mask(0);
-                Console.WriteLine("[VirtualRender] Suspended for teardown (pass mask 0).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VirtualRender] Suspended for teardown (pass mask 0).");
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[VirtualRender] SuspendForTeardown: {ex.Message}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VirtualRender] SuspendForTeardown: {ex.Message}");
             }
         }
 

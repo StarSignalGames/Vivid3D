@@ -26,14 +26,13 @@ public static class RlGpuGlslEmitter
         sb.AppendLine();
 
         // Structs referenced by buffers / helpers
-        var structNames = new HashSet<string>(StringComparer.Ordinal);
+        // Emit each struct after the structs it contains (GLSL needs members declared first).
+        var emitted = new HashSet<string>(StringComparer.Ordinal);
         foreach (var b in buffers)
         {
             if (!string.IsNullOrEmpty(b.ElementTypeName) && !IsBuiltinGpuType(b.ElementTypeName!))
-                structNames.Add(b.ElementTypeName!);
+                EmitStructWithDeps(sb, b.ElementTypeName!, knownTypes, emitted);
         }
-        foreach (var name in structNames.OrderBy(n => n, StringComparer.Ordinal))
-            EmitStruct(sb, name, knownTypes);
 
         int binding = 0;
         foreach (var b in buffers)
@@ -110,6 +109,25 @@ public static class RlGpuGlslEmitter
         t.Fields.All(f => f.GpuAccess == RlGpuBufferAccess.None &&
                           (f.TypeName is null or "float" or "int" or "bool" or "Vec2" or "Vec3" or "Vec4"));
 
+    static void EmitStructWithDeps(StringBuilder sb, string name, IReadOnlyDictionary<string, RlClassType> known, HashSet<string> emitted)
+    {
+        if (IsBuiltinGpuType(name) || !emitted.Add(name))
+            return;
+        if (known.TryGetValue(name, out var type))
+        {
+            foreach (var f in InstanceFields(type))
+            {
+                string ft = f.TypeName ?? "float";
+                if (!IsBuiltinGpuType(ft) && known.ContainsKey(ft))
+                    EmitStructWithDeps(sb, ft, known, emitted);
+            }
+        }
+        EmitStruct(sb, name, known);
+    }
+
+    /// <summary>Instance fields in declaration order. Static fields are not part of the buffer element.</summary>
+    static IEnumerable<Ast.FieldDecl> InstanceFields(RlClassType type) => type.Fields.Where(f => !f.IsStatic);
+
     static void EmitStruct(StringBuilder sb, string name, IReadOnlyDictionary<string, RlClassType> known)
     {
         if (!known.TryGetValue(name, out var type))
@@ -119,8 +137,9 @@ public static class RlGpuGlslEmitter
             sb.AppendLine();
             return;
         }
+        // Field order must match RlGpuRuntime.Std430StructOf, which packs the element bytes.
         sb.AppendLine($"struct {name} {{");
-        foreach (var f in type.Fields)
+        foreach (var f in InstanceFields(type))
             sb.AppendLine($"    {MapType(f.TypeName ?? "float")} {f.Name};");
         sb.AppendLine("};");
         sb.AppendLine();

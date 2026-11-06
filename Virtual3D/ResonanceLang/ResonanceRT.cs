@@ -130,11 +130,18 @@ public sealed class ResonanceRT
         return true;
     }
 
+    /// <summary>Host→RL entry (events / ticks): RL methods only — no CLR HostBridge bounce.</summary>
     public bool TryCallMethod(RlObject obj, string methodName, out RlValue result, params RlValue[] args) =>
-        _interpreter.TryCallMethod(obj, methodName, args, out result);
+        _interpreter.TryCallRlMethod(obj, methodName, args, out result);
+
+    public bool TryCallStatic(string className, string methodName, out RlValue result, params RlValue[] args) =>
+        _interpreter.TryCallStatic(className, methodName, args, out result);
 
     public void CallMethod(RlObject obj, string methodName, params RlValue[] args) =>
-        _interpreter.TryCallMethod(obj, methodName, args, out _);
+        _interpreter.TryCallRlMethod(obj, methodName, args, out _);
+
+    /// <summary>Re-wire <c>class A &lt; B</c> after out-of-order project script loads.</summary>
+    public int RelinkInheritance() => _interpreter.RelinkInheritance();
 
     /// <summary>Errors from the most recent <see cref="TryCompileAllClasses"/> (empty = full AOT).</summary>
     public IReadOnlyList<string> LastAotErrors { get; private set; } = Array.Empty<string>();
@@ -153,12 +160,18 @@ public sealed class ResonanceRT
     /// Compile all loaded RL classes and free functions to CLR delegates (AST→expression trees).
     /// Safe to call repeatedly; failures leave those methods on the interpreter fallback path.
     /// </summary>
-    public IReadOnlyList<string> TryCompileAllClasses()
+    /// <summary>Bind AOT ops globals for play Update (PlayerBag.Tick runtime resolve).</summary>
+    public void EnsureAotServicesBound()
     {
         Compile.RlAotServices.Interpreter = _interpreter;
         Compile.RlAotServices.Runtime = this;
         Compile.RlAotServices.Bridge = HostBridge;
         Compile.RlAotServices.ClrTypes = ClrTypes;
+    }
+
+    public IReadOnlyList<string> TryCompileAllClasses()
+    {
+        EnsureAotServicesBound();
 
         var errors = new List<string>();
         var compiler = new Compile.RlIlCompiler(ClrTypes, HostBridge);
@@ -173,10 +186,47 @@ public sealed class ResonanceRT
         }
 
         // Module-level functions (e.g. main) — same AST→CLR path
+        Compile.RlCallVersion.Bump();
         _interpreter.CompiledFunctions.Clear();
         CompileFreeFunctions(compiler, errors);
         LastAotErrors = errors;
         return errors;
+    }
+
+    /// <summary>AOT only classes (and entry free funcs) declared in <paramref name="module"/>.</summary>
+    public IReadOnlyList<string> TryCompileModule(ModuleSyntax module)
+    {
+        EnsureAotServicesBound();
+
+        var errors = new List<string>();
+        var compiler = new Compile.RlIlCompiler(ClrTypes, HostBridge);
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        CollectClassNames(module.Declarations, names);
+        foreach (var name in names)
+        {
+            if (!_interpreter.TryGetClass(name, out var type))
+                continue;
+            var result = compiler.CompileClass(type);
+            if (!result.Success)
+                errors.AddRange(result.Errors);
+        }
+
+        CompileFreeFunctions(compiler, errors);
+        if (errors.Count > 0)
+            LastAotErrors = LastAotErrors.Concat(errors).ToList();
+        return errors;
+    }
+
+    static void CollectClassNames(IEnumerable<AstNode> nodes, HashSet<string> names)
+    {
+        foreach (var d in nodes)
+        {
+            if (d is ClassDecl c)
+            {
+                names.Add(c.Name);
+                CollectClassNames(c.Members, names);
+            }
+        }
     }
 
     void CompileFreeFunctions(Compile.RlIlCompiler compiler, List<string> errors)
@@ -205,6 +255,7 @@ public sealed class ResonanceRT
                 {
                     var compiled = compiler.CompileMethod(_interpreter.ModuleScratch.Type, fn.Decl);
                     _interpreter.CompiledFunctions[(fn.Name, fn.Decl.Parameters.Count)] = compiled;
+                    Compile.RlCallVersion.Bump();
                 }
                 catch (Exception ex)
                 {
@@ -223,21 +274,37 @@ public sealed class ResonanceRT
         return LoadSource(File.ReadAllText(full), full);
     }
 
+    static string FormatDiagnostics(IReadOnlyList<Diagnostic> diagnostics, int max)
+    {
+        if (diagnostics == null || diagnostics.Count == 0)
+            return "";
+        var errors = diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Take(max).ToList();
+        if (errors.Count == 0)
+            errors = diagnostics.Take(max).ToList();
+        return string.Join("\n", errors.Select(d => "  " + d));
+    }
+
     public RunResult LoadSource(string source, string? filePath = null) =>
         Execute(source, filePath, invokeMain: false);
 
     RunResult Execute(string source, string? filePath, bool invokeMain)
     {
         var parsed = Resonance.Parse(source, filePath);
-        var diagnostics = Diagnostics.Concat(parsed.Diagnostics).ToList();
 
         if (!parsed.Success)
         {
-            Diagnostics = diagnostics;
-            return RunResult.Fail("Parse failed.", diagnostics, parsed.Module, filePath);
+            // Do not accumulate prior-file errors into this failure message — they masked real spans.
+            Diagnostics = parsed.Diagnostics.ToList();
+            var label = string.IsNullOrEmpty(filePath) ? "<buffer>" : Path.GetFileName(filePath);
+            var detail = FormatDiagnostics(parsed.Diagnostics, max: 8);
+            var msg = string.IsNullOrEmpty(detail)
+                ? $"Parse failed: {label}"
+                : $"Parse failed: {label}\n{detail}";
+            return RunResult.Fail(msg, parsed.Diagnostics, parsed.Module, filePath);
         }
 
         Module = parsed.Module;
+        var diagnostics = Diagnostics.Concat(parsed.Diagnostics).ToList();
 
         try
         {
@@ -245,8 +312,9 @@ public sealed class ResonanceRT
             diagnostics = Diagnostics.Concat(_modules.Diagnostics).ToList();
             Diagnostics = diagnostics;
 
-            // Lower newly loaded classes to CLR delegates when a host bridge is available.
-            TryCompileAllClasses();
+            // Only AOT classes/funcs from this file — recompiling every loaded class on each
+            // Load was O(n²) and dominated project/scene open after large NP→RL ports.
+            TryCompileModule(parsed.Module);
 
             RlValue? returnValue = null;
             if (invokeMain && _interpreter.HasFunction("main"))

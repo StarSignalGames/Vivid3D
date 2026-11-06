@@ -182,6 +182,9 @@ namespace Virtual3D.World
                 // Previous cine may have left music running (StopAtEndOfCine = false) — end it now.
                 CineAudioTrack.StopPersistedMusic();
 
+                // Editor timeline scrub can leave this stuck true if End never fired — mute all cine music.
+                IsAudioScrubbing = false;
+
                 // Editor scrub leaves pinned particle overlays in the GPU pool; clear before play.
                 VulkanRasterManager.ClearAllScrubParticleOverlays();
 

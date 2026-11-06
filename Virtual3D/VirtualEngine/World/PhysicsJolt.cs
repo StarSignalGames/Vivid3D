@@ -21,13 +21,13 @@ namespace Virtual3D.World
         {
             DoublePrecision = CanUseDoublePrecisionNative();
             bool ok = Foundation.Init(DoublePrecision);
-            Console.WriteLine(
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                 $"[Physics] Jolt Foundation.Init(doublePrecision={DoublePrecision}) => {ok}");
             if (DoublePrecision && !ok)
             {
                 DoublePrecision = false;
                 ok = Foundation.Init(false);
-                Console.WriteLine($"[Physics] Fell back to single precision => {ok}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Physics] Fell back to single precision => {ok}");
             }
             return ok;
         }

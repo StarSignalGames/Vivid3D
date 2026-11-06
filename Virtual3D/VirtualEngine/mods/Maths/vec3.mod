@@ -18,74 +18,63 @@ class Vec3
         r.z = 0.0 - z
         return r
     end
+    # Operand kind is decided by type check, not by catching the error a
+    # scalar would raise when read as a vector. Exceptions per operation cost
+    # ~30 ms each in practice.
     func operator +(other)
-        try
-            mut _ = other.x
-            mut r = new Vec3()
+        mut r = new Vec3()
+        if other is Vec3
             r.x = x + other.x
             r.y = y + other.y
             r.z = z + other.z
-            return r
-        catch e
-            mut r = new Vec3()
+        else
             r.x = x + other
             r.y = y + other
             r.z = z + other
-            return r
         end
+        return r
     end
     func operator -(other)
-        try
-            mut _ = other.x
-            mut r = new Vec3()
+        mut r = new Vec3()
+        if other is Vec3
             r.x = x - other.x
             r.y = y - other.y
             r.z = z - other.z
-            return r
-        catch e
-            mut r = new Vec3()
+        else
             r.x = x - other
             r.y = y - other
             r.z = z - other
-            return r
         end
+        return r
     end
     func operator *(other)
-        try
-            mut _ = other.x
-            mut r = new Vec3()
+        if other is Matrix4
+            return other * self
+        end
+        mut r = new Vec3()
+        if other is Vec3
             r.x = x * other.x
             r.y = y * other.y
             r.z = z * other.z
-            return r
-        catch e
-            try
-                mut _ = other.m00
-                return other * self
-            catch e2
-                mut r = new Vec3()
-                r.x = x * other
-                r.y = y * other
-                r.z = z * other
-                return r
-            end
+        else
+            r.x = x * other
+            r.y = y * other
+            r.z = z * other
         end
+        return r
     end
     func operator /(other)
-        try
-            mut _ = other.x
-            mut r = new Vec3()
+        mut r = new Vec3()
+        if other is Vec3
             r.x = x / other.x
             r.y = y / other.y
             r.z = z / other.z
-            return r
-        catch e
-            mut r = new Vec3()
+        else
             r.x = x / other
             r.y = y / other
             r.z = z / other
-            return r
         end
+        return r
     end
     func dot(other)
         return x * other.x + y * other.y + z * other.z

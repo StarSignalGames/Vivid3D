@@ -395,7 +395,7 @@ namespace Virtual3D.Core
             else
                 RuntimeMode = defaultMode;
 
-            Console.WriteLine($"[VirtualInstall] RuntimeMode={RuntimeMode}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VirtualInstall] RuntimeMode={RuntimeMode}");
         }
 
         private static bool DetectInstalledRuntime()
@@ -416,14 +416,14 @@ namespace Virtual3D.Core
             string? raw = ReadEnvironmentVariable(InstallPathEnvironmentVariable);
             if (string.IsNullOrWhiteSpace(raw))
             {
-                Console.WriteLine($"[VirtualInstall] {InstallPathEnvironmentVariable} is not set.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VirtualInstall] {InstallPathEnvironmentVariable} is not set.");
                 return string.Empty;
             }
 
             try
             {
                 string resolved = Path.GetFullPath(raw.Trim().Trim('"'));
-                Console.WriteLine($"[VirtualInstall] InstallPath={resolved} (from {InstallPathEnvironmentVariable})");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VirtualInstall] InstallPath={resolved} (from {InstallPathEnvironmentVariable})");
                 return resolved;
             }
             catch (Exception ex)

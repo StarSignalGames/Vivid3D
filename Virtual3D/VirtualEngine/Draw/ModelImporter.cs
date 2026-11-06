@@ -378,7 +378,7 @@ namespace Virtual3D.Draw
                 throw new Exception($"Failed to read scene bind poses: {filePath}");
 
             var poses = ExtractAssimpBindPoses(scene.RootNode);
-            Console.WriteLine(
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                 $"[ModelImporter] LoadSceneBindPoses '{Path.GetFileName(filePath)}': {poses.Count} nodes.");
             return poses;
         }
@@ -463,7 +463,7 @@ namespace Virtual3D.Draw
 
             void Stage(string msg)
             {
-                Console.WriteLine($"[ModelImporter] [{sw.Elapsed.TotalSeconds:F2}s] {fileName}: {msg}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ModelImporter] [{sw.Elapsed.TotalSeconds:F2}s] {fileName}: {msg}");
                 Console.Out.Flush();
             }
 
@@ -475,7 +475,7 @@ namespace Virtual3D.Draw
                 if (cachedModel != null)
                 {
                     sw.Stop();
-                    Console.WriteLine($"[ModelImporter] Finished loading {fileName} in {sw.Elapsed.TotalMilliseconds:F2}ms (Native Cache Method)");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ModelImporter] Finished loading {fileName} in {sw.Elapsed.TotalMilliseconds:F2}ms (Native Cache Method)");
                     return cachedModel;
                 }
             }
@@ -510,10 +510,10 @@ namespace Virtual3D.Draw
             Stage("NativeModelCache.Save DONE");
 
             sw.Stop();
-            Console.WriteLine($"[ModelImporter] Performance breakdown for {fileName}:");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ModelImporter] Performance breakdown for {fileName}:");
             Console.WriteLine($"   Assimp Parse: {assimpTime}ms");
             Console.WriteLine($"   Engine Conversion: {sw.ElapsedMilliseconds - assimpTime}ms");
-            Console.WriteLine($"[ModelImporter] Finished loading {fileName} in {sw.Elapsed.TotalMilliseconds:F2}ms (First-Time Cook)");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ModelImporter] Finished loading {fileName} in {sw.Elapsed.TotalMilliseconds:F2}ms (First-Time Cook)");
             Console.Out.Flush();
 
             return model;
@@ -521,7 +521,7 @@ namespace Virtual3D.Draw
 
         public static ImportedModel LoadFromStream(Stream stream, string extension, string modelDir, Shader? shaderBound = null)
         {
-            Console.WriteLine($"[ModelImporter] LoadFromStream (ext={extension}, flags={FastImportFlags})...");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ModelImporter] LoadFromStream (ext={extension}, flags={FastImportFlags})...");
             Console.Out.Flush();
             var scene = ImportAssimpFromStream(stream, extension);
 
@@ -539,7 +539,7 @@ namespace Virtual3D.Draw
             var stageSw = System.Diagnostics.Stopwatch.StartNew();
             void Stage(string msg)
             {
-                Console.WriteLine($"[ModelImporter]   [conv {stageSw.Elapsed.TotalSeconds:F2}s] {msg}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ModelImporter]   [conv {stageSw.Elapsed.TotalSeconds:F2}s] {msg}");
                 Console.Out.Flush();
             }
 
@@ -688,7 +688,7 @@ namespace Virtual3D.Draw
         private static void FinalizeImportedModelMeshes(ImportedModel model, bool logFirstTimeCook, string? sourcePathHint = null)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            Console.WriteLine($"[ModelImporter] Finalize: EnsureBVH for {model.Meshes.Count} mesh(es)...");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ModelImporter] Finalize: EnsureBVH for {model.Meshes.Count} mesh(es)...");
             Console.Out.Flush();
             for (int i = 0; i < model.Meshes.Count; i++)
             {
@@ -699,12 +699,12 @@ namespace Virtual3D.Draw
                 mesh.OdoAsset = null;
                 if (i == 0 || (i + 1) % 50 == 0 || i + 1 == model.Meshes.Count)
                 {
-                    Console.WriteLine($"[ModelImporter]   EnsureBVH {i + 1}/{model.Meshes.Count} ({sw.Elapsed.TotalSeconds:F2}s)...");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ModelImporter]   EnsureBVH {i + 1}/{model.Meshes.Count} ({sw.Elapsed.TotalSeconds:F2}s)...");
                     Console.Out.Flush();
                 }
                 mesh.EnsureBVH();
             }
-            Console.WriteLine($"[ModelImporter] Finalize DONE in {sw.Elapsed.TotalMilliseconds:F0}ms");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ModelImporter] Finalize DONE in {sw.Elapsed.TotalMilliseconds:F0}ms");
             Console.Out.Flush();
         }
 
@@ -804,10 +804,10 @@ namespace Virtual3D.Draw
             {
                 var c = aiMat.ColorDiffuse;
                 mat.AlbedoColor = new Vector4(c.R, c.G, c.B, c.A);
-                Console.WriteLine($"[ModelImporter] Material '{mat.Name}' imported AlbedoColor: {mat.AlbedoColor}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ModelImporter] Material '{mat.Name}' imported AlbedoColor: {mat.AlbedoColor}");
                 if (mat.AlbedoColor.Xyz.LengthSquared < 0.0001f)
                 {
-                    Console.WriteLine($"[ModelImporter]   -> AlbedoColor is near-zero, resetting to Vector4.One");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ModelImporter]   -> AlbedoColor is near-zero, resetting to Vector4.One");
                     mat.AlbedoColor = Vector4.One;
                 }
             }
@@ -1014,7 +1014,7 @@ namespace Virtual3D.Draw
                 absolutePath = TextureImporter.FindFileInProjectTree(projectPath, path);
                 if (absolutePath != null)
                 {
-                    Console.WriteLine($"[ModelImporter]   → {type} found via project-wide search: {absolutePath}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ModelImporter]   → {type} found via project-wide search: {absolutePath}");
                     string? hitDir = Path.GetDirectoryName(absolutePath);
                     if (!string.IsNullOrEmpty(hitDir)
                         && !searchDirs.Contains(hitDir, StringComparer.OrdinalIgnoreCase))
@@ -1031,12 +1031,12 @@ namespace Virtual3D.Draw
             }
 
             if (!string.Equals(absolutePath, path, StringComparison.OrdinalIgnoreCase) && !File.Exists(path))
-                Console.WriteLine($"[ModelImporter]   → {type} relocated: {requested} → {absolutePath}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ModelImporter]   → {type} relocated: {requested} → {absolutePath}");
 
             try
             {
                 var tex = ResourceManager.LoadTexture(absolutePath, forGuiPreview: false, applyTextureQuality: true);
-                Console.WriteLine($"[ModelImporter]   ✓ {type} found in Slot: {Path.GetFileName(absolutePath)}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ModelImporter]   ✓ {type} found in Slot: {Path.GetFileName(absolutePath)}");
                 EngineDiagnostics.LogTextureLoaded("ModelImporter", type, absolutePath);
                 model.LoadedTextures.Add(tex);
                 model.TextureImportLog.Add(new TextureImportRecord(matLabel, type, requested, absolutePath, true));
@@ -1111,7 +1111,7 @@ namespace Virtual3D.Draw
             }
             catch { /* ignore */ }
 
-            Console.WriteLine($"[ModelImporter] BuildSearchDirs: {dirs.Count} dirs (no full-project recurse)");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ModelImporter] BuildSearchDirs: {dirs.Count} dirs (no full-project recurse)");
             Console.Out.Flush();
             return dirs;
         }

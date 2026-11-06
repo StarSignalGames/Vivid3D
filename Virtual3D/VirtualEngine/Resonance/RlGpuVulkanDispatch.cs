@@ -55,12 +55,34 @@ public static unsafe class RlGpuVulkanDispatch
         RlGpuRuntime.VulkanDispatch = TryDispatch;
     }
 
+    static VulkanRTContext? _headless;
+
+    /// <summary>
+    /// Installs dispatch without a running engine: creates a Vulkan device of its own (compute only,
+    /// no window). Used by the test host. Returns false with the reason when no device can be made.
+    /// </summary>
+    public static bool InstallHeadless(out string error)
+    {
+        error = "";
+        try
+        {
+            _headless ??= new VulkanRTContext();
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+        RlGpuRuntime.VulkanDispatch = TryDispatch;
+        return true;
+    }
+
     public static bool TryDispatch(RlGpuDispatchRequest req)
     {
-        var rt = VulkanRTManager.Current;
-        if (rt == null)
+        // The running engine's device when there is one; otherwise the headless device.
+        var ctx = VulkanRTManager.Current?.Context ?? _headless;
+        if (ctx == null)
             return false;
-        var ctx = rt.Context;
         if (ctx.Device.Handle == 0)
             return false;
         if (VulkanShaderCompiler.CompilerPath == null)
@@ -68,7 +90,11 @@ public static unsafe class RlGpuVulkanDispatch
 
         lock (Gate)
         {
-            if (!TryResolveShader(req, out string shaderKey, out string err))
+            // Steady state: the key from the previous frame already has a pipeline. Skip the file-system
+            // check and the GLSL hash, which otherwise run on every Process call.
+            string shaderKey = req.ShaderCacheKey ?? "";
+            if (!(shaderKey.Length > 0 && PipelineCache.ContainsKey(shaderKey)) &&
+                !TryResolveShader(req, out shaderKey, out string err))
             {
                 if (LoggedCompileFailures.Add(shaderKey))
                     EngineDiagnostics.Print($"[GClass] SPIR-V compile failed ({req.ClassName}): {err}");
@@ -92,7 +118,7 @@ public static unsafe class RlGpuVulkanDispatch
                 PipelineCache[shaderKey] = cached;
             }
 
-            return DispatchOnce(rt, ctx, cached, shaderKey, req);
+            return DispatchOnce(ctx, cached, shaderKey, req);
         }
     }
 
@@ -136,12 +162,64 @@ public static unsafe class RlGpuVulkanDispatch
         File.WriteAllText(src, req.GlslSource, Encoding.UTF8);
         try
         {
-            return VulkanShaderCompiler.CompileShader(src, spvPath, out errors);
+            bool compiled = VulkanShaderCompiler.CompileShader(src, spvPath, out errors);
+            if (compiled && OptimizeShaders)
+                OptimizeSpirv(spvPath);
+            return compiled;
         }
         catch (Exception ex)
         {
             errors = ex.Message;
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Run SPIR-V optimisation (spirv-opt -O) on each newly compiled GClass shader. Falls back to the unoptimised
+    /// module when the optimiser is missing or fails. Affects shaders compiled after the switch changes; cached
+    /// modules keep their previous form until their GLSL changes.
+    /// </summary>
+    public static bool OptimizeShaders { get; set; } = true;
+
+    static void OptimizeSpirv(string spvPath)
+    {
+        string? sdkBin = VulkanShaderCompiler.CompilerPath is { } compiler ? Path.GetDirectoryName(compiler) : null;
+        if (string.IsNullOrEmpty(sdkBin))
+            return;
+        string optimizer = Path.Combine(sdkBin, "spirv-opt.exe");
+        if (!File.Exists(optimizer))
+            return;
+
+        string tmp = spvPath + ".opt";
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo(optimizer)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardError = true,
+                RedirectStandardOutput = true
+            };
+            psi.ArgumentList.Add("-O");
+            psi.ArgumentList.Add(spvPath);
+            psi.ArgumentList.Add("-o");
+            psi.ArgumentList.Add(tmp);
+            using var proc = System.Diagnostics.Process.Start(psi);
+            if (proc == null)
+                return;
+            proc.StandardError.ReadToEnd();
+            proc.StandardOutput.ReadToEnd();
+            proc.WaitForExit();
+            if (proc.ExitCode == 0 && File.Exists(tmp))
+                File.Move(tmp, spvPath, true);
+        }
+        catch (Exception)
+        {
+            // Optimisation is best-effort: keep the unoptimised module.
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
         }
     }
 
@@ -328,11 +406,15 @@ public static unsafe class RlGpuVulkanDispatch
             {
                 int size = Math.Max(16, req.Buffers[i].Data.Length);
                 live.Sizes[i] = size;
+                // Write buffers are read back by the host every frame: prefer cached memory (much faster to read
+                // than write-combined/uncached memory). Read buffers are only written by the host.
+                bool readback = req.Buffers[i].Access is RlGpuBufferAccess.Write;
                 live.Buffers[i] = new VulkanBuffer(
                     ctx.Vk, ctx.Device, ctx.PhysicalDevice, (ulong)size,
                     BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferSrcBit | BufferUsageFlags.TransferDstBit,
                     MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit,
-                    $"gclass.{req.ClassName}.{req.Buffers[i].Name}");
+                    $"gclass.{req.ClassName}.{req.Buffers[i].Name}",
+                    readback ? MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCachedBit : null);
             }
 
             var poolSize = new DescriptorPoolSize
@@ -429,6 +511,7 @@ public static unsafe class RlGpuVulkanDispatch
                 continue;
             if (live.Buffers[i].MappedData == null)
                 continue;
+            live.Buffers[i].InvalidateHostRange();
             fixed (byte* dest = blob.Data)
                 System.Buffer.MemoryCopy(live.Buffers[i].MappedData, dest, blob.Data.Length, blob.Data.Length);
         }
@@ -452,7 +535,7 @@ public static unsafe class RlGpuVulkanDispatch
         }
     }
 
-    static bool DispatchOnce(VulkanRTManager rt, VulkanRTContext ctx, CachedPipeline cached, string pipelineKey, RlGpuDispatchRequest req)
+    static bool DispatchOnce(VulkanRTContext ctx, CachedPipeline cached, string pipelineKey, RlGpuDispatchRequest req)
     {
         int bufCount = req.Buffers.Count;
         if (bufCount == 0)

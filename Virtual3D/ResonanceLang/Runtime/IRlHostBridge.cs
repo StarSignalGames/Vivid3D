@@ -11,6 +11,19 @@ public interface IRlHostBridge
     bool TrySet(object host, string name, RlValue value);
     bool TryInvoke(object host, string name, IReadOnlyList<RlValue> args, out RlValue result);
 
+    /// <summary>
+    /// Host method call from a compiled call site. Bridges that can cache the resolved member on the
+    /// site override this; the default resolves by name every time.
+    /// </summary>
+    bool TryInvokeSite(object host, Compile.RlHostCallSite site, IReadOnlyList<RlValue> args, out RlValue result) =>
+        TryInvoke(host, site.Name, args, out result);
+
+    /// <summary>Property read from a compiled member site. Bridges that cache the accessor on the site override this.</summary>
+    bool TryGetSite(object host, Compile.RlHostCallSite site, out RlValue value) => TryGet(host, site.Name, out value);
+
+    /// <summary>Property write from a compiled member site. Bridges that cache the accessor on the site override this.</summary>
+    bool TrySetSite(object host, Compile.RlHostCallSite site, RlValue value) => TrySet(host, site.Name, value);
+
     /// <summary>Static property / field get (e.g. <c>PlayerBag.Equipped</c> via global CLR resolve).</summary>
     bool TryGetStatic(Type clrType, string name, out RlValue value);
 
@@ -19,6 +32,13 @@ public interface IRlHostBridge
 
     /// <summary>Static method invoke (e.g. <c>PlayerBag.Tick(dt)</c>).</summary>
     bool TryInvokeStatic(Type clrType, string name, IReadOnlyList<RlValue> args, out RlValue result);
+
+    /// <summary>
+    /// Static method call from a compiled call site (e.g. <c>MathF.Sqrt(x)</c>). Bridges that can cache the
+    /// resolved overload on the site override this; the default resolves by name every time.
+    /// </summary>
+    bool TryInvokeStaticSite(Type clrType, Compile.RlHostCallSite site, IReadOnlyList<RlValue> args, out RlValue result) =>
+        TryInvokeStatic(clrType, site.Name, args, out result);
 
     /// <summary>Construct a CLR instance when needed by host interop.</summary>
     bool TryConstruct(Type clrType, IReadOnlyList<RlValue> args, out RlValue value);

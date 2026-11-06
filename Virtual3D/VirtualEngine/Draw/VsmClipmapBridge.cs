@@ -25,6 +25,12 @@ namespace Virtual3D.Draw
         private Matrix4 _vsmMarkProj = Matrix4.Identity;
         private uint _vsmCachedDynamicPoseSerial = uint.MaxValue;
         private uint _vsmCachedStaticPoseSerial = uint.MaxValue;
+        // Stable-frame skip state for the directional clipmap (see RenderDirectionalClipmaps).
+        private int _clipStamp;
+        private bool _clipStampValid;
+        private int _clipStableFrames;
+        private Vector3 _clipLastCamPos;
+        private Vector3 _clipLastForward;
         private bool _fluxShadowActive;
         private int _fluxShadowKey;
 
@@ -130,6 +136,49 @@ namespace Virtual3D.Draw
                 clip.ReceiverWidth = (uint)ActiveRasterWidth;
                 clip.ReceiverHeight = (uint)ActiveRasterHeight;
             }
+            // Skip the clipmap when nothing it depends on has changed. The stamp covers casters,
+            // lights, flux/receiver state and the camera pose. A skip needs the same stamp for more
+            // than VSMLimits.Frames frames, so every frame slot has already been rendered with it.
+            Vector3 camPos = _rt.CurrentCamPos;
+            Vector3 camFwd = new(-_currentView.M13, -_currentView.M23, -_currentView.M33);
+            var stampHash = new HashCode();
+            stampHash.Add(_shadowGeometryEpoch);
+            stampHash.Add(dynSerial);
+            stampHash.Add(staticSerial);
+            stampHash.Add(clip.ForceFluxPageRebuild);
+            stampHash.Add(clip.MarkFromReceivers);
+            stampHash.Add(_vsmObjects.Count);
+            stampHash.Add(_rt.RenderWidth);
+            stampHash.Add(_rt.RenderHeight);
+            for (int i = 0; i < lights.Count; i++)
+            {
+                var l = lights[i];
+                stampHash.Add(l.LightId);
+                stampHash.Add(l.Orientation);
+                stampHash.Add(l.Quality);
+                stampHash.Add(l.Smooth);
+                stampHash.Add(l.SoftQuality);
+                stampHash.Add(l.ShadowBias);
+                stampHash.Add(l.FluxErrorPerMeter);
+            }
+            int stamp = stampHash.ToHashCode();
+            bool camStill = _clipStampValid
+                && (camPos - _clipLastCamPos).LengthSquared <= 0.0025f * 0.0025f
+                && (camFwd.LengthSquared < 1e-8f || _clipLastForward.LengthSquared < 1e-8f
+                    || Vector3.Dot(camFwd.Normalized(), _clipLastForward.Normalized()) > 0.99999f);
+            bool stable = camStill && stamp == _clipStamp;
+            _clipStableFrames = stable ? _clipStableFrames + 1 : 0;
+            _clipStamp = stamp;
+            _clipStampValid = true;
+            _clipLastCamPos = camPos;
+            _clipLastForward = camFwd;
+            if (stable && _clipStableFrames > VSMLimits.Frames)
+            {
+                if (_shadowDescriptorSets[_frameIndex].Handle != 0)
+                    clip.WriteLightingDescriptors(_shadowDescriptorSets[_frameIndex]);
+                return;
+            }
+
             clip.ActiveCommand = cmd;
             clip.IndexBuffer = ((GPUBufferVK)_globalIndexBuffer).VkBuffer;
             clip.FrameSlot = _frameIndex % VSMLimits.Frames;

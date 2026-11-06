@@ -389,7 +389,7 @@ namespace VirtualEditor.UI
             if (EditorGlobals.CurrentGraph == null || string.IsNullOrWhiteSpace(filePath))
                 return;
 
-            Console.WriteLine($"[SceneView] Spawning ParticleFXNode from: {filePath}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Spawning ParticleFXNode from: {filePath}");
             var node = new ParticleFXNode
             {
                 Name = ParticleFXNode.SuggestNodeName(filePath),
@@ -398,7 +398,7 @@ namespace VirtualEditor.UI
             };
             node.BindParticleSystem(TryGetParticleSystem());
             EditorNodeCommands.AddCreatedNode(node);
-            Console.WriteLine($"[SceneView] ParticleFXNode '{node.Name}' at {node.LocalPosition} ({node.Effects.Count} FX layer(s))");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] ParticleFXNode '{node.Name}' at {node.LocalPosition} ({node.Effects.Count} FX layer(s))");
         }
 
         private void TryDropSound(string filePath)
@@ -406,7 +406,7 @@ namespace VirtualEditor.UI
             if (EditorGlobals.CurrentGraph == null || string.IsNullOrWhiteSpace(filePath))
                 return;
 
-            Console.WriteLine($"[SceneView] Spawning SoundNode from: {filePath}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Spawning SoundNode from: {filePath}");
             var node = new SoundNode
             {
                 Name = SoundNode.SuggestNodeName(filePath),
@@ -414,7 +414,7 @@ namespace VirtualEditor.UI
                 AudioPath = ResourceManager.NormalizePath(filePath)
             };
             EditorNodeCommands.AddCreatedNode(node);
-            Console.WriteLine($"[SceneView] SoundNode '{node.Name}' at {node.LocalPosition}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] SoundNode '{node.Name}' at {node.LocalPosition}");
         }
 
         private void TryDropSavedNode(string filePath)
@@ -422,7 +422,7 @@ namespace VirtualEditor.UI
             if (EditorGlobals.CurrentGraph == null || string.IsNullOrWhiteSpace(filePath))
                 return;
 
-            Console.WriteLine($"[SceneView] Loading .node: {filePath}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Loading .node: {filePath}");
             var node = SceneSerializer.LoadNodeFromFile(filePath);
             if (node == null)
             {
@@ -436,7 +436,7 @@ namespace VirtualEditor.UI
             // Bake creates the particle system; bind FX on next frame via deferred bake callback path.
             // Also bind immediately if a system already exists.
             ParticleFXNode.BindAllInGraph(EditorGlobals.CurrentGraph, TryGetParticleSystem());
-            Console.WriteLine($"[SceneView] Instantiated node '{node.Name}' from {filePath}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Instantiated node '{node.Name}' from {filePath}");
         }
 
         private void FlushDeferredBake()
@@ -581,7 +581,7 @@ namespace VirtualEditor.UI
                 if (!_loggedMissingHdr)
                 {
                     _loggedMissingHdr = true;
-                    Console.WriteLine(
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                         $"[SceneView] No HDR found for IBL (EnvironmentHdrPath='{Virtual3D.Draw.GameRenderer.EnvironmentHdrPath}', " +
                         $"GameManager.ProjectPath='{GameManager.ProjectPath}', " +
                         $"ProjectInfo='{ProjectInfo.CurrentProjectPath}'). Skybox/IBL will stay empty until one is available.");
@@ -603,7 +603,7 @@ namespace VirtualEditor.UI
             _iblTask = useDx12
                 ? IBLProcessorDX12.CreateTask(hdrPath)
                 : IBLProcessor.CreateTask(hdrPath);
-            Console.WriteLine($"[SceneView] IBL task started ({(useDx12 ? "DX12" : "VK")}): {hdrPath}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] IBL task started ({(useDx12 ? "DX12" : "VK")}): {hdrPath}");
             Virtual3D.Draw.GameRenderer.InvalidateAllCaches();
         }
 
@@ -707,7 +707,7 @@ namespace VirtualEditor.UI
                 return;
 
             _playHudViewportSize = viewportSize;
-            Console.WriteLine($"[SceneView] Starting play HUD for viewport {viewportSize}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Starting play HUD for viewport {viewportSize}");
 
             _playHudUi = new GameUI
             {
@@ -759,7 +759,7 @@ namespace VirtualEditor.UI
                 && (MathF.Abs(viewportSize.X - _playHudViewportSize.X) > 1f
                     || MathF.Abs(viewportSize.Y - _playHudViewportSize.Y) > 1f))
             {
-                Console.WriteLine($"[SceneView] Play viewport changed {_playHudViewportSize} → {viewportSize}; reloading HUD");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Play viewport changed {_playHudViewportSize} → {viewportSize}; reloading HUD");
                 StartPlayHud();
                 if (_playHudUi == null)
                     return;
@@ -781,17 +781,27 @@ namespace VirtualEditor.UI
             _playHudUi.Update(new FrameEventArgs(dt));
         }
 
+        // Last 3D frame recorded while playing. Reused while a play menu covers the world.
+        private bool _playFrameValid;
+        private int _playFrameW;
+        private int _playFrameH;
+
         private void RenderPlayHud(Draw2D renderer)
         {
-            if (CurrentScene.SuppressPlayUi)
+            if (CurrentScene.SuppressPlayUi || !EngineSettings.PlayHudEnabled)
                 return;
             if (ProjectInfo.CurrentRunMode != RunMode.Playing || _playHudUi == null)
                 return;
 
+            Virtual3D.Core.GuiFrameProfiler.BeginFrame();
+            long hudT0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            renderer.SetUiAtlas(GameUI.CurrentFont);
             float titleHeight = GetPlayTitleHeight();
             renderer.PushTransform(Matrix4.CreateTranslation(0f, titleHeight, 0f));
             // One GUI MSAA scope for play HUD + HudBase chrome (nested GameUI.Render shares it).
             bool guiMsaa = GuiMsaaPass.TryBegin(renderer, _playHudUi);
+            long treeT0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            Virtual3D.Core.GuiFrameProfiler.InHudTree = true;
             try
             {
                 _playHudUi.Render(renderer, includePlayOverlays: false);
@@ -801,10 +811,17 @@ namespace VirtualEditor.UI
             }
             finally
             {
+                Virtual3D.Core.GuiFrameProfiler.AddTimer("hud-tree", System.Diagnostics.Stopwatch.GetTimestamp() - treeT0);
+                Virtual3D.Core.GuiFrameProfiler.InHudTree = false;
                 if (guiMsaa)
                     GuiMsaaPass.End(renderer);
             }
             renderer.PopTransform();
+            Virtual3D.Core.GuiFrameProfiler.NoteUi(
+                System.Diagnostics.Stopwatch.GetTimestamp() - hudT0,
+                Draw2D.LastFrameFlushCount,
+                GameManager.ActiveInGameUI != null);
+            Virtual3D.Core.GuiFrameProfiler.EndFrame();
         }
 
         private Mesh CreateFallbackCube()
@@ -865,7 +882,7 @@ namespace VirtualEditor.UI
 
             if (useDx12)
             {
-                Console.WriteLine("[SceneView] Initializing DX12 scene rendering.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[SceneView] Initializing DX12 scene rendering.");
                 GameRenderer = CreateSceneRenderer();
                 // Create the DX12 render context BEFORE IBL bake. If IBL init/bake throws,
                 // we still have a live viewport instead of a permanent black "uninitialized" screen.
@@ -893,7 +910,7 @@ namespace VirtualEditor.UI
                 GameRenderer = CreateSceneRenderer();
             }
 
-            Console.WriteLine($"[SceneView] Active renderer backend: {GameRenderer.BackendName} (IsRustBackend={GameRenderer.IsRustBackend}, Graphics={Virtual3D.Graphics.Graphics.Backend})");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Active renderer backend: {GameRenderer.BackendName} (IsRustBackend={GameRenderer.IsRustBackend}, Graphics={Virtual3D.Graphics.Graphics.Backend})");
             // 3D Vulkan post stack (editable via Tools → Post Processes). All off by default;
             // enable only via the list toggle beside each effect name.
             GameRenderer.InstancePostProcesses.Add(new CinematicSSR
@@ -1030,7 +1047,7 @@ namespace VirtualEditor.UI
             var backend = Virtual3D.Graphics.Graphics.IsInitialized
                 ? Virtual3D.Graphics.Graphics.Backend.ToString()
                 : "uninitialized";
-            Console.WriteLine($"[SceneView] Using C# GameRenderer ({backend}).");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Using C# GameRenderer ({backend}).");
             return new GameRenderer();
         }
 
@@ -1058,7 +1075,7 @@ namespace VirtualEditor.UI
             try { DisposeIblResources(); } catch { }
 
             try { GameRenderer?.Dispose(); }
-            catch (Exception ex) { Console.WriteLine($"[SceneView] GameRenderer dispose: {ex.Message}"); }
+            catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] GameRenderer dispose: {ex.Message}"); }
             GameRenderer = null;
 
             if (_rt != null)
@@ -1066,7 +1083,7 @@ namespace VirtualEditor.UI
                 if (VulkanRTManager.Current == _rt)
                     VulkanRTManager.Current = null;
                 try { _rt.Dispose(); }
-                catch (Exception ex) { Console.WriteLine($"[SceneView] RT dispose: {ex.Message}"); }
+                catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] RT dispose: {ex.Message}"); }
                 _rt = null;
             }
 
@@ -1079,7 +1096,7 @@ namespace VirtualEditor.UI
             }
             catch { }
 
-            Console.WriteLine("[SceneView] Released GPU resources (tab hidden / mutual exclusion).");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[SceneView] Released GPU resources (tab hidden / mutual exclusion).");
         }
 
         /// <summary>Drop IBL bake + static env cubes safely (rain/GPU teardown callers).</summary>
@@ -1167,7 +1184,7 @@ namespace VirtualEditor.UI
             if (GameInput.IsKeyPressed(Keys.F10))
             {
                 Virtual3D.Draw.GameRenderer.OdoDebugWireframe = !Virtual3D.Draw.GameRenderer.OdoDebugWireframe;
-                Console.WriteLine($"[SceneView] ODO wireframe debug {(Virtual3D.Draw.GameRenderer.OdoDebugWireframe ? "enabled" : "disabled")} (F10).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] ODO wireframe debug {(Virtual3D.Draw.GameRenderer.OdoDebugWireframe ? "enabled" : "disabled")} (F10).");
             }
 
             UpdatePlayInputContext();
@@ -1282,7 +1299,7 @@ namespace VirtualEditor.UI
                     // after bake blew out VK IBL/sky contributions vs prior revisions.
                     Renderer.EnvironmentIntensity = 0.35f;
                     GameRenderer?.InvalidateCache();
-                    Console.WriteLine("[SceneView] IBL Task Completed Successfully.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[SceneView] IBL Task Completed Successfully.");
                 }
             }
             } // end !IsSceneLoading IBL block
@@ -1438,14 +1455,14 @@ namespace VirtualEditor.UI
             void DrawRenderDropdownOverlay()
             {
                 try { _renderDropdown?.Draw(renderer, font, titleHeight); }
-                catch (Exception ex) { Console.WriteLine($"[SceneView] Render dropdown: {ex.Message}"); }
+                catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Render dropdown: {ex.Message}"); }
                 if (ShowToolOverlay)
                 {
                     try { _toolOverlay?.Draw(renderer, font, titleHeight); }
-                    catch (Exception ex) { Console.WriteLine($"[SceneView] Tool overlay: {ex.Message}"); }
+                    catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Tool overlay: {ex.Message}"); }
                 }
                 try { DrawFpsVramOverlay(renderer, font, titleHeight, viewportSize); }
-                catch (Exception ex) { Console.WriteLine($"[SceneView] FPS overlay: {ex.Message}"); }
+                catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] FPS overlay: {ex.Message}"); }
                 try { DrawRtFailureOverlay(renderer, font, titleHeight, viewportSize); }
                 catch (Exception ex) { Console.WriteLine($"[SceneView] RT failure overlay: {ex.Message}"); }
             }
@@ -1630,7 +1647,7 @@ namespace VirtualEditor.UI
                 if (!useDx12 && rt != null && rt.HasPendingMainThreadWork)
                 {
                     try { rt.ProcessPendingMeshInvalidations(); }
-                    catch (Exception ex) { Console.WriteLine($"[SceneView] Pending GPU work: {ex.Message}"); }
+                    catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Pending GPU work: {ex.Message}"); }
                 }
 
                 // Blit last SDR during UI. Kick Vulkan 3D after swapchain present so
@@ -1668,9 +1685,12 @@ namespace VirtualEditor.UI
                     TryApplySelectionOutline(useDx12, rt, activeCam);
                 }
 
+                // Never fall back to live MainSdr (SdrOutputTex) during play/editor blit —
+                // tonemap DontCares it while the next kick records, which flashed a previous
+                // pose for one frame while translating. Hold last UiStable instead.
                 Tex2D? sdrTex = useDx12
                     ? _dxCtx?.SdrOutputTex
-                    : (_rt?.UiStableSdrTex ?? _rt?.SdrOutputTex);
+                    : _rt?.UiStableSdrTex;
                 if (sdrTex != null)
                 {
                     renderer.DrawRect(
@@ -2467,7 +2487,7 @@ namespace VirtualEditor.UI
                 return;
             }
 
-            Console.WriteLine($"[SceneView] OnMouseDown: button={button}, OwnerUI={(OwnerUI != null ? "Not Null" : "Null")}, CurrentGraph={(EditorGlobals.CurrentGraph != null ? "Not Null" : "Null")}, Camera={(EditorCamera != null ? "Not Null" : "Null")}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] OnMouseDown: button={button}, OwnerUI={(OwnerUI != null ? "Not Null" : "Null")}, CurrentGraph={(EditorGlobals.CurrentGraph != null ? "Not Null" : "Null")}, Camera={(EditorCamera != null ? "Not Null" : "Null")}");
 
             if (button == MouseButton.Left && OwnerUI != null)
             {
@@ -2485,12 +2505,12 @@ namespace VirtualEditor.UI
                     // Find viewport-relative local coordinates from UI framework
                     float localMouseX = LocalMouseHit.X;
                     float localMouseY = LocalMouseHit.Y - titleHeight;
-                    Console.WriteLine($"[SceneView] Click coords: X={localMouseX}, Y={localMouseY}, Viewport={viewportSize}, TitleHeight={titleHeight}, LocalMouseHit={LocalMouseHit}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Click coords: X={localMouseX}, Y={localMouseY}, Viewport={viewportSize}, TitleHeight={titleHeight}, LocalMouseHit={LocalMouseHit}");
 
                     // Only pick if inside the actual 3D viewport bounds
                     if (localMouseX >= 0 && localMouseX <= viewportSize.X && localMouseY >= 0 && localMouseY <= viewportSize.Y)
                     {
-                        Console.WriteLine($"[SceneView] Inside bounds check passed. Executing raycast...");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Inside bounds check passed. Executing raycast...");
                         EditorCamera.ApplyToRenderer();
 
                         var activeCam = GetActiveCamera();
@@ -2525,7 +2545,7 @@ namespace VirtualEditor.UI
                             && edgeBox != null)
                         {
                             EditorGlobals.SetSelection(edgeBox, edgeBox, pinPropertyTarget: false);
-                            Console.WriteLine($"[SceneView] Picked Collision Box edge: {edgeBox.Name}");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Picked Collision Box edge: {edgeBox.Name}");
                             return;
                         }
 
@@ -2537,7 +2557,7 @@ namespace VirtualEditor.UI
                         if (iconTarget != null)
                         {
                             CommitIconSelection(iconTarget);
-                            Console.WriteLine($"[SceneView] Selected {iconTarget.Name} via 2D Icon click");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Selected {iconTarget.Name} via 2D Icon click");
                             return;
                         }
 
@@ -2551,14 +2571,14 @@ namespace VirtualEditor.UI
                             if (sceneHit.HitNode.Name == "Editor Camera")
                             {
                                 EditorGlobals.ClearSelection();
-                                Console.WriteLine("[SceneView] Clicked Editor Camera, deselecting.");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[SceneView] Clicked Editor Camera, deselecting.");
                                 return;
                             }
 
                             if (!IsLightOrCameraNode(sceneHit.HitNode))
                             {
                                 ApplySelectionFromSceneHit(sceneHit);
-                                Console.WriteLine($"[SceneView] Picked Object: {sceneHit.HitNode.Name}");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Picked Object: {sceneHit.HitNode.Name}");
                                 return;
                             }
                         }
@@ -2568,7 +2588,7 @@ namespace VirtualEditor.UI
                             && boxHit != null)
                         {
                             EditorGlobals.SetSelection(boxHit, boxHit, pinPropertyTarget: false);
-                            Console.WriteLine($"[SceneView] Picked Collision Box: {boxHit.Name}");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Picked Collision Box: {boxHit.Name}");
                             return;
                         }
 
@@ -2580,7 +2600,7 @@ namespace VirtualEditor.UI
                             if (!IsShiftHeld())
                             {
                                 EditorGlobals.ClearSelection();
-                                Console.WriteLine("[SceneView] Clicked empty space, deselecting.");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[SceneView] Clicked empty space, deselecting.");
                             }
                         }
                     }
@@ -3379,11 +3399,11 @@ namespace VirtualEditor.UI
             {
                 if (dragContent.Extension == ".fbx")
                 {
-                    Console.WriteLine($"[SceneView] Loading model: {dragContent.FilePath}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Loading model: {dragContent.FilePath}");
                     var model = ResourceManager.LoadModel(dragContent.FilePath);
                     if (model != null && model.RootNode != null)
                     {
-                        Console.WriteLine($"[SceneView] Loaded model successfully: {dragContent.FilePath}");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Loaded model successfully: {dragContent.FilePath}");
                         string nameNoExt = System.IO.Path.GetFileNameWithoutExtension(dragContent.FilePath);
                         model.RootNode.Name = nameNoExt;
 
@@ -3429,7 +3449,7 @@ namespace VirtualEditor.UI
                 }
                 else if (dragContent.Extension == ".v3d")
                 {
-                    Console.WriteLine($"[SceneView] Loading V3D scene: {dragContent.FilePath}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Loading V3D scene: {dragContent.FilePath}");
                     var scene = ResourceManager.LoadV3d(dragContent.FilePath);
                     if (scene != null && scene.Roots.Count > 0)
                     {
@@ -3510,7 +3530,7 @@ namespace VirtualEditor.UI
                     var nodeInstance = result.Node!;
                     nodeInstance.LocalPosition = spawnPos;
                     EditorNodeCommands.AddCreatedNode(nodeInstance);
-                    Console.WriteLine($"[SceneView] Successfully dropped GameNode script: {nodeInstance.Name} at {spawnPos}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Successfully dropped GameNode script: {nodeInstance.Name} at {spawnPos}");
                 }
                 else if (dragContent.Extension == ".node")
                 {
@@ -3528,7 +3548,7 @@ namespace VirtualEditor.UI
                 }
                 else if (dragContent.Extension == ".pk3")
                 {
-                    Console.WriteLine($"[SceneView] Loading map archive: {dragContent.FilePath}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Loading map archive: {dragContent.FilePath}");
                     try
                     {
                         using (var zipFile = new ICSharpCode.SharpZipLib.Zip.ZipFile(dragContent.FilePath))
@@ -3545,7 +3565,7 @@ namespace VirtualEditor.UI
 
                             if (bspEntry != null)
                             {
-                                Console.WriteLine($"[SceneView] Found BSP map: {bspEntry.Name}");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Found BSP map: {bspEntry.Name}");
                                 byte[] bspData;
                                 using (var bspStream = zipFile.GetInputStream(bspEntry))
                                 using (var ms = new MemoryStream())
@@ -3588,7 +3608,7 @@ namespace VirtualEditor.UI
                                     }
                                     string outputFilePath = Path.Combine(projectRoot, $"{mapNode.Name}.txt");
                                     File.WriteAllText(outputFilePath, entityString);
-                                    Console.WriteLine($"[SceneView] Generated entity export file: {outputFilePath}");
+                                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Generated entity export file: {outputFilePath}");
                                 }
                                 catch (Exception fileEx)
                                 {
@@ -3596,7 +3616,7 @@ namespace VirtualEditor.UI
                                 }
 
                                 EditorNodeCommands.AddCreatedNode(mapNode);
-                                Console.WriteLine($"[SceneView] Successfully loaded BSP Map: {mapNode.Name}");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Successfully loaded BSP Map: {mapNode.Name}");
 
                                 if (failedTextures.Count > 0)
                                 {
@@ -3607,7 +3627,7 @@ namespace VirtualEditor.UI
                             }
                             else
                             {
-                                Console.WriteLine("[SceneView] No .bsp file found in the archive.");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[SceneView] No .bsp file found in the archive.");
                             }
                         }
                     }
@@ -4001,7 +4021,7 @@ namespace VirtualEditor.UI
             EditorGlobals.PropertyTargetPinned = false;
             EditorGlobals.SelectedNode = target;
             EditorGlobals.SelectedObject = target;
-            Console.WriteLine($"[SceneView] Selected {target.Name} via gizmo click.");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Selected {target.Name} via gizmo click.");
             return true;
         }
 
@@ -5146,12 +5166,21 @@ namespace VirtualEditor.UI
             // record is still in flight — otherwise fullscreen Play never matches display
             // size and View FPS sticks at the ~80ms resize throttle.
             try { _rt?.ApplyPendingResize(); }
-            catch (Exception ex) { Console.WriteLine($"[SceneView] ApplyPendingResize: {ex.Message}"); }
+            catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] ApplyPendingResize: {ex.Message}"); }
 
             // Keep the pending flag if the previous record is still running so the next
             // present retries the kick (clearing early dropped frames when the GPU is light).
             if (GameRenderer is GameRenderer csharpBusy && csharpBusy.IsRenderTaskInFlight)
                 return;
+
+            // A play menu covers the world: keep the last 3D frame instead of re-rendering it.
+            // Re-render once after a resize, or when no play frame exists yet.
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing && GameManager.ActiveInGameUI != null
+                && _playFrameValid && _rt != null && _rt.Width == _playFrameW && _rt.Height == _playFrameH)
+            {
+                _defer3dAfterPresent = false;
+                return;
+            }
 
             _defer3dAfterPresent = false;
 
@@ -5181,6 +5210,12 @@ namespace VirtualEditor.UI
 
                 if (kicked)
                 {
+                    if (ProjectInfo.CurrentRunMode == RunMode.Playing && _rt != null)
+                    {
+                        _playFrameValid = true;
+                        _playFrameW = _rt.Width;
+                        _playFrameH = _rt.Height;
+                    }
                     // Selection may have advanced while this frame was queued — kick again.
                     if (!ReferenceEquals(EditorGlobals.SelectedNode, selectionAtKick))
                         _defer3dAfterPresent = true;
@@ -5193,7 +5228,7 @@ namespace VirtualEditor.UI
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[SceneView] Deferred 3D: {ex.Message}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Deferred 3D: {ex.Message}");
                 _defer3dAfterPresent = true;
             }
         }
@@ -5295,7 +5330,7 @@ namespace VirtualEditor.UI
 
             if (GameRenderer != null || _rt != null || _dxCtx != null)
             {
-                Console.WriteLine("[SceneView] Recreating Scene View GPU after cinematic export (FrameSync heal).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[SceneView] Recreating Scene View GPU after cinematic export (FrameSync heal).");
                 ReleaseGpuResources();
                 _wasHiddenFromRender = false;
             }
@@ -5405,7 +5440,7 @@ namespace VirtualEditor.UI
         /// </summary>
         public void BeginEditorTeardown()
         {
-            Console.WriteLine("[SceneView] BeginEditorTeardown");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[SceneView] BeginEditorTeardown");
             Virtual3D.Draw.GameRenderer.OnSceneRenderSettingsApplied -= NotifySceneEnvironmentChanged;
             LightWindow.AfterSwapchainPresent -= PumpDeferred3dAfterPresent;
             Virtual3D.Draw.VulkanRasterManager.CollectSelectionOutlineEntities = null;
@@ -5417,7 +5452,7 @@ namespace VirtualEditor.UI
 
             // Finish any in-flight frame while the RT is still fully valid.
             try { GameRenderer?.Wait(); }
-            catch (Exception ex) { Console.WriteLine($"[SceneView] Wait during teardown: {ex.Message}"); }
+            catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Wait during teardown: {ex.Message}"); }
             try { LegacyGameRenderer?.WaitForGpuFrameComplete(); }
             catch { }
 
@@ -5430,7 +5465,7 @@ namespace VirtualEditor.UI
             if (GameInput.EditorLookTick == TickEditorLook)
                 GameInput.EditorLookTick = null;
             Virtual3D.Draw.GameRenderer.EditorCameraLooking = false;
-            Console.WriteLine("[SceneView] Dispose begin");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[SceneView] Dispose begin");
             ReleaseCinematicExportTarget();
             BeginEditorTeardown();
 
@@ -5441,29 +5476,29 @@ namespace VirtualEditor.UI
             try { _rt?.BeginDispose(); } catch { }
 
             try { DisposeIblResources(); }
-            catch (Exception ex) { Console.WriteLine($"[SceneView] DisposeIbl: {ex.Message}"); }
+            catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] DisposeIbl: {ex.Message}"); }
 
             try { _selectionOutline?.Dispose(); } catch { }
             _selectionOutline = null;
 
-            Console.WriteLine("[SceneView] disposing GameRenderer");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[SceneView] disposing GameRenderer");
             try { GameRenderer?.Dispose(); }
-            catch (Exception ex) { Console.WriteLine($"[SceneView] GameRenderer dispose: {ex.Message}"); }
+            catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] GameRenderer dispose: {ex.Message}"); }
             GameRenderer = null;
 
             if (_rt != null)
             {
-                Console.WriteLine("[SceneView] disposing VulkanRTManager");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[SceneView] disposing VulkanRTManager");
                 if (VulkanRTManager.Current == _rt)
                     VulkanRTManager.Current = null;
                 try { _rt.Dispose(); }
-                catch (Exception ex) { Console.WriteLine($"[SceneView] RT dispose: {ex.Message}"); }
+                catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] RT dispose: {ex.Message}"); }
                 _rt = null;
             }
 
             try { _dxCtx?.Dispose(); } catch { }
             _dxCtx = null;
-            Console.WriteLine("[SceneView] Dispose done");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[SceneView] Dispose done");
         }
     }
 }

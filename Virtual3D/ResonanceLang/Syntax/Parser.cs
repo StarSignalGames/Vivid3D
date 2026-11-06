@@ -80,10 +80,13 @@ public sealed class Parser
         if (Check(TokenKind.Enum)) return ParseEnum();
         if (Check(TokenKind.GStruct)) return ParseGStruct();
         if (Check(TokenKind.GClass)) return ParseGClass();
-        if (Check(TokenKind.Class) || Check(TokenKind.Virtual)) return ParseClass();
+        if (Check(TokenKind.Class) || Check(TokenKind.Virtual) || Check(TokenKind.Struct)) return ParseClass();
         if (IsFuncStart()) return ParseFunc();
+        // Module-level bindings: `int SettingId = 0` / `mut counter = 0`
+        if (IsBindingStart() || IsBareFieldAssignStart())
+            return ParseField(isStatic: true);
 
-        Error(Peek(), "Expected declaration (enum, class, gstruct, gclass, or func)");
+        Error(Peek(), "Expected declaration (enum, class, gstruct, gclass, func, or binding)");
         Advance();
         throw new ParseBail();
     }
@@ -218,6 +221,9 @@ public sealed class Parser
     {
         if (Check(TokenKind.Func) || Check(TokenKind.Override))
             return true;
+        if (Check(TokenKind.Static) &&
+            PeekNext().Kind is TokenKind.Func or TokenKind.Mut or TokenKind.Virtual or TokenKind.Override)
+            return true;
         if (Check(TokenKind.Virtual) && PeekNext().Kind is TokenKind.Func or TokenKind.Mut or TokenKind.Override)
             return true;
         // `mut func` / `mut virtual` / `mut override` — not `mut fieldName`
@@ -246,8 +252,11 @@ public sealed class Parser
     {
         var start = Peek().Span;
         bool isVirtual = Match(TokenKind.Virtual);
-        Expect(TokenKind.Class, "'class'");
-        var name = Expect(TokenKind.Identifier, "class name");
+        // `struct` shares the class body grammar; it differs only in value semantics (copy on assign).
+        bool isStruct = Check(TokenKind.Struct);
+        if (isStruct) Advance();
+        else Expect(TokenKind.Class, "'class'");
+        var name = Expect(TokenKind.Identifier, isStruct ? "struct name" : "class name");
         var typeParams = ParseOptionalTypeParams();
         string? baseName = null;
         string? clrBaseName = null;
@@ -266,7 +275,7 @@ public sealed class Parser
                 members.Add(ParseProperty());
             else if (IsFuncStart())
                 members.Add(ParseFunc());
-            else if (IsBindingStart())
+            else if (Check(TokenKind.Static) || IsBindingStart() || IsBareFieldAssignStart())
                 members.Add(ParseField());
             else
             {
@@ -277,18 +286,21 @@ public sealed class Parser
 
         Expect(TokenKind.End, "'end'");
         return new ClassDecl(isVirtual, name.Text, baseName, clrBaseName, typeParams, members,
-            SourceSpan.Combine(start, Previous().Span));
+            SourceSpan.Combine(start, Previous().Span), isStruct: isStruct);
     }
 
-    FieldDecl ParseField()
+    FieldDecl ParseField(bool isStatic = false)
     {
         var start = Peek().Span;
+        if (Match(TokenKind.Static))
+            isStatic = true;
         var (typeName, isMut, name) = ParseBindingHeader();
         Expr? init = null;
         if (Match(TokenKind.Equal))
             init = ParseAssign();
         OptionalSemicolon();
-        return new FieldDecl(typeName, isMut, name, init, SourceSpan.Combine(start, Previous().Span));
+        return new FieldDecl(typeName, isMut, name, init, SourceSpan.Combine(start, Previous().Span),
+            isStatic: isStatic);
     }
 
     PropertyDecl ParseProperty()
@@ -328,11 +340,12 @@ public sealed class Parser
     FuncDecl ParseFunc()
     {
         var start = Peek().Span;
-        bool isMut = false, isVirtual = false, isOverride = false;
+        bool isMut = false, isVirtual = false, isOverride = false, isStatic = false;
 
         // modifiers in any reasonable order
         while (true)
         {
+            if (!isStatic && Match(TokenKind.Static)) { isStatic = true; continue; }
             if (!isMut && Match(TokenKind.Mut)) { isMut = true; continue; }
             if (!isVirtual && !isOverride && Match(TokenKind.Virtual)) { isVirtual = true; continue; }
             if (!isOverride && Match(TokenKind.Override)) { isOverride = true; continue; }
@@ -376,7 +389,7 @@ public sealed class Parser
         var body = ParseStatementBlockUntil(TokenKind.End);
         Expect(TokenKind.End, "'end'");
         return new FuncDecl(isMut, isVirtual, isOverride, isOperator, name, opLexeme, typeParams,
-            parameters, guards, body, SourceSpan.Combine(start, Previous().Span));
+            parameters, guards, body, SourceSpan.Combine(start, Previous().Span), isStatic: isStatic);
     }
 
     FuncGuard ParseFuncGuard()
@@ -436,7 +449,7 @@ public sealed class Parser
     List<Stmt> ParseStatementBlockUntil(TokenKind terminator)
     {
         var list = new List<Stmt>();
-        while (!Check(terminator) && !IsAtEnd() &&
+        while (!CheckBlockTerminator(terminator) && !IsAtEnd() &&
                !Check(TokenKind.Else) && !Check(TokenKind.Elif) &&
                !Check(TokenKind.Catch) && !Check(TokenKind.Finally) &&
                !Check(TokenKind.When) && !Check(TokenKind.Get) && !Check(TokenKind.Set) &&
@@ -448,13 +461,31 @@ public sealed class Parser
         return list;
     }
 
+    /// <summary>
+    /// Soft <c>end</c>: <c>end = x</c> / <c>end.y</c> / <c>end(…)</c> are statements/exprs, not block closers.
+    /// </summary>
+    bool CheckBlockTerminator(TokenKind terminator)
+    {
+        if (!Check(terminator)) return false;
+        if (terminator != TokenKind.End) return true;
+        var next = PeekNext().Kind;
+        return next is not (
+            TokenKind.Equal or TokenKind.PlusEqual or TokenKind.MinusEqual or
+            TokenKind.Starequal or TokenKind.Slashequal or
+            TokenKind.Dot or TokenKind.LParen or TokenKind.LBracket or
+            TokenKind.Less or TokenKind.LessEqual or TokenKind.Greater or TokenKind.GreaterEqual or
+            TokenKind.EqualEqual or TokenKind.BangEqual or
+            TokenKind.Plus or TokenKind.Minus or TokenKind.Star or TokenKind.Slash or TokenKind.Percent or
+            TokenKind.And or TokenKind.Or or TokenKind.Is);
+    }
+
     Stmt ParseStatement()
     {
         if (Match(TokenKind.Return))
         {
             var start = Previous().Span;
             Expr? value = null;
-            if (!Check(TokenKind.End) && !Check(TokenKind.Else) && !Check(TokenKind.Elif) &&
+            if (!CheckBlockTerminator(TokenKind.End) && !Check(TokenKind.Else) && !Check(TokenKind.Elif) &&
                 !Check(TokenKind.Catch) && !Check(TokenKind.Finally) && !Check(TokenKind.When) &&
                 !IsAtEnd() && !Check(TokenKind.Semicolon) && CanStartExpression(Peek().Kind))
             {
@@ -475,9 +506,14 @@ public sealed class Parser
 
         if (Check(TokenKind.If)) return ParseIf();
         if (Check(TokenKind.Foreach)) return ParseForeach();
+        if (Check(TokenKind.While)) return ParseWhile();
         if (Check(TokenKind.Match)) return ParseMatch();
         if (Check(TokenKind.Try)) return ParseTry();
-        if (Check(TokenKind.Ui)) return ParseUiBlock();
+        // Soft keyword: `ui … end` block only when not `ui.Member` / `ui = …`
+        if (Check(TokenKind.Ui) && PeekNext().Kind is not (TokenKind.Dot or TokenKind.Equal or TokenKind.LParen
+            or TokenKind.LBracket or TokenKind.PlusEqual or TokenKind.MinusEqual
+            or TokenKind.Starequal or TokenKind.Slashequal))
+            return ParseUiBlock();
 
         if (IsBindingStart())
         {
@@ -529,6 +565,15 @@ public sealed class Parser
         Expect(TokenKind.End, "'end'");
         return new ForeachStmt(typeName, itemName, collection, body,
             SourceSpan.Combine(start, Previous().Span));
+    }
+
+    WhileStmt ParseWhile()
+    {
+        var start = Advance().Span; // while
+        var condition = ParseAssign();
+        var body = ParseStatementBlockUntil(TokenKind.End);
+        Expect(TokenKind.End, "'end'");
+        return new WhileStmt(condition, body, SourceSpan.Combine(start, Previous().Span));
     }
 
     IfStmt ParseIf()
@@ -642,7 +687,7 @@ public sealed class Parser
     List<Stmt> ParseStatementBlockUntilAny(params TokenKind[] terminators)
     {
         var list = new List<Stmt>();
-        while (!IsAtEnd() && !terminators.Contains(Peek().Kind))
+        while (!IsAtEnd() && !terminators.Any(t => CheckBlockTerminator(t)))
             list.Add(ParseStatement());
         return list;
     }
@@ -825,7 +870,9 @@ public sealed class Parser
         {
             var typeTok = Expect(TokenKind.Identifier, "type name after 'is'");
             string? bind = null;
-            if (Check(TokenKind.Identifier))
+            // Only bind a name when followed by `when` — otherwise the next line's
+            // identifier (e.g. GameManager.…) would be eaten as a bind name.
+            if (Check(TokenKind.Identifier) && PeekNext().Kind == TokenKind.When)
                 bind = Advance().Text;
 
             Expr result = new IsExpr(expr, typeTok.Text, bind, SourceSpan.Combine(expr.Span, Previous().Span));
@@ -999,6 +1046,14 @@ public sealed class Parser
         if (Match(TokenKind.Identifier))
             return new NameExpr(Previous().Text, Previous().Span);
 
+        // Soft keywords as names in expressions (`ui.Add`, `while i < end`, `self` param refs).
+        if (Match(TokenKind.Ui))
+            return new NameExpr("ui", Previous().Span);
+        if (Match(TokenKind.End))
+            return new NameExpr("end", Previous().Span);
+        if (Match(TokenKind.Func))
+            return new NameExpr("func", Previous().Span);
+
         if (Match(TokenKind.LParen))
         {
             var start = Previous().Span;
@@ -1016,10 +1071,14 @@ public sealed class Parser
 
     // ---- binding helpers ----
 
+    /// <summary>Class/module field: bare <c>Name = expr</c> (immutable, no type).</summary>
+    bool IsBareFieldAssignStart() =>
+        Check(TokenKind.Identifier) && PeekNext().Kind == TokenKind.Equal;
+
     bool IsBindingStart()
     {
-        // mut name
-        if (Check(TokenKind.Mut) && PeekNext().Kind == TokenKind.Identifier)
+        // mut name  (name may be the `ui` keyword — still a valid local)
+        if (Check(TokenKind.Mut) && IsBindingNameKind(PeekNext().Kind))
             return true;
 
         // Type mut name  OR  Type name [=]
@@ -1042,21 +1101,41 @@ public sealed class Parser
         return false;
     }
 
+    static bool IsBindingNameKind(TokenKind kind) =>
+        kind is TokenKind.Identifier or TokenKind.Ui or TokenKind.Self or TokenKind.This
+            or TokenKind.End or TokenKind.Func;
+
+    string ExpectBindingName(string what)
+    {
+        if (Match(TokenKind.Ui))
+            return "ui";
+        if (Match(TokenKind.Self))
+            return "self";
+        if (Match(TokenKind.This))
+            return "this";
+        // Soft: `end` / `func` as parameter names (ConvSlice(text, start, end))
+        if (Match(TokenKind.End))
+            return "end";
+        if (Match(TokenKind.Func))
+            return "func";
+        return Expect(TokenKind.Identifier, what).Text;
+    }
+
     (string? typeName, bool isMut, string name) ParseBindingHeader()
     {
         if (Check(TokenKind.Mut))
         {
             Advance();
-            var name = Expect(TokenKind.Identifier, "binding name");
-            return (null, true, name.Text);
+            var name = ExpectBindingName("binding name");
+            return (null, true, name);
         }
 
         if (Check(TokenKind.Identifier) && PeekNext().Kind == TokenKind.Mut)
         {
             var typeName = Advance().Text;
             Expect(TokenKind.Mut, "'mut'");
-            var name = Expect(TokenKind.Identifier, "binding name");
-            return (typeName, true, name.Text);
+            var name = ExpectBindingName("binding name");
+            return (typeName, true, name);
         }
 
         if (Check(TokenKind.Identifier) && PeekNext().Kind == TokenKind.Identifier)
@@ -1064,6 +1143,20 @@ public sealed class Parser
             var typeName = Advance().Text;
             var name = Expect(TokenKind.Identifier, "binding name");
             return (typeName, false, name.Text);
+        }
+
+        // Bare `Name = expr` field (no type, immutable)
+        if (Check(TokenKind.Identifier) && PeekNext().Kind == TokenKind.Equal)
+        {
+            var name = Advance().Text;
+            return (null, false, name);
+        }
+
+        // Bare keyword-as-name: `self`, `end` (params)
+        if (IsBindingNameKind(Peek().Kind) || Check(TokenKind.End) || Check(TokenKind.Func))
+        {
+            var name = ExpectBindingName("binding name");
+            return (null, false, name);
         }
 
         var n = Expect(TokenKind.Identifier, "binding name");
@@ -1079,7 +1172,8 @@ public sealed class Parser
     static bool CanStartExpression(TokenKind kind) => kind is
         TokenKind.Identifier or TokenKind.Number or TokenKind.String or TokenKind.True or TokenKind.False or
         TokenKind.Null or TokenKind.Self or TokenKind.This or TokenKind.Base or TokenKind.New or TokenKind.LParen or
-        TokenKind.LBracket or TokenKind.Minus or TokenKind.Plus or TokenKind.Not or TokenKind.Await;
+        TokenKind.LBracket or TokenKind.Minus or TokenKind.Plus or TokenKind.Not or TokenKind.Await or
+        TokenKind.Ui or TokenKind.End or TokenKind.Func;
 
     // ---- token utils ----
 
@@ -1146,7 +1240,7 @@ public sealed class Parser
     {
         while (!IsAtEnd())
         {
-            if (Check(TokenKind.Enum) || Check(TokenKind.Class) || Check(TokenKind.Func) ||
+            if (Check(TokenKind.Enum) || Check(TokenKind.Class) || Check(TokenKind.Struct) || Check(TokenKind.Func) ||
                 Check(TokenKind.Module) || Check(TokenKind.Import) ||
                 (Check(TokenKind.Virtual) && PeekNext().Kind == TokenKind.Class) ||
                 Check(TokenKind.Mut) || Check(TokenKind.Override))

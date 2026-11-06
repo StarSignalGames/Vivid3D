@@ -43,7 +43,7 @@ namespace Virtual3D.Draw
                 DateTime cacheStamp = File.GetLastWriteTimeUtc(cachePath);
                 if (sourceStamp > cacheStamp)
                 {
-                    Console.WriteLine(
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                         $"[NativeModelCache] Stale cache — source newer than .lfm " +
                         $"(source={sourceStamp:u}, cache={cacheStamp:u}): {Path.GetFileName(sourcePath)}");
                     return false;
@@ -94,7 +94,7 @@ namespace Virtual3D.Draw
             if (model.RootNode == null) return;
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            Console.WriteLine($"[NativeModelCache] Save START → {cachePath} (mats={model.Materials.Count}, meshes={model.Meshes.Count})");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[NativeModelCache] Save START → {cachePath} (mats={model.Materials.Count}, meshes={model.Meshes.Count})");
             Console.Out.Flush();
 
             using (var fs = new FileStream(cachePath, FileMode.Create, FileAccess.Write, FileShare.None, LfmStreamBufferSize, FileOptions.SequentialScan))
@@ -104,7 +104,7 @@ namespace Virtual3D.Draw
                 bw.Write(CurrentVersion);
 
                 // 1. Materials
-                Console.WriteLine($"[NativeModelCache] writing materials ({model.Materials.Count})...");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[NativeModelCache] writing materials ({model.Materials.Count})...");
                 Console.Out.Flush();
                 bw.Write(model.Materials.Count);
                 foreach (var mat in model.Materials)
@@ -131,7 +131,7 @@ namespace Virtual3D.Draw
                 }
 
                 // 2. Meshes
-                Console.WriteLine($"[NativeModelCache] writing meshes ({model.Meshes.Count})...");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[NativeModelCache] writing meshes ({model.Meshes.Count})...");
                 Console.Out.Flush();
                 bw.Write(model.Meshes.Count);
                 // Group UNIQUE meshes by (vCount, iCount) + their computed hash for fast lookups
@@ -144,7 +144,7 @@ namespace Virtual3D.Draw
                     int iCount = mesh.Indices.Length;
                     var bucketKey = (vCount, iCount);
 
-                    Console.WriteLine($"[NativeModelCache]   mesh {i + 1}/{model.Meshes.Count}: verts={vCount}, indices={iCount}, id={mesh.MeshId}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[NativeModelCache]   mesh {i + 1}/{model.Meshes.Count}: verts={vCount}, indices={iCount}, id={mesh.MeshId}");
                     Console.Out.Flush();
 
                     bool foundDuplicate = false;
@@ -253,7 +253,7 @@ namespace Virtual3D.Draw
                 }
 
                 // 5. Hierarchy
-                Console.WriteLine($"[NativeModelCache] writing hierarchy...");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[NativeModelCache] writing hierarchy...");
                 Console.Out.Flush();
                 var matMapping = new Dictionary<Material, int>();
                 for (int i = 0; i < model.Materials.Count; i++) matMapping[model.Materials[i]] = i;
@@ -261,7 +261,7 @@ namespace Virtual3D.Draw
                 SaveNodeRecursive(bw, model.RootNode, matMapping);
             }
 
-            Console.WriteLine($"[NativeModelCache] Save DONE in {sw.Elapsed.TotalMilliseconds:F0}ms → {cachePath}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[NativeModelCache] Save DONE in {sw.Elapsed.TotalMilliseconds:F0}ms → {cachePath}");
             Console.Out.Flush();
         }
 
@@ -379,7 +379,7 @@ namespace Virtual3D.Draw
 
                     // 1. Materials
                     int matCount = br.ReadInt32();
-                    Console.WriteLine($"[NativeModelCache] Loading {matCount} Materials...");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[NativeModelCache] Loading {matCount} Materials...");
                     for (int i = 0; i < matCount; i++)
                     {
                         string name = br.ReadString();

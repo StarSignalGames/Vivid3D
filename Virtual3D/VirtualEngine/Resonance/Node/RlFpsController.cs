@@ -190,12 +190,53 @@ public class RlFpsController : FPSController, IRlClrBaseHost
         if (_clrBaseDepth > 0)
         {
             base.OnInit();
+            EnsurePlayUiComponent();
             return;
         }
         if (HasRlMethod("OnInit"))
             CallRl("OnInit", syncProps: true);
         else
             base.OnInit();
+        EnsurePlayUiComponent();
+    }
+
+    /// <summary>
+    /// Tab/Esc overlays live on <c>UIComponent.rl</c>. NYBridge scenes serialize it on the player;
+    /// Depot1 and other scenes often ship with an empty Components list — attach it here so play UI works.
+    /// </summary>
+    void EnsurePlayUiComponent()
+    {
+        var children = Children;
+        for (int i = 0; i < children.Count; i++)
+        {
+            if (children[i] is RlGameComponent rl &&
+                string.Equals(rl.ClassName, "UIComponent", StringComparison.OrdinalIgnoreCase))
+                return;
+            if (children[i] is GameComponent gc &&
+                string.Equals(gc.GetType().Name, "UIComponent", StringComparison.OrdinalIgnoreCase))
+                return;
+        }
+
+        const string relative = "Code/GameUI/PlayerMenu/UIComponent.rl";
+        var session = ResonanceSession.Current;
+        string scriptPath = relative;
+        if (session.TryFindScriptForClass("UIComponent", out var found, out _))
+            scriptPath = found;
+
+        try
+        {
+            AddComponent(new RlGameComponent
+            {
+                Name = "UIComponent",
+                ScriptPath = scriptPath,
+                ClassName = "UIComponent",
+                Category = "Gameplay"
+            });
+        }
+        catch (Exception ex)
+        {
+            EngineDiagnostics.PrintError($"[RlFpsController] Failed to attach UIComponent: {ex.Message}");
+        }
     }
 
     public override void OnPlacedInEditor()

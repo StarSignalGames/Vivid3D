@@ -41,7 +41,7 @@ namespace Virtual3D.Draw
             if (VirtualRustIO.Raster_InitVulkan((ulong)_device.Handle, procPtr) != 0)
             {
                 _rustRasterDispatchReady = true;
-                Console.WriteLine("[VulkanRaster] Rust raster Vulkan dispatch initialized.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VulkanRaster] Rust raster Vulkan dispatch initialized.");
             }
             else
                 Console.WriteLine("[VulkanRaster] Rust raster Vulkan dispatch init failed.");

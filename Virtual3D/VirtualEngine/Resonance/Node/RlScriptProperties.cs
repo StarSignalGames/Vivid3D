@@ -38,6 +38,8 @@ public sealed class RlScriptProperties
     readonly List<RlExposedField> _schema = new();
     readonly Dictionary<string, object?> _values = new(StringComparer.Ordinal);
     readonly Dictionary<string, string> _nodeRefIds = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Caps hot-path StableId DFS when a ref id never resolves (missing node).</summary>
+    int _nodeRefResolveAttempts;
 
     public IReadOnlyList<RlExposedField> Schema => _schema;
 
@@ -101,14 +103,18 @@ public sealed class RlScriptProperties
         switch (field.Kind)
         {
             case RlExposedKind.Float:
-                if (el.TryGetDouble(out var d)) _values[field.Name] = (float)d;
+                if (TryReadFloat(el, out var f)) _values[field.Name] = f;
                 break;
             case RlExposedKind.Bool:
-                if (el.ValueKind is JsonValueKind.True or JsonValueKind.False)
-                    _values[field.Name] = el.GetBoolean();
+                if (TryReadBool(el, out var b)) _values[field.Name] = b;
                 break;
             case RlExposedKind.String:
-                _values[field.Name] = el.GetString() ?? "";
+                _values[field.Name] = el.ValueKind switch
+                {
+                    JsonValueKind.String => el.GetString() ?? "",
+                    JsonValueKind.Null => "",
+                    _ => el.ToString()
+                };
                 break;
             case RlExposedKind.Vec2:
                 _values[field.Name] = ReadVec2(el);
@@ -134,28 +140,98 @@ public sealed class RlScriptProperties
         }
     }
 
+    /// <summary>Scene bags often store numbers as strings; accept Number or parseable String.</summary>
+    static bool TryReadFloat(JsonElement el, out float value)
+    {
+        value = 0;
+        if (el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var d))
+        {
+            value = (float)d;
+            return true;
+        }
+        if (el.ValueKind == JsonValueKind.String)
+        {
+            var s = el.GetString();
+            if (!string.IsNullOrWhiteSpace(s) &&
+                float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
+                return true;
+        }
+        return false;
+    }
+
+    static bool TryReadBool(JsonElement el, out bool value)
+    {
+        value = false;
+        if (el.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            value = el.GetBoolean();
+            return true;
+        }
+        if (el.ValueKind == JsonValueKind.String)
+        {
+            var s = el.GetString();
+            if (bool.TryParse(s, out value)) return true;
+            if (string.Equals(s, "1", StringComparison.Ordinal)) { value = true; return true; }
+            if (string.Equals(s, "0", StringComparison.Ordinal)) { value = false; return true; }
+        }
+        if (el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var d))
+        {
+            value = d != 0;
+            return true;
+        }
+        return false;
+    }
+
+    static float ReadFloatProp(JsonElement el, string name, float fallback = 0)
+    {
+        if (!el.TryGetProperty(name, out var pe) &&
+            !el.TryGetProperty(char.ToLowerInvariant(name[0]) + name[1..], out pe))
+            return fallback;
+        return TryReadFloat(pe, out var f) ? f : fallback;
+    }
+
     static Vector2 ReadVec2(JsonElement el)
     {
-        float x = el.TryGetProperty("X", out var xe) ? xe.GetSingle() : 0;
-        float y = el.TryGetProperty("Y", out var ye) ? ye.GetSingle() : 0;
-        return new Vector2(x, y);
+        if (el.ValueKind == JsonValueKind.String)
+        {
+            // "x,y" fallback
+            var parts = (el.GetString() ?? "").Split(',', StringSplitOptions.TrimEntries);
+            float x = parts.Length > 0 && float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var px) ? px : 0;
+            float y = parts.Length > 1 && float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var py) ? py : 0;
+            return new Vector2(x, y);
+        }
+        return new Vector2(ReadFloatProp(el, "X"), ReadFloatProp(el, "Y"));
     }
 
     static Vector3 ReadVec3(JsonElement el)
     {
-        float x = el.TryGetProperty("X", out var xe) ? xe.GetSingle() : 0;
-        float y = el.TryGetProperty("Y", out var ye) ? ye.GetSingle() : 0;
-        float z = el.TryGetProperty("Z", out var ze) ? ze.GetSingle() : 0;
-        return new Vector3(x, y, z);
+        if (el.ValueKind == JsonValueKind.String)
+        {
+            var parts = (el.GetString() ?? "").Split(',', StringSplitOptions.TrimEntries);
+            float x = parts.Length > 0 && float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var px) ? px : 0;
+            float y = parts.Length > 1 && float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var py) ? py : 0;
+            float z = parts.Length > 2 && float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var pz) ? pz : 0;
+            return new Vector3(x, y, z);
+        }
+        return new Vector3(ReadFloatProp(el, "X"), ReadFloatProp(el, "Y"), ReadFloatProp(el, "Z"));
     }
 
     static Vector4 ReadVec4(JsonElement el)
     {
-        float x = el.TryGetProperty("X", out var xe) ? xe.GetSingle() : 0;
-        float y = el.TryGetProperty("Y", out var ye) ? ye.GetSingle() : 0;
-        float z = el.TryGetProperty("Z", out var ze) ? ze.GetSingle() : 0;
-        float w = el.TryGetProperty("W", out var we) ? we.GetSingle() : 1;
-        return new Vector4(x, y, z, w);
+        if (el.ValueKind == JsonValueKind.String)
+        {
+            var parts = (el.GetString() ?? "").Split(',', StringSplitOptions.TrimEntries);
+            float x = parts.Length > 0 && float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var px) ? px : 0;
+            float y = parts.Length > 1 && float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var py) ? py : 0;
+            float z = parts.Length > 2 && float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var pz) ? pz : 0;
+            float w = parts.Length > 3 && float.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var pw) ? pw : 1;
+            return new Vector4(x, y, z, w);
+        }
+        return new Vector4(
+            ReadFloatProp(el, "X"),
+            ReadFloatProp(el, "Y"),
+            ReadFloatProp(el, "Z"),
+            ReadFloatProp(el, "W", 1));
     }
 
     public void RebuildSchemaFrom(RlClassType type)
@@ -194,10 +270,16 @@ public sealed class RlScriptProperties
         if (string.IsNullOrEmpty(simple) ||
             simple is "float" or "double" or "int" or "number")
         {
-            // Untyped mut fields with numeric init still show as float when named conventionally;
-            // untyped defaults to float for editor (common for spinSpeed etc.)
-            if (string.IsNullOrEmpty(simple))
-                return new RlExposedField { Name = name, Kind = RlExposedKind.Float, IsMut = isMut };
+            // Untyped `mut TopNode = null` must not become Float — scene bags store ref_node ids.
+            if (string.IsNullOrEmpty(simple) && LooksLikeNodeRefName(name))
+            {
+                // GraphNode filter — lids/markers are often TransformNode, not GameNode.
+                return new RlExposedField
+                {
+                    Name = name, Kind = RlExposedKind.NodeRef, NodeClassFilter = "GraphNode", IsMut = isMut
+                };
+            }
+            // Untyped mut fields otherwise default to float (spinSpeed, Amount, …).
             return new RlExposedField { Name = name, Kind = RlExposedKind.Float, IsMut = isMut };
         }
 
@@ -228,6 +310,12 @@ public sealed class RlScriptProperties
         && char.IsUpper(simple[0])
         && simple is not ("Vec2" or "Vec3" or "Vec4" or "Matrix3" or "Matrix4");
 
+    /// <summary>Untyped fields that are almost always GraphNode refs in scene props.</summary>
+    static bool LooksLikeNodeRefName(string name) =>
+        name.EndsWith("Node", StringComparison.Ordinal)
+        || name.EndsWith("Ref", StringComparison.Ordinal)
+        || name is "Owner" or "Target" or "Area" or "Speaker" or "Recipient" or "Item";
+
     static object? DefaultValue(RlExposedField f) => f.Kind switch
     {
         RlExposedKind.Float => 0f,
@@ -255,9 +343,35 @@ public sealed class RlScriptProperties
             _nodeRefIds.Remove(name);
     }
 
+    /// <summary>
+    /// True when a NodeRef still has a stable-id but no live <see cref="GraphNode"/> in
+    /// <see cref="_values"/> — CallRl must Resolve before Push. Once resolved, hot
+    /// UpdateInteraction can skip the DFS FindNodeByStableId every frame.
+    /// </summary>
+    public bool NeedsNodeRefResolve
+    {
+        get
+        {
+            if (_nodeRefResolveAttempts >= 90)
+                return false;
+            for (int i = 0; i < _schema.Count; i++)
+            {
+                var exposed = _schema[i];
+                if (exposed.Kind != RlExposedKind.NodeRef)
+                    continue;
+                if (_values.TryGetValue(exposed.Name, out var existing) && existing is GraphNode)
+                    continue;
+                if (_nodeRefIds.TryGetValue(exposed.Name, out var id) && !string.IsNullOrEmpty(id))
+                    return true;
+            }
+            return false;
+        }
+    }
+
     public void ResolveNodeRefs(GameGraph? graph)
     {
         if (graph == null) return;
+        bool pending = false;
         foreach (var field in _schema)
         {
             if (field.Kind != RlExposedKind.NodeRef) continue;
@@ -268,17 +382,27 @@ public sealed class RlScriptProperties
             var node = SceneSerializer.FindNodeByStableId(graph, id);
             if (node != null)
                 _values[field.Name] = node;
+            else
+                pending = true;
         }
+        if (pending)
+            _nodeRefResolveAttempts++;
+        else
+            _nodeRefResolveAttempts = 0;
     }
 
     public static bool IsRlClassOrSubclass(GraphNode? node, string? classFilter)
     {
         if (node == null || string.IsNullOrEmpty(classFilter))
             return false;
+        if (string.Equals(classFilter, "GraphNode", StringComparison.Ordinal))
+            return true;
         if (string.Equals(classFilter, "GameNode", StringComparison.Ordinal))
             return node is GameNode;
         if (string.Equals(classFilter, "FPSController", StringComparison.Ordinal))
             return node is FPSController;
+        if (string.Equals(classFilter, "TransformNode", StringComparison.Ordinal))
+            return node is TransformNode;
 
         string? className = null;
         if (node is RlFpsController rlFps)
@@ -327,22 +451,17 @@ public sealed class RlScriptProperties
                     instance.Fields[field.Name] = RlValue.FromString(val?.ToString() ?? "");
                     break;
                 case RlExposedKind.Vec2:
+                    // Null host value must not wipe RL field initializers (e.g. OpenEulerDegrees).
                     if (val is Vector2 v2)
                         instance.Fields[field.Name] = MakeVec("Vec2", v2.X, v2.Y);
-                    else
-                        instance.Fields[field.Name] = RlValue.Null;
                     break;
                 case RlExposedKind.Vec3:
                     if (val is Vector3 v3)
                         instance.Fields[field.Name] = MakeVec("Vec3", v3.X, v3.Y, v3.Z);
-                    else
-                        instance.Fields[field.Name] = RlValue.Null;
                     break;
                 case RlExposedKind.Vec4:
                     if (val is Vector4 v4)
                         instance.Fields[field.Name] = MakeVec("Vec4", v4.X, v4.Y, v4.Z, v4.W);
-                    else
-                        instance.Fields[field.Name] = RlValue.Null;
                     break;
                 case RlExposedKind.NodeRef:
                     if (val is RlFpsController otherFps && otherFps.EnsureBound() && otherFps.TryGetInstance(out var fpsInst))
@@ -358,21 +477,37 @@ public sealed class RlScriptProperties
                         instance.Fields[field.Name] = RlValue.FromObject(otherInst);
                     }
                     else if (val is GraphNode gn)
+                    {
+                        // Reuse proxy when Host already matches — avoids per-frame RlObject alloc.
+                        if (instance.Fields.TryGetValue(field.Name, out var existingProxy)
+                            && existingProxy.Kind == RlValueKind.Object
+                            && ReferenceEquals(existingProxy.AsObject()?.Host, gn))
+                            break;
                         instance.Fields[field.Name] = MakeNodeProxy(gn);
+                    }
                     else
+                    {
+                        // Do not wipe a live EnsureLidRef / EnsureClimbRefs assignment.
+                        if (instance.Fields.TryGetValue(field.Name, out var keep)
+                            && keep.Kind == RlValueKind.Object
+                            && keep.AsObject()?.Host is GraphNode)
+                            break;
                         instance.Fields[field.Name] = RlValue.Null;
+                    }
                     break;
             }
         }
     }
 
-    /// <summary>Pull scalar/vector fields back from RL after a call (node refs stay host-owned).</summary>
+    /// <summary>
+    /// Pull mirrored fields back from RL after a call. NodeRefs are taken from proxy Host
+    /// so EnsureLidRef / EnsureClimbRefs persist across the next PushToInstance.
+    /// </summary>
     public void PullFromInstance(RlObject? instance)
     {
         if (instance == null) return;
         foreach (var field in _schema)
         {
-            if (field.Kind == RlExposedKind.NodeRef) continue;
             if (!instance.Fields.TryGetValue(field.Name, out var rv)) continue;
 
             switch (field.Kind)
@@ -394,6 +529,20 @@ public sealed class RlScriptProperties
                     break;
                 case RlExposedKind.Vec4 when rv.Kind == RlValueKind.Object:
                     _values[field.Name] = ReadRlVec4(rv.AsObject());
+                    break;
+                case RlExposedKind.NodeRef:
+                    if (rv.Kind == RlValueKind.Object
+                        && rv.AsObject()?.Host is GraphNode gn)
+                    {
+                        gn.EnsureStableId();
+                        _values[field.Name] = gn;
+                        _nodeRefIds[field.Name] = gn.StableId;
+                    }
+                    else if (rv.Kind == RlValueKind.Null)
+                    {
+                        _values[field.Name] = null;
+                        _nodeRefIds.Remove(field.Name);
+                    }
                     break;
             }
         }

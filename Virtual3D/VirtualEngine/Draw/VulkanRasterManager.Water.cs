@@ -455,7 +455,7 @@ namespace Virtual3D.Draw
 
                 InitWaterPlanarPipeline();
                 _waterReady = true;
-                Console.WriteLine("[VulkanRasterManager] Water pipeline ready (planar reflect/refract frames)");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VulkanRasterManager] Water pipeline ready (planar reflect/refract frames)");
             }
             catch (Exception ex)
             {
@@ -1275,7 +1275,7 @@ namespace Virtual3D.Draw
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[VulkanRaster] Water surfaces skipped: {ex.Message}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRaster] Water surfaces skipped: {ex.Message}");
             }
         }
     }

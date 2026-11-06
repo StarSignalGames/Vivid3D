@@ -1,21 +1,27 @@
 using System.ComponentModel;
+using System.Text.Json;
 using ResonanceLang.Runtime;
+using Virtual3D.Core;
 using Virtual3D.UI;
-using Virtual3D.World;
+using VirtualEngine.Resonance;
 
 namespace Virtual3D.World;
 
 /// <summary>
-/// C# host for Resonance <c>class … &lt; NodeInteraction</c>.
-/// Play-mode <b>E</b> still routes through <see cref="Clicked"/> via NodeInteractionSystem.
+/// C# host for Resonance <c>class … &lt; NodeInteraction</c> / <c>C[NodeInteraction]</c>.
+/// Play-mode <b>E</b> routes through <see cref="Clicked"/> via NodeInteractionSystem.
 /// </summary>
-public class RlNodeInteraction : NodeInteraction
+public class RlNodeInteraction : NodeInteraction, IRlClrBaseHost
 {
     RlObject? _instance;
     bool _bound;
     int _bindGeneration = -1;
     string _scriptPath = "";
     string _className = "";
+    string _scriptPropsJson = "{}";
+    bool _schemaReady;
+    int _clrBaseDepth;
+    readonly RlScriptProperties _props = new();
 
     public RlNodeInteraction()
     {
@@ -23,16 +29,18 @@ public class RlNodeInteraction : NodeInteraction
         Category = "Resonance";
     }
 
+    public RlScriptProperties ScriptProperties => _props;
+
+    bool IRlClrBaseHost.IsInClrBaseDispatch => _clrBaseDepth > 0;
+    void IRlClrBaseHost.EnterClrBaseDispatch() => _clrBaseDepth++;
+    void IRlClrBaseHost.ExitClrBaseDispatch() => _clrBaseDepth = Math.Max(0, _clrBaseDepth - 1);
+
     [ShowInEditor]
     [Category("Resonance")]
     public string ScriptPath
     {
         get => _scriptPath;
-        set
-        {
-            _scriptPath = value ?? "";
-            InvalidateBind();
-        }
+        set { _scriptPath = value ?? ""; InvalidateBind(); }
     }
 
     [ShowInEditor]
@@ -40,10 +48,53 @@ public class RlNodeInteraction : NodeInteraction
     public string ClassName
     {
         get => _className;
+        set { _className = value ?? ""; InvalidateBind(); }
+    }
+
+    [Browsable(false)]
+    public string ScriptPropsJson
+    {
+        get
+        {
+            if (_schemaReady)
+                _scriptPropsJson = _props.ToJson();
+            return _scriptPropsJson;
+        }
         set
         {
-            _className = value ?? "";
-            InvalidateBind();
+            _scriptPropsJson = string.IsNullOrWhiteSpace(value) ? "{}" : value;
+            _props.LoadJson(_scriptPropsJson);
+        }
+    }
+
+    /// <summary>Merge scene Property bag into ScriptPropsJson (Axis, Amount, TopNode refs, …).</summary>
+    public void ApplyScenePropertyBag(Dictionary<string, object?>? bag)
+    {
+        if (bag == null || bag.Count == 0)
+            return;
+        try
+        {
+            var filtered = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var (k, v) in bag)
+            {
+                if (k is "Name" or "IsActive" or "ScriptPath" or "ClassName" or "ScriptPropsJson")
+                    continue;
+                filtered[k] = v;
+            }
+            if (filtered.Count == 0)
+                return;
+            var json = JsonSerializer.Serialize(filtered);
+            _scriptPropsJson = json;
+            _props.LoadJson(json);
+            if (_instance != null)
+            {
+                _props.ResolveNodeRefs(Node?.Graph);
+                _props.PushToInstance(_instance, Node?.Graph);
+            }
+        }
+        catch (Exception ex)
+        {
+            EngineDiagnostics.PrintError($"[RlNodeInteraction] ApplyScenePropertyBag: {ex.Message}");
         }
     }
 
@@ -53,9 +104,9 @@ public class RlNodeInteraction : NodeInteraction
         _instance = null;
     }
 
-    bool EnsureBound()
+    public bool EnsureBound()
     {
-        var session = VirtualEngine.Resonance.ResonanceSession.Current;
+        var session = ResonanceSession.Current;
         if (_bound && _instance != null && _bindGeneration == session.RuntimeGeneration)
             return true;
         if (string.IsNullOrWhiteSpace(ScriptPath))
@@ -66,9 +117,8 @@ public class RlNodeInteraction : NodeInteraction
             : ClassName;
         if (!session.TryCreateInstance(ScriptPath, cls, out var instance, out var error))
         {
-            Virtual3D.Core.EngineDiagnostics.PrintError($"[RlNodeInteraction] {Name}: {error}");
+            EngineDiagnostics.PrintError($"[RlNodeInteraction] {Name}: {error}");
             _bound = false;
-            // Keep any prior _instance — Clicked/Detach may still be mid CallRl.
             return false;
         }
 
@@ -77,15 +127,43 @@ public class RlNodeInteraction : NodeInteraction
         _className = cls;
         _bound = true;
         _bindGeneration = session.RuntimeGeneration;
+        _props.RebuildSchemaFrom(instance.Type);
+        _props.LoadJson(_scriptPropsJson);
+        _schemaReady = true;
+        _props.ResolveNodeRefs(Node?.Graph);
+        _props.PushToInstance(instance, Node?.Graph);
         return true;
     }
 
     void CallRl(string method, params object[] args)
     {
-        if (!EnsureBound() || _instance == null) return;
+        if (!EnsureBound() || _instance == null)
+            return;
         var inst = _instance;
         inst.Host = this;
-        VirtualEngine.Resonance.ResonanceSession.Current.Call(Node, null, inst, method, args);
+        // UpdateInteraction is hot (every interactable × every frame). Never Push/Pull/
+        // FindNodeByStableId here — NeedsNodeRefResolve retries were walking NYBridge
+        // every tick and collapsing play to ~40fps. Refs resolve on EnsureBound/OnAttach/click.
+        bool hotTick = string.Equals(method, "UpdateInteraction", StringComparison.Ordinal);
+        try
+        {
+            if (!hotTick)
+            {
+                _props.ResolveNodeRefs(Node?.Graph);
+                _props.PushToInstance(inst, Node?.Graph);
+            }
+            ResonanceSession.Current.Call(Node, null, inst, method, args);
+        }
+        finally
+        {
+            if (!hotTick)
+            {
+                var live = _instance ?? inst;
+                _props.PullFromInstance(live);
+                if (_schemaReady)
+                    _scriptPropsJson = _props.ToJson();
+            }
+        }
     }
 
     public override void OnAttach()
@@ -102,37 +180,61 @@ public class RlNodeInteraction : NodeInteraction
 
     public override void UpdateInteraction(float dt)
     {
-        base.UpdateInteraction(dt);
+        if (_clrBaseDepth > 0)
+        {
+            base.UpdateInteraction(dt);
+            return;
+        }
         CallRl("UpdateInteraction", dt);
     }
 
     public override void Clicked()
     {
-        base.Clicked();
+        if (_clrBaseDepth > 0)
+        {
+            base.Clicked();
+            return;
+        }
         CallRl("Clicked");
     }
 
     public override void DoubleClicked()
     {
-        base.DoubleClicked();
+        if (_clrBaseDepth > 0)
+        {
+            base.DoubleClicked();
+            return;
+        }
         CallRl("DoubleClicked");
     }
 
     public override void Used()
     {
-        base.Used();
+        if (_clrBaseDepth > 0)
+        {
+            base.Used();
+            return;
+        }
         CallRl("Used");
     }
 
     public override void Entered()
     {
-        base.Entered();
+        if (_clrBaseDepth > 0)
+        {
+            base.Entered();
+            return;
+        }
         CallRl("Entered");
     }
 
     public override void Left()
     {
-        base.Left();
+        if (_clrBaseDepth > 0)
+        {
+            base.Left();
+            return;
+        }
         CallRl("Left");
     }
 }

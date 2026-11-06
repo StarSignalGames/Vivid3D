@@ -476,27 +476,7 @@ namespace Virtual3D.Draw
 
             double sec = (now - _psLogStamp) / (double)Stopwatch.Frequency;
             double frames = Math.Max(_psFrames, 1);
-            Console.WriteLine(
-                $"[PointShadow] {sec:0.0}s frames={_psFrames} " +
-                $"staticFaces/frame={_psStaticFaces / frames:0.00} " +
-                $"dynamicFaces/frame={_psDynamicFaces / frames:0.00} " +
-                $"bruteFaces/frame={_psBruteFaces / frames:0.00} " +
-                $"dirRedraws/frame={_psDirRedraws / frames:0.00} " +
-                $"spotRedraws/frame={_psSpotRedraws / frames:0.00} " +
-                $"skipped/frame={_psSkipped / frames:0.00} " +
-                $"draws/frame={_psDraws / frames:0.0} " +
-                $"tris/frame={(_psIndices / 3.0) / frames:0}");
-            Console.WriteLine(
-                $"[PointShadow] dirty faces in window: static first={_psStaticFirst} light={_psStaticLight} casters={_psStaticCaster} | " +
-                $"dynamic first={_psDynFirst} light={_psDynLight} casters={_psDynCaster}");
-            Console.WriteLine(
-                $"[PointShadow] last frame caster-faces static={_psLastStaticCasterFaces} dynamic={_psLastDynamicCasterFaces} " +
-                $"vsm={UseVirtualShadowMaps}");
-            if (_psLights.Length == 0)
-                Console.WriteLine("[PointShadow] no shadow-casting lights");
-            else
-                Console.Write(_psLights.ToString());
-
+            // Periodic PointShadow console report removed (no current use). Counters still reset below.
             _psLogStamp = now;
             _psFrames = 0;
             _psStaticFaces = 0;

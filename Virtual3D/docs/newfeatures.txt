@@ -1,3 +1,6 @@
+11/2026 - ResonanceLang: while, static fields/funcs, module bindings, soft ui/end/!, bare Name= fields, unary !
+11/2026 - Resonance: RlState/RlGameState + GetState .rl prefer; UISerializer .ui Type → RlUIControl; HostBridge params + InvokeRl returns
+11/2026 - Resonance hosts: RlHudBase, RlUIControl, RlInGameUI, RlGameGlobal, RlCustomEvent; SceneHud + interaction/component RL resolve; dorment/ skip
 11/2026 - ResonanceLang VS Code/Cursor extension + ResonanceLsp (diagnostics, completions, hover, outline, go-to-def); pack.ps1 → VSIX
 11/2026 - Mesh.CreateGrid / PrefabGen.CreateGrid + Create > Grid primitive
 11/2026 - Resonance GClass/GStruct: Vulkan compute from GProcess + helpers; CPU fallback; Wave demo

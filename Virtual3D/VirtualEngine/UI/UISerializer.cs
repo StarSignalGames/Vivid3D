@@ -68,11 +68,11 @@ namespace Virtual3D.UI
                     scale = axialScale;
                     centeringOffset = Vector2.Zero;
 
-                    Console.WriteLine($"[UISerializer] Applying UI scale (axial {axialScale}) (Ref: {refRes}, Target: {targetResolution})");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[UISerializer] Applying UI scale (axial {axialScale}) (Ref: {refRes}, Target: {targetResolution})");
                 }
                 else
                 {
-                    Console.WriteLine($"[UISerializer] Applying UI scale {scale} (Ref: {refRes}, Target: {targetResolution})");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[UISerializer] Applying UI scale {scale} (Ref: {refRes}, Target: {targetResolution})");
                 }
 
                 var roots = DeserializeControlsRecursive(data.Roots, scale, axialScale, centeringOffset, refRes, targetResolution, true, targetResolution ?? refRes, refRes);
@@ -163,10 +163,51 @@ namespace Virtual3D.UI
             foreach (var data in controls)
             {
                 Type? type = null;
-                foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+                string typeKey = data.Type ?? "";
+                // Short name "RlUIControl" or full name
+                if (typeKey == "RlUIControl" || typeKey.EndsWith(".RlUIControl", StringComparison.Ordinal))
+                    type = typeof(Virtual3D.World.RlUIControl);
+                else
                 {
-                    type = assembly.GetType(data.Type);
-                    if (type != null) break;
+                    foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        type = assembly.GetType(data.Type);
+                        if (type != null) break;
+                        // Also try simple name match
+                        if (!typeKey.Contains('.'))
+                        {
+                            foreach (var t in assembly.GetTypes())
+                            {
+                                if (t.Name == typeKey && typeof(UIControl).IsAssignableFrom(t))
+                                {
+                                    type = t;
+                                    break;
+                                }
+                            }
+                            if (type != null) break;
+                        }
+                    }
+                }
+
+                // Resonance: RL UIControl class by simple Type name (GameConv.ui, custom chrome).
+                if (type == null && !string.IsNullOrEmpty(typeKey) && !typeKey.Contains('.'))
+                {
+                    try
+                    {
+                        var session = VirtualEngine.Resonance.ResonanceSession.Current;
+                        if (session.TryFindScriptForClass(typeKey, out _, out _) &&
+                            session.IsRlClassOfKind(typeKey, "UIControl"))
+                            type = typeof(Virtual3D.World.RlUIControl);
+                    }
+                    catch { /* best-effort */ }
+                }
+
+                // Resonance: Type is an RL class name with ScriptPath in properties (or discover by class).
+                if (type == null &&
+                    data.Properties != null &&
+                    (data.Properties.ContainsKey("ScriptPath") || data.Properties.ContainsKey("ClassName")))
+                {
+                    type = typeof(Virtual3D.World.RlUIControl);
                 }
 
                 if (type == null)
@@ -210,6 +251,27 @@ namespace Virtual3D.UI
                                     $"[UISerializer] Failed to set {type.Name}.{prop.Name}: {ex.Message}");
                             }
                         }
+                    }
+
+                    // If Type was an RL class name, bind ScriptPath/ClassName.
+                    if (control is Virtual3D.World.RlUIControl rlCtrl)
+                    {
+                        if (string.IsNullOrWhiteSpace(rlCtrl.ClassName) &&
+                            !typeKey.Contains('.') &&
+                            typeKey != "RlUIControl")
+                            rlCtrl.ClassName = typeKey;
+                        if (string.IsNullOrWhiteSpace(rlCtrl.ScriptPath) &&
+                            !string.IsNullOrWhiteSpace(rlCtrl.ClassName))
+                        {
+                            try
+                            {
+                                var session = VirtualEngine.Resonance.ResonanceSession.Current;
+                                if (session.TryFindScriptForClass(rlCtrl.ClassName, out var path, out _))
+                                    rlCtrl.ScriptPath = path;
+                            }
+                            catch { /* best-effort */ }
+                        }
+                        rlCtrl.EnsureBound();
                     }
 
                     // .ui layouts (menus, HUDs, game chrome) always stay in-display.

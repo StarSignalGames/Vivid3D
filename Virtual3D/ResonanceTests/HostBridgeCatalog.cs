@@ -1,4 +1,4 @@
-using OpenTK.Mathematics;
+﻿using OpenTK.Mathematics;
 using ResonanceLang;
 using ResonanceLang.Compile;
 using ResonanceLang.Reflection;
@@ -10,7 +10,7 @@ using VirtualEngine.Resonance;
 namespace ResonanceTests;
 
 /// <summary>
-/// Section 4 — CsReflectBridge / this+host / foreach host IEnumerable / RlReflect.
+/// Section 4 â€” CsReflectBridge / this+host / foreach host IEnumerable / RlReflect.
 /// These need a live C# host; plain <c>rt.Run</c> alone is not enough.
 /// </summary>
 public static class HostBridgeCatalog
@@ -23,19 +23,75 @@ public static class HostBridgeCatalog
         new("HostMethodsTags", "Move / LookAt / AddTag / HasTag from bridge TryInvoke", TestHostMethods),
         new("ThisOnRlGameNode", "this.Position / this.Move on bound RlGameNode script", TestThisOnRlGameNode),
         new("HostChildrenForeach", "foreach over this.Children (any C# IEnumerable)", TestHostChildrenForeach),
-        new("HostListProperty", "Custom List&lt;float&gt; host property → Sequence foreach", TestHostListProperty),
+        new("HostListProperty", "Custom List&lt;float&gt; host property â†’ Sequence foreach", TestHostListProperty),
         new("RlReflectAnalyze", "RlReflect completions + Analyze diagnostics API", TestRlReflect),
         new("UnqualifiedHostCall", "Unqualified Move/AddTag resolve via HostBridge", TestUnqualifiedCalls),
-        new("AotCompileMethods", "AST→CLR compile Update/peer; PreferCompiled dispatch", TestAotCompileMethods),
-        new("GClassWaveCpu", "GClass Wave Process CPU fallback (sin height)", TestGClassWaveCpu),
+        new("AotCompileMethods", "ASTâ†’CLR compile Update/peer; PreferCompiled dispatch", TestAotCompileMethods),
+        new("GClassCpu", "GClass Process on CPU (forced); no fallback without a GPU", TestGClassCpu),
+        new("GClassGpu", "GClass Process on GPU (headless Vulkan); no CPU fallback", TestGClassGpu),
+        new("TypedPathBench", "Typed struct/class arithmetic: typed vs dynamic timing", TestTypedPathBench),
+        new("WaveFrameBench", "Wave demo per-frame cost: Process and list-to-mesh conversion", TestWaveFrameBench),
+        new("RlGeneralBench", "General RL operation costs: calls, fields, lists, strings, host calls", TestRlGeneralBench),
     ];
 
-    static int TestGClassWaveCpu()
+    static int TestRlGeneralBench()
     {
         try
         {
-            ResonanceTests.Language.GClassWaveCpu.Run();
-            return Pass("Wave.Process CPU");
+            ResonanceTests.Language.RlGeneralBench.Run();
+            return Pass("general RL bench");
+        }
+        catch (Exception ex)
+        {
+            return Fail(ex.Message);
+        }
+    }
+
+    static int TestWaveFrameBench()
+    {
+        try
+        {
+            ResonanceTests.Language.WaveFrameBench.Run();
+            return Pass("wave frame bench");
+        }
+        catch (Exception ex)
+        {
+            return Fail(ex.Message);
+        }
+    }
+
+    static int TestGClassCpu()
+    {
+        try
+        {
+            ResonanceTests.Language.GClassCpuTests.Run();
+            return Pass("GClass CPU");
+        }
+        catch (Exception ex)
+        {
+            return Fail(ex.Message);
+        }
+    }
+
+    static int TestGClassGpu()
+    {
+        try
+        {
+            ResonanceTests.Language.GClassGpuTests.Run();
+            return Pass("GClass GPU");
+        }
+        catch (Exception ex)
+        {
+            return Fail(ex.Message);
+        }
+    }
+
+    static int TestTypedPathBench()
+    {
+        try
+        {
+            ResonanceTests.Language.StructTypedBench.Run();
+            return Pass("typed path bench");
         }
         catch (Exception ex)
         {

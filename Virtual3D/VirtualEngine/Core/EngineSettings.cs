@@ -153,7 +153,7 @@ namespace Virtual3D.Core
             DeviceLocalHeapBytes = deviceLocalHeapBytes;
             MsaaSampleMask = msaaSampleMask <= 0 ? 1 : msaaSampleMask;
             IsCaptured = true;
-            Console.WriteLine(
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                 $"[GpuGraphicsCaps] 2D={MaxImageDimension2D}, Cube={MaxImageDimensionCube}, " +
                 $"DeviceLocal={DeviceLocalHeapBytes / (1024ul * 1024ul)} MiB, MSAA=0x{MsaaSampleMask:X}, " +
                 $"Ultra→ dir={ResolvedDirectionalPixels(ShadowQuality.Ultra)} " +
@@ -366,6 +366,31 @@ namespace Virtual3D.Core
         private GameRenderer.InstanceCullMode _instanceCullMode = GameRenderer.InstanceCullMode.GpuBvhCull;
         private bool _enableOcclusionCulling = true;
         private bool _softShadowUmbraFloor;
+        private bool _guiProfile;
+        private bool _playHud = true;
+        private string _hudHidden = "";
+
+        /// <summary>
+        /// True when a HUD element is listed in Engine settings → Diagnostics → Hidden HUD elements.
+        /// Diagnostic only: hidden elements are not drawn, but their scripts still update.
+        /// </summary>
+        public static bool HudElementHidden(string? name)
+        {
+            var list = Current?._hudHidden;
+            if (string.IsNullOrEmpty(list) || string.IsNullOrEmpty(name))
+                return false;
+            foreach (var part in list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                if (string.Equals(part, name, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            return false;
+        }
+
+        /// <summary>True when the GUI frame profiler is enabled (Engine settings → Diagnostics).</summary>
+        public static bool GuiProfileEnabled => Current != null && Current._guiProfile;
+
+
+        /// <summary>True when the play HUD should be drawn (Engine settings → Diagnostics). Defaults to on.</summary>
+        public static bool PlayHudEnabled => Current == null || Current._playHud;
 
         [ShowInEditor]
         [Category("Graphics")]
@@ -706,6 +731,58 @@ namespace Virtual3D.Core
         }
 
         [ShowInEditor]
+        [Category("Diagnostics")]
+        [DisplayName("Play HUD")]
+        [Description("Draws the in-game HUD during play. Turn off to compare frame rate with and without it.")]
+        public bool PlayHud
+        {
+            get => _playHud;
+            set
+            {
+                if (_playHud == value)
+                    return;
+                _playHud = value;
+                if (!_suppressNotify)
+                    Save();
+            }
+        }
+
+        [ShowInEditor]
+        [Category("Diagnostics")]
+        [DisplayName("Hidden HUD elements")]
+        [Description("Comma-separated HUD element names not to draw during play (e.g. HudRadar,QuickSlots). Diagnostic only.")]
+        public string HudHidden
+        {
+            get => _hudHidden;
+            set
+            {
+                value ??= "";
+                if (_hudHidden == value)
+                    return;
+                _hudHidden = value;
+                if (!_suppressNotify)
+                    Save();
+            }
+        }
+
+        [ShowInEditor]
+        [Category("Diagnostics")]
+        [DisplayName("GUI Profiler")]
+        [Description("Prints HUD/menu timing every 300 frames to the console: build time, draw flushes, and fps.")]
+        public bool GuiProfile
+        {
+            get => _guiProfile;
+            set
+            {
+                if (_guiProfile == value)
+                    return;
+                _guiProfile = value;
+                if (!_suppressNotify)
+                    Save();
+            }
+        }
+
+        [ShowInEditor]
         [Category("Lighting")]
         [DisplayName("Soft Shadow Umbra Floor")]
         [Description("When on, deep cast shadows keep ~12% of the light. Off (default) = fully black umbras.")]
@@ -764,7 +841,7 @@ namespace Virtual3D.Core
 
             if (!GpuGraphicsCaps.SupportsGraphicsPreset(preset))
             {
-                Console.WriteLine(
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                     $"[EngineSettings] Graphics preset {preset} not supported by GPU — keeping current settings.");
                 return;
             }
@@ -799,7 +876,7 @@ namespace Virtual3D.Core
             if (previousTex != _textureQuality)
                 RebuildTextures();
             Changed?.Invoke();
-            Console.WriteLine(
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                 $"[EngineSettings] Graphics preset → {_graphicsPreset} " +
                 $"(Tex={_textureQuality}, Shader={_shaderQuality}, Shadow={_shadowQuality}, " +
                 $"AI={_aiScaling}, Scale={_renderScale:0.##}, Bloom={_bloomQuality}, " +
@@ -816,7 +893,7 @@ namespace Virtual3D.Core
             if (!GpuGraphicsCaps.SupportsShadowQuality(Current._shadowQuality))
             {
                 ShadowQuality next = GpuGraphicsCaps.HighestSupportedShadowQuality();
-                Console.WriteLine(
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                     $"[EngineSettings] ShadowQuality {Current._shadowQuality} unsupported → {next}");
                 Current._shadowQuality = next;
             }
@@ -1285,7 +1362,7 @@ namespace Virtual3D.Core
             ApplyCulling();
             ApplyLighting();
             TryApplyResolution();
-            Console.WriteLine(
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                 $"[EngineSettings] First-run seed → Tex={Current._textureQuality}, Shader={Current._shaderQuality}, " +
                 $"Shadow={Current._shadowQuality}, AI={Current._aiScaling}, Scale={Current._renderScale:0.##}, " +
                 $"Bloom={Current._bloomQuality}, Flare={Current._lensFlareQuality}, Vol={Current._volumetricLighting}, " +
@@ -1321,7 +1398,7 @@ namespace Virtual3D.Core
 
                 GameManager.Renderer?.Resize(w, h);
                 GameManager.ScreenSize = new Vector2(w, h);
-                Console.WriteLine($"[EngineSettings] Applied GamePlayer resolution {w}x{h}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EngineSettings] Applied GamePlayer resolution {w}x{h}");
             }
             catch (Exception ex)
             {
@@ -1632,6 +1709,9 @@ namespace Virtual3D.Core
                 Current._instanceCullMode = NormalizeCullMode(dto.InstanceCullMode, dto.EnableGpuBvhCull);
                 Current._enableOcclusionCulling = dto.EnableOcclusionCulling ?? true;
                 Current._softShadowUmbraFloor = dto.SoftShadowUmbraFloor ?? false;
+                Current._guiProfile = dto.GuiProfile ?? false;
+                Current._playHud = dto.PlayHud ?? true;
+                Current._hudHidden = dto.HudHidden ?? "";
                 if (Current._graphicsPreset != GraphicsPreset.Custom
                     && !Current.MatchesGraphicsPreset(Current._graphicsPreset))
                     Current._graphicsPreset = GraphicsPreset.Custom;
@@ -1644,7 +1724,7 @@ namespace Virtual3D.Core
                     ApplyCulling();
                     ApplyLighting();
                 }
-                Console.WriteLine(
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                     $"[EngineSettings] Loaded Preset={Current._graphicsPreset}, TextureQuality={Current._textureQuality}, ShaderQuality={Current._shaderQuality}, " +
                     $"ShadowQuality={Current._shadowQuality}, AI={Current._aiScaling}, Scale={Current._renderScale:0.##}, " +
                     $"Bloom={Current._bloomQuality}, Flare={Current._lensFlareQuality}, Vol={Current._volumetricLighting}, " +
@@ -1696,7 +1776,7 @@ namespace Virtual3D.Core
             projectPath ??= ProjectInfo.CurrentProjectPath;
             if (string.IsNullOrWhiteSpace(projectPath) || !Directory.Exists(projectPath))
             {
-                Console.WriteLine("[EngineSettings] Save skipped — no project path.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EngineSettings] Save skipped — no project path.");
                 return;
             }
 
@@ -1724,11 +1804,14 @@ namespace Virtual3D.Core
                     InstanceCullMode = (int)Current._instanceCullMode,
                     EnableGpuBvhCull = Current._instanceCullMode == GameRenderer.InstanceCullMode.GpuBvhCull,
                     EnableOcclusionCulling = Current._enableOcclusionCulling,
-                    SoftShadowUmbraFloor = Current._softShadowUmbraFloor
+                    SoftShadowUmbraFloor = Current._softShadowUmbraFloor,
+                    GuiProfile = Current._guiProfile,
+                    PlayHud = Current._playHud,
+                    HudHidden = Current._hudHidden
                 };
                 string json = JsonSerializer.Serialize(dto, JsonOptions);
                 File.WriteAllText(path, json);
-                Console.WriteLine(
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                     $"[EngineSettings] Saved {path} (Preset={Current._graphicsPreset}, TextureQuality={Current._textureQuality}, " +
                     $"ShaderQuality={Current._shaderQuality}, ShadowQuality={Current._shadowQuality}, " +
                     $"AI={Current._aiScaling}, Scale={Current._renderScale:0.##}, " +
@@ -1813,6 +1896,12 @@ namespace Virtual3D.Core
             public bool? EnableOcclusionCulling { get; set; }
             /// <summary>Soft 12% umbra floor. Null = legacy (default off = hard black umbras).</summary>
             public bool? SoftShadowUmbraFloor { get; set; }
+            /// <summary>GUI frame profiler. Null = off.</summary>
+            public bool? GuiProfile { get; set; }
+            /// <summary>Play HUD drawn during play. Null = on.</summary>
+            public bool? PlayHud { get; set; }
+            /// <summary>Comma-separated HUD element names not drawn during play. Null = none.</summary>
+            public string? HudHidden { get; set; }
         }
     }
 }

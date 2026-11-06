@@ -11,6 +11,34 @@ namespace Virtual3D.Draw
     public class Font
     {
         private Tex2D _fontTexture;
+
+        // Opaque block reserved below the glyph area (texture rows H..H+3, columns 0..3). Solid UI
+        // rectangles sample it, so they use this font's texture and batch together with its text.
+        public const int WhiteBlockSize = 4;
+        public float WhiteUMin, WhiteUMax, WhiteVMin, WhiteVMax;
+        public Tex2D? AtlasTexture => _fontTexture;
+
+        /// <summary>Writes the opaque block. <paramref name="glyphH"/> is the glyph-area height (texture is glyphH + 4 rows).</summary>
+        private void SetupWhiteBlock(byte[] rgba, int glyphW, int glyphH)
+        {
+            for (int y = 0; y < WhiteBlockSize; y++)
+            {
+                for (int x = 0; x < WhiteBlockSize; x++)
+                {
+                    int d = ((glyphH + y) * glyphW + x) * 4;
+                    rgba[d + 0] = 255;
+                    rgba[d + 1] = 255;
+                    rgba[d + 2] = 255;
+                    rgba[d + 3] = 255;
+                }
+            }
+            float th = glyphH + WhiteBlockSize;
+            // Sample the middle 2x2 texels so bilinear filtering stays fully inside the block.
+            WhiteUMin = 1f / glyphW;
+            WhiteUMax = 3f / glyphW;
+            WhiteVMin = (glyphH + 1f) / th;
+            WhiteVMax = (glyphH + 3f) / th;
+        }
         private StbTrueType.stbtt_bakedchar[]? _cdata;
         private int _bitmapWidth = 512;
         private int _bitmapHeight = 512;
@@ -108,7 +136,7 @@ namespace Virtual3D.Draw
             Ascent = -minY;
             Height = maxY - minY;
 
-            byte[] rgba = new byte[_bitmapWidth * _bitmapHeight * 4];
+            byte[] rgba = new byte[_bitmapWidth * (_bitmapHeight + WhiteBlockSize) * 4];
             for (int i = 0; i < bitmap.Length; i++)
             {
                 rgba[i * 4 + 0] = 255;
@@ -116,9 +144,10 @@ namespace Virtual3D.Draw
                 rgba[i * 4 + 2] = 255;
                 rgba[i * 4 + 3] = bitmap[i];
             }
+            SetupWhiteBlock(rgba, _bitmapWidth, _bitmapHeight);
 
             // UI font atlas — no mip chain (was ~85 MB at 4096² with 13 mips).
-            _fontTexture = Tex2D.CreateUiIcon(_bitmapWidth, _bitmapHeight, rgba);
+            _fontTexture = Tex2D.CreateUiIcon(_bitmapWidth, _bitmapHeight + WhiteBlockSize, rgba);
         }
 
         /// <summary>
@@ -175,9 +204,10 @@ namespace Virtual3D.Draw
         {
             _bitmapWidth = AtlasInitialSize;
             _bitmapHeight = AtlasInitialSize;
-            _atlasRgba = new byte[_bitmapWidth * _bitmapHeight * 4];
+            _atlasRgba = new byte[_bitmapWidth * (_bitmapHeight + WhiteBlockSize) * 4];
             for (int i = 3; i < _atlasRgba.Length; i += 4)
                 _atlasRgba[i] = 0;
+            SetupWhiteBlock(_atlasRgba, _bitmapWidth, _bitmapHeight);
 
             _fontInfo = StbTrueType.CreateFont(ttfData, 0);
             if (_fontInfo.data == null)
@@ -191,7 +221,7 @@ namespace Virtual3D.Draw
             Ascent = _ascentUnscaled;
             Height = _ascentUnscaled - _descentUnscaled;
 
-            _fontTexture = Tex2D.CreateUiIcon(_bitmapWidth, _bitmapHeight, _atlasRgba);
+            _fontTexture = Tex2D.CreateUiIcon(_bitmapWidth, _bitmapHeight + WhiteBlockSize, _atlasRgba);
             PrewarmUnicodeGlyphs();
             FlushAtlasToGpu();
         }
@@ -641,13 +671,14 @@ namespace Virtual3D.Draw
 
             _bitmapWidth = newSize;
             _bitmapHeight = newSize;
-            _atlasRgba = new byte[_bitmapWidth * _bitmapHeight * 4];
+            _atlasRgba = new byte[_bitmapWidth * (_bitmapHeight + WhiteBlockSize) * 4];
+            SetupWhiteBlock(_atlasRgba, _bitmapWidth, _bitmapHeight);
             _atlasPenX = 0;
             _atlasPenY = 0;
             _atlasRowHeight = 0;
 
             _fontTexture.Dispose();
-            _fontTexture = Tex2D.CreateUiIcon(_bitmapWidth, _bitmapHeight, _atlasRgba);
+            _fontTexture = Tex2D.CreateUiIcon(_bitmapWidth, _bitmapHeight + WhiteBlockSize, _atlasRgba);
 
             foreach (var kv in oldGlyphs)
                 RasterizeGlyph(kv.Key, deferGpuUpload: true);

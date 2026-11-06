@@ -102,7 +102,7 @@ namespace Virtual3D.Draw
 
             if (!_loggedNativeVis)
             {
-                Console.WriteLine("[VirtualRender] vis-buffer pass is recording in C++.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VirtualRender] vis-buffer pass is recording in C++.");
                 _loggedNativeVis = true;
             }
             return true;
@@ -185,7 +185,7 @@ namespace Virtual3D.Draw
 
             if (!_loggedNativeResolve)
             {
-                Console.WriteLine("[VirtualRender] resolve pass is recording in C++.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VirtualRender] resolve pass is recording in C++.");
                 _loggedNativeResolve = true;
             }
             return true;

@@ -17,7 +17,7 @@ namespace Virtual3D.Graphs
         
         public static void Initialize()
         {
-            Console.WriteLine("[LogicLibraryManager] Initializing Logic Function Libraries...");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[LogicLibraryManager] Initializing Logic Function Libraries...");
             
             // 1. Clear existing dynamic nodes and cache
             NodeRegistry.ClearDynamicNodes();
@@ -39,7 +39,7 @@ namespace Virtual3D.Graphs
                 if (VirtualInstall.IsPathUnderProtectedInstall(libsDir)
                     || VirtualInstall.IsPathUnderProtectedInstall(projectPath))
                 {
-                    Console.WriteLine(
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                         $"[LogicLibraryManager] Skipping library create under protected path: {libsDir}");
                     _isLoaded = true;
                     return;
@@ -48,7 +48,7 @@ namespace Virtual3D.Graphs
                 try
                 {
                     Directory.CreateDirectory(libsDir);
-                    Console.WriteLine($"[LogicLibraryManager] Created library directory: {libsDir}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[LogicLibraryManager] Created library directory: {libsDir}");
                 }
                 catch (Exception ex)
                 {
@@ -97,7 +97,7 @@ namespace Virtual3D.Graphs
                             
                             NodeRegistry.RegisterDynamicNode(category, $"{libName}.{funcName}", $"Call function {funcName} from library {libName}.", dynamicData);
                             
-                            Console.WriteLine($"[LogicLibraryManager] Found Function: {libName}.{funcName} (ID: {entry.Id})");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[LogicLibraryManager] Found Function: {libName}.{funcName} (ID: {entry.Id})");
                             foundInFile++;
                             totalFunctions++;
                         }
@@ -112,10 +112,10 @@ namespace Virtual3D.Graphs
                     Console.WriteLine($"[LogicLibraryManager] Error parsing library {file}: {ex.Message}");
                 }
                 
-                Console.WriteLine($"[LogicLibraryManager] Library '{libName}': Functions Found: {foundInFile}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[LogicLibraryManager] Library '{libName}': Functions Found: {foundInFile}");
             }
             
-            Console.WriteLine($"[LogicLibraryManager] Initialization complete. Total Functions Registered: {totalFunctions}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[LogicLibraryManager] Initialization complete. Total Functions Registered: {totalFunctions}");
             _isLoaded = true;
         }
     }

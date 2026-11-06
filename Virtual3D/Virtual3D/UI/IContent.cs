@@ -284,7 +284,7 @@ namespace VirtualEditor.UI
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[IContent] Thumbnail cache dir unavailable ({dir}): {ex.Message}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[IContent] Thumbnail cache dir unavailable ({dir}): {ex.Message}");
                     return;
                 }
 
@@ -307,7 +307,7 @@ namespace VirtualEditor.UI
                             _thumbIndex[path] = (entryStart, ticks);
                         }
                     }
-                    Console.WriteLine($"[IContent] Loaded thumbnail index: {_thumbIndex.Count} entries.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[IContent] Loaded thumbnail index: {_thumbIndex.Count} entries.");
                 }
                 catch (Exception ex)
                 {
@@ -1173,7 +1173,7 @@ namespace VirtualEditor.UI
                     }
                     catch (Exception writeEx)
                     {
-                        Console.WriteLine($"[IContent] Thumbnail cache write skipped: {writeEx.Message}");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[IContent] Thumbnail cache write skipped: {writeEx.Message}");
                     }
 
                     var newTex = new Tex2D(encodedPng);

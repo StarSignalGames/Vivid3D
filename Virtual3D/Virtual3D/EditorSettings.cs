@@ -84,7 +84,7 @@ namespace VirtualEditor
                     return;
 
                 Current._cameraSpeed = Math.Clamp(dto.CameraSpeed, 0.1f, 10f);
-                Console.WriteLine($"[EditorSettings] Loaded CameraSpeed={Current._cameraSpeed}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EditorSettings] Loaded CameraSpeed={Current._cameraSpeed}");
             }
             catch (Exception ex)
             {
@@ -110,7 +110,7 @@ namespace VirtualEditor
                 var dto = new EditorSettingsDto { CameraSpeed = Current._cameraSpeed };
                 string json = JsonSerializer.Serialize(dto, JsonOptions);
                 File.WriteAllText(path, json);
-                Console.WriteLine($"[EditorSettings] Saved {path} (CameraSpeed={Current._cameraSpeed})");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EditorSettings] Saved {path} (CameraSpeed={Current._cameraSpeed})");
             }
             catch (Exception ex)
             {

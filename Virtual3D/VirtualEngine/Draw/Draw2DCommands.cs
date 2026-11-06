@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using OpenTK.Mathematics;
 
@@ -8,6 +9,29 @@ namespace Virtual3D.Draw
     {
         public const int Stride = 192;
         public const int MaxCommands = 65536;
+
+        /// <summary>Byte offset of the element tag in each command slot (no command uses the last 8 bytes).</summary>
+        public const int TagOffset = 184;
+
+        /// <summary>Tag written into commands recorded now (0 = none). Diagnostics only.</summary>
+        public static int RecordingTag;
+
+        static readonly List<string> TagNames = new() { "(none)" };
+        static readonly Dictionary<string, int> TagIds = new(StringComparer.Ordinal);
+
+        /// <summary>Stable tag id for a HUD element name.</summary>
+        public static int TagFor(string name)
+        {
+            if (!TagIds.TryGetValue(name, out int id))
+            {
+                id = TagNames.Count;
+                TagNames.Add(name);
+                TagIds[name] = id;
+            }
+            return id;
+        }
+
+        public static string TagName(int id) => id > 0 && id < TagNames.Count ? TagNames[id] : "(none)";
 
         public const uint SetPipeline = 1;
         public const uint PushTransform = 2;
@@ -32,6 +56,8 @@ namespace Virtual3D.Draw
         public const uint DrawGlyphs = 23;
         public const uint DrawFullscreenQuad = 24;
         public const uint DrawGlitchedRect = 25;
+        /// <summary>Many lines → one vertex batch (scratch offset + count). Resume index at +28.</summary>
+        public const uint DrawLines = 26;
     }
 
     public unsafe struct Draw2DCommandWriter
@@ -76,6 +102,7 @@ namespace Virtual3D.Draw
             // Slots are reused each frame without zeroing the whole buffer; clear so stale
             // fields (e.g. glyph resume index at offset 28) cannot leak from prior frames.
             NativeMemory.Clear(slot, (UIntPtr)Draw2DCommands.Stride);
+            *(int*)(slot + Draw2DCommands.TagOffset) = Draw2DCommands.RecordingTag;
             return slot;
         }
 
@@ -240,6 +267,21 @@ namespace Virtual3D.Draw
             WriteF32(slot, 44, thickness);
         }
 
+        /// <summary>
+        /// Batch of screen-space lines from <see cref="Draw2DState"/> line scratch.
+        /// Layout: color@12, thickness@28, offset@32, count@36, resume@40.
+        /// </summary>
+        public void DrawLines(Vector4 color, float thickness, int lineOffset, int lineCount)
+        {
+            byte* slot = NextSlot();
+            WriteU32(slot, 0, Draw2DCommands.DrawLines);
+            WriteColor(slot, 12, color);
+            WriteF32(slot, 28, thickness);
+            WriteI32(slot, 32, lineOffset);
+            WriteI32(slot, 36, lineCount);
+            WriteI32(slot, 40, 0); // resume index
+        }
+
         public void DrawCircle(Vector2 center, float radius, Vector4 color, int segments)
         {
             byte* slot = NextSlot();
@@ -337,10 +379,15 @@ namespace Virtual3D.Draw
 
         public void DrawRectRotated(
             float px, float py, float sx, float sy, Vector4 color,
-            ulong textureId, float rotation, Vector2 origin, int blendMode)
+            ulong textureId, float rotation, Vector2 origin, int blendMode,
+            float u0, float v0, float u1, float v1)
         {
             byte* slot = NextSlot();
             WriteU32(slot, 0, Draw2DCommands.DrawRectRotated);
+            WriteF32(slot, 80, u0);
+            WriteF32(slot, 84, v0);
+            WriteF32(slot, 88, u1);
+            WriteF32(slot, 92, v1);
             WriteI32(slot, 8, blendMode);
             WriteF32(slot, 12, px);
             WriteF32(slot, 16, py);

@@ -1883,7 +1883,7 @@ namespace VirtualEditor.States
                 EditorGlobals.CurrentScenePath = null;
                 HistoryManager.Clear();
                 HistoryManager.MarkSaved();
-                Console.WriteLine("[S3DEditor] Run With New Scene: skipping last-scene restore.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[S3DEditor] Run With New Scene: skipping last-scene restore.");
                 return;
             }
 
@@ -1918,7 +1918,7 @@ namespace VirtualEditor.States
             if (DocsCaptureSession.IsActive)
                 return;
 
-            Console.WriteLine($"[S3DEditor] Restoring last scene: {path}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[S3DEditor] Restoring last scene: {path}");
             LoadSceneFromPath(path);
         }
 
@@ -2068,7 +2068,7 @@ namespace VirtualEditor.States
                 HistoryManager.MarkSaved();
                 RecentScenes.Remember(absolutePath);
                 EditorGlobals.RememberOpenScene(absolutePath);
-                Console.WriteLine($"[S3DEditor] Scene saved: {absolutePath}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[S3DEditor] Scene saved: {absolutePath}");
                 return true;
             }
             catch (Exception ex)
@@ -2115,7 +2115,7 @@ namespace VirtualEditor.States
             if (_sceneLoadBusy || _editorDestroying || EditorGlobals.CurrentGraph == null || string.IsNullOrEmpty(path))
                 return;
 
-            Console.WriteLine($"[S3DEditor] LoadSceneFromPath: {path}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[S3DEditor] LoadSceneFromPath: {path}");
             var ui = UI;
             var graph = EditorGlobals.CurrentGraph;
             var renderer = _sceneViewWindow?.GameRenderer;
@@ -2225,7 +2225,7 @@ namespace VirtualEditor.States
                     loadError = null;
                     result = null;
                     EngineJobProgress.Finish(jobId, failed: true, status: "Cancelled");
-                    Console.WriteLine($"[S3DEditor] Scene load cancelled: {path}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[S3DEditor] Scene load cancelled: {path}");
                 }
                 catch (Exception ex)
                 {
@@ -2282,7 +2282,7 @@ namespace VirtualEditor.States
             }
 
             EditorGlobals.CurrentScenePath = Virtual3D.Core.ResourceManager.NormalizePath(path);
-            Console.WriteLine($"[S3DEditor] Opened scene: {path}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[S3DEditor] Opened scene: {path}");
             SceneNotes.LoadSidecar(path);
             _sceneViewWindow?.NotifySceneEnvironmentChanged();
             HistoryManager.Clear();
@@ -2550,6 +2550,8 @@ namespace VirtualEditor.States
             // Don't let cine-editor Preview Camera leave the audio listener stuck on the editor cam.
             EditorGlobals.CinematicPreviewCameraActive = false;
             GameManager.AudioListenerCameraOverride = null;
+            // Timeline audio scrub must not suppress GameCine music for the whole play session.
+            GameCine.IsAudioScrubbing = false;
 
             ProjectInfo.CurrentRunMode = RunMode.Playing;
             // Bind GPU particles before OnInit/Begin so scripted PlayOnce has a system.
@@ -2646,7 +2648,7 @@ namespace VirtualEditor.States
             _sceneViewWindow?.OnEditorPlayStopped();
             GlobalWindows.Properties?.ForceRefresh();
             UpdateToolbarHighlights();
-            Console.WriteLine($"[S3DEditor] StopPlay done in {sw.ElapsedMilliseconds} ms");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[S3DEditor] StopPlay done in {sw.ElapsedMilliseconds} ms");
         }
 
         private void DrainGpuBeforePlayRestore(bool forceDeviceIdle = true)
@@ -2660,7 +2662,7 @@ namespace VirtualEditor.States
                 try { renderer?.Wait(TimeSpan.FromMilliseconds(1500)); }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[S3DEditor] Play drain Wait: {ex.Message}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[S3DEditor] Play drain Wait: {ex.Message}");
                 }
 
                 try
@@ -2668,9 +2670,9 @@ namespace VirtualEditor.States
                     if (renderer?.RasterManager is VulkanRasterManager vrm)
                     {
                         if (!vrm.WaitForFrameGpuComplete(0, PlayTransitionFenceTimeoutNs))
-                            Console.WriteLine("[S3DEditor] Play drain: raster fence 0 timed out");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[S3DEditor] Play drain: raster fence 0 timed out");
                         if (!vrm.WaitForFrameGpuComplete(1, PlayTransitionFenceTimeoutNs))
-                            Console.WriteLine("[S3DEditor] Play drain: raster fence 1 timed out");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[S3DEditor] Play drain: raster fence 1 timed out");
                     }
                 }
                 catch { /* ignore */ }
@@ -2683,7 +2685,7 @@ namespace VirtualEditor.States
                     catch { /* ignore */ }
                     if (!rt.DrainForSceneReload(forceDeviceIdle: forceDeviceIdle))
                     {
-                        Console.WriteLine(
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                             "[S3DEditor] Play drain: RT still busy" +
                             (forceDeviceIdle ? " after force idle — restore may skip AS teardown." : "."));
                     }
@@ -2691,7 +2693,7 @@ namespace VirtualEditor.States
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[S3DEditor] Play GPU drain: {ex.Message}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[S3DEditor] Play GPU drain: {ex.Message}");
             }
         }
 
@@ -2743,7 +2745,7 @@ namespace VirtualEditor.States
                     EditorGlobals.EditorCameraYaw,
                     EditorGlobals.EditorCameraPitch,
                     GetCurrentNavigationPath());
-                Console.WriteLine($"[S3DEditor] Play restore point captured ({_playRestoreJson.Length} chars).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[S3DEditor] Play restore point captured ({_playRestoreJson.Length} chars).");
             }
             catch (Exception ex)
             {
@@ -2811,7 +2813,7 @@ namespace VirtualEditor.States
                 // Scene matches pre-play authored state — don't leave a false dirty from Stop/reload.
                 graph.IsDirty = wasDirty;
 
-                Console.WriteLine("[S3DEditor] Play restore point applied.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[S3DEditor] Play restore point applied.");
                 _sceneViewWindow?.NotifySceneEnvironmentChanged();
             }
             catch (Exception ex)
@@ -3500,7 +3502,7 @@ namespace VirtualEditor.States
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[S3DEditor] HDR present mode change: {ex.Message}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[S3DEditor] HDR present mode change: {ex.Message}");
             }
         }
 
@@ -3535,7 +3537,7 @@ namespace VirtualEditor.States
             GameUI? ui = UI ?? GameManager.CurrentUI;
             if (ui == null)
             {
-                Console.WriteLine("[S3DEditor] Out of memory and no UI — closing.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[S3DEditor] Out of memory and no UI — closing.");
                 Window.Close();
                 return;
             }
@@ -3567,7 +3569,7 @@ namespace VirtualEditor.States
                 || EditorGlobals.CurrentGraph.State == GraphState.Playing
                 || EditorGlobals.CurrentGraph.State == GraphState.Paused;
 
-            Console.WriteLine("[S3DEditor] Scripts recompiled. Reloading scene graph to update type references...");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[S3DEditor] Scripts recompiled. Reloading scene graph to update type references...");
 
             string? selectedName = EditorGlobals.SelectedObject is GraphNode gn ? gn.Name : null;
             var navSnapshot = EditorGlobals.CurrentGraph.NavMesh != null && EditorGlobals.CurrentGraph.NavMesh.Vertices.Count > 0
@@ -3641,7 +3643,7 @@ namespace VirtualEditor.States
         {
             _editorDestroying = true;
             _sceneLoadCancelled = true;
-            Console.WriteLine("[S3DEditor] DestroyState begin");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[S3DEditor] DestroyState begin");
 
             // Persist last open scene before tearing down (covers quit while still in S3DEditor).
             try
@@ -3656,7 +3658,7 @@ namespace VirtualEditor.States
 
             // Unblock any in-flight LoadScene RunOnMain waits and drain completion posts.
             WaitForSceneLoadToSettle();
-            Console.WriteLine("[S3DEditor] DestroyState: scene load settled");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[S3DEditor] DestroyState: scene load settled");
 
             MemoryPressure.Exhausted -= OnMemoryExhausted;
             EngineSettings.Changed -= OnEngineSettingsChanged;
@@ -3672,7 +3674,7 @@ namespace VirtualEditor.States
 
             // Drain SceneView frames + drop present/env hooks before any graph/GPU teardown.
             try { _sceneViewWindow?.BeginEditorTeardown(); }
-            catch (Exception ex) { Console.WriteLine($"[S3DEditor] BeginEditorTeardown: {ex.Message}"); }
+            catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[S3DEditor] BeginEditorTeardown: {ex.Message}"); }
 
             // Stop rain loop + clear scene render statics before GPU teardown (otherwise
             // OpenAL keeps looping and leftover EnvironmentHdrPath sticks the next session).
@@ -3694,13 +3696,13 @@ namespace VirtualEditor.States
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[S3DEditor] Graph clear on exit: {ex.Message}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[S3DEditor] Graph clear on exit: {ex.Message}");
             }
 
             try { GameRenderer.ReleaseSceneGpuResources(); }
             catch (Exception ex)
             {
-                Console.WriteLine($"[S3DEditor] ReleaseSceneGpuResources: {ex.Message}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[S3DEditor] ReleaseSceneGpuResources: {ex.Message}");
             }
             try
             {
@@ -3709,7 +3711,7 @@ namespace VirtualEditor.States
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[S3DEditor] cache purge on exit: {ex.Message}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[S3DEditor] cache purge on exit: {ex.Message}");
             }
 
             if (_contentBrowser != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_contentBrowser); }
@@ -3732,16 +3734,16 @@ namespace VirtualEditor.States
             try { VulkanEngine.Context?.SafeDeviceWaitIdle(); }
             catch (Exception ex)
             {
-                Console.WriteLine($"[S3DEditor] SafeDeviceWaitIdle: {ex.Message}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[S3DEditor] SafeDeviceWaitIdle: {ex.Message}");
             }
 
             EditorGlobals.CurrentGraph = null;
 
             // Tear down scene GPU resources before the UI renderer (shared Vulkan device).
-            Console.WriteLine("[S3DEditor] DestroyState: disposing SceneView");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[S3DEditor] DestroyState: disposing SceneView");
             try { GlobalWindows.SceneView?.Dispose(); } catch (Exception ex)
             {
-                Console.WriteLine($"[S3DEditor] SceneView dispose: {ex.Message}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[S3DEditor] SceneView dispose: {ex.Message}");
             }
             GlobalWindows.SceneView = null;
             GlobalWindows.SceneGraph = null;
@@ -3800,7 +3802,7 @@ namespace VirtualEditor.States
             MeshEditOverlay.Reset();
             MeshEditingProperties.Unpin();
 
-            Console.WriteLine("[S3DEditor] DestroyState done");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[S3DEditor] DestroyState done");
             base.DestroyState();
         }
 
@@ -3824,7 +3826,7 @@ namespace VirtualEditor.States
 
             if (_sceneLoadBusy)
             {
-                Console.WriteLine("[S3DEditor] Scene load still busy after cancel timeout — continuing teardown.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[S3DEditor] Scene load still busy after cancel timeout — continuing teardown.");
                 _sceneLoadBusy = false;
                 EditorGlobals.IsSceneLoading = false;
             }

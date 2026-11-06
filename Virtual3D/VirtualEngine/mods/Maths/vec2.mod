@@ -15,66 +15,56 @@ class Vec2
         r.y = 0.0 - y
         return r
     end
+    # Type checks, not try/catch: a caught error per scalar operation is very slow.
     func operator +(other)
-        try
-            mut _ = other.x
-            mut r = new Vec2()
+        mut r = new Vec2()
+        if other is Vec2
             r.x = x + other.x
             r.y = y + other.y
-            return r
-        catch e
-            mut r = new Vec2()
+        else
             r.x = x + other
             r.y = y + other
-            return r
         end
+        return r
     end
     func operator -(other)
-        try
-            mut _ = other.x
-            mut r = new Vec2()
+        mut r = new Vec2()
+        if other is Vec2
             r.x = x - other.x
             r.y = y - other.y
-            return r
-        catch e
-            mut r = new Vec2()
+        else
             r.x = x - other
             r.y = y - other
-            return r
         end
+        return r
     end
     func operator *(other)
-        try
-            mut _ = other.x
-            mut r = new Vec2()
+        if other is Matrix3
+            return other * self
+        end
+        if other is Matrix4
+            return other * self
+        end
+        mut r = new Vec2()
+        if other is Vec2
             r.x = x * other.x
             r.y = y * other.y
-            return r
-        catch e
-            try
-                mut _ = other.m00
-                return other * self
-            catch e2
-                mut r = new Vec2()
-                r.x = x * other
-                r.y = y * other
-                return r
-            end
+        else
+            r.x = x * other
+            r.y = y * other
         end
+        return r
     end
     func operator /(other)
-        try
-            mut _ = other.x
-            mut r = new Vec2()
+        mut r = new Vec2()
+        if other is Vec2
             r.x = x / other.x
             r.y = y / other.y
-            return r
-        catch e
-            mut r = new Vec2()
+        else
             r.x = x / other
             r.y = y / other
-            return r
         end
+        return r
     end
     func dot(other)
         return x * other.x + y * other.y

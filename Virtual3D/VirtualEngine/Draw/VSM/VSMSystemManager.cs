@@ -81,6 +81,10 @@ namespace Virtual3D.Draw.VSM
         private readonly VulkanBuffer?[] _markParamSlots = new VulkanBuffer[VSMLimits.Frames * 16];
         private readonly DescriptorSet[] _staticLodDepthSets = new DescriptorSet[VSMLimits.Frames * 16];
         private readonly DescriptorSet[] _dynamicLodDepthSets = new DescriptorSet[VSMLimits.Frames * 16];
+        private readonly List<VSMDirectionalLight> _activeScratch = new(8);
+        VSMInstanceGpu[] _staticCpuScratch = Array.Empty<VSMInstanceGpu>();
+        VSMInstanceGpu[] _dynamicCpuScratch = Array.Empty<VSMInstanceGpu>();
+        VSMInstanceGpu[] _dirtyUploadScratch = Array.Empty<VSMInstanceGpu>();
 
         public VSMSystemManager(Vk vk, Device device, PhysicalDevice physical, VulkanRTContext ctx)
         {
@@ -124,7 +128,8 @@ namespace Virtual3D.Draw.VSM
             bool staticPoseMoved = !staticChanged && staticHash != _staticHash;
             bool dynamicMoved = dynamicHash != _dynamicHash;
             EnsureGpu();
-            var active = new List<VSMDirectionalLight>(lights.Count);
+            _activeScratch.Clear();
+            var active = _activeScratch;
             for (int i = 0; i < lights.Count; i++)
             {
                 var data = lights[i];
@@ -158,8 +163,12 @@ namespace Virtual3D.Draw.VSM
                 if (light.PageTable == null)
                     light.CreateBuffers(_vk, _device, _physical);
             }
-            var staticCpu = new VSMInstanceGpu[Math.Max(staticCount, 1)];
-            var dynamicCpu = new VSMInstanceGpu[Math.Max(dynamicCount, 1)];
+            if (_staticCpuScratch.Length < Math.Max(staticCount, 1))
+                _staticCpuScratch = new VSMInstanceGpu[Math.Max(staticCount, 1)];
+            if (_dynamicCpuScratch.Length < Math.Max(dynamicCount, 1))
+                _dynamicCpuScratch = new VSMInstanceGpu[Math.Max(dynamicCount, 1)];
+            var staticCpu = _staticCpuScratch;
+            var dynamicCpu = _dynamicCpuScratch;
             int s = 0, d = 0;
             for (int i = 0; i < sceneObjects.Count; i++)
             {
@@ -167,11 +176,11 @@ namespace Virtual3D.Draw.VSM
                 var gpu = Pack(obj);
                 if (obj.IsDynamic)
                     dynamicCpu[d++] = gpu;
-                else if (s < staticCpu.Length)
+                else if (s < staticCount)
                     staticCpu[s++] = gpu;
             }
-            VSMDirectionalLight.Write(_staticInstances[FrameSlot]!, staticCpu);
-            VSMDirectionalLight.Write(_dynamicInstances[FrameSlot]!, dynamicCpu);
+            VSMDirectionalLight.Write<VSMInstanceGpu>(_staticInstances[FrameSlot]!, staticCpu.AsSpan(0, Math.Max(staticCount, 1)));
+            VSMDirectionalLight.Write<VSMInstanceGpu>(_dynamicInstances[FrameSlot]!, dynamicCpu.AsSpan(0, Math.Max(dynamicCount, 1)));
             bool dirtyOverflow = BuildDirtyVolumes(staticCpu, staticCount, dynamicCpu, dynamicCount, staticChanged || staticPoseMoved);
             bool redraw = false;
             for (int i = 0; i < active.Count; i++)
@@ -189,7 +198,12 @@ namespace Virtual3D.Draw.VSM
                 return;
             }
             if (_dirtyList.Count > 0)
-                VSMDirectionalLight.Write(_dirtyVolumes[FrameSlot]!, _dirtyList.ToArray());
+            {
+                if (_dirtyUploadScratch.Length < _dirtyList.Count)
+                    _dirtyUploadScratch = new VSMInstanceGpu[_dirtyList.Count];
+                _dirtyList.CopyTo(_dirtyUploadScratch);
+                VSMDirectionalLight.Write<VSMInstanceGpu>(_dirtyVolumes[FrameSlot]!, _dirtyUploadScratch.AsSpan(0, _dirtyList.Count));
+            }
 
             var cmd = ActiveCommand;
             EnsureLodGpu();

@@ -81,7 +81,10 @@ namespace Virtual3D.Draw
         private byte* _commandData;
         private int _commandCount;
         private int _executeIndex;
+
+
         private readonly List<GlyphQuad> _glyphScratch = new();
+        private readonly List<Draw2DLineSeg> _lineScratch = new();
         private bool _disposed;
 
         public int VertexCount => _vertexCount;
@@ -282,6 +285,7 @@ namespace Virtual3D.Draw
             _commandCount = 0;
             _executeIndex = 0;
             _glyphScratch.Clear();
+            _lineScratch.Clear();
             Draw2DCommandWriter.ResetOverflowState();
             if (_commandCountPin != IntPtr.Zero)
                 *(int*)_commandCountPin = 0;
@@ -309,6 +313,56 @@ namespace Virtual3D.Draw
             return offset;
         }
 
+        public int AppendLineScratch(Draw2DLineSeg* lines, int count)
+        {
+            if (lines == null || count <= 0)
+                return _lineScratch.Count;
+
+            int offset = _lineScratch.Count;
+            for (int i = 0; i < count; i++)
+                _lineScratch.Add(lines[i]);
+            return offset;
+        }
+
+        /// <summary>
+        /// Immediately expand screen-space lines into the current vertex batch (no command opcode).
+        /// Returns how many segments were emitted; 0 means caller must GPU-flush and retry.
+        /// </summary>
+        public int EmitLinesImmediate(
+            ReadOnlySpan<Draw2DLineSeg> lines,
+            int startIndex,
+            Vector4 color,
+            float thickness,
+            ulong whiteTextureId,
+            int blendMode)
+        {
+            if (startIndex < 0 || startIndex >= lines.Length)
+                return 0;
+
+            int space = (_maxVertices - _vertexCount) / 6;
+            if (space <= 0)
+                return 0;
+
+            // Match single DrawLine batching (white + requested blend).
+            if (EnsureBatch(whiteTextureId, blendMode, 6) != 0)
+                return 0;
+
+            space = (_maxVertices - _vertexCount) / 6;
+            if (space <= 0)
+                return 0;
+
+            int chunk = Math.Min(space, lines.Length - startIndex);
+            if (chunk > 1 && EnsureBatch(whiteTextureId, blendMode, chunk * 6) != 0)
+                chunk = 1;
+
+            for (int i = 0; i < chunk; i++)
+            {
+                Draw2DLineSeg seg = lines[startIndex + i];
+                AddLineVerts(seg.AX, seg.AY, seg.BX, seg.BY, color, thickness);
+            }
+            return chunk;
+        }
+
         public int ExecuteCommands()
         {
             SyncCommandCountFromPin();
@@ -317,9 +371,19 @@ namespace Virtual3D.Draw
                 int index = _executeIndex;
                 byte* slot = _commandData + index * Draw2DCommands.Stride;
                 uint opcode = ReadU32(slot, 0);
+                // Attribute flushes to the element that recorded this command (diagnostics).
+                CurrentElement = Draw2DCommands.TagName(ReadI32(slot, Draw2DCommands.TagOffset));
                 int result = ExecuteCommand(opcode, slot);
                 if (result == 1)
+                {
+                    // Command-driven flush (the batch is submitted before this command runs).
+                    if (opcode == Draw2DCommands.PushScissor || opcode == Draw2DCommands.PopScissor)
+                        FlushByScissor++;
+                    else
+                        FlushByCommand[opcode < FlushByCommand.Length ? opcode : 0]++;
+                    NoteElementFlush();
                     return 1;
+                }
                 _executeIndex++;
             }
             return 0;
@@ -445,7 +509,7 @@ namespace Virtual3D.Draw
                     return DrawRectRotated(
                         ReadF32(slot, 12), ReadF32(slot, 16), ReadF32(slot, 20), ReadF32(slot, 24),
                         ReadF32x4(slot, 28), ReadU64(slot, 44),
-                        0, 0, 1, 1,
+                        ReadF32(slot, 80), ReadF32(slot, 84), ReadF32(slot, 88), ReadF32(slot, 92),
                         ReadF32(slot, 68), ReadF32(slot, 72), ReadF32(slot, 76),
                         ReadI32(slot, 8));
                 case Draw2DCommands.DrawStreak:
@@ -470,6 +534,17 @@ namespace Virtual3D.Draw
                     int start = ReadI32(slot, 28);
                     int result = DrawGlyphQuads(textureId, blendMode, offset, count, ref start);
                     *(int*)(slot + 28) = start;
+                    return result;
+                }
+                case Draw2DCommands.DrawLines:
+                {
+                    Vector4 color = ReadF32x4(slot, 12);
+                    float thickness = ReadF32(slot, 28);
+                    int offset = ReadI32(slot, 32);
+                    int count = ReadI32(slot, 36);
+                    int start = ReadI32(slot, 40);
+                    int result = DrawLineBatch(color, thickness, offset, count, ref start);
+                    *(int*)(slot + 40) = start;
                     return result;
                 }
                 case Draw2DCommands.DrawFullscreenQuad:
@@ -822,9 +897,68 @@ namespace Virtual3D.Draw
                 if (_vboOffset + pendingBytes + neededBytes > _vboCapacityBytes)
                     return true;
             }
-            return _currentTextureId != textureId
-                || _currentBlendMode != blendMode
-                || _batchPipelineId != _currentPipelineId;
+            if (_currentTextureId != textureId)
+            {
+                FlushByTexture++;
+                NoteElementFlush();
+                NoteTexturePair(_currentTextureId, textureId);
+                return true;
+            }
+            if (_currentBlendMode != blendMode)
+            {
+                FlushByBlend++;
+                NoteElementFlush();
+                return true;
+            }
+            if (_batchPipelineId != _currentPipelineId)
+            {
+                FlushByPipeline++;
+                NoteElementFlush();
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>Batch splits by cause since the last <see cref="ResetFlushCounters"/> (GUI profiler).</summary>
+        public static int FlushByTexture;
+        public static int FlushByBlend;
+        public static int FlushByPipeline;
+        public static int FlushByScissor;
+        public static readonly int[] FlushByCommand = new int[64];
+
+        /// <summary>HUD element currently drawing (set by the RL UI control around its render). Diagnostics only.</summary>
+        public static string? CurrentElement;
+
+        /// <summary>Flushes credited to the element that was drawing when they happened (GUI profiler).</summary>
+        public static readonly Dictionary<string, int> FlushByElement = new();
+
+        internal static void NoteElementFlush()
+        {
+            var name = CurrentElement ?? "(none)";
+            FlushByElement.TryGetValue(name, out int n);
+            FlushByElement[name] = n + 1;
+        }
+
+        /// <summary>Texture splits by element and texture pair, e.g. "QuickSlots: white>tex#1A2B" (GUI profiler).</summary>
+        public static readonly Dictionary<string, int> FlushByTexturePair = new();
+
+        private void NoteTexturePair(ulong from, ulong to)
+        {
+            string Label(ulong id) => id == _whiteTextureId ? "white" : $"tex#{(id & 0xFFFF):X4}";
+            var key = $"{CurrentElement ?? "(none)"}: {Label(from)}>{Label(to)}";
+            FlushByTexturePair.TryGetValue(key, out int n);
+            FlushByTexturePair[key] = n + 1;
+        }
+
+        public static void ResetFlushCounters()
+        {
+            FlushByTexture = 0;
+            FlushByBlend = 0;
+            FlushByPipeline = 0;
+            FlushByScissor = 0;
+            Array.Clear(FlushByCommand);
+            FlushByElement.Clear();
+            FlushByTexturePair.Clear();
         }
 
         private bool BeginBatchIfEmpty(ulong textureId, int blendMode, int needed)
@@ -1590,6 +1724,50 @@ namespace Virtual3D.Draw
                 {
                     GlyphQuad quad = _glyphScratch[offset + index + i];
                     AddRectGradientVerts(quad.X, quad.Y, quad.W, quad.H, quad.Color, quad.Color, quad.U0, quad.V0, quad.U1, quad.V1);
+                }
+                index += chunk;
+            }
+
+            startIndex = count;
+            return 0;
+        }
+
+        /// <summary>
+        /// Expand scratch line segments into the current white-texture triangle batch.
+        /// Returns 1 when the VBO needs a GPU flush before the rest can fit (resume via startIndex).
+        /// Uses Alpha blend so lines composite over radar chrome like other HUD strokes.
+        /// </summary>
+        private int DrawLineBatch(Vector4 color, float thickness, int offset, int count, ref int startIndex)
+        {
+            if (count <= 0 || offset < 0 || offset >= _lineScratch.Count)
+            {
+                startIndex = count;
+                return 0;
+            }
+
+            const int blendAlpha = 1; // BlendMode.Alpha — matches HUD chrome
+            int index = startIndex;
+            while (index < count)
+            {
+                int remaining = count - index;
+                int spaceLines = (_maxVertices - _vertexCount) / 6;
+                if (spaceLines <= 0)
+                {
+                    startIndex = index;
+                    return 1;
+                }
+                int chunk = Math.Min(remaining, spaceLines);
+                int needed = chunk * 6;
+                if (EnsureBatch(_whiteTextureId, blendAlpha, needed) != 0)
+                {
+                    startIndex = index;
+                    return 1;
+                }
+
+                for (int i = 0; i < chunk; i++)
+                {
+                    Draw2DLineSeg seg = _lineScratch[offset + index + i];
+                    AddLineVerts(seg.AX, seg.AY, seg.BX, seg.BY, color, thickness);
                 }
                 index += chunk;
             }

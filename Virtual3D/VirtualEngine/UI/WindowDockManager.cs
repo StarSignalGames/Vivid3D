@@ -1552,7 +1552,7 @@ namespace Virtual3D.UI
                         Directory.CreateDirectory(dir);
                     }
                     File.WriteAllText(initialPath, json);
-                    Console.WriteLine($"[WindowDockManager] Created initial layout file: {initialPath}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[WindowDockManager] Created initial layout file: {initialPath}");
                 }
                 catch (Exception ex)
                 {
@@ -1572,7 +1572,7 @@ namespace Virtual3D.UI
                 int requiredRevision = RequiredLayoutRevision(stateName);
                 if (requiredRevision > 0 && savedLayout.LayoutRevision < requiredRevision)
                 {
-                    Console.WriteLine($"[WindowDockManager] Skipping stale {stateName} layout (rev {savedLayout.LayoutRevision} < {requiredRevision})");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[WindowDockManager] Skipping stale {stateName} layout (rev {savedLayout.LayoutRevision} < {requiredRevision})");
                     try
                     {
                         var fresh = SerializeCurrentLayout();
@@ -1589,7 +1589,7 @@ namespace Virtual3D.UI
                 }
 
                 ApplySavedLayout(savedLayout, markDirty: false, sourceJson: json);
-                Console.WriteLine($"[WindowDockManager] Successfully loaded layout from {path}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[WindowDockManager] Successfully loaded layout from {path}");
             }
             catch (Exception ex)
             {
@@ -1615,12 +1615,12 @@ namespace Virtual3D.UI
                 int requiredRevision = RequiredLayoutRevision(stateName);
                 if (requiredRevision > 0 && savedLayout.LayoutRevision < requiredRevision)
                 {
-                    Console.WriteLine($"[WindowDockManager] Skipping stale initial {stateName} layout (rev {savedLayout.LayoutRevision} < {requiredRevision})");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[WindowDockManager] Skipping stale initial {stateName} layout (rev {savedLayout.LayoutRevision} < {requiredRevision})");
                     return;
                 }
 
                 ApplySavedLayout(savedLayout, markDirty: true, sourceJson: null);
-                Console.WriteLine($"[WindowDockManager] Successfully restored initial layout from {initialPath}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[WindowDockManager] Successfully restored initial layout from {initialPath}");
             }
             catch (Exception ex)
             {
@@ -1645,7 +1645,7 @@ namespace Virtual3D.UI
                 if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                     Directory.CreateDirectory(dir);
                 File.WriteAllText(path, json);
-                Console.WriteLine($"[WindowDockManager] Saved layout to {path}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[WindowDockManager] Saved layout to {path}");
                 return LayoutFileResult.Ok;
             }
             catch (Exception ex)
@@ -1685,7 +1685,7 @@ namespace Virtual3D.UI
                 }
 
                 ApplySavedLayout(savedLayout, markDirty: true, sourceJson: null);
-                Console.WriteLine($"[WindowDockManager] Adopted layout from {path}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[WindowDockManager] Adopted layout from {path}");
                 return LayoutFileResult.Ok;
             }
             catch (Exception ex)
@@ -2032,7 +2032,7 @@ namespace Virtual3D.UI
                     string path = Path.Combine(dir, $"layout_{stateName}.json");
                     File.WriteAllText(path, json);
                     _lastSavedJson = json;
-                    Console.WriteLine($"[WindowDockManager] Saved layout to {path}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[WindowDockManager] Saved layout to {path}");
                 }
             }
             catch (Exception ex)

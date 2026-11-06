@@ -384,14 +384,15 @@ namespace Virtual3D.Core
                     }
                 }
 
+                // Only touch sample maps on the 1 Hz tick when baseline/capture needs it.
+                // Unconditional ClearData()+ToList() every second hitch the present thread ~1 Hz
+                // even when nothing was capturing (felt like a one-frame pause while moving).
                 if (currentTime - _lastPrintTime >= 1.0)
                 {
-                    if (EnableBaselineReporting && !SuppressPeriodicClear)
-                    {
-                        EmitBaselineReport();
-                    }
                     _lastPrintTime = currentTime;
-                    if (!SuppressPeriodicClear)
+                    if (EnableBaselineReporting && !SuppressPeriodicClear)
+                        EmitBaselineReport();
+                    if ((EnableBaselineReporting || CaptureActive) && !SuppressPeriodicClear)
                         ClearData();
                 }
 

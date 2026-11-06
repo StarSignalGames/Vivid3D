@@ -860,6 +860,14 @@ namespace Virtual3D.World
         [Browsable(false)]
         public bool BVHDirty { get; private set; } = true;
 
+        /// <summary>
+        /// Set while this node is carried by the player (held/bagged weapon). Its renderables move every
+        /// frame with the camera; when true, a move refits just their BVH leaves instead of marking the
+        /// whole scene BVH dirty (which forced a full-graph refit every frame).
+        /// </summary>
+        [Browsable(false)]
+        public bool BvhLocalMotion { get; set; }
+
         [Browsable(false)]
         public GameGraph? Graph { get; internal set; }
 
@@ -1093,6 +1101,8 @@ namespace Virtual3D.World
                 if (smc.Material == null)
                     smc.Material = new MaterialPBR();
                 VulkanRTManager.Current?.GetOrImportMesh(smc.Mesh);
+                // Also register in the raster atlas on this (main) thread; the render thread cannot do it.
+                VulkanRasterManager.FindForRt(VulkanRTManager.Current)?.PrewarmMeshOnMainThread(smc.Mesh);
             }
         }
 
@@ -1113,11 +1123,23 @@ namespace Virtual3D.World
         /// (HostBridge / Resonance / any gameplay). Accepts OpenTK Vector3[] or RL List of
         /// Maths Vec3/Vec4 via CsReflectBridge.
         /// </summary>
+        static int _positionWrites;
+
         public void SetMeshVertexPositions(Vector3[] positions)
         {
             var mesh = GetComponent<StaticMeshComponent>()?.Mesh;
             if (mesh == null || positions == null)
                 return;
+
+            // Steady state (mesh already uploaded as dynamic): write positions straight into the mapped vertex
+            // buffer. The CPU Vertices copy is not updated here; bounds refresh every 60 writes.
+            if (mesh.DynamicVertexStream && positions.Length == mesh.Vertices.Length &&
+                VulkanRTManager.Current is { } rtFast && rtFast.TryWriteDynamicPositions(mesh, positions))
+            {
+                if (++_positionWrites % 60 == 0)
+                    mesh.SetLocalBoundsFromPositions(positions);
+                return;
+            }
 
             if (positions.Length != mesh.Vertices.Length)
             {
@@ -1131,6 +1153,22 @@ namespace Virtual3D.World
             }
 
             mesh.ApplyDynamicVertexPositions(positions);
+        }
+
+        /// <summary>
+        /// Return this node's mesh to the static path: clear the dynamic-stream flag and upload the full
+        /// static vertex data once. Call after a deformation stops, so the renderer stops treating the
+        /// mesh as deforming every frame.
+        /// </summary>
+        public void RestoreStaticMeshStream()
+        {
+            var mesh = GetComponent<StaticMeshComponent>()?.Mesh;
+            if (mesh == null || !mesh.DynamicVertexStream)
+                return;
+            // The GPU holds the latest positions; bring the CPU copy up to date before the static upload.
+            VulkanRTManager.Current?.TryReadDynamicPositions(mesh);
+            mesh.DynamicVertexStream = false;
+            VulkanRTManager.Current?.UpsertImportedMesh(mesh);
         }
 
         /// <summary>
@@ -1276,7 +1314,15 @@ namespace Virtual3D.World
             if (matrixChanged)
             {
                 HasMoved = true;
-                if (_renderableCount > 0) BVHDirty = true;
+                if (_renderableCount > 0)
+                {
+                    if (BvhLocalMotion && Graph != null) Graph.NoteBvhLocalMoved(this);
+                    else
+                    {
+                        BVHDirty = true;
+                        Graph?.NoteBvhMotion();
+                    }
+                }
             }
 
             TickMotionFrameState(matrixChanged);
@@ -1290,9 +1336,11 @@ namespace Virtual3D.World
             {
                 GraphNode[]? snap = null;
                 int gnCount = 0;
+                // A child needs a world update only if this node's world changed or its own
+                // subtree moved (HasMoved bubbles up). Unmoved siblings are skipped.
                 for (int i = 0; i < Children.Count; i++)
                 {
-                    if (Children[i] is GraphNode)
+                    if (Children[i] is GraphNode cg && (matrixChanged || cg.HasMoved))
                         gnCount++;
                 }
                 if (gnCount > 0)
@@ -1301,7 +1349,7 @@ namespace Virtual3D.World
                     int w = 0;
                     for (int i = 0; i < Children.Count; i++)
                     {
-                        if (Children[i] is GraphNode gn)
+                        if (Children[i] is GraphNode gn && (matrixChanged || gn.HasMoved))
                             snap[w++] = gn;
                     }
                     try
@@ -1328,6 +1376,9 @@ namespace Virtual3D.World
                 {
                     if (Children[i] is GraphNode childNode)
                     {
+                        // Unmoved subtree under an unchanged parent: its world matrix is still valid.
+                        if (!matrixChanged && !childNode.HasMoved)
+                            continue;
                         childNode.UpdateWorldTransform(parentWorld);
                         if (childNode.HasMoved) HasMoved = true;
                         if (childNode.BVHDirty) BVHDirty = true;
@@ -1835,6 +1886,10 @@ namespace Virtual3D.World
             }
         }
 
+        // Throttle hot-path throw spam — every-frame Console I/O collapses play FPS.
+        static long _interactionThrowLogTick;
+        static string? _interactionThrowLogKey;
+
         /// <summary>
         /// Ticks active <see cref="NodeInteraction"/>s on this node only (not children).
         /// Called by <see cref="GameGraph"/> while the scene is playing.
@@ -1847,11 +1902,21 @@ namespace Virtual3D.World
                 if (interaction == null || !interaction.IsActive) continue;
                 try
                 {
+                    long interactionT = Virtual3D.Core.FrameTimingLog.Start();
                     interaction.UpdateInteraction(dt);
+                    Virtual3D.Core.FrameTimingLog.Add("interaction", interactionT);
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[NodeInteraction] UpdateInteraction() threw on {interaction.GetType().Name}: {ex.Message}");
+                    string key = interaction.GetType().Name + ":" + ex.Message;
+                    long now = Environment.TickCount64;
+                    if (!string.Equals(_interactionThrowLogKey, key, StringComparison.Ordinal)
+                        || now - _interactionThrowLogTick >= 1000)
+                    {
+                        _interactionThrowLogKey = key;
+                        _interactionThrowLogTick = now;
+                        Console.WriteLine($"[NodeInteraction] UpdateInteraction() threw on {interaction.GetType().Name}: {ex.Message}");
+                    }
                 }
             }
         }

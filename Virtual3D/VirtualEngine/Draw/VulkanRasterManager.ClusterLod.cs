@@ -70,6 +70,15 @@ namespace Virtual3D.Draw
 
         readonly Frustum _fluxJobFrustum = new();
 
+        /// <summary>
+        /// Cap parallel Flux cooks — NYBridge-scale scenes used to Task.Run one job per mesh
+        /// (status bar flood + thread-pool thrash right after the scene becomes visible).
+        /// </summary>
+        const int ClusterLodCookMaxParallel = 2;
+        static readonly object ClusterLodCookQueueGate = new();
+        static readonly Queue<(Mesh Mesh, int Stamp)> ClusterLodCookQueue = new();
+        static int ClusterLodCookRunning;
+
         bool _clusterLodReady;
         int _clusterVisSamples;
         DescriptorSetLayout _clusterLodSetLayout;
@@ -603,21 +612,7 @@ namespace Virtual3D.Draw
                 mesh.ClusterLodCookingStamp = stamp;
                 mesh.ClusterLodFailReason = "";
                 System.Threading.Interlocked.Exchange(ref mesh.ClusterLodCookActive, 1);
-                int triCount = mesh.TriangleCount;
-                try
-                {
-                    Virtual3D.Core.EngineJobProgress.RunEditorAsync(
-                        "Flux " + triCount.ToString("N0") + " tris",
-                        () => CookClusterLod(mesh, stamp),
-                        "Clustering");
-                }
-                catch (Exception ex)
-                {
-                    System.Threading.Interlocked.Exchange(ref mesh.ClusterLodCookActive, 0);
-                    mesh.ClusterLodCookingStamp = -1;
-                    mesh.ClusterLodFailReason = ex.Message;
-                    Console.WriteLine("[ClusterLod] cook start failed for mesh " + mesh.MeshId + ": " + ex.Message);
-                }
+                EnqueueClusterLodCook(mesh, stamp);
                 return null;
             }
 
@@ -640,6 +635,61 @@ namespace Virtual3D.Draw
                 return null;
             }
             return InstallClusterLod(mesh, asset, stamp);
+        }
+
+        static void EnqueueClusterLodCook(Mesh mesh, int stamp)
+        {
+            lock (ClusterLodCookQueueGate)
+            {
+                ClusterLodCookQueue.Enqueue((mesh, stamp));
+                PumpClusterLodCookQueue();
+            }
+        }
+
+        static void PumpClusterLodCookQueue()
+        {
+            while (ClusterLodCookRunning < ClusterLodCookMaxParallel && ClusterLodCookQueue.Count > 0)
+            {
+                var (mesh, stamp) = ClusterLodCookQueue.Dequeue();
+                if (mesh.ClusterLodCookingStamp != stamp
+                    || System.Threading.Volatile.Read(ref mesh.ClusterLodCookActive) == 0)
+                {
+                    System.Threading.Interlocked.Exchange(ref mesh.ClusterLodCookActive, 0);
+                    continue;
+                }
+
+                ClusterLodCookRunning++;
+                int triCount = mesh.TriangleCount;
+                try
+                {
+                    Virtual3D.Core.EngineJobProgress.RunEditorAsync(
+                        "Flux " + triCount.ToString("N0") + " tris",
+                        () =>
+                        {
+                            try
+                            {
+                                CookClusterLod(mesh, stamp);
+                            }
+                            finally
+                            {
+                                lock (ClusterLodCookQueueGate)
+                                {
+                                    ClusterLodCookRunning = Math.Max(0, ClusterLodCookRunning - 1);
+                                    PumpClusterLodCookQueue();
+                                }
+                            }
+                        },
+                        "Clustering");
+                }
+                catch (Exception ex)
+                {
+                    ClusterLodCookRunning = Math.Max(0, ClusterLodCookRunning - 1);
+                    System.Threading.Interlocked.Exchange(ref mesh.ClusterLodCookActive, 0);
+                    mesh.ClusterLodCookingStamp = -1;
+                    mesh.ClusterLodFailReason = ex.Message;
+                    Console.WriteLine("[ClusterLod] cook start failed for mesh " + mesh.MeshId + ": " + ex.Message);
+                }
+            }
         }
 
         static void CookClusterLod(Mesh mesh, int stamp)
@@ -710,17 +760,19 @@ namespace Virtual3D.Draw
         {
             var usage = BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit;
             var mem = MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit;
+            // Write list spans directly — GetRange().ToArray() on Flux cook install was a
+            // multi-MB alloc hitch while running into newly visible bridge meshes.
             if (_clusterGpu.Count > _clusterGpuUploaded)
             {
                 ulong need = (ulong)(_clusterGpu.Count * sizeof(ClusterGpu));
                 bool grew = _clusterGpuBuffer == null || _clusterGpuBuffer.SizeBytes < need;
                 int from = grew ? 0 : _clusterGpuUploaded;
                 EnsureBvhBuffer(ref _clusterGpuBuffer, need, usage, "clod.Clusters", mem);
-                var slice = _clusterGpu.GetRange(from, _clusterGpu.Count - from).ToArray();
-                if (slice.Length > 0)
+                var span = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_clusterGpu).Slice(from);
+                if (span.Length > 0)
                 {
-                    fixed (ClusterGpu* p = slice)
-                        _clusterGpuBuffer!.Write((ulong)(from * sizeof(ClusterGpu)), p, (ulong)(slice.Length * sizeof(ClusterGpu)));
+                    fixed (ClusterGpu* p = span)
+                        _clusterGpuBuffer!.Write((ulong)(from * sizeof(ClusterGpu)), p, (ulong)(span.Length * sizeof(ClusterGpu)));
                 }
                 _clusterGpuUploaded = _clusterGpu.Count;
             }
@@ -730,11 +782,11 @@ namespace Virtual3D.Draw
                 bool grew = _clusterVertBuffer == null || _clusterVertBuffer.SizeBytes < need;
                 int from = grew ? 0 : _clusterVertsUploaded;
                 EnsureBvhBuffer(ref _clusterVertBuffer, need, usage, "clod.Verts", mem);
-                var slice = _clusterVerts.GetRange(from, _clusterVerts.Count - from).ToArray();
-                if (slice.Length > 0)
+                var span = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_clusterVerts).Slice(from);
+                if (span.Length > 0)
                 {
-                    fixed (uint* p = slice)
-                        _clusterVertBuffer!.Write((ulong)(from * 4), p, (ulong)(slice.Length * 4));
+                    fixed (uint* p = span)
+                        _clusterVertBuffer!.Write((ulong)(from * 4), p, (ulong)(span.Length * 4));
                 }
                 _clusterVertsUploaded = _clusterVerts.Count;
             }
@@ -744,11 +796,11 @@ namespace Virtual3D.Draw
                 bool grew = _clusterTriBuffer == null || _clusterTriBuffer.SizeBytes < need;
                 int from = grew ? 0 : _clusterTrisUploaded;
                 EnsureBvhBuffer(ref _clusterTriBuffer, need, usage, "clod.Tris", mem);
-                var slice = _clusterTris.GetRange(from, _clusterTris.Count - from).ToArray();
-                if (slice.Length > 0)
+                var span = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_clusterTris).Slice(from);
+                if (span.Length > 0)
                 {
-                    fixed (uint* p = slice)
-                        _clusterTriBuffer!.Write((ulong)(from * 4), p, (ulong)(slice.Length * 4));
+                    fixed (uint* p = span)
+                        _clusterTriBuffer!.Write((ulong)(from * 4), p, (ulong)(span.Length * 4));
                 }
                 _clusterTrisUploaded = _clusterTris.Count;
             }
@@ -826,10 +878,12 @@ namespace Virtual3D.Draw
                     {
                         // The indexed mesh for this frame is already recorded. Installing the
                         // cut on top of it draws both. The next rebuild marks those draws.
+                        // One install/rebuild per frame — running the bridge used to stack
+                        // several Flux installs + full resolve rebuilds in one hitch.
                         installed++;
                         deferCut = true;
                         _forceResolveBufferRebuild = true;
-                        continue;
+                        break;
                     }
                     if (mesh.ClusterLodCookingStamp == stamp && mesh.ClusterLod == null)
                         cooking++;

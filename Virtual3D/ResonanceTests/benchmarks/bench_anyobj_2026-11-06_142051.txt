@@ -1,0 +1,58 @@
+﻿BENCH rl-general  method call                    30.6 ns/iteration  (n=200000)
+BENCH rl-general  field read/write                3.2 ns/iteration  (n=200000)
+BENCH rl-general  list add + foreach             53.8 ns/iteration  (n=200000)
+BENCH rl-general  string concat                  56.8 ns/iteration  (n=200000)
+BENCH rl-general  loop overhead (baseline)        2.0 ns/iteration  (n=200000)
+BENCH rl-hot  250,000 loop iterations x 8 ops, best of 1
+BENCH rl-hot  baseline    local assignment                  0.34 ns/op
+BENCH rl-hot  script      peer call, 1 arg                 33.67 ns/op   net    33.33
+BENCH rl-hot  script      peer call, 3 args                29.04 ns/op   net    28.71
+BENCH rl-hot  field       self field read+write            11.46 ns/op   net    11.12
+BENCH rl-hot  host self   this.HasTag(string)              33.84 ns/op   net    33.50
+BENCH rl-hot  host value  h.HasTag(string)                 50.18 ns/op   net    49.84
+BENCH rl-hot  host value  h.Move(Vec3)                     48.49 ns/op   net    48.15
+BENCH rl-hot  host value  h.Name read                      41.58 ns/op   net    41.25
+BENCH rl-hot  host value  h.Name write                     54.49 ns/op   net    54.15
+BENCH rl-hot  host value  h.Position read (Vec3 out)       61.30 ns/op   net    60.96
+BENCH rl-hot  vec3        new Vec3(x,y,z)                  53.29 ns/op   net    52.95
+BENCH rl-hot  proto       struct new + set x,y,z          127.63 ns/op   net   127.29
+BENCH rl-hot  proto       class new + set x,y,z            95.48 ns/op   net    95.14
+BENCH rl-hot  field       class field read p.x             12.22 ns/op   net    11.88
+BENCH rl-hot  field       class field write p.x            14.08 ns/op   net    13.74
+BENCH rl-hot  vec3        Vec3 + Vec3                      67.80 ns/op   net    67.47
+BENCH rl-hot  math        MathF.Sqrt                       43.77 ns/op   net    43.44
+BENCH rl-hot  list        list Add                         26.28 ns/op   net    25.94
+BENCH rl-hot  string      string concat                    38.87 ns/op   net    38.53
+BENCH rl-hot  control     if compare (taken)                0.46 ns/op   net     0.12
+BENCH rl-host  250,000 loop iterations x 8 ops, best of 1
+BENCH rl-host  baseline     local assignment                                  0.87 ns/op
+BENCH rl-host  self         Noop()                                           18.87 ns/op   net    18.00
+BENCH rl-host  self         Scale(float)                                     23.87 ns/op   net    23.01
+BENCH rl-host  self         Add(int,int)                                     32.69 ns/op   net    31.83
+BENCH rl-host  self         Draw(vec2,vec2,vec4)                            119.48 ns/op   net   118.62
+BENCH rl-host  self         Draw6(vec,vec,vec4,float,bool,string)            72.72 ns/op   net    71.85
+BENCH rl-host  self         Defaults(float) (default arg)                    27.19 ns/op   net    26.32
+BENCH rl-host  self         Params(float,float,float)                        35.94 ns/op   net    35.08
+BENCH rl-host  self         Pos() (Vec2 return)                              51.96 ns/op   net    51.09
+BENCH rl-host  self         SetMode(enum)                                    25.44 ns/op   net    24.58
+BENCH rl-host  value        h.Noop()                                         18.20 ns/op   net    17.33
+BENCH rl-host  value        h.Scale(float)                                   26.91 ns/op   net    26.05
+BENCH rl-host  value        h.Add(int,int)                                   29.18 ns/op   net    28.32
+BENCH rl-host  value        h.Draw(vec2,vec2,vec4)                           59.56 ns/op   net    58.69
+BENCH rl-host  value        h.Draw6(vec,vec,vec4,float,bool,string)          72.18 ns/op   net    71.32
+BENCH rl-host  value        h.Defaults(float) (default arg)                  29.08 ns/op   net    28.21
+BENCH rl-host  value        h.Params(float,float,float)                      37.28 ns/op   net    36.42
+BENCH rl-host  value        h.Pos() (Vec2 return)                            52.24 ns/op   net    51.38
+BENCH rl-host  value        h.SetMode(enum)                                  25.95 ns/op   net    25.09
+BENCH rl-host  value        h.DrawTex(vec,vec,vec4,null,enum) (HUD shape)     64.18 ns/op   net    63.32
+BENCH rl-host  value        h.DrawObj(vec, object) (non-null object)         37.87 ns/op   net    37.01
+BENCH rl-host  value        h.HasTag(string) (node)                          37.37 ns/op   net    36.51
+BENCH rl-host  self         this.HasTag(string) (node)                       32.84 ns/op   net    31.98
+BENCH rl-host  value        h.Move(Vec3) (node)                              48.08 ns/op   net    47.22
+BENCH rl-host  unqualified  Noop() (no receiver)                             18.76 ns/op   net    17.89
+BENCH rl-host  static       MathF.Max(float,float)                           30.09 ns/op   net    29.22
+BENCH rl-host  property     read float (Level)                               31.15 ns/op   net    30.28
+BENCH rl-host  property     write float (Level)                              28.97 ns/op   net    28.10
+BENCH rl-host  property     read Vec2 (Origin)                               61.44 ns/op   net    60.58
+BENCH rl-host  property     read Name (node)                                 28.06 ns/op   net    27.19
+BENCH rl-host  property     write Name (node)                                27.88 ns/op   net    27.02

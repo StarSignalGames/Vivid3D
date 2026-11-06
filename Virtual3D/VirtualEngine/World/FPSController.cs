@@ -186,7 +186,8 @@ namespace Virtual3D.World
         public bool IsClimbing { get; private set; }
 
         /// <summary>True when <paramref name="owner"/> is the interaction that started the current climb.</summary>
-        public bool IsClimbOwnedBy(object owner) => IsClimbing && ReferenceEquals(_climbOwner, owner);
+        public bool IsClimbOwnedBy(object owner)
+            => IsClimbing && _climbOwner != null && ReferenceEquals(_climbOwner, NormalizeClimbOwner(owner));
 
         /// <summary>
         /// Turn the controller root toward a world-space horizontal direction.
@@ -213,7 +214,7 @@ namespace Virtual3D.World
         /// </summary>
         public void BeginClimb(object owner)
         {
-            _climbOwner = owner;
+            _climbOwner = NormalizeClimbOwner(owner);
             IsClimbing = true;
             _exitPosePending = false;
             _jumping = false;
@@ -236,9 +237,20 @@ namespace Virtual3D.World
         /// <summary>Leave the climb and stand at <paramref name="worldPosition"/>. Only the owning interaction can release the lock.</summary>
         public void EndClimb(object owner, Vector3 worldPosition)
         {
-            if (_climbOwner != null && !ReferenceEquals(_climbOwner, owner))
+            if (_climbOwner != null && !ReferenceEquals(_climbOwner, NormalizeClimbOwner(owner)))
                 return;
             CommitExitPose(worldPosition, Vector3.Zero, jump: false);
+        }
+
+        /// <summary>
+        /// RL <c>this</c> may arrive as the script <c>RlObject</c> or its CLR host
+        /// (<see cref="NodeInteraction"/>) depending on HostBridge conversion — normalize to host.
+        /// </summary>
+        private static object NormalizeClimbOwner(object owner)
+        {
+            if (owner is ResonanceLang.Runtime.RlObject { Host: { } host })
+                return host;
+            return owner;
         }
 
         /// <summary>
@@ -886,18 +898,38 @@ namespace Virtual3D.World
         }
 
         /// <summary>First active <see cref="FPSController"/> under the current scene graph.</summary>
+        static FPSController? _findPlayerCache;
+        static GameGraph? _findPlayerCacheGraph;
+
         public static FPSController? FindPlayer(GameGraph? graph = null)
         {
             graph ??= CurrentScene.Graph;
             if (graph == null)
                 return null;
+            // HUD/radar call this every frame — do not DFS NYBridge repeatedly.
+            if (ReferenceEquals(_findPlayerCacheGraph, graph)
+                && _findPlayerCache != null
+                && _findPlayerCache.IsActive
+                && ReferenceEquals(_findPlayerCache.Graph, graph))
+                return _findPlayerCache;
+
+            FPSController? found = null;
             foreach (GraphNode root in graph.Roots)
             {
-                FPSController? found = FindPlayerRecursive(root);
+                found = FindPlayerRecursive(root);
                 if (found != null)
-                    return found;
+                    break;
             }
-            return null;
+            _findPlayerCache = found;
+            _findPlayerCacheGraph = graph;
+            return found;
+        }
+
+        /// <summary>Clear cached FindPlayer (scene load / play stop).</summary>
+        public static void InvalidateFindPlayerCache()
+        {
+            _findPlayerCache = null;
+            _findPlayerCacheGraph = null;
         }
 
         private static FPSController? FindPlayerRecursive(GraphNode node)

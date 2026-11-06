@@ -59,15 +59,15 @@ namespace VirtualEditor
                 StartSplash();
             }
 
-            Console.WriteLine("[AsyncLoad] Spawning background thread to initialize VFS and compile shaders...");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[AsyncLoad] Spawning background thread to initialize VFS and compile shaders...");
             _asyncLoadTask = System.Threading.Tasks.Task.Run(() =>
             {
                 try
                 {
-                    Console.WriteLine("[AsyncLoad] Loading editor config in background...");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[AsyncLoad] Loading editor config in background...");
                     EditorGlobals.LoadEditorConfig();
 
-                    Console.WriteLine("[AsyncLoad] Compiling other shaders in background...");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[AsyncLoad] Compiling other shaders in background...");
                     Virtual3D.Draw.VulkanShaderCompiler.CompileAllShaders(Virtual3D.Draw.VulkanShaderCompiler.SHADER_DIR);
                     Virtual3D.Draw.VulkanShaderCompiler.CompileEditorShaders();
                 }
@@ -84,7 +84,7 @@ namespace VirtualEditor
             if (_asyncLoadTask != null && !_isAsyncLoadFinished && _asyncLoadTask.IsCompleted && splashReady)
             {
                 _isAsyncLoadFinished = true;
-                Console.WriteLine("[AsyncLoad] Background shader compilation finished. Initializing audio and editor main state on main thread...");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[AsyncLoad] Background shader compilation finished. Initializing audio and editor main state on main thread...");
 
                 try
                 {

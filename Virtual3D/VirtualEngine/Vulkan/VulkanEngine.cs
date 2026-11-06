@@ -89,7 +89,7 @@ namespace Virtual3D.Vulkan
                         if (!_loggedInFlightFenceBusy)
                         {
                             _loggedInFlightFenceBusy = true;
-                            Console.WriteLine("[Vulkan] PresentSrc: InFlightFence busy — using transfer sync fence (further spam suppressed).");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Vulkan] PresentSrc: InFlightFence busy — using transfer sync fence (further spam suppressed).");
                         }
                     }
                 }

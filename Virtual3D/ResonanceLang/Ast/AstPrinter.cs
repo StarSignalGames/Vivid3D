@@ -46,6 +46,9 @@ public static class AstPrinter
         ForeachStmt f =>
             $"{indent}foreach {(f.ElementTypeName != null ? f.ElementTypeName + " " : "")}{f.ItemName} in {PrintExpr(f.Collection)} @ {f.Span}\n" +
             string.Concat(f.Body.Select(s => PrintStmt(s, indent + "  "))),
+        WhileStmt w =>
+            $"{indent}while {PrintExpr(w.Condition)} @ {w.Span}\n" +
+            string.Concat(w.Body.Select(s => PrintStmt(s, indent + "  "))),
         UiBlockStmt ui =>
             $"{indent}ui @ {ui.Span}\n" +
             string.Concat(ui.Elements.Select(el => PrintUiElement(el, indent + "  "))),

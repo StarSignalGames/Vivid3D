@@ -16,6 +16,7 @@ public sealed class Lexer
         ["import"] = TokenKind.Import,
         ["as"] = TokenKind.As,
         ["class"] = TokenKind.Class,
+        ["struct"] = TokenKind.Struct,
         ["enum"] = TokenKind.Enum,
         ["func"] = TokenKind.Func,
         ["end"] = TokenKind.End,
@@ -26,6 +27,8 @@ public sealed class Lexer
         ["else"] = TokenKind.Else,
         ["elif"] = TokenKind.Elif,
         ["foreach"] = TokenKind.Foreach,
+        ["while"] = TokenKind.While,
+        ["static"] = TokenKind.Static,
         ["match"] = TokenKind.Match,
         ["when"] = TokenKind.When,
         ["in"] = TokenKind.In,
@@ -130,8 +133,8 @@ public sealed class Lexer
                 return Finish(TokenKind.Equal, "=", start);
             case '!':
                 if (Match('=')) return Finish(TokenKind.BangEqual, "!=", start);
-                Error(SpanFrom(start), "Unexpected '!' (use 'not' or '!=')");
-                return Finish(TokenKind.Error, "!", start);
+                // Soft alias for `not` (C#-style unary bang).
+                return Finish(TokenKind.Not, "!", start);
             case '<':
                 if (Match('=')) return Finish(TokenKind.LessEqual, "<=", start);
                 return Finish(TokenKind.Less, "<", start);

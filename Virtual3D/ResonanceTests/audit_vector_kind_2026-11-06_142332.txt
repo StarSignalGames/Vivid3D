@@ -1,0 +1,137 @@
+﻿Sites that reference RlValueKind.Object (file:line: code)
+ResonanceLang\ResonanceRT.cs:129: instance = _interpreter.Construct(type, args).AsObject();
+ResonanceLang\Compile\RlAotOps.cs:34: if (value.Kind != RlValueKind.Object || value.Raw is not RlObject src || !src.Type.Decl.IsStruct)
+ResonanceLang\Compile\RlAotOps.cs:58: if (value.Kind == RlValueKind.Object && value.Raw is RlObject src && src.Type.Decl.IsStruct)
+ResonanceLang\Compile\RlAotOps.cs:69: if (value.Kind == RlValueKind.Object && value.Raw is RlObject held && held.Shared && held.Type.Decl.IsStruct)
+ResonanceLang\Compile\RlAotOps.cs:76: if (target.Kind == RlValueKind.Object && target.Raw is RlObject held && held.Shared && held.Type.Decl.IsStruct)
+ResonanceLang\Compile\RlAotOps.cs:150: if (target.Kind == RlValueKind.Object)
+ResonanceLang\Compile\RlAotOps.cs:152: var obj = target.AsObject();
+ResonanceLang\Compile\RlAotOps.cs:206: if (target.Kind == RlValueKind.Object)
+ResonanceLang\Compile\RlAotOps.cs:208: var obj = target.AsObject();
+ResonanceLang\Compile\RlAotOps.cs:263: if (target.Kind == RlValueKind.Object)
+ResonanceLang\Compile\RlAotOps.cs:265: var obj = target.AsObject();
+ResonanceLang\Compile\RlAotOps.cs:320: if (target.Kind == RlValueKind.Object)
+ResonanceLang\Compile\RlAotOps.cs:322: SetField(target.AsObject(), name, value);
+ResonanceLang\Compile\RlAotOps.cs:907: RlValueKind.Object => ReferenceEquals(a.Raw, b.Raw),
+ResonanceLang\Compile\RlAotOps.cs:992: if (left.Kind == RlValueKind.Object)
+ResonanceLang\Compile\RlAotOps.cs:995: var lo = left.AsObject();
+ResonanceLang\Compile\RlAotOps.cs:1006: if (right.Kind == RlValueKind.Object && left.Kind == RlValueKind.Number &&
+ResonanceLang\Compile\RlAotOps.cs:1010: var ro = right.AsObject();
+ResonanceLang\Compile\RlAotOps.cs:1091: if (v.Kind != RlValueKind.Object)
+ResonanceLang\Compile\RlAotOps.cs:1093: var obj = v.AsObject();
+ResonanceLang\Compile\RlAotOps.cs:1179: if (v.Kind == RlValueKind.Object && op is "-" or "+")
+ResonanceLang\Compile\RlAotOps.cs:1182: if (v.AsObject().Type.TryGetCompiled(name, 0, out var m))
+ResonanceLang\Compile\RlAotOps.cs:1183: return m.Invoke(v.AsObject(), Array.Empty<RlValue>());
+ResonanceLang\Compile\RlAotOps.cs:1185: if (interp != null && interp.TryCallMethod(v.AsObject(), name, Array.Empty<RlValue>(), out var ov))
+ResonanceLang\Compile\RlAotOps.cs:1223: if (value.Kind == RlValueKind.Object)
+ResonanceLang\Compile\RlAotOps.cs:1225: var o = value.AsObject();
+ResonanceLang\Compile\RlAotOps.cs:1340: if (callee.Kind != RlValueKind.Object)
+ResonanceLang\Compile\RlAotOps.cs:1347: var o = callee.AsObject();
+ResonanceLang\Compile\RlAotOps.cs:1430: if (callee.Kind == RlValueKind.Object)
+ResonanceLang\Compile\RlAotOps.cs:1432: var o = callee.AsObject();
+ResonanceLang\Compile\RlIlCompiler.cs:366: Expression.Constant(RlValueKind.Object)),
+ResonanceLang\Compile\RlIlCompiler.cs:378: Expression.Constant(RlValueKind.Object)),
+ResonanceLang\Gpu\RlGpuRuntime.cs:446: if (payloadInfo != null && layout != null && i < rl.Count && rl[i].Kind == RlValueKind.Object)
+ResonanceLang\Gpu\RlGpuRuntime.cs:448: var obj = rl[i].AsObject();
+ResonanceLang\Gpu\RlGpuRuntime.cs:464: rl[i].Kind == RlValueKind.Object &&
+ResonanceLang\Gpu\RlGpuRuntime.cs:465: TryWriteElementInPlace(interp, rl[i].AsObject(), blob.Data, off, elem))
+ResonanceLang\Gpu\RlGpuRuntime.cs:627: if (value.Kind == RlValueKind.Object && interp.TryGetClass(typeName, out var t))
+ResonanceLang\Gpu\RlGpuRuntime.cs:631: var obj = value.AsObject();
+ResonanceLang\Gpu\RlGpuRuntime.cs:644: if (value.Kind != RlValueKind.Object) return;
+ResonanceLang\Gpu\RlGpuRuntime.cs:645: var o = value.AsObject();
+ResonanceLang\Gpu\RlGpuRuntime.cs:675: var obj = interp.Construct(vt).AsObject();
+ResonanceLang\Gpu\RlGpuRuntime.cs:688: var obj = interp.Construct(t).AsObject();
+ResonanceLang\Gpu\RlGpuRuntime.cs:744: if (val.Kind == RlValueKind.Object)
+ResonanceLang\Gpu\RlGpuRuntime.cs:746: var o = val.AsObject();
+ResonanceLang\Gpu\RlGpuRuntime.cs:763: if (val.Kind == RlValueKind.Object)
+ResonanceLang\Gpu\RlGpuRuntime.cs:765: var o = val.AsObject();
+ResonanceLang\Gpu\RlGpuRuntime.cs:910: if (l.Kind == RlValueKind.Object)
+ResonanceLang\Gpu\RlGpuRuntime.cs:920: if (opName.Length > 0 && _interp.TryCallMethod(l.AsObject(), opName, new[] { r }, out var ov))
+ResonanceLang\Gpu\RlGpuRuntime.cs:944: if (t.Kind == RlValueKind.Object && t.AsObject().TryGetField(m.Name, out var f))
+ResonanceLang\Gpu\RlGpuRuntime.cs:991: if (t.Kind == RlValueKind.Object)
+ResonanceLang\Gpu\RlGpuRuntime.cs:992: t.AsObject().SetField(m.Name, value);
+ResonanceLang\Runtime\Interpreter.cs:144: if (target.Kind == RlValueKind.Object)
+ResonanceLang\Runtime\Interpreter.cs:146: var obj = target.AsObject();
+ResonanceLang\Runtime\Interpreter.cs:218: if (target.Kind != RlValueKind.Object)
+ResonanceLang\Runtime\Interpreter.cs:220: var o = target.AsObject();
+ResonanceLang\Runtime\Interpreter.cs:698: else if (value.Kind == RlValueKind.Object)
+ResonanceLang\Runtime\Interpreter.cs:700: matched = value.AsObject().Type.Name == arm.TypeName ||
+ResonanceLang\Runtime\Interpreter.cs:701: value.AsObject().Type.IsInstanceOf(
+ResonanceLang\Runtime\Interpreter.cs:803: if (item.Kind != RlValueKind.Object)
+ResonanceLang\Runtime\Interpreter.cs:806: var obj = item.AsObject();
+ResonanceLang\Runtime\Interpreter.cs:948: if (v.Kind == RlValueKind.Object && u.Op is UnaryOp.Minus or UnaryOp.Plus)
+ResonanceLang\Runtime\Interpreter.cs:951: if (TryCallMethod(v.AsObject(), opName, Array.Empty<RlValue>(), out var overloaded))
+ResonanceLang\Runtime\Interpreter.cs:992: if (v.Kind == RlValueKind.Object)
+ResonanceLang\Runtime\Interpreter.cs:994: var obj = v.AsObject();
+ResonanceLang\Runtime\Interpreter.cs:1045: if (left.Kind == RlValueKind.Object)
+ResonanceLang\Runtime\Interpreter.cs:1048: if (TryCallMethod(left.AsObject(), opName, new[] { right }, out var overloaded))
+ResonanceLang\Runtime\Interpreter.cs:1053: if (right.Kind == RlValueKind.Object && left.Kind == RlValueKind.Number &&
+ResonanceLang\Runtime\Interpreter.cs:1057: if (TryCallMethod(right.AsObject(), opName, new[] { left }, out var swapped))
+ResonanceLang\Runtime\Interpreter.cs:1106: RlValueKind.Object => ReferenceEquals(a.Raw, b.Raw),
+ResonanceLang\Runtime\Interpreter.cs:1162: if (target.Kind != RlValueKind.Object)
+ResonanceLang\Runtime\Interpreter.cs:1164: var o = target.AsObject();
+ResonanceLang\Runtime\Interpreter.cs:1249: if (target.Kind == RlValueKind.Object)
+ResonanceLang\Runtime\Interpreter.cs:1251: if (TryCallMethod(target.AsObject(), member.Name, callArgs, out var result))
+ResonanceLang\Runtime\Interpreter.cs:1253: throw new RlRuntimeException($"Method '{member.Name}' not found on {target.AsObject().Type.Name}");
+ResonanceLang\Runtime\Interpreter.cs:1427: RlValueKind.Object => ReferenceEquals(a.Raw, b.Raw),
+ResonanceLang\Runtime\Interpreter.cs:1560: if (target.Kind == RlValueKind.Object)
+ResonanceLang\Runtime\Interpreter.cs:1562: var obj = target.AsObject();
+ResonanceLang\Runtime\RlValue.cs:64: public static RlValue FromObject(RlObject obj) => new(RlValueKind.Object, 0d, obj);
+ResonanceLang\Runtime\RlValue.cs:115: RlValueKind.Object => ((RlObject)_ref!).ToString()!,
+ResonanceLang\Runtime\RlValue.cs:127: public RlObject AsObject() =>
+ResonanceLang\Runtime\RlValue.cs:128: _kind == RlValueKind.Object
+ResonanceTests\HostBridgeCatalog.cs:140: if (!bridge.TryGet(node, "Position", out var got) || got.Kind != RlValueKind.Object)
+ResonanceTests\Language\GClassCases.cs:82: double y0 = outs[0].AsObject().GetField("y").AsNumber();
+ResonanceTests\Language\GClassCases.cs:121: var o = outs[i].AsObject();
+ResonanceTests\Language\WaveFrameBench.cs:50: throw new Exception($"conversion failed at {i}: type={outs[i].AsObject().Type.Name}");
+VirtualEngine\Resonance\CsReflectBridge.cs:1071: case RlValueKind.Object:
+VirtualEngine\Resonance\CsReflectBridge.cs:1073: var obj = value.AsObject();
+VirtualEngine\Resonance\CsReflectBridge.cs:1128: if (targetType == typeof(RlObject) && value.Kind == RlValueKind.Object)
+VirtualEngine\Resonance\CsReflectBridge.cs:1130: clr = value.AsObject();
+VirtualEngine\Resonance\CsReflectBridge.cs:1134: if (typeof(GameObject).IsAssignableFrom(targetType) && value.Kind == RlValueKind.Object)
+VirtualEngine\Resonance\CsReflectBridge.cs:1136: var host = value.AsObject().Host;
+VirtualEngine\Resonance\CsReflectBridge.cs:1193: if (item.Kind == RlValueKind.Object && item.AsObject().Host != null)
+VirtualEngine\Resonance\CsReflectBridge.cs:1194: items.Add(item.AsObject().Host);
+VirtualEngine\Resonance\CsReflectBridge.cs:1224: if (value.Kind == RlValueKind.Object && value.AsObject().Host != null &&
+VirtualEngine\Resonance\CsReflectBridge.cs:1225: targetType.IsInstanceOfType(value.AsObject().Host))
+VirtualEngine\Resonance\CsReflectBridge.cs:1227: clr = value.AsObject().Host;
+VirtualEngine\Resonance\CsReflectBridge.cs:1372: if (pt == typeof(Vector2)) { kind = RlValueKind.Object; reader = v => RlMathInterop.TryReadVector2Arg(v, out _); return true; }
+VirtualEngine\Resonance\CsReflectBridge.cs:1373: if (pt == typeof(Vector3)) { kind = RlValueKind.Object; reader = v => RlMathInterop.TryReadVector3Arg(v, out _); return true; }
+VirtualEngine\Resonance\CsReflectBridge.cs:1374: if (pt == typeof(Vector4)) { kind = RlValueKind.Object; reader = v => RlMathInterop.TryReadVector4Arg(v, out _); return true; }
+VirtualEngine\Resonance\CsReflectBridge.cs:1387: var obj = value.AsObject();
+VirtualEngine\Resonance\ResonanceGameplayNatives.cs:64: if (args.Count > 0 && args[0].Kind == RlValueKind.Object)
+VirtualEngine\Resonance\ResonanceGameplayNatives.cs:65: node = args[0].AsObject().Host as GraphNode;
+VirtualEngine\Resonance\ResonanceGameplayNatives.cs:84: if (args.Count < 1 || args[0].Kind != RlValueKind.Object)
+VirtualEngine\Resonance\ResonanceGameplayNatives.cs:86: return RlValue.FromBool(NodeInteractionSystem.IsPlayerNode(args[0].AsObject().Host as GraphNode));
+VirtualEngine\Resonance\RlMathInterop.cs:42: return value.Kind == RlValueKind.Object;
+VirtualEngine\Resonance\RlMathInterop.cs:45: return value.Kind == RlValueKind.Object;
+VirtualEngine\Resonance\RlMathInterop.cs:48: return value.Kind == RlValueKind.Object;
+VirtualEngine\Resonance\RlMathInterop.cs:51: return value.Kind == RlValueKind.Object;
+VirtualEngine\Resonance\RlMathInterop.cs:54: return value.Kind == RlValueKind.Object;
+VirtualEngine\Resonance\RlMathInterop.cs:57: return value.Kind == RlValueKind.Object;
+VirtualEngine\Resonance\RlMathInterop.cs:71: if (value.Kind != RlValueKind.Object) return false;
+VirtualEngine\Resonance\RlMathInterop.cs:73: var obj = value.AsObject();
+VirtualEngine\Resonance\RlMathInterop.cs:148: if (value.Kind != RlValueKind.Object) return false;
+VirtualEngine\Resonance\RlMathInterop.cs:149: var obj = value.AsObject();
+VirtualEngine\Resonance\RlMathInterop.cs:184: if (value.Kind != RlValueKind.Object) return false;
+VirtualEngine\Resonance\RlMathInterop.cs:185: var obj = value.AsObject();
+VirtualEngine\Resonance\RlMathInterop.cs:194: if (value.Kind != RlValueKind.Object) return false;
+VirtualEngine\Resonance\RlMathInterop.cs:195: var obj = value.AsObject();
+VirtualEngine\Resonance\RlMathInterop.cs:209: if (value.Kind != RlValueKind.Object) return false;
+VirtualEngine\Resonance\RlMathInterop.cs:210: var obj = value.AsObject();
+VirtualEngine\Resonance\Editor\RlGuiBuilder.cs:294: if (v.Kind != RlValueKind.Object) return null;
+VirtualEngine\Resonance\Editor\RlGuiBuilder.cs:295: var o = v.AsObject();
+VirtualEngine\Resonance\Node\RlScriptProperties.cs:483: && existingProxy.Kind == RlValueKind.Object
+VirtualEngine\Resonance\Node\RlScriptProperties.cs:484: && ReferenceEquals(existingProxy.AsObject()?.Host, gn))
+VirtualEngine\Resonance\Node\RlScriptProperties.cs:492: && keep.Kind == RlValueKind.Object
+VirtualEngine\Resonance\Node\RlScriptProperties.cs:493: && keep.AsObject()?.Host is GraphNode)
+VirtualEngine\Resonance\Node\RlScriptProperties.cs:524: case RlExposedKind.Vec2 when rv.Kind == RlValueKind.Object:
+VirtualEngine\Resonance\Node\RlScriptProperties.cs:525: _values[field.Name] = ReadRlVec2(rv.AsObject());
+VirtualEngine\Resonance\Node\RlScriptProperties.cs:527: case RlExposedKind.Vec3 when rv.Kind == RlValueKind.Object:
+VirtualEngine\Resonance\Node\RlScriptProperties.cs:528: _values[field.Name] = ReadRlVec3(rv.AsObject());
+VirtualEngine\Resonance\Node\RlScriptProperties.cs:530: case RlExposedKind.Vec4 when rv.Kind == RlValueKind.Object:
+VirtualEngine\Resonance\Node\RlScriptProperties.cs:531: _values[field.Name] = ReadRlVec4(rv.AsObject());
+VirtualEngine\Resonance\Node\RlScriptProperties.cs:534: if (rv.Kind == RlValueKind.Object
+VirtualEngine\Resonance\Node\RlScriptProperties.cs:535: && rv.AsObject()?.Host is GraphNode gn)
+VirtualEngine\Resonance\Node\RlUIControl.cs:173: case RlValueKind.Object:
+VirtualEngine\Resonance\Node\RlUIControl.cs:175: var o = v.AsObject();

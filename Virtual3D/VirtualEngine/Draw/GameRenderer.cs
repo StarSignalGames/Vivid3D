@@ -146,7 +146,7 @@ namespace Virtual3D.Draw
         public static void ReleaseSceneGpuResources()
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            Console.WriteLine("[GameRenderer] ReleaseSceneGpuResources: begin (drain + teardown)");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[GameRenderer] ReleaseSceneGpuResources: begin (drain + teardown)");
             lock (_instances)
             {
                 foreach (var r in _instances)
@@ -158,14 +158,14 @@ namespace Virtual3D.Draw
                         if (r.RasterManager != null)
                         {
                             if (!r.RasterManager.WaitForFrameGpuComplete(0, SceneReloadFenceTimeoutNs))
-                                Console.WriteLine("[GameRenderer] ReleaseSceneGpuResources: raster fence 0 timed out");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[GameRenderer] ReleaseSceneGpuResources: raster fence 0 timed out");
                             if (!r.RasterManager.WaitForFrameGpuComplete(1, SceneReloadFenceTimeoutNs))
-                                Console.WriteLine("[GameRenderer] ReleaseSceneGpuResources: raster fence 1 timed out");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[GameRenderer] ReleaseSceneGpuResources: raster fence 1 timed out");
                         }
                     }
                     catch (Exception ex)
                     {
-                        Console.WriteLine($"[GameRenderer] ReleaseSceneGpuResources fence wait: {ex.Message}");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameRenderer] ReleaseSceneGpuResources fence wait: {ex.Message}");
                     }
                 }
             }
@@ -177,19 +177,19 @@ namespace Virtual3D.Draw
                 try { WaitForRenderTasksUsingRt(rt); }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[GameRenderer] ReleaseSceneGpuResources WaitForRenderTasks: {ex.Message}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameRenderer] ReleaseSceneGpuResources WaitForRenderTasks: {ex.Message}");
                 }
 
                 // Force device idle — skipping teardown on busy RT left AS/atlases across LoadScene (Shift+Esc TDR).
                 try { drained = rt.DrainForSceneReload(forceDeviceIdle: true); }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[GameRenderer] ReleaseSceneGpuResources RT drain: {ex.Message}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameRenderer] ReleaseSceneGpuResources RT drain: {ex.Message}");
                 }
 
                 if (!drained)
                 {
-                    Console.WriteLine(
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                         "[GameRenderer] ReleaseSceneGpuResources: RT still busy after force idle — forcing AS/texture teardown.");
                 }
 
@@ -197,7 +197,7 @@ namespace Virtual3D.Draw
                 try { rt.ClearMeshCache(alreadyDrained: drained); }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[GameRenderer] ReleaseSceneGpuResources ClearMeshCache: {ex.Message}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameRenderer] ReleaseSceneGpuResources ClearMeshCache: {ex.Message}");
                 }
                 // Scene reload disposes IBL cubes; never leave a freed view in the RT descriptor cache.
                 rt.EnvMapView = default;
@@ -209,12 +209,12 @@ namespace Virtual3D.Draw
             try { VulkanRasterManager.ResetAllShadowMaps(assumeGpuIdle: true); }
             catch (Exception ex)
             {
-                Console.WriteLine($"[GameRenderer] ReleaseSceneGpuResources shadows: {ex.Message}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameRenderer] ReleaseSceneGpuResources shadows: {ex.Message}");
             }
 
             // Skip Hi-Z for a few frames after reload — prev-frame depth is gone.
             VulkanRasterManager.BumpHiZBypassAll(12);
-            Console.WriteLine($"[GameRenderer] ReleaseSceneGpuResources: done in {sw.ElapsedMilliseconds} ms (drained={drained})");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameRenderer] ReleaseSceneGpuResources: done in {sw.ElapsedMilliseconds} ms (drained={drained})");
         }
 
         /// <summary>
@@ -350,7 +350,7 @@ namespace Virtual3D.Draw
             }
             catch (Exception ex)
             {
-                Console.WriteLine(
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                     $"[GameRenderer] Default particle sprite unavailable ({ex.Message}); using white fallback.");
                 _toolPreviewDefaultParticleTex = Tex2D.WhiteTexture;
             }
@@ -1738,7 +1738,7 @@ namespace Virtual3D.Draw
             {
                 // Scene replace must not skip Bake (Depot frame may still be finishing).
                 // Wait it out instead of returning with an empty ECS / atlas.
-                Console.WriteLine("[GameRenderer] Bake: waiting for in-flight render before scene bake");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[GameRenderer] Bake: waiting for in-flight render before scene bake");
                 WaitForActiveRenderTask();
             }
             // Never DeviceWaitIdle here — on a shared device with tool previews / FrameSync live
@@ -1755,7 +1755,7 @@ namespace Virtual3D.Draw
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[GameRenderer] Bake fence wait: {ex.Message}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameRenderer] Bake fence wait: {ex.Message}");
                 }
             }
 
@@ -2047,14 +2047,14 @@ namespace Virtual3D.Draw
                 }
                 else if (!_activeRenderTask.Wait(timeout))
                 {
-                    Console.WriteLine(
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                         $"[GameRenderer] Wait: render task timed out after {timeout.TotalMilliseconds:0} ms");
                 }
             }
             catch (Exception ex)
             {
                 var root = ex is AggregateException ae ? ae.GetBaseException() : ex;
-                Console.WriteLine($"[GameRenderer] Wait: {root.GetType().Name}: {root.Message}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameRenderer] Wait: {root.GetType().Name}: {root.Message}");
             }
 
             VulkanRTManager.Current?.ProcessPendingMeshInvalidations();
@@ -2139,14 +2139,22 @@ namespace Virtual3D.Draw
         /// Waits until the color buffer is safe to sample for UI blit.
         /// Embedded previews (<see cref="SkipRaytracePass"/>) only submit the raster path and
         /// must not wait on the shared post-process semaphore chain.
+        /// Uses <see cref="_lastSubmitFrameIndex"/> — prefer the overload with an explicit
+        /// frame slot from overlapped ContinuWith so a late slot-0 copy does not wait on slot 1.
         /// </summary>
         public void WaitForPresentationComplete()
+            => WaitForPresentationComplete(_lastSubmitFrameIndex);
+
+        /// <summary>
+        /// Waits until the given ping-pong slot's raster/PP (and FSR if active) GPU work is done.
+        /// </summary>
+        public void WaitForPresentationComplete(int frameIdx)
         {
             Profiler.BeginSampleIfCapturing("VK: WaitForPresentation");
-            int fIdx = _lastSubmitFrameIndex;
+            int fIdx = frameIdx < 0 ? 0 : (frameIdx & 1);
             if (_rasterManager != null && !_rasterManager.WaitForFrameGpuComplete(fIdx, 2_000_000_000UL))
             {
-                Console.WriteLine($"[GameRenderer] Raster fence wait timed out (frame {fIdx}).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameRenderer] Raster fence wait timed out (frame {fIdx}).");
                 RtHangDiag.OnRasterTimeout(fIdx);
             }
             if (!SkipRaytracePass)
@@ -2169,6 +2177,10 @@ namespace Virtual3D.Draw
         private int _lastSubmitFrameIndex;
         public int LastSubmitFrameIndex => _lastSubmitFrameIndex;
         private readonly System.Threading.Tasks.Task?[] _frameSlotTasks = new System.Threading.Tasks.Task?[2];
+        /// <summary>Monotonic id per overlapped kick — UiStable publish must not go backwards.</summary>
+        private long _uiStableKickGen;
+        private long _uiStablePublishedGen;
+        private readonly object _uiStablePublishGate = new();
 
         private static bool _lodDiagnosticSessionStarted;
 
@@ -2405,7 +2417,7 @@ namespace Virtual3D.Draw
                     }
                     catch (Exception ex)
                     {
-                        Console.WriteLine($"[GameRenderer] GPU wait: {ex.Message}");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameRenderer] GPU wait: {ex.Message}");
                     }
                     Profiler.EndSampleIfCapturing("CPU: WaitGpuSlot");
                 }
@@ -2709,9 +2721,7 @@ namespace Virtual3D.Draw
             {
                 var slotTask = _frameSlotTasks[submitFrameIdx];
                 if (slotTask != null && !slotTask.IsCompleted)
-                {
                     slotTask.Wait();
-                }
             }
 
             Rm?.CaptureGizmoDrawsForFrame(submitFrameIdx);
@@ -2795,18 +2805,20 @@ namespace Virtual3D.Draw
                     try { EnsurePresentationReadyAfterUpscaleSkip(rt); }
                     catch (Exception ensureEx)
                     {
-                        Console.WriteLine($"[GameRenderer] Present unblock after render: {ensureEx.Message}");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameRenderer] Present unblock after render: {ensureEx.Message}");
                     }
                     FrameIndex = prevFrameIndex;
                 }
             });
 
-            // UiStable snapshot must not gate IsRenderTaskInFlight — that serialized every
-            // camera pose behind GPU wait+copy and made orbit feel choppy at 250 UI FPS.
-            // Keep Wait+Copy on the frame-slot task so the same swapchain slot cannot reuse
-            // until the snapshot finishes (overlapped N+1 can still kick on the other slot).
+            // UiStable: prefer in-CB copy (BeginUiStableFramePublish + RecordUiStablePublishIfPending)
+            // so ContinuWith only flips the ring read index after the frame fence — no separate
+            // one-time graphics submit racing Present/Acquire. Fallback CopySdrToUiStable for FSR.
+            // Gate publish on kick generation so a late older ContinuWith cannot rewind the blit.
             var submitDone = _activeRenderTask;
             var uiStableRt = rt;
+            int uiStableFrameIdx = submitFrameIdx;
+            long uiStableGen = System.Threading.Interlocked.Increment(ref _uiStableKickGen);
             _frameSlotTasks[submitFrameIdx] = submitDone.ContinueWith(
                 t =>
                 {
@@ -2814,12 +2826,21 @@ namespace Virtual3D.Draw
                     {
                         try
                         {
-                            WaitForPresentationComplete();
-                            uiStableRt.CopySdrToUiStable();
+                            WaitForPresentationComplete(uiStableFrameIdx);
+                            lock (_uiStablePublishGate)
+                            {
+                                long latestKick = System.Threading.Volatile.Read(ref _uiStableKickGen);
+                                if (uiStableGen == latestKick && uiStableGen >= _uiStablePublishedGen)
+                                {
+                                    if (!uiStableRt.TryPublishPendingUiStable(uiStableFrameIdx))
+                                        uiStableRt.CopySdrToUiStable();
+                                    _uiStablePublishedGen = uiStableGen;
+                                }
+                            }
                         }
                         catch (Exception copyEx)
                         {
-                            Console.WriteLine($"[GameRenderer] UiStable SDR copy: {copyEx.Message}");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameRenderer] UiStable SDR copy: {copyEx.Message}");
                         }
                     }
 
@@ -2877,6 +2898,17 @@ namespace Virtual3D.Draw
             // pushed offsets always describe the projection this frame was actually drawn with.
             _currentJitter = snapshot.Jitter;
             _currentJitterPixels = snapshot.JitterPixels;
+
+            // Editor play/viewport: copy Present→UiStable inside the frame CB (Upscale=None).
+            // ContinuWith then only publishes the ring index after the fence — avoids a second
+            // graphics QueueSubmit that contended with swapchain Acquire (~prev-frame holds).
+            if (ProjectInfo.Mode == EngineMode.Editor
+                && !SkipRaytracePass
+                && !GameManager.CineExportInProgress
+                && Upscaling == UpScalingType.None)
+            {
+                rt.BeginUiStableFramePublish(submitFrameIdx);
+            }
 
             if (!record)
             {
@@ -3017,7 +3049,7 @@ namespace Virtual3D.Draw
                 if (!_warnedTsrPresentFormat)
                 {
                     _warnedTsrPresentFormat = true;
-                    Console.WriteLine($"[GameRenderer] Upscaler disabled — present format {HdrDisplay.PresentColorFormat} is not UNORM8 (HDR output).");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameRenderer] Upscaler disabled — present format {HdrDisplay.PresentColorFormat} is not UNORM8 (HDR output).");
                 }
                 rt.UpscalePresentWritten = false;
                 EnsurePresentationReadyAfterUpscaleSkip(rt);
@@ -3341,9 +3373,9 @@ namespace Virtual3D.Draw
             // Offscreen targets (cinematic export, embedded previews): keep the scene manager.
             if (_isolatedRasterManager != null && !ReferenceEquals(_isolatedRasterManager.BoundRt, rt))
             {
-                Console.WriteLine("[GameRenderer] Rebinding isolated RasterManager for a different offscreen RT.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[GameRenderer] Rebinding isolated RasterManager for a different offscreen RT.");
                 try { _isolatedRasterManager.Dispose(); }
-                catch (Exception ex) { Console.WriteLine($"[GameRenderer] Isolated RasterManager dispose: {ex.Message}"); }
+                catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameRenderer] Isolated RasterManager dispose: {ex.Message}"); }
                 _isolatedRasterManager = null;
             }
 
@@ -3382,7 +3414,7 @@ namespace Virtual3D.Draw
             if (graph != null && _rasterManager?.ParticleSystem != null)
             {
                 try { ParticleFXNode.RegisterAllEmittersInGraph(graph, _rasterManager.ParticleSystem); }
-                catch (Exception ex) { Console.WriteLine($"[GameRenderer] Rebind FX after export: {ex.Message}"); }
+                catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameRenderer] Rebind FX after export: {ex.Message}"); }
             }
 
             // Drop rain emitters on the export manager so Dispose does not race a late Sync.
@@ -3390,7 +3422,7 @@ namespace Virtual3D.Draw
             catch { }
 
             try { _isolatedRasterManager.Dispose(); }
-            catch (Exception ex) { Console.WriteLine($"[GameRenderer] Isolated RasterManager dispose: {ex.Message}"); }
+            catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameRenderer] Isolated RasterManager dispose: {ex.Message}"); }
             _isolatedRasterManager = null;
             _renderRasterManager = null;
 
@@ -3433,7 +3465,7 @@ namespace Virtual3D.Draw
 
         public void Dispose()
         {
-            Console.WriteLine("[GameRenderer] Dispose begin");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[GameRenderer] Dispose begin");
             try { _framePreWaitTask?.Wait(); } catch { }
             try { _activeRenderTask?.Wait(); } catch { }
             try
@@ -3464,8 +3496,8 @@ namespace Virtual3D.Draw
             try { _rasterManager?.BoundRt?.BeginDispose(); } catch { }
             try { _isolatedRasterManager?.BoundRt?.BeginDispose(); } catch { }
 
-            Console.WriteLine("[GameRenderer] disposing raster managers");
-            try { _rasterManager?.Dispose(); } catch (Exception ex) { Console.WriteLine($"[GameRenderer] raster dispose: {ex.Message}"); }
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[GameRenderer] disposing raster managers");
+            try { _rasterManager?.Dispose(); } catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameRenderer] raster dispose: {ex.Message}"); }
             try { _isolatedRasterManager?.Dispose(); } catch { }
             _isolatedRasterManager = null;
             try { _rasterManagerDx12?.Dispose(); } catch { }
@@ -3473,7 +3505,7 @@ namespace Virtual3D.Draw
             _rasterManager = null;
             _rasterManagerDx12 = null;
             _renderContextDx12 = null;
-            Console.WriteLine("[GameRenderer] Dispose done");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[GameRenderer] Dispose done");
         }
     }
 

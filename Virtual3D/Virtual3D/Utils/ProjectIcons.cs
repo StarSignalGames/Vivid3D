@@ -97,7 +97,7 @@ namespace VirtualEditor.Utils
                 SetClassLongPtr(hwnd, GclpHIconSm, small);
             }
 
-            Console.WriteLine($"[ProjectIcons] Applied taskbar icon from {ico}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ProjectIcons] Applied taskbar icon from {ico}");
         }
 
         private const int WmSetIcon = 0x0080;

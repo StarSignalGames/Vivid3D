@@ -391,12 +391,22 @@ namespace Virtual3D.Draw
         private ulong _mainSdrColorSize;
         private ImageView _mainSdrColorView;
         private Format _mainSdrPresentFormat = Format.R8G8B8A8Unorm;
-        // Stable copy for editor Game Preview: tonemap DontCares MainSdr every frame, but the
-        // editor Draw2D submit that samples it may still be in flight — blit from this instead.
-        private Image _uiStableSdrImage;
-        private DeviceMemory _uiStableSdrMemory;
-        private ImageView _uiStableSdrView;
-        private Tex2D? _uiStableSdrTex;
+        // Stable copies for editor Game Preview: tonemap DontCares MainSdr every frame, but the
+        // editor Draw2D submit that samples the last blit may still be in flight. Ring of
+        // MaxFramesInFlight+1 so ContinuWith can write a free buffer while UI samples another
+        // (single-buffer + Undefined dst used to flash/rewind one frame while moving).
+        private const int UiStableBufferCount = 4;
+        private readonly Image[] _uiStableSdrImages = new Image[UiStableBufferCount];
+        private readonly DeviceMemory[] _uiStableSdrMemories = new DeviceMemory[UiStableBufferCount];
+        private readonly ImageView[] _uiStableSdrViews = new ImageView[UiStableBufferCount];
+        private readonly Tex2D?[] _uiStableSdrTexes = new Tex2D?[UiStableBufferCount];
+        private readonly int[] _uiStablePendingRingIdx = { -1, -1 };
+        private int _uiStableReadIdx;
+        private int _uiStableWriteSerial;
+        private int _uiStableRecordRingIdx = -1;
+        private int _uiStableRecordFrameIdx;
+        private int _uiStableAllocW;
+        private int _uiStableAllocH;
         private Tex2D? _colorOutputTex;
         private Tex2D? _normalOutputTex;
         private Tex2D? _albedoOutputTex;
@@ -586,6 +596,49 @@ namespace Virtual3D.Draw
             || (_asManager != null && _asManager.HasQuarantinedBlas)
             || _rtQualitySettleFrames > 0
             || (LastOutputIsHybrid && RtSettings.UseTemporal && !_rtHistoryValid);
+        /// <summary>
+        /// Deformation fast path: write positions straight into a dynamic mesh's mapped vertex buffer, skipping the
+        /// CPU <c>Vertices</c> copy. Main thread only; the mesh must already be uploaded (DynamicVertexStream).
+        /// </summary>
+        public unsafe bool TryWriteDynamicPositions(Mesh mesh, Vector3[] positions)
+        {
+            if (System.Threading.Thread.CurrentThread.ManagedThreadId != _mainThreadId)
+                return false;
+            lock (_meshLock)
+            {
+                if (!_meshCache.TryGetValue((mesh, false), out var res) || res.VertexBuffer.MappedData == null)
+                    return false;
+                if (positions.Length != mesh.Vertices.Length || res.IndexCount != (uint)mesh.Indices.Length)
+                    return false;
+                var mapped = (RTVertex*)res.VertexBuffer.MappedData;
+                for (int i = 0; i < positions.Length; i++)
+                    mapped[i].Pos = positions[i];
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Copy the GPU positions of a dynamic mesh back into its CPU <c>Vertices</c> (the reverse of
+        /// <see cref="TryWriteDynamicPositions"/>), so a later static upload does not revert to stale data.
+        /// </summary>
+        public unsafe bool TryReadDynamicPositions(Mesh mesh)
+        {
+            if (System.Threading.Thread.CurrentThread.ManagedThreadId != _mainThreadId)
+                return false;
+            lock (_meshLock)
+            {
+                if (!_meshCache.TryGetValue((mesh, false), out var res) || res.VertexBuffer.MappedData == null)
+                    return false;
+                var mapped = (RTVertex*)res.VertexBuffer.MappedData;
+                var verts = mesh.Vertices;
+                int n = Math.Min(verts.Length, (int)Math.Min((ulong)int.MaxValue, res.VertexBuffer.Size / (ulong)sizeof(RTVertex)));
+                for (int i = 0; i < n; i++)
+                    verts[i].Position = mapped[i].Pos;
+                mesh.RecomputeBounds();
+                return true;
+            }
+        }
+
         private Dictionary<(Mesh, bool), VulkanMeshResource> _meshCache = new Dictionary<(Mesh, bool), VulkanMeshResource>();
         private readonly List<Mesh> _blasPending = new List<Mesh>();
         /// <summary>Meshes that must jump the BLAS queue (Full RT / Raytraced).</summary>
@@ -1053,19 +1106,107 @@ namespace Virtual3D.Draw
         /// Last successful <see cref="CopySdrToUiStable"/> result — safe for async editor UI sampling.
         /// Null until a copy completes so SceneView does not blit an empty post-resize buffer.
         /// </summary>
-        public Tex2D? UiStableSdrTex => _uiStableCopyValid ? _uiStableSdrTex : null;
+        public Tex2D? UiStableSdrTex
+        {
+            get
+            {
+                if (!_uiStableCopyValid)
+                    return null;
+                int idx = System.Threading.Volatile.Read(ref _uiStableReadIdx);
+                if ((uint)idx >= (uint)UiStableBufferCount)
+                    return null;
+                return _uiStableSdrTexes[idx];
+            }
+        }
 
         /// <summary>
-        /// Copies tonemapped SDR into a buffer that tonemap will not DontCare on the next frame.
-        /// Call after <see cref="GameRenderer.WaitForPresentationComplete"/> for Game Preview blits.
+        /// Reserve a UiStable ring slot for this frame. Raster/PP records the copy into the
+        /// frame CB via <see cref="RecordUiStablePublishIfPending"/>; ContinuWith only flips
+        /// the read index after the frame fence (no separate one-time graphics submit).
+        /// </summary>
+        public void BeginUiStableFramePublish(int frameIdx)
+        {
+            _uiStableRecordRingIdx = -1;
+            if (_mainSdrColorImage.Handle == 0 || _width <= 0 || _height <= 0)
+                return;
+
+            uint dstW = (uint)Math.Max(1, _width);
+            uint dstH = (uint)Math.Max(1, _height);
+            Format uiFmt = _mainSdrPresentFormat != default
+                ? _mainSdrPresentFormat
+                : HdrDisplay.PresentColorFormat;
+            lock (_oneTimeCommandLock)
+                EnsureUiStableSdrImages(dstW, dstH, uiFmt);
+
+            int writeIdx = _uiStableWriteSerial % UiStableBufferCount;
+            if (_uiStableSdrImages[writeIdx].Handle == 0)
+                return;
+            _uiStableWriteSerial++;
+            _uiStableRecordRingIdx = writeIdx;
+            _uiStableRecordFrameIdx = frameIdx & 1;
+        }
+
+        /// <summary>
+        /// Append PresentImage → reserved UiStable ring copy to the frame CB (after tonemap).
+        /// </summary>
+        public unsafe void RecordUiStablePublishIfPending(CommandBuffer cmd)
+        {
+            int ringIdx = _uiStableRecordRingIdx;
+            if (ringIdx < 0 || cmd.Handle == 0)
+                return;
+
+            var srcImage = PresentImage;
+            if (srcImage.Handle == 0)
+                return;
+
+            var dstImage = _uiStableSdrImages[ringIdx];
+            if (dstImage.Handle == 0)
+                return;
+
+            uint dstW = (uint)Math.Max(1, _width);
+            uint dstH = (uint)Math.Max(1, _height);
+            uint srcW = (uint)Math.Max(1, PresentWidth);
+            uint srcH = (uint)Math.Max(1, PresentHeight);
+            RecordCopyPresentToRing(cmd, srcImage, dstImage, srcW, srcH, dstW, dstH, srcW == dstW && srcH == dstH);
+
+            var dstTex = _uiStableSdrTexes[ringIdx];
+            if (dstTex?.VulkanTexture != null)
+            {
+                dstTex.VulkanTexture.CachedLayout = ImageLayout.General;
+                dstTex.VulkanTexture.PreferredLayout = ImageLayout.General;
+            }
+
+            _uiStablePendingRingIdx[_uiStableRecordFrameIdx] = ringIdx;
+            _uiStableRecordRingIdx = -1;
+        }
+
+        /// <summary>
+        /// After the frame fence signals, point SceneView at the ring slot this frame wrote.
+        /// </summary>
+        public bool TryPublishPendingUiStable(int frameIdx)
+        {
+            int slot = frameIdx & 1;
+            int ringIdx = _uiStablePendingRingIdx[slot];
+            if (ringIdx < 0)
+                return false;
+            _uiStablePendingRingIdx[slot] = -1;
+            if ((uint)ringIdx >= (uint)UiStableBufferCount || _uiStableSdrImages[ringIdx].Handle == 0)
+                return false;
+            System.Threading.Volatile.Write(ref _uiStableReadIdx, ringIdx);
+            _uiStableCopyValid = true;
+            GameRenderer.NoteViewportImage();
+            return true;
+        }
+
+        /// <summary>
+        /// Fallback copy when the frame CB did not record a UiStable blit (e.g. FSR present path).
+        /// Call after <see cref="GameRenderer.WaitForPresentationComplete"/>.
         /// </summary>
         public unsafe void CopySdrToUiStable()
         {
             if (_mainSdrColorImage.Handle == 0 || _width <= 0 || _height <= 0)
                 return;
 
-            // Ensure+copy under the one-time lock so resize/DestroyUiStableSdr cannot free the
-            // destination (or swap PresentImage) between allocate and QueueSubmit.
             lock (_oneTimeCommandLock)
             {
                 if (_mainSdrColorImage.Handle == 0 || _width <= 0 || _height <= 0)
@@ -1075,9 +1216,6 @@ namespace Virtual3D.Draw
                 if (srcImage.Handle == 0)
                     return;
 
-                // UiStable is always display-sized. PresentImage is render-sized until FSR writes
-                // the upscale target — matching PresentWidth used to recreate UiStable on every
-                // UpscalePresentWritten flip and DestroyImageView while Draw2D still sampled it.
                 uint dstW = (uint)Math.Max(1, _width);
                 uint dstH = (uint)Math.Max(1, _height);
                 uint srcW = (uint)Math.Max(1, PresentWidth);
@@ -1085,140 +1223,165 @@ namespace Virtual3D.Draw
                 Format uiFmt = _mainSdrPresentFormat != default
                     ? _mainSdrPresentFormat
                     : HdrDisplay.PresentColorFormat;
-                EnsureUiStableSdrImage(dstW, dstH, uiFmt);
-                if (_uiStableSdrImage.Handle == 0)
+                EnsureUiStableSdrImages(dstW, dstH, uiFmt);
+
+                int writeIdx = _uiStableWriteSerial % UiStableBufferCount;
+                if (_uiStableSdrImages[writeIdx].Handle == 0 || _uiStableSdrTexes[writeIdx] == null)
                     return;
 
-                var dstImage = _uiStableSdrImage;
+                var dstImage = _uiStableSdrImages[writeIdx];
+                var dstTex = _uiStableSdrTexes[writeIdx]!;
                 bool sameSize = srcW == dstW && srcH == dstH;
-                ExecuteOneTimeCommands(cmd =>
+                bool copied = ExecuteOneTimeCommands(cmd =>
                 {
-                    var range = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1);
-                    var barriers = stackalloc ImageMemoryBarrier[2];
-                    // Present targets stay in GENERAL (tonemap/upscale). Do not bounce through
-                    // TransferSrc/Dst — unified-layout barriers collapse those to GENERAL while
-                    // CmdCopyImage still named Transfer*, which trips layout validation.
-                    barriers[0] = new ImageMemoryBarrier
-                    {
-                        SType = StructureType.ImageMemoryBarrier,
-                        OldLayout = ImageLayout.General,
-                        NewLayout = ImageLayout.General,
-                        Image = srcImage,
-                        SubresourceRange = range,
-                        SrcAccessMask = AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit,
-                        DstAccessMask = AccessFlags.TransferReadBit
-                    };
-                    barriers[1] = new ImageMemoryBarrier
-                    {
-                        SType = StructureType.ImageMemoryBarrier,
-                        OldLayout = ImageLayout.Undefined,
-                        NewLayout = ImageLayout.General,
-                        Image = dstImage,
-                        SubresourceRange = range,
-                        SrcAccessMask = AccessFlags.None,
-                        DstAccessMask = AccessFlags.TransferWriteBit
-                    };
-                    VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
-
-                    if (sameSize)
-                    {
-                        var region = new ImageCopy
-                        {
-                            SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
-                            DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
-                            Extent = new Extent3D(srcW, srcH, 1)
-                        };
-                        _ctx.Vk.CmdCopyImage(cmd, srcImage, ImageLayout.General,
-                            dstImage, ImageLayout.General, 1, &region);
-                    }
-                    else
-                    {
-                        var blit = new ImageBlit
-                        {
-                            SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
-                            DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
-                            SrcOffsets = new ImageBlit.SrcOffsetsBuffer
-                            {
-                                Element0 = new Offset3D(0, 0, 0),
-                                Element1 = new Offset3D((int)srcW, (int)srcH, 1)
-                            },
-                            DstOffsets = new ImageBlit.DstOffsetsBuffer
-                            {
-                                Element0 = new Offset3D(0, 0, 0),
-                                Element1 = new Offset3D((int)dstW, (int)dstH, 1)
-                            }
-                        };
-                        _ctx.Vk.CmdBlitImage(cmd, srcImage, ImageLayout.General,
-                            dstImage, ImageLayout.General, 1, &blit, Filter.Linear);
-                    }
-
-                    barriers[0] = new ImageMemoryBarrier
-                    {
-                        SType = StructureType.ImageMemoryBarrier,
-                        OldLayout = ImageLayout.General,
-                        NewLayout = ImageLayout.General,
-                        Image = srcImage,
-                        SubresourceRange = range,
-                        SrcAccessMask = AccessFlags.TransferReadBit,
-                        DstAccessMask = AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit | AccessFlags.ShaderReadBit
-                    };
-                    barriers[1] = new ImageMemoryBarrier
-                    {
-                        SType = StructureType.ImageMemoryBarrier,
-                        OldLayout = ImageLayout.General,
-                        NewLayout = ImageLayout.General,
-                        Image = dstImage,
-                        SubresourceRange = range,
-                        SrcAccessMask = AccessFlags.TransferWriteBit,
-                        DstAccessMask = AccessFlags.ShaderReadBit
-                    };
-                    VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
+                    RecordCopyPresentToRing(cmd, srcImage, dstImage, srcW, srcH, dstW, dstH, sameSize);
                 });
 
-                if (_uiStableSdrTex?.VulkanTexture != null)
+                if (!copied)
+                    return;
+
+                if (dstTex.VulkanTexture != null)
                 {
-                    _uiStableSdrTex.VulkanTexture.CachedLayout = ImageLayout.General;
-                    _uiStableSdrTex.VulkanTexture.PreferredLayout = ImageLayout.General;
+                    dstTex.VulkanTexture.CachedLayout = ImageLayout.General;
+                    dstTex.VulkanTexture.PreferredLayout = ImageLayout.General;
                 }
-                _uiStableCopyValid = _uiStableSdrImage.Handle != 0 && _uiStableSdrTex != null;
-                if (_uiStableCopyValid)
-                    GameRenderer.NoteViewportImage();
+                _uiStableWriteSerial++;
+                System.Threading.Volatile.Write(ref _uiStableReadIdx, writeIdx);
+                _uiStableCopyValid = true;
+                GameRenderer.NoteViewportImage();
             }
         }
 
-        private void EnsureUiStableSdrImage(uint width, uint height, Format format)
+        private unsafe void RecordCopyPresentToRing(
+            CommandBuffer cmd,
+            Image srcImage,
+            Image dstImage,
+            uint srcW,
+            uint srcH,
+            uint dstW,
+            uint dstH,
+            bool sameSize)
+        {
+            var range = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1);
+            var barriers = stackalloc ImageMemoryBarrier[2];
+            barriers[0] = new ImageMemoryBarrier
+            {
+                SType = StructureType.ImageMemoryBarrier,
+                OldLayout = ImageLayout.General,
+                NewLayout = ImageLayout.General,
+                Image = srcImage,
+                SubresourceRange = range,
+                SrcAccessMask = AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit,
+                DstAccessMask = AccessFlags.TransferReadBit
+            };
+            barriers[1] = new ImageMemoryBarrier
+            {
+                SType = StructureType.ImageMemoryBarrier,
+                OldLayout = ImageLayout.Undefined,
+                NewLayout = ImageLayout.General,
+                Image = dstImage,
+                SubresourceRange = range,
+                SrcAccessMask = AccessFlags.None,
+                DstAccessMask = AccessFlags.TransferWriteBit
+            };
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
+
+            if (sameSize)
+            {
+                var region = new ImageCopy
+                {
+                    SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                    DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                    Extent = new Extent3D(srcW, srcH, 1)
+                };
+                _ctx.Vk.CmdCopyImage(cmd, srcImage, ImageLayout.General,
+                    dstImage, ImageLayout.General, 1, &region);
+            }
+            else
+            {
+                var blit = new ImageBlit
+                {
+                    SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                    DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                    SrcOffsets = new ImageBlit.SrcOffsetsBuffer
+                    {
+                        Element0 = new Offset3D(0, 0, 0),
+                        Element1 = new Offset3D((int)srcW, (int)srcH, 1)
+                    },
+                    DstOffsets = new ImageBlit.DstOffsetsBuffer
+                    {
+                        Element0 = new Offset3D(0, 0, 0),
+                        Element1 = new Offset3D((int)dstW, (int)dstH, 1)
+                    }
+                };
+                _ctx.Vk.CmdBlitImage(cmd, srcImage, ImageLayout.General,
+                    dstImage, ImageLayout.General, 1, &blit, Filter.Linear);
+            }
+
+            barriers[0] = new ImageMemoryBarrier
+            {
+                SType = StructureType.ImageMemoryBarrier,
+                OldLayout = ImageLayout.General,
+                NewLayout = ImageLayout.General,
+                Image = srcImage,
+                SubresourceRange = range,
+                SrcAccessMask = AccessFlags.TransferReadBit,
+                DstAccessMask = AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit | AccessFlags.ShaderReadBit
+            };
+            barriers[1] = new ImageMemoryBarrier
+            {
+                SType = StructureType.ImageMemoryBarrier,
+                OldLayout = ImageLayout.General,
+                NewLayout = ImageLayout.General,
+                Image = dstImage,
+                SubresourceRange = range,
+                SrcAccessMask = AccessFlags.TransferWriteBit,
+                DstAccessMask = AccessFlags.ShaderReadBit
+            };
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
+        }
+
+        private unsafe void EnsureUiStableSdrImages(uint width, uint height, Format format)
         {
             Format fmt = format != default ? format : HdrDisplay.PresentColorFormat;
-            if (_uiStableSdrImage.Handle != 0
-                && _uiStableSdrTex != null
-                && _uiStableSdrTex.Width == (int)width
-                && _uiStableSdrTex.Height == (int)height
-                && _uiStableSdrFormat == fmt)
+            if (_uiStableSdrImages[0].Handle != 0
+                && _uiStableAllocW == (int)width
+                && _uiStableAllocH == (int)height
+                && _uiStableSdrFormat == fmt
+                && _uiStableSdrTexes[0] != null)
                 return;
 
-            // Draw2D may still be sampling the previous UiStable (descriptor set on an in-flight
+            // Draw2D may still be sampling a previous UiStable (descriptor set on an in-flight
             // or just-submitted UI CB). Drain UI slots before DestroyImageView.
             Draw2D.WaitAllSlotsIdle();
             DestroyUiStableSdrUnlocked();
             _uiStableCopyValid = false;
             _uiStableSdrFormat = fmt;
-            (_uiStableSdrImage, _uiStableSdrMemory, _) = CreateInternalImage(
-                width, height, fmt,
-                ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit);
-            var viewInfo = new ImageViewCreateInfo
+            _uiStableAllocW = (int)width;
+            _uiStableAllocH = (int)height;
+            _uiStableWriteSerial = 0;
+            _uiStableReadIdx = 0;
+
+            for (int i = 0; i < UiStableBufferCount; i++)
             {
-                SType = StructureType.ImageViewCreateInfo,
-                Image = _uiStableSdrImage,
-                ViewType = ImageViewType.Type2D,
-                Format = fmt,
-                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
-            };
-            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _uiStableSdrView);
-            var vkTex = new Virtual3D.Vulkan.VulkanTexture(
-                _ctx, width, height, _uiStableSdrImage, _uiStableSdrView, _sampler, fmt);
-            vkTex.PreferredLayout = ImageLayout.General;
-            vkTex.CachedLayout = ImageLayout.Undefined;
-            _uiStableSdrTex = new Tex2D(vkTex);
+                (_uiStableSdrImages[i], _uiStableSdrMemories[i], _) = CreateInternalImage(
+                    width, height, fmt,
+                    ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit);
+                var viewInfo = new ImageViewCreateInfo
+                {
+                    SType = StructureType.ImageViewCreateInfo,
+                    Image = _uiStableSdrImages[i],
+                    ViewType = ImageViewType.Type2D,
+                    Format = fmt,
+                    SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
+                };
+                _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _uiStableSdrViews[i]);
+                var vkTex = new Virtual3D.Vulkan.VulkanTexture(
+                    _ctx, width, height, _uiStableSdrImages[i], _uiStableSdrViews[i], _sampler, fmt);
+                vkTex.PreferredLayout = ImageLayout.General;
+                vkTex.CachedLayout = ImageLayout.Undefined;
+                _uiStableSdrTexes[i] = new Tex2D(vkTex);
+            }
         }
 
         private void DestroyUiStableSdr()
@@ -1230,15 +1393,25 @@ namespace Virtual3D.Draw
         private void DestroyUiStableSdrUnlocked()
         {
             _uiStableCopyValid = false;
-            _uiStableSdrTex?.Dispose();
-            _uiStableSdrTex = null;
-            if (_uiStableSdrView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _uiStableSdrView, null);
-            if (_uiStableSdrImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _uiStableSdrImage, null);
-            if (_uiStableSdrMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _uiStableSdrMemory, null);
-            _uiStableSdrView = default;
-            _uiStableSdrImage = default;
-            _uiStableSdrMemory = default;
+            for (int i = 0; i < UiStableBufferCount; i++)
+            {
+                _uiStableSdrTexes[i]?.Dispose();
+                _uiStableSdrTexes[i] = null;
+                if (_uiStableSdrViews[i].Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _uiStableSdrViews[i], null);
+                if (_uiStableSdrImages[i].Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _uiStableSdrImages[i], null);
+                if (_uiStableSdrMemories[i].Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _uiStableSdrMemories[i], null);
+                _uiStableSdrViews[i] = default;
+                _uiStableSdrImages[i] = default;
+                _uiStableSdrMemories[i] = default;
+            }
             _uiStableSdrFormat = default;
+            _uiStableAllocW = 0;
+            _uiStableAllocH = 0;
+            _uiStableWriteSerial = 0;
+            _uiStableReadIdx = 0;
+            _uiStableRecordRingIdx = -1;
+            _uiStablePendingRingIdx[0] = -1;
+            _uiStablePendingRingIdx[1] = -1;
         }
         private Format _uiStableSdrFormat;
         private bool _uiStableCopyValid;
@@ -1386,13 +1559,20 @@ namespace Virtual3D.Draw
             // Never DestroyImageView while the editor UI CB still has SceneView SDR bound.
             if (Draw2D.Current != null && Draw2D.Current.IsRecording)
             {
+                // Same request already waiting: keep it quiet (this path runs every UI frame).
+                bool alreadyPending = _hasPendingResize
+                    && _pendingResizeW == width && _pendingResizeH == height
+                    && _pendingResizeRW == renderW && _pendingResizeRH == renderH;
                 _pendingResizeW = width;
                 _pendingResizeH = height;
                 _pendingResizeRW = renderW;
                 _pendingResizeRH = renderH;
                 _hasPendingResize = true;
-                EngineDiagnostics.PrintEditor(
-                    $"[VulkanRTManager.Resize] Deferred while Draw2D recording — {width}x{height} render {renderW}x{renderH}");
+                if (!alreadyPending)
+                {
+                    EngineDiagnostics.PrintEditor(
+                        $"[VulkanRTManager.Resize] Deferred while Draw2D recording — {width}x{height} render {renderW}x{renderH}");
+                }
                 return;
             }
 
@@ -1624,7 +1804,10 @@ namespace Virtual3D.Draw
             if (preserveUiStable)
             {
                 // Keep last blitable frame; next CopySdrToUiStable refreshes at same display size.
-                _uiStableCopyValid = _uiStableSdrImage.Handle != 0 && _uiStableSdrTex != null;
+                int idx = System.Threading.Volatile.Read(ref _uiStableReadIdx);
+                _uiStableCopyValid = (uint)idx < (uint)UiStableBufferCount
+                    && _uiStableSdrImages[idx].Handle != 0
+                    && _uiStableSdrTexes[idx] != null;
             }
             else
             {
@@ -5493,7 +5676,8 @@ namespace Virtual3D.Draw
                 l.SourceRadius,
                 l.SoftShadows,
                 l.SoftShadowsQuality,
-                l.ShadowBias);
+                // Same default as directional lights: a 0 bias self-shadows at contact edges (light leaks).
+                l.ShadowBias > 1e-6f ? l.ShadowBias : 0.005f);
             if (l.Type == Light3DType.Point && l.Mobility == LightMobility.Static && l.CastShadows && built.Pad2 == 0)
                 built.PadRadius = 1f;
             return built;
@@ -5521,7 +5705,8 @@ namespace Virtual3D.Draw
                 l.SourceRadius,
                 l.Smooth,
                 l.SoftShadowsQuality,
-                l.ShadowBias);
+                // Same default as directional lights: a 0 bias self-shadows at contact edges (light leaks).
+                l.ShadowBias > 1e-6f ? l.ShadowBias : 0.005f);
         }
 
         private void ClearUnusedLights(int activeCount)
@@ -7841,21 +8026,24 @@ namespace Virtual3D.Draw
             VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier);
         }
 
-        public void ExecuteOneTimeCommands(Action<CommandBuffer> action)
+        public bool ExecuteOneTimeCommands(Action<CommandBuffer> action)
             => ExecuteOneTimeCommands(action, null);
 
         /// <param name="waitForFenceBeforeSubmit">
         /// Optional fence to wait on before recording (e.g. post-process fence so outline reads finalized color).
         /// Uses a dedicated one-time fence instead of draining the whole device.
         /// </param>
-        public void ExecuteOneTimeCommands(Action<CommandBuffer> action, Fence? waitForFenceBeforeSubmit)
+        /// <returns>False when the submit was skipped or the fence wait timed out.</returns>
+        public bool ExecuteOneTimeCommands(Action<CommandBuffer> action, Fence? waitForFenceBeforeSubmit)
         {
             // Nested calls (e.g. GetOrRegisterMeshGlobal during EditorSelectionOutline) must append
             // to the outer command buffer instead of resetting the shared one-time fence.
             if (t_recordingOneTimeCmd is CommandBuffer activeCmd)
             {
                 action(activeCmd);
-                return;
+                // Nested: GPU work has not completed yet — caller must not treat this as a
+                // finished present publish (UiStable readIdx flip).
+                return false;
             }
 
             // CopySdrToUiStable (TP worker) and scene/IBL one-time uploads race the same fence —
@@ -7872,7 +8060,7 @@ namespace Virtual3D.Draw
                     if (priorWait != Result.Success)
                     {
                         EngineDiagnostics.PrintEditor($"[VulkanRT] ExecuteOneTimeCommands skipped — prior fence still live ({priorWait}).");
-                        return;
+                        return false;
                     }
                 }
 
@@ -7880,7 +8068,7 @@ namespace Virtual3D.Draw
                 if (idle != Result.Success)
                 {
                     EngineDiagnostics.PrintEditor($"[VulkanRT] ExecuteOneTimeCommands skipped — one-time fence still live ({idle}).");
-                    return;
+                    return false;
                 }
 
                 // Prior timed-out submit finished — free its pool before the next reset/submit.
@@ -7916,10 +8104,11 @@ namespace Virtual3D.Draw
                     _oneTimePendingPool = pool;
                     _oneTimePendingCmd = cmd;
                     EngineDiagnostics.PrintEditor($"[VulkanRT] ExecuteOneTimeCommands fence wait failed ({done}) — leaving submit queued.");
-                    return;
+                    return false;
                 }
                 _ctx.Vk.FreeCommandBuffers(_ctx.Device, pool, 1, &cmd);
                 _ctx.Vk.DestroyCommandPool(_ctx.Device, pool, null);
+                return true;
             }
         }
 

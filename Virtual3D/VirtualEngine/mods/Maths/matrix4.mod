@@ -18,9 +18,10 @@ class Matrix4
     float mut m23 = 0.0
     float mut m33 = 1.0
 
+    # Type checks, not try/catch: a caught error per scalar operation is very slow.
+    # Operand order: Matrix4 product, then Vec4, then Vec3 (point, w = 1), then scalar.
     func operator *(other)
-        try
-            mut _ = other.m00
+        if other is Matrix4
             mut r = new Matrix4()
             r.m00 = m00*other.m00 + m01*other.m10 + m02*other.m20 + m03*other.m30
             r.m10 = m10*other.m00 + m11*other.m10 + m12*other.m20 + m13*other.m30
@@ -39,45 +40,40 @@ class Matrix4
             r.m23 = m20*other.m03 + m21*other.m13 + m22*other.m23 + m23*other.m33
             r.m33 = m30*other.m03 + m31*other.m13 + m32*other.m23 + m33*other.m33
             return r
-        catch e
-            try
-                mut _ = other.w
-                mut r = new Vec4()
-                r.x = m00*other.x + m01*other.y + m02*other.z + m03*other.w
-                r.y = m10*other.x + m11*other.y + m12*other.z + m13*other.w
-                r.z = m20*other.x + m21*other.y + m22*other.z + m23*other.w
-                r.w = m30*other.x + m31*other.y + m32*other.z + m33*other.w
-                return r
-            catch e2
-                try
-                    mut _ = other.x
-                    mut r = new Vec3()
-                    r.x = m00*other.x + m01*other.y + m02*other.z + m03
-                    r.y = m10*other.x + m11*other.y + m12*other.z + m13
-                    r.z = m20*other.x + m21*other.y + m22*other.z + m23
-                    return r
-                catch e3
-                    mut r = new Matrix4()
-                    r.m00 = m00*other
-                    r.m10 = m10*other
-                    r.m20 = m20*other
-                    r.m30 = m30*other
-                    r.m01 = m01*other
-                    r.m11 = m11*other
-                    r.m21 = m21*other
-                    r.m31 = m31*other
-                    r.m02 = m02*other
-                    r.m12 = m12*other
-                    r.m22 = m22*other
-                    r.m32 = m32*other
-                    r.m03 = m03*other
-                    r.m13 = m13*other
-                    r.m23 = m23*other
-                    r.m33 = m33*other
-                    return r
-                end
-            end
         end
+        if other is Vec4
+            mut v4 = new Vec4()
+            v4.x = m00*other.x + m01*other.y + m02*other.z + m03*other.w
+            v4.y = m10*other.x + m11*other.y + m12*other.z + m13*other.w
+            v4.z = m20*other.x + m21*other.y + m22*other.z + m23*other.w
+            v4.w = m30*other.x + m31*other.y + m32*other.z + m33*other.w
+            return v4
+        end
+        if other is Vec3
+            mut v3 = new Vec3()
+            v3.x = m00*other.x + m01*other.y + m02*other.z + m03
+            v3.y = m10*other.x + m11*other.y + m12*other.z + m13
+            v3.z = m20*other.x + m21*other.y + m22*other.z + m23
+            return v3
+        end
+        mut s = new Matrix4()
+        s.m00 = m00*other
+        s.m10 = m10*other
+        s.m20 = m20*other
+        s.m30 = m30*other
+        s.m01 = m01*other
+        s.m11 = m11*other
+        s.m21 = m21*other
+        s.m31 = m31*other
+        s.m02 = m02*other
+        s.m12 = m12*other
+        s.m22 = m22*other
+        s.m32 = m32*other
+        s.m03 = m03*other
+        s.m13 = m13*other
+        s.m23 = m23*other
+        s.m33 = m33*other
+        return s
     end
 
     func ExtractRotation()

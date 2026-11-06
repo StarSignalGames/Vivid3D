@@ -547,15 +547,21 @@ namespace Virtual3D.World
                 string trigger = TriggerTrack.Evaluate(time);
                 if (trigger.Equals("Play", StringComparison.OrdinalIgnoreCase))
                 {
-                    // Editor Seek passes CinePlaybackContext, not GameCine — resolve either.
+                    // Prefer the root/event cinematic (OpeningFull) over a nested clip context:
+                    // nested ApplyAllTracks can leave Cinematic pointing at a stopped sub-cine.
                     GameCine? cine = context as GameCine
-                        ?? (context as CinePlaybackContext)?.Cinematic;
+                        ?? (context as CinePlaybackContext)?.Cinematic
+                        ?? GameManager.ActiveCinematic;
+                    bool rootPlaying = GameManager.ActiveCinematic != null
+                        && GameManager.ActiveCinematic.State == CinePlaybackState.Playing;
                     // ScrubAudio owns start/seek while dragging the playhead — Apply must not
                     // start a second stream (or keep one alive after scrub ends).
                     bool canPlay = !GameCine.IsAudioScrubbing
-                        && (cine == null || cine.State == CinePlaybackState.Playing);
+                        && (cine == null || cine.State == CinePlaybackState.Playing || rootPlaying);
 
                     if (canPlay) Play(ResolveTriggerVolume(time));
+                    else if (GameCine.IsAudioScrubbing)
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[CineAudioTrack] Skip Play — IsAudioScrubbing");
                 }
                 else if (trigger.Equals("Stop", StringComparison.OrdinalIgnoreCase))
                 {
@@ -658,8 +664,11 @@ namespace Virtual3D.World
             _audioInstance.AffectedByTimeTracks = AffectedByTimeTracks;
 
             float startVol = Math.Clamp(MasterVolumeMultiplier * triggerVolume, 0f, 2f);
-            if (_currentPlayingPath != AudioPath)
+            bool needsStart = _currentPlayingPath != AudioPath
+                || (!_audioInstance.IsPlaying && !_audioInstance.IsLoading);
+            if (needsStart)
             {
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[CineAudioTrack] Play '{AudioPath}' vol={startVol:0.##} (track '{Name}')");
                 _audioInstance.Play(AudioPath, startVol);
                 _currentPlayingPath = AudioPath;
             }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using OpenTK.Mathematics;
 using Virtual3D.Core;
@@ -38,6 +39,9 @@ namespace Virtual3D.World
         /// <summary>Live <see cref="GameUI"/> this HUD is mounted on, if any.</summary>
         protected GameUI? HostUI => _mountedUi;
 
+        /// <summary>Public alias of <see cref="HostUI"/> for Resonance HostBridge / GameHud.rl.</summary>
+        public GameUI? MountedUI => _mountedUi;
+
         /// <summary>
         /// Add a code-built HUD root (e.g. quick-slot strip). Tracked for cinematic /
         /// overlay hide like designer <see cref="AddUI"/> roots. Does not switch mouse mode.
@@ -48,7 +52,7 @@ namespace Virtual3D.World
                 throw new ArgumentNullException(nameof(control));
             if (_mountedUi == null)
             {
-                Console.WriteLine("[HudBase] AddHudRoot: HostUI is null — mount the HUD first.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[HudBase] AddHudRoot: HostUI is null — mount the HUD first.");
                 return;
             }
             if (_hudRoots.Contains(control))
@@ -92,9 +96,9 @@ namespace Virtual3D.World
             var collection = ResourceManager.LoadUI(localPath, target);
             _uis.Add(collection);
 
-            Console.WriteLine($"[HudBase] AddUI '{localPath}'. Roots: {collection.Count}, Target: {target}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[HudBase] AddUI '{localPath}'. Roots: {collection.Count}, Target: {target}");
             foreach (var root in collection)
-                Console.WriteLine($"[HudBase] Collection Root: {root.GetType().Name} (Name: {root.Name})");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[HudBase] Collection Root: {root.GetType().Name} (Name: {root.Name})");
 
             if (_mountedUi != null)
                 AttachCollection(_mountedUi, collection);
@@ -438,10 +442,22 @@ namespace Virtual3D.World
         /// <summary>Currently mounted play-mode HUD, if any.</summary>
         public static HudBase? Current { get; private set; }
 
+        /// <summary>
+        /// Temporary A/B: skip GameHud/radar/compass mount so play stutter can be
+        /// tested without HUD draw/bake. Set false to restore normal play HUD.
+        /// </summary>
+        public static bool DisabledForDiagnostics { get; set; } = false;
+
         public static HudBase? TryStart(GameGraph? graph, GameUI ui, Vector2? targetResolution = null)
         {
             if (graph == null || ui == null)
                 return null;
+
+            if (DisabledForDiagnostics)
+            {
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[SceneHud] DisabledForDiagnostics — skipping GameHud/radar mount.");
+                return null;
+            }
 
             bool hasSceneHud = !string.IsNullOrWhiteSpace(graph.SceneHud);
             bool hasConversationUI = !string.IsNullOrWhiteSpace(graph.ConversationUI);
@@ -452,22 +468,43 @@ namespace Virtual3D.World
 
             if (hasSceneHud)
             {
-                var type = Scripting.ScriptManager.Instance?.GetScriptType(graph.SceneHud);
-                if (type == null || !typeof(HudBase).IsAssignableFrom(type) || type.IsAbstract)
+                var hudName = graph.SceneHud!.Trim();
+
+                // Prefer Resonance HudBase when a matching .rl exists (full RL ports).
+                try
                 {
-                    Console.WriteLine($"[SceneHud] Could not resolve HudBase type '{graph.SceneHud}'.");
-                }
-                else
-                {
-                    try
+                    var session = VirtualEngine.Resonance.ResonanceSession.Current;
+                    if (session.TryFindScriptForClass(hudName, out var rlPath, out _) &&
+                        session.IsRlClassOfKind(hudName, "HudBase"))
                     {
-                        hud = Activator.CreateInstance(type) as HudBase;
-                        if (hud == null)
-                            Console.WriteLine($"[SceneHud] Failed to create instance of '{type.Name}'.");
+                        hud = new RlHudBase(rlPath, hudName);
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneHud] Using RL HudBase '{hudName}' ({Path.GetFileName(rlPath)})");
                     }
-                    catch (Exception ex)
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[SceneHud] RL resolve failed for '{hudName}': {ex.Message}");
+                }
+
+                if (hud == null)
+                {
+                    var type = Scripting.ScriptManager.Instance?.GetScriptType(hudName);
+                    if (type == null || !typeof(HudBase).IsAssignableFrom(type) || type.IsAbstract)
                     {
-                        Console.WriteLine($"[SceneHud] Start failed for '{graph.SceneHud}': {ex.Message}");
+                        Console.WriteLine($"[SceneHud] Could not resolve HudBase type '{hudName}'.");
+                    }
+                    else
+                    {
+                        try
+                        {
+                            hud = Activator.CreateInstance(type) as HudBase;
+                            if (hud == null)
+                                Console.WriteLine($"[SceneHud] Failed to create instance of '{type.Name}'.");
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine($"[SceneHud] Start failed for '{hudName}': {ex.Message}");
+                        }
                     }
                 }
             }
@@ -494,7 +531,7 @@ namespace Virtual3D.World
                 SceneGuiSettings.Apply(graph);
 
                 hud.TargetResolution = target;
-                Console.WriteLine($"[SceneHud] Starting '{hud.GetType().Name}' with target resolution {target}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneHud] Starting '{hud.GetType().Name}' with target resolution {target}");
                 // Mount first so AddUI during OnInit attaches immediately.
                 hud.Mount(ui);
                 hud.OnInit();

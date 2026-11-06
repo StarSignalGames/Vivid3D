@@ -1,3 +1,10 @@
+03/11/2026 - SceneHudRuntime.DisabledForDiagnostics off again (HUD restored after scan-hitch fix)
+03/11/2026 - SceneHudRuntime.DisabledForDiagnostics: skip GameHud/radar mount (stutter A/B)
+03/11/2026 - UIControl.HitTestGeometryContains for RL (panel hover including children; PlayerMenu tilt)
+03/11/2026 - Resonance load: class→script cache, one-shot EnsureAllProjectScriptsLoaded, LoadScene timing logs (read/RL/deserialize)
+03/11/2026 - Resonance: HostBridge params object[] packing; InvokeRl returns value; RlUIControl mouse/drag/wheel + RenderHostChildren; RlInGameUI UpdateFrame bool/IsRlClass/OnLayoutApplied; CallEditorValue/Bool; UISerializer resolves .ui Type → RlUIControl; RlState/RlGameState
+03/11/2026 - Resonance HUD hosts: RlHudBase.MountedUI/RemoveRlHudRoot; RlUIControl.InvokeRl + OnMouseDown; CallEditor boxes CLR args; ProjectToScreen; struct DTOs (GameNotifyEntry) callable from RL
+03/11/2026 - Resonance: `new` constructs catalog CLR types; HostBridge allows non-delegate class DTOs (e.g. SecurityKeypadBindOptions)
 02/11/2026 - SetMeshFromComputeWrite / SetComputeWriteUnpack take the GClass instance (per-object Process buffers)
 02/11/2026 - Mesh/GraphNode: project-wide dynamic deform APIs (ApplyDynamicVertexPositions*, SetMeshFromComputeWrite, SetComputeWriteUnpack); drop GClass-named helpers
 02/11/2026 - GClass Process: CPU path re-packs Write buffers into LastProcessBuffers (parity with GPU for mesh apply)

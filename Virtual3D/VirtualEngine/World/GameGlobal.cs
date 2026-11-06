@@ -54,8 +54,41 @@ namespace Virtual3D.World
             if (string.IsNullOrWhiteSpace(className))
                 return null;
 
+            GameGlobal? instance = null;
+
+            // Prefer C# GameGlobal when both exist (quest/save CLR types). Fall back to RL.
             var type = Scripting.ScriptManager.Instance?.GetScriptType(className);
-            if (type == null || !typeof(GameGlobal).IsAssignableFrom(type) || type.IsAbstract)
+            if (type != null && typeof(GameGlobal).IsAssignableFrom(type) && !type.IsAbstract)
+            {
+                try
+                {
+                    instance = Activator.CreateInstance(type) as GameGlobal;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[GameGlobal] C# create failed for '{className}': {ex.Message}");
+                }
+            }
+
+            if (instance == null)
+            {
+                try
+                {
+                    var session = VirtualEngine.Resonance.ResonanceSession.Current;
+                    if (session.TryFindScriptForClass(className, out var rlPath, out _) &&
+                        session.IsRlClassOfKind(className, "GameGlobal"))
+                    {
+                        instance = new RlGameGlobal(rlPath, className);
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameGlobal] Using RL GameGlobal '{className}' ({System.IO.Path.GetFileName(rlPath)})");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[GameGlobal] RL resolve failed for '{className}': {ex.Message}");
+                }
+            }
+
+            if (instance == null)
             {
                 Console.WriteLine($"[GameGlobal] Could not resolve GameGlobal type '{className}'.");
                 return null;
@@ -63,21 +96,14 @@ namespace Virtual3D.World
 
             try
             {
-                var instance = Activator.CreateInstance(type) as GameGlobal;
-                if (instance == null)
-                {
-                    Console.WriteLine($"[GameGlobal] Failed to create instance of '{type.Name}'.");
-                    return null;
-                }
-
                 Current = instance;
-                Console.WriteLine($"[GameGlobal] Starting '{type.Name}'");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameGlobal] Starting '{className}'");
                 instance.OnStart();
                 return instance;
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[GameGlobal] Start failed for '{className}': {ex.Message}");
+                Console.WriteLine($"[GameGlobal] OnStart failed for '{className}': {ex.Message}");
                 Current = null;
                 return null;
             }

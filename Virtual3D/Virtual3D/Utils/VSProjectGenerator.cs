@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -49,7 +49,7 @@ namespace VirtualEditor.Utils
                     {
                         File.WriteAllText(file, updated, Encoding.UTF8);
                         fixedCount++;
-                        Console.WriteLine($"[VSProjectGenerator] Fixed legacy references in {Path.GetRelativePath(projectPath, file)}");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VSProjectGenerator] Fixed legacy references in {Path.GetRelativePath(projectPath, file)}");
                     }
                 }
             }
@@ -144,7 +144,7 @@ namespace VirtualEditor.Utils
                     gameScripts[ScriptBucket.Material].Count +
                     gameScripts[ScriptBucket.Interaction].Count;
 
-                Console.WriteLine(
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                     $"[VSProjectGenerator] Generated {projectName}.sln with {projectName}.Game ({gameCount} scripts) and {projectName}.Editor ({editorWindows.Count} editor windows)");
             }
             catch (Exception ex)
@@ -201,7 +201,7 @@ namespace VirtualEditor.Utils
 
                 if (process.ExitCode == 0)
                 {
-                    Console.WriteLine($"[VSProjectGenerator] Build succeeded for {projectName}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VSProjectGenerator] Build succeeded for {projectName}");
                     return true;
                 }
 

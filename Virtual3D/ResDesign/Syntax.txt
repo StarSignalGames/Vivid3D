@@ -25,8 +25,8 @@ Identifiers:  [A-Za-z_][A-Za-z0-9_]*
 
 Keywords (reserved, lowercase):
   import module class enum func end
-  mut virtual override
-  if else elif foreach match when
+  mut virtual override static
+  if else elif foreach while match when
   return throw try catch finally
   in                          # foreach … in …
   await null true false
@@ -36,7 +36,10 @@ Keywords (reserved, lowercase):
   is as
   # this == self (receiver: RL fields/methods + HostBridge)
 
-Soft / contextual (not always reserved): dispose  (method name convention)
+Soft / contextual (not always reserved):
+  dispose                     # method name convention
+  ui end func self this       # names in exprs / bindings (`mut ui`, `while i < end`, `end = n`)
+  !                           # unary alias for `not`
 
 Operators / punctuators:
   + - * / %
@@ -302,7 +305,7 @@ Combined with `when boolExpr` after a pattern.
 
 
 ---------------------------------------------------------------------------
-6b. foreach
+6b. foreach / while / static
 ---------------------------------------------------------------------------
   foreach item in collection
       ...
@@ -311,6 +314,20 @@ Combined with `when boolExpr` after a pattern.
   foreach(GameNode child in this.Children)
       child.Move(...)
   end
+
+  while i < count
+      i = i + 1
+  end
+
+  class Util
+      static float Offset = 1.5
+      static func GetOffset()
+          return Util.Offset
+      end
+  end
+
+  # Module-level bindings (globals):
+  int SettingIdPreset = 0
 
 collection: RL List/Array, or any C# IEnumerable from HostBridge
   (List<T>, T[], Children, GraphChildren, …).

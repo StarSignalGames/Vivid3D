@@ -1,3 +1,4 @@
+using Virtual3D.Core;
 using Virtual3D.Draw;
 using Virtual3D.World;
 using OpenTK.Mathematics;
@@ -29,7 +30,7 @@ namespace Virtual3D.UI
             // 1. Flush any existing 2D/UI batch before switching to 3D
             renderer.Flush();
             
-            if (Renderer.FrameCount % 60 == 0)
+            if (EngineDiagnostics.EnableConsoleProfiling && Renderer.FrameCount % 60 == 0)
             {
                 Console.WriteLine($"[I3DView] OnRender: Size={Size} | GraphRoots={Graph.Roots.Count}");
             }

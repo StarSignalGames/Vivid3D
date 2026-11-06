@@ -163,7 +163,7 @@ public sealed class Interpreter
                 }
             }
 
-            if (obj.Fields.TryGetValue(name, out var field))
+            if (obj.TryGetField(name, out var field))
                 return field;
 
             for (var t = obj.Type; t != null; t = t.BaseType)
@@ -175,7 +175,7 @@ public sealed class Interpreter
             if (obj.Host != null && HostBridge != null && HostBridge.TryGet(obj.Host, name, out var hostMember))
                 return hostMember;
 
-            throw new RlRuntimeException($"Unknown member '{name}'");
+            throw new RlRuntimeException($"Unknown member '{name}' on {DescribeTarget(target)}");
         }
 
         if (target.Kind == RlValueKind.String && name is "length" or "Count" or "count")
@@ -192,15 +192,52 @@ public sealed class Interpreter
                 return RlValue.FromBool(((RlList)target.Raw!).IsArray);
         }
 
+        if (target.Kind == RlValueKind.Type)
+        {
+            var rtType = (RlClassType)target.Raw!;
+            if (rtType.TypeScratch.TryGetField(name, out var scratchField))
+                return scratchField;
+            for (var t = rtType; t != null; t = t.BaseType)
+            {
+                if (t.Methods.TryGetValue(name, out var list) && list.Count > 0)
+                    return RlValue.FromFunction(new RlFunction(list[0].Name, list[0], t));
+            }
+        }
+
         if (target.Kind == RlValueKind.ClrType && HostBridge != null &&
             HostBridge.TryGetStatic((Type)target.Raw!, name, out var staticMember))
             return staticMember;
 
         // Non-object missing members must throw (Maths try/catch duck-typing).
-        throw new RlRuntimeException($"Unknown member '{name}'");
+        throw new RlRuntimeException($"Unknown member '{name}' on {DescribeTarget(target)}");
     }
 
-    public bool TryCallMethod(RlObject obj, string name, IReadOnlyList<RlValue> args, out RlValue result)
+    /// <summary>Short description of a member-access target for error messages.</summary>
+    static string DescribeTarget(RlValue target)
+    {
+        if (target.Kind != RlValueKind.Object)
+            return $"value of kind {target.Kind}";
+        var o = target.AsObject();
+        return $"object '{o.Type.Name}' (fields: [{string.Join(", ", o.Fields.Keys)}], " +
+               $"host: {o.Host?.GetType().FullName ?? "none"}, methods: {o.Type.Methods.Count})";
+    }
+
+    public bool TryCallStatic(string className, string name, IReadOnlyList<RlValue> args, out RlValue result)
+    {
+        result = RlValue.Null;
+        if (!_classes.TryGetValue(className, out var type))
+            return false;
+        if (!FindMethod(type, name, args.Count, out var method, out var owner))
+            return false;
+        result = InvokeFunction(method, owner, args, receiver: null);
+        return true;
+    }
+
+    /// <summary>
+    /// Call an RL method only (compiled or AST). Never HostBridge-fallthrough —
+    /// C# hosts use this so <c>OnMouseEnter</c> → RL miss does not re-enter the CLR override.
+    /// </summary>
+    public bool TryCallRlMethod(RlObject obj, string name, IReadOnlyList<RlValue> args, out RlValue result)
     {
         // GClass.Process(count, …) → Vulkan compute (or CPU fallback).
         if (obj.Type.IsGpu && string.Equals(name, "Process", StringComparison.Ordinal))
@@ -209,7 +246,7 @@ public sealed class Interpreter
             return true;
         }
 
-        // Prefer AST→CLR compiled delegates when present.
+        // Prefer AST→CLR compiled delegates when present (walks RL bases).
         if (obj.Type.TryGetCompiled(name, args.Count, out var compiled))
         {
             RlValue[] arr;
@@ -231,12 +268,81 @@ public sealed class Interpreter
             return true;
         }
 
+        result = RlValue.Null;
+        return false;
+    }
+
+    static readonly System.Collections.Generic.HashSet<string> _interpretedNoted = new();
+
+    /// <summary><c>base.method</c> — search starting at <see cref="RlClassType.BaseType"/> (skip self override).</summary>
+    public bool TryCallBaseMethod(RlObject obj, string name, IReadOnlyList<RlValue> args, out RlValue result)
+    {
+        result = RlValue.Null;
+        var start = obj.Type.BaseType;
+        if (start == null)
+            return false;
+        if (!FindMethod(start, name, args.Count, out var method, out var owner))
+            return false;
+        result = InvokeFunction(method, owner, args, obj);
+        return true;
+    }
+
+    /// <summary>
+    /// RL peer / member call: RL method first, then HostBridge (e.g. <c>this.AddChild</c>).
+    /// </summary>
+    public bool TryCallMethod(RlObject obj, string name, IReadOnlyList<RlValue> args, out RlValue result)
+    {
+        if (TryCallRlMethod(obj, name, args, out result))
+            return true;
+
         if (obj.Host != null && HostBridge != null &&
             HostBridge.TryInvoke(obj.Host, name, args, out result))
             return true;
 
         result = RlValue.Null;
         return false;
+    }
+
+    /// <summary>
+    /// Wire <c>class A &lt; B</c> when B was loaded after A (common for project .rl load order).
+    /// Preserves CompiledMethods / AotBridge on rebuilt types.
+    /// </summary>
+    public int RelinkInheritance()
+    {
+        int fixedCount = 0;
+        foreach (var name in _classes.Keys.ToList())
+        {
+            if (!_classes.TryGetValue(name, out var type))
+                continue;
+            var baseName = type.Decl.BaseName;
+            if (string.IsNullOrEmpty(baseName))
+                continue;
+            if (!_classes.TryGetValue(baseName, out var baseType))
+                continue;
+            if (ReferenceEquals(type.BaseType, baseType))
+                continue;
+
+            var rebuilt = new RlClassType(name, baseType, type.Decl);
+            foreach (var kv in type.Methods)
+                rebuilt.Methods[kv.Key] = new List<Ast.FuncDecl>(kv.Value);
+            rebuilt.Fields.AddRange(type.Fields);
+            foreach (var kv in type.Properties)
+                rebuilt.Properties[kv.Key] = kv.Value;
+            rebuilt.ClrBaseName = type.ClrBaseName;
+            rebuilt.ClrBaseType = type.ClrBaseType;
+            rebuilt.AotBridge = type.AotBridge;
+            rebuilt.CachedGlsl = type.CachedGlsl;
+            rebuilt.CachedShaderKey = type.CachedShaderKey;
+            foreach (var kv in type.CompiledMethods)
+                rebuilt.CompiledMethods[kv.Key] = kv.Value;
+                Compile.RlCallVersion.Bump();
+            _classes[name] = rebuilt;
+            _globals.Define(name, RlValue.FromType(rebuilt), false);
+            InitStaticFields(rebuilt);
+            fixedCount++;
+        }
+
+        return fixedCount;
     }
 
     public RlValue Construct(RlClassType type, IReadOnlyList<RlValue>? args = null) =>
@@ -270,6 +376,9 @@ public sealed class Interpreter
                 case FuncDecl f:
                     RegisterFunction(f);
                     break;
+                case FieldDecl g:
+                    RegisterGlobalBinding(g);
+                    break;
             }
         }
 
@@ -298,6 +407,42 @@ public sealed class Interpreter
                 _globals.Define(decl.Name, RlValue.FromType(rebuilt), false);
             }
         }
+
+        // Static fields live on TypeScratch — init after inheritance rebuild (fresh scratch).
+        foreach (var decl in module.Declarations.OfType<ClassDecl>())
+        {
+            if (_classes.TryGetValue(decl.Name, out var type))
+                InitStaticFields(type);
+        }
+    }
+
+    void RegisterGlobalBinding(FieldDecl field)
+    {
+        RlValue init;
+        if (field.Initializer != null)
+            init = Eval(field.Initializer);
+        else if (string.Equals(field.TypeName, "List", StringComparison.Ordinal))
+            init = RlValue.FromList(new RlList());
+        else
+            init = RlValue.Null;
+        _globals.Define(field.Name, init, field.IsMut);
+    }
+
+    void InitStaticFields(RlClassType type)
+    {
+        var scratch = type.TypeScratch;
+        foreach (var field in type.Fields)
+        {
+            if (!field.IsStatic) continue;
+            RlValue init;
+            if (field.Initializer != null)
+                init = Eval(field.Initializer);
+            else if (string.Equals(field.TypeName, "List", StringComparison.Ordinal))
+                init = RlValue.FromList(new RlList());
+            else
+                init = RlValue.Null;
+            scratch.SetField(field.Name, init);
+        }
     }
 
     /// <summary>Legacy entry used by smoke tests — no import resolution.</summary>
@@ -314,10 +459,29 @@ public sealed class Interpreter
         return false;
     }
 
+    // Nesting depth of compiled function calls by name. Unbounded script recursion otherwise kills
+    // the process with StackOverflowException, which cannot be caught and names no function.
+    [ThreadStatic] private static int _callByNameDepth;
+    private const int MaxCallByNameDepth = 400;
+
     public RlValue Call(string functionName, params RlValue[] args)
     {
         if (CompiledFunctions.TryGetValue((functionName, args.Length), out var compiled))
-            return compiled.Invoke(ModuleScratch, args);
+        {
+            if (_callByNameDepth >= MaxCallByNameDepth)
+                throw new RlRuntimeException(
+                    $"Script recursion limit ({MaxCallByNameDepth}) reached in '{functionName}'. " +
+                    "Check the function for a missing base case or a loop index that never advances.");
+            _callByNameDepth++;
+            try
+            {
+                return compiled.Invoke(ModuleScratch, args);
+            }
+            finally
+            {
+                _callByNameDepth--;
+            }
+        }
 
         if (functionName == "print")
             return NativePrint(args);
@@ -588,9 +752,18 @@ public sealed class Interpreter
             case ForeachStmt fe:
                 ExecForeach(fe);
                 break;
+            case WhileStmt w:
+                ExecWhile(w);
+                break;
             default:
                 throw new RlRuntimeException($"Unsupported statement {stmt.GetType().Name}");
         }
+    }
+
+    void ExecWhile(WhileStmt w)
+    {
+        while (Eval(w.Condition).AsBool())
+            ExecBlock(w.Body);
     }
 
     void ExecForeach(ForeachStmt fe)
@@ -656,6 +829,27 @@ public sealed class Interpreter
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Run a declarative <c>ui … end</c> block for an AOT-compiled method (AST held as constant).
+    /// Binds <paramref name="self"/> and evaluates prop expressions against globals.
+    /// </summary>
+    public void RunUiBlock(RlObject self, UiBlockStmt block)
+    {
+        var prevSelf = _self;
+        var prevEnv = _env;
+        _self = self ?? throw new ArgumentNullException(nameof(self));
+        _env = _globals;
+        try
+        {
+            ExecUiBlock(block);
+        }
+        finally
+        {
+            _self = prevSelf;
+            _env = prevEnv;
+        }
     }
 
     void ExecUiBlock(UiBlockStmt block)
@@ -795,8 +989,16 @@ public sealed class Interpreter
             {
                 var v = Eval(isExpr.Expression);
                 bool ok = false;
-                if (v.Kind == RlValueKind.Object && _classes.TryGetValue(isExpr.TypeName, out var t))
-                    ok = v.AsObject().Type.IsInstanceOf(t);
+                if (v.Kind == RlValueKind.Object)
+                {
+                    var obj = v.AsObject();
+                    if (_classes.TryGetValue(isExpr.TypeName, out var t))
+                        ok = obj.Type.IsInstanceOf(t);
+                    // CLR host type check (e.g. `active is PlayerMenu` when Host is C# InGameUI).
+                    if (!ok && obj.Host != null && ClrTypes != null &&
+                        ClrTypes.TryResolve(isExpr.TypeName, out var clr))
+                        ok = clr.IsInstanceOfType(obj.Host);
+                }
                 if (ok && isExpr.BindName != null)
                     _env.Define(isExpr.BindName, v, false);
                 return RlValue.FromBool(ok);
@@ -811,7 +1013,7 @@ public sealed class Interpreter
     RlValue LookupName(string name)
     {
         if (_env.TryGet(name, out var v)) return v;
-        if (_self != null && _self.Fields.TryGetValue(name, out var field)) return field;
+        if (_self != null && _self.TryGetField(name, out var field)) return field;
         if (_self?.Host != null && HostBridge != null && HostBridge.TryGet(_self.Host, name, out var hostVal))
             return hostVal;
         if (_functions.TryGetValue(name, out var fns)) return RlValue.FromFunction(fns[0]);
@@ -909,6 +1111,9 @@ public sealed class Interpreter
     RlValue EvalAssign(AssignExpr a)
     {
         var value = Eval(a.Value);
+        // Struct values are copied on plain assignment (value semantics), as in compiled code.
+        if (a.Op == AssignOp.Assign)
+            value = Compile.RlAotOps.CopyIfStruct(value);
         if (a.Op != AssignOp.Assign)
         {
             var current = Eval(a.Target);
@@ -927,12 +1132,12 @@ public sealed class Interpreter
             case NameExpr n:
                 if (_env.TryGet(n.Name, out _))
                     _env.Assign(n.Name, value);
-                else if (_self != null && _self.Fields.ContainsKey(n.Name))
-                    _self.Fields[n.Name] = value;
+                else if (_self != null && _self.HasField(n.Name))
+                    _self.SetField(n.Name, value);
                 else if (_self?.Host != null && HostBridge != null && HostBridge.TrySet(_self.Host, n.Name, value))
                 { /* host property */ }
                 else if (_self != null)
-                    _self.Fields[n.Name] = value;
+                    _self.SetField(n.Name, value);
                 else
                     _env.Assign(n.Name, value);
                 break;
@@ -967,12 +1172,12 @@ public sealed class Interpreter
                     try { ExecBlock(prop.Setter); }
                     finally { _env = prev; _self = prevSelf; }
                 }
-                else if (o.Fields.ContainsKey(m.Name))
-                    o.Fields[m.Name] = value;
+                else if (o.HasField(m.Name))
+                    o.SetField(m.Name, value);
                 else if (o.Host != null && HostBridge != null && HostBridge.TrySet(o.Host, m.Name, value))
                 { /* C# host property */ }
                 else
-                    o.Fields[m.Name] = value;
+                    o.SetField(m.Name, value);
                 break;
             }
             default:
@@ -1035,6 +1240,12 @@ public sealed class Interpreter
             }
 
             var target = Eval(member.Target);
+            if (target.Kind == RlValueKind.String)
+            {
+                if (TryCallStringMethod(target.AsString(), member.Name, callArgs, out var strResult))
+                    return strResult;
+                throw new RlRuntimeException($"Cannot call '{member.Name}' on String");
+            }
             if (target.Kind == RlValueKind.Object)
             {
                 if (TryCallMethod(target.AsObject(), member.Name, callArgs, out var result))
@@ -1051,18 +1262,29 @@ public sealed class Interpreter
                 throw new RlRuntimeException($"Type method '{member.Name}' not found on {rtType.Name}");
             }
 
-            // C[Type].StaticMethod(...)
-            if (target.Kind == RlValueKind.ClrType && HostBridge != null)
+            // C[Type].StaticMethod(...) — then RL twin class with the same simple name.
+            if (target.Kind == RlValueKind.ClrType)
             {
                 var clr = (Type)target.Raw!;
-                if (HostBridge.TryInvokeStatic(clr, member.Name, callArgs, out var staticResult))
+                if (HostBridge != null &&
+                    HostBridge.TryInvokeStatic(clr, member.Name, callArgs, out var staticResult))
                     return staticResult;
+                if (_classes.TryGetValue(clr.Name, out var rlTwin) &&
+                    FindMethod(rlTwin, member.Name, callArgs.Count, out var twinMethod, out var twinOwner))
+                    return InvokeFunction(twinMethod, twinOwner, callArgs, receiver: null);
                 throw new RlRuntimeException($"Static method '{member.Name}' not found on {clr.Name}");
             }
 
             if (target.Kind == RlValueKind.List &&
                 TryCallListMethod((RlList)target.Raw!, member.Name, callArgs, out var listResult))
                 return listResult;
+
+            if (target.Kind == RlValueKind.Sequence)
+            {
+                var seq = (RlHostSequence)target.Raw!;
+                if (HostBridge != null && HostBridge.TryInvoke(seq.Source, member.Name, callArgs, out var seqResult))
+                    return seqResult;
+            }
 
             throw new RlRuntimeException(
                 $"Cannot call '{member.Name}' on non-object (got {target.Kind})");
@@ -1083,6 +1305,86 @@ public sealed class Interpreter
             return Construct((RlClassType)callee.Raw!, callArgs);
 
         throw new RlRuntimeException("Callee is not callable");
+    }
+
+    /// <summary>Built-in string methods for RL (<c>text.ToUpperInvariant()</c>, EqualsIgnoreCase, …).</summary>
+    public static bool TryCallStringMethod(string s, string name, IReadOnlyList<RlValue> args, out RlValue result)
+    {
+        result = RlValue.Null;
+        switch (name)
+        {
+            case "ToUpperInvariant" or "toUpperInvariant":
+                result = RlValue.FromString(s.ToUpperInvariant());
+                return true;
+            case "ToLowerInvariant" or "toLowerInvariant":
+                result = RlValue.FromString(s.ToLowerInvariant());
+                return true;
+            case "ToUpper" or "toUpper":
+                result = RlValue.FromString(s.ToUpperInvariant());
+                return true;
+            case "ToLower" or "toLower":
+                result = RlValue.FromString(s.ToLowerInvariant());
+                return true;
+            case "Trim" or "trim":
+                result = RlValue.FromString(s.Trim());
+                return true;
+            case "EqualsIgnoreCase" or "equalsIgnoreCase":
+            {
+                var other = args.Count > 0 ? args[0].AsString() : "";
+                result = RlValue.FromBool(string.Equals(s, other, StringComparison.OrdinalIgnoreCase));
+                return true;
+            }
+            case "Contains" or "contains":
+            {
+                var other = args.Count > 0 ? args[0].AsString() : "";
+                result = RlValue.FromBool(s.Contains(other, StringComparison.Ordinal));
+                return true;
+            }
+            case "IndexOf" or "indexOf":
+            {
+                // IndexOf(needle[, start]) → index or -1. Lets scripts jump between line breaks
+                // instead of stepping one character at a time.
+                var needle = args.Count > 0 ? args[0].AsString() : "";
+                int from = args.Count > 1 ? Math.Clamp((int)args[1].AsNumber(), 0, s.Length) : 0;
+                result = RlValue.FromNumber(string.IsNullOrEmpty(needle) ? from : s.IndexOf(needle, from, StringComparison.Ordinal));
+                return true;
+            }
+            case "StartsWith" or "startsWith":
+            {
+                var other = args.Count > 0 ? args[0].AsString() : "";
+                result = RlValue.FromBool(s.StartsWith(other, StringComparison.Ordinal));
+                return true;
+            }
+            case "EndsWith" or "endsWith":
+            {
+                var other = args.Count > 0 ? args[0].AsString() : "";
+                result = RlValue.FromBool(s.EndsWith(other, StringComparison.Ordinal));
+                return true;
+            }
+            case "Replace" or "replace":
+                if (args.Count < 2) throw new RlRuntimeException("Replace expects 2 arguments");
+                result = RlValue.FromString(s.Replace(args[0].AsString(), args[1].AsString()));
+                return true;
+            case "Substring" or "substring":
+            {
+                int start = args.Count > 0 ? (int)args[0].AsNumber() : 0;
+                if (args.Count >= 2)
+                {
+                    int len = (int)args[1].AsNumber();
+                    start = Math.Clamp(start, 0, s.Length);
+                    len = Math.Clamp(len, 0, s.Length - start);
+                    result = RlValue.FromString(s.Substring(start, len));
+                }
+                else
+                {
+                    start = Math.Clamp(start, 0, s.Length);
+                    result = RlValue.FromString(s.Substring(start));
+                }
+                return true;
+            }
+            default:
+                return false;
+        }
     }
 
     public static bool TryCallListMethod(RlList list, string name, IReadOnlyList<RlValue> args, out RlValue result)
@@ -1202,7 +1504,7 @@ public sealed class Interpreter
         if (m.Target is NameExpr modName)
         {
             bool instanceWins = false;
-            if (_self != null && _self.Fields.ContainsKey(modName.Name))
+            if (_self != null && _self.HasField(modName.Name))
                 instanceWins = true;
             else if (_self?.Host != null && HostBridge != null &&
                      HostBridge.TryGet(_self.Host, modName.Name, out _))
@@ -1228,7 +1530,7 @@ public sealed class Interpreter
         {
             // base.method handled in call; base.field → self field
             if (_self == null) throw new RlRuntimeException("'base' outside method");
-            return _self.Fields.TryGetValue(m.Name, out var bf) ? bf : RlValue.Null;
+            return _self.GetField(m.Name);
         }
 
         var target = Eval(m.Target);
@@ -1242,10 +1544,12 @@ public sealed class Interpreter
             throw new RlRuntimeException($"Static member '{m.Name}' not found on {clr.Name}");
         }
 
-        // Type.Method group (Matrix4.CreateFromQuaternion as unbound function)
+        // Type.Method group / TypeScratch static fields (PlayerMenu.BackgroundVideo)
         if (target.Kind == RlValueKind.Type)
         {
             var rtType = (RlClassType)target.Raw!;
+            if (rtType.TypeScratch.TryGetField(m.Name, out var scratchField))
+                return scratchField;
             for (var t = rtType; t != null; t = t.BaseType)
             {
                 if (t.Methods.TryGetValue(m.Name, out var list) && list.Count > 0)
@@ -1275,7 +1579,7 @@ public sealed class Interpreter
                 }
             }
 
-            if (obj.Fields.TryGetValue(m.Name, out var field))
+            if (obj.TryGetField(m.Name, out var field))
                 return field;
 
             // method group (first overload; call site resolves arity)
@@ -1304,13 +1608,20 @@ public sealed class Interpreter
                 return RlValue.FromBool(((RlList)target.Raw!).IsArray);
         }
 
-        throw new RlRuntimeException($"Unknown member '{m.Name}'");
+        throw new RlRuntimeException($"Unknown member '{m.Name}' on {DescribeTarget(target)}");
     }
 
     RlValue EvalNew(NewExpr n) =>
         ConstructByName(n.TypeName, n.Args.Select(Eval).ToList());
 
     /// <summary>Shared by interpreter <c>new</c> and AST→CLR <c>RlAotOps.Construct</c>.</summary>
+    /// <summary>Resolves a script class name the same way <see cref="ConstructByName"/> does, for call-site caching.</summary>
+    public bool TryGetConstructClass(string typeName, out RlClassType type)
+    {
+        var simple = typeName.Contains('.') ? typeName.Split('.').Last() : typeName;
+        return _classes.TryGetValue(simple, out type!) || _classes.TryGetValue(typeName, out type!);
+    }
+
     public RlValue ConstructByName(string typeName, IReadOnlyList<RlValue> args)
     {
         var simple = typeName.Split('.').Last();
@@ -1344,6 +1655,12 @@ public sealed class Interpreter
         if (_globals.TryGet(typeName, out aliased) && aliased.Kind == RlValueKind.Type)
             return Construct((RlClassType)aliased.Raw!, args);
 
+        // CLR types from the catalog (e.g. `new SecurityKeypadBindOptions()`)
+        if (ClrTypes != null && HostBridge != null &&
+            (ClrTypes.TryResolve(simple, out var clr) || ClrTypes.TryResolve(typeName, out clr)) &&
+            HostBridge.TryConstruct(clr, args, out var constructed))
+            return constructed;
+
         throw new RlRuntimeException($"Unknown type '{typeName}'");
     }
 
@@ -1363,27 +1680,76 @@ public sealed class Interpreter
         }
     }
 
+    /// <summary>
+    /// Per-class construction plan: the instance fields in inheritance order (base first), with literal
+    /// initializers evaluated once. Rebuilt when the compiled-code version changes.
+    /// </summary>
+    sealed class ConstructPlan
+    {
+        public int Version;
+        // Mode 0: fixed value (literal or null) · 1: new empty list · 3: evaluate Init on each construction
+        // Slot: index in the instance's field table (-1 when the name is not a declared slot).
+        public (string Name, int Mode, RlValue Value, Ast.Expr? Init, int Slot)[] Fields =
+            Array.Empty<(string, int, RlValue, Ast.Expr?, int)>();
+    }
+
+    ConstructPlan GetConstructPlan(RlClassType type)
+    {
+        int version = ResonanceLang.Compile.RlCallVersion.Current;
+        if (type.ConstructPlanCache is ConstructPlan cached && cached.Version == version)
+            return cached;
+
+        var chain = new List<RlClassType>();
+        for (var t = type; t != null; t = t.BaseType) chain.Add(t);
+        chain.Reverse();
+
+        var slots = type.FieldLayout.Index;
+        var fields = new List<(string Name, int Mode, RlValue Value, Ast.Expr? Init, int Slot)>();
+        foreach (var t in chain)
+        {
+            foreach (var field in t.Fields)
+            {
+                if (field.IsStatic) continue;
+                int slot = slots.TryGetValue(field.Name, out int s) ? s : -1;
+                if (field.Initializer is Ast.NumberExpr or Ast.StringExpr or Ast.BoolExpr or Ast.NullExpr)
+                    fields.Add((field.Name, 0, Eval(field.Initializer), null, slot));
+                else if (field.Initializer != null)
+                    fields.Add((field.Name, 3, RlValue.Null, field.Initializer, slot));
+                else if (field.GpuAccess != Ast.RlGpuBufferAccess.None ||
+                         string.Equals(field.TypeName, "List", StringComparison.Ordinal))
+                    fields.Add((field.Name, 1, RlValue.Null, null, slot));
+                else
+                    fields.Add((field.Name, 0, RlValue.Null, null, slot));
+            }
+        }
+
+        var plan = new ConstructPlan { Version = version, Fields = fields.ToArray() };
+        type.ConstructPlanCache = plan;
+        return plan;
+    }
+
     RlValue ConstructInternal(RlClassType type, IReadOnlyList<RlValue> args)
     {
         var obj = new RlObject(type);
-        // init fields along inheritance chain (base first)
-        var chain = new Stack<RlClassType>();
-        for (var t = type; t != null; t = t.BaseType) chain.Push(t);
-        while (chain.Count > 0)
+        // Numeric structs live in an emitted value type; field initializers below write into it.
+        if (type.Decl.IsStruct && RlStructLayout.TryEmit(type, out var layout))
         {
-            var t = chain.Pop();
-            foreach (var field in t.Fields)
+            obj.PayloadInfo = layout;
+            obj.Payload = layout.NewBox();
+        }
+        // init fields along inheritance chain (base first), from the cached plan
+        foreach (var f in GetConstructPlan(type).Fields)
+        {
+            RlValue init = f.Mode switch
             {
-                RlValue init;
-                if (field.Initializer != null)
-                    init = Eval(field.Initializer);
-                else if (field.GpuAccess != Ast.RlGpuBufferAccess.None ||
-                         string.Equals(field.TypeName, "List", StringComparison.Ordinal))
-                    init = RlValue.FromList(new RlList());
-                else
-                    init = RlValue.Null;
-                obj.Fields[field.Name] = init;
-            }
+                0 => f.Value,
+                1 => RlValue.FromList(new RlList()),
+                _ => Eval(f.Init!),
+            };
+            if (obj.Payload == null && f.Slot >= 0)
+                obj.Fields.SetSlot(f.Slot, init);
+            else
+                obj.SetField(f.Name, init);
         }
 
         // Maths Vec2/3/4: `new Vec3(20, 30, 40)` fills x/y/z (host bridge converts to OpenTK only at C# boundary)
@@ -1395,24 +1761,35 @@ public sealed class Interpreter
 
     static void TryApplyMathsVecConstructor(RlObject obj, IReadOnlyList<RlValue> args)
     {
+        // x/y/z by declared slot when the class has them (no name lookup per component).
+        var slots = obj.Type.XyzSlots;
+        bool bySlot = obj.Payload == null;
         switch (obj.Type.Name)
         {
             case "Vec2" when args.Count >= 2:
-                obj.Fields["x"] = AsNumberValue(args[0]);
-                obj.Fields["y"] = AsNumberValue(args[1]);
+                SetVecComponent(obj, bySlot, slots, 0, "x", AsNumberValue(args[0]));
+                SetVecComponent(obj, bySlot, slots, 1, "y", AsNumberValue(args[1]));
                 break;
             case "Vec3" when args.Count >= 3:
-                obj.Fields["x"] = AsNumberValue(args[0]);
-                obj.Fields["y"] = AsNumberValue(args[1]);
-                obj.Fields["z"] = AsNumberValue(args[2]);
+                SetVecComponent(obj, bySlot, slots, 0, "x", AsNumberValue(args[0]));
+                SetVecComponent(obj, bySlot, slots, 1, "y", AsNumberValue(args[1]));
+                SetVecComponent(obj, bySlot, slots, 2, "z", AsNumberValue(args[2]));
                 break;
             case "Vec4" when args.Count >= 4:
-                obj.Fields["x"] = AsNumberValue(args[0]);
-                obj.Fields["y"] = AsNumberValue(args[1]);
-                obj.Fields["z"] = AsNumberValue(args[2]);
-                obj.Fields["w"] = AsNumberValue(args[3]);
+                obj.SetField("x", AsNumberValue(args[0]));
+                obj.SetField("y", AsNumberValue(args[1]));
+                obj.SetField("z", AsNumberValue(args[2]));
+                obj.SetField("w", AsNumberValue(args[3]));
                 break;
         }
+    }
+
+    static void SetVecComponent(RlObject obj, bool bySlot, int[] slots, int which, string name, RlValue value)
+    {
+        if (bySlot && slots[which] >= 0)
+            obj.Fields.SetSlot(slots[which], value);
+        else
+            obj.SetField(name, value);
     }
 
     static RlValue AsNumberValue(RlValue v) =>

@@ -2380,7 +2380,7 @@ namespace Virtual3D.Draw
             }
             catch (Exception ex)
             {
-                Console.WriteLine(
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                     $"[VulkanRaster] Default particle sprite '{path}' unavailable ({ex.Message}); using white fallback.");
                 return Tex2D.WhiteTexture;
             }
@@ -2900,7 +2900,7 @@ namespace Virtual3D.Draw
         {
             static void LogResolveStep(string step)
             {
-                Console.WriteLine($"[InitResolvePipeline] {step}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[InitResolvePipeline] {step}");
                 Console.Out.Flush();
             }
 
@@ -4084,7 +4084,7 @@ namespace Virtual3D.Draw
             if (fitV >= _maxGlobalVertices && fitI >= _maxGlobalIndices)
                 return;
 
-            Console.WriteLine(
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                 $"[VulkanRaster] Compacting mesh atlas {_maxGlobalVertices:N0}/{_maxGlobalIndices:N0} → {fitV:N0}/{fitI:N0} (used {_globalVertexCount:N0}/{_globalIndexCount:N0})");
             ResizeGlobalMeshAtlas(Math.Min(fitV, _maxGlobalVertices), Math.Min(fitI, _maxGlobalIndices), reupload: true);
         }
@@ -4115,7 +4115,7 @@ namespace Virtual3D.Draw
             {
                 newVerts?.Dispose();
                 newIndices?.Dispose();
-                Console.WriteLine($"[VulkanRaster] Mesh atlas resize skipped: {ex.Message}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRaster] Mesh atlas resize skipped: {ex.Message}");
                 return;
             }
 
@@ -4137,7 +4137,7 @@ namespace Virtual3D.Draw
                 _bypassHiZFrames = Math.Max(_bypassHiZFrames, 4);
             }
 
-            Console.WriteLine($"[VulkanRaster] Resized global mesh atlas to {newV:N0} verts / {newI:N0} indices.");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRaster] Resized global mesh atlas to {newV:N0} verts / {newI:N0} indices.");
         }
 
         private void ClearGlobalMeshAtlasCpu()
@@ -4340,7 +4340,7 @@ namespace Virtual3D.Draw
             // Play → fullscreen keeps the shadow cube images, but a resize can leave them
             // undefined while the face bits still say "held". The next pass must refill.
             InvalidatePointSplitFaces();
-            Console.WriteLine("[VulkanRaster] Reset layout tracking and descriptors after render target recreation.");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VulkanRaster] Reset layout tracking and descriptors after render target recreation.");
         }
 
         private void ResetRenderTargetLayoutTracking()
@@ -4410,7 +4410,7 @@ namespace Virtual3D.Draw
                 MemDiag.Checkpoint($"RasterManager.ctor begin minimal={_minimalToolPreview} particles={_enableParticles} rt={_rt.RenderWidth}x{_rt.RenderHeight}");
                 MemDiag.Note($"RasterManager atlas plan: {_maxGlobalVertices:N0} verts / {_maxGlobalIndices:N0} indices (~{MemDiag.FormatMb((long)atlasBytes)}) grow-on-demand cap {MAX_GLOBAL_VERTICES:N0}/{MAX_GLOBAL_INDICES:N0}");
                 ulong atlasMb = atlasBytes / (1024ul * 1024ul);
-                Console.WriteLine(
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                     $"[VulkanRasterManager] Mesh atlas start: {_maxGlobalVertices} verts / {_maxGlobalIndices} indices (~{atlasMb} MB; grows to {MAX_GLOBAL_VERTICES:N0}/{MAX_GLOBAL_INDICES:N0})");
             }
 
@@ -4533,9 +4533,9 @@ namespace Virtual3D.Draw
             // Bounded — infinite WaitFence hung AMD drivers during scene replace.
             const ulong timeoutNs = 1_500_000_000UL;
             if (!WaitForFrameGpuComplete(0, timeoutNs))
-                Console.WriteLine("[VulkanRaster] WaitForGpuIdle: render fence 0 timed out");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VulkanRaster] WaitForGpuIdle: render fence 0 timed out");
             if (!WaitForFrameGpuComplete(1, timeoutNs))
-                Console.WriteLine("[VulkanRaster] WaitForGpuIdle: render fence 1 timed out");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VulkanRaster] WaitForGpuIdle: render fence 1 timed out");
             _rt.Context.SafeDeviceWaitIdle();
         }
 
@@ -5964,7 +5964,7 @@ namespace Virtual3D.Draw
                 // dispatch here — the raster draw is still recorded below as normal.
 
                //     // --- PASS 1: VisBuffer ---
-               // Console.WriteLine($"[VulkanRaster] RenderECS: {visibleEntities?.Count ?? 0} visible entities.");
+               // global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRaster] RenderECS: {visibleEntities?.Count ?? 0} visible entities.");
 
                 bool visWireframe = GameRenderer.ViewportRenderMode == ViewportRenderMode.Wireframe
                     && _halVisWireframePipeline != null;
@@ -6164,6 +6164,17 @@ namespace Virtual3D.Draw
         private PipelineLayout _editorSelectionDepthPipelineLayout;
         private Virtual3D.Graphics.PipelineState _halEditorSelectionDepthPipeline = null!;
         private bool _editorSelectionDepthPipelineReady;
+
+        /// <summary>
+        /// Registers one mesh in the global GPU atlas. Main thread only: a mesh created during play must be
+        /// registered here before the render thread draws it, or the render thread skips it.
+        /// </summary>
+        public void PrewarmMeshOnMainThread(Mesh? mesh)
+        {
+            if (System.Threading.Thread.CurrentThread.ManagedThreadId != _mainThreadId)
+                return;
+            PrewarmMeshWithLods(mesh);
+        }
 
         public void PrewarmGlobalMeshes(ECSRegistry registry)
         {
@@ -6394,7 +6405,7 @@ namespace Virtual3D.Draw
             _maxGlobalIndices = newMaxIndices;
             ClearGlobalMeshAtlasCpu();
 
-            Console.WriteLine($"[VulkanRaster] Grew global mesh atlas to {newMaxVerts:N0} verts / {newMaxIndices:N0} indices (~{((ulong)newMaxVerts * (ulong)sizeof(RTVertex) + (ulong)newMaxIndices * 4ul) / (1024ul * 1024ul)} MB).");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRaster] Grew global mesh atlas to {newMaxVerts:N0} verts / {newMaxIndices:N0} indices (~{((ulong)newMaxVerts * (ulong)sizeof(RTVertex) + (ulong)newMaxIndices * 4ul) / (1024ul * 1024ul)} MB).");
 
             foreach (var liveMesh in live)
                 GetOrRegisterMeshGlobal(liveMesh);
@@ -6414,7 +6425,7 @@ namespace Virtual3D.Draw
 
             if (System.Threading.Thread.CurrentThread.ManagedThreadId != _mainThreadId)
             {
-                Console.WriteLine($"[VulkanRaster] Mesh (id={mesh.MeshId}) was not pre-registered on the main thread — skipping render-thread GPU upload to avoid device lost.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRaster] Mesh (id={mesh.MeshId}) was not pre-registered on the main thread — skipping render-thread GPU upload to avoid device lost.");
                 return 0;
             }
 
@@ -8886,7 +8897,7 @@ namespace Virtual3D.Draw
         private void RenderResolveECS(CommandBuffer cmd, ECSRegistry registry, System.Collections.Generic.IReadOnlyList<int> visibleEntities, Matrix4 view, Matrix4 proj, Matrix4 vulkanProj)
         {
           //  Console.WriteLine("  [ECS] Pass: Resolve");
-           // Console.WriteLine($"[Vulkan] Resolve using VisImage: {_rt.MainVisImage.Handle:X}");
+           // global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Vulkan] Resolve using VisImage: {_rt.MainVisImage.Handle:X}");
             // UpdateResolveBuffers moved to start of frame (RenderECS)
 
             // Phase 4.1b: half-res resolve + bilinear G-buffer upsample to full-res.
@@ -8894,7 +8905,7 @@ namespace Virtual3D.Draw
             if (!_waterPlanarPassActive && GameRenderer.HalfResResolve && GameRenderer.HalfResShading && !halfResResolve && !_halfResResolveWarned)
             {
                 _halfResResolveWarned = true;
-                Console.WriteLine("[VulkanRaster] HalfResResolve requested but G-buffer upsample pipelines are not ready — using full-res resolve.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VulkanRaster] HalfResResolve requested but G-buffer upsample pipelines are not ready — using full-res resolve.");
             }
             bool halfRes = GameRenderer.HalfResShading && _halfResPipelinesReady;
             int passW = _waterPlanarPassActive && _waterPlanarW > 0
@@ -9019,7 +9030,7 @@ namespace Virtual3D.Draw
                     }
                     catch (Exception ex)
                     {
-                        Console.WriteLine($"[VulkanRasterManager] Custom resolve pipeline not ready for {spvPath}: {ex.Message}");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRasterManager] Custom resolve pipeline not ready for {spvPath}: {ex.Message}");
                         QueueUserMaterialPipelineBuild(userMat);
                         continue;
                     }
@@ -9191,7 +9202,7 @@ namespace Virtual3D.Draw
             writes[3] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _clusterDescriptorSets[frameIdx], DstBinding = 3, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &bInfo3 };
             writes[4] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _clusterDescriptorSets[frameIdx], DstBinding = 4, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &bInfo4 };
 
-            // Console.WriteLine($"[Vulkan] Updating Cluster DS: 0x{_clusterDescriptorSets[frameIdx].Handle:X}");
+            // global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Vulkan] Updating Cluster DS: 0x{_clusterDescriptorSets[frameIdx].Handle:X}");
             UpdateDeferredDescriptorSet(_clusterDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(writes, 5));
         }
 
@@ -9463,7 +9474,7 @@ namespace Virtual3D.Draw
                 Graphics!.WaitFence(fence, slotWaitNs);
                 if (!Graphics.IsFenceSignaled(fence))
                 {
-                    Console.WriteLine($"[VulkanRaster] RenderECS skipped — frame {_frameIndex} still in flight.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRaster] RenderECS skipped — frame {_frameIndex} still in flight.");
                     return false;
                 }
                 CaptureCompletedOdoGpuStats(_frameIndex);
@@ -9481,7 +9492,7 @@ namespace Virtual3D.Draw
                     Graphics.WaitFence(_halShadowFences[_frameIndex], slotWaitNs);
                     if (!Graphics.IsFenceSignaled(_halShadowFences[_frameIndex]!))
                     {
-                        Console.WriteLine($"[VulkanRaster] RenderECS skipped — shadow slot {_frameIndex} still in flight.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRaster] RenderECS skipped — shadow slot {_frameIndex} still in flight.");
                         return false;
                     }
                 }
@@ -9501,7 +9512,7 @@ namespace Virtual3D.Draw
                     Graphics.WaitFence(ppFence, slotWaitNs);
                     if (!Graphics.IsFenceSignaled(ppFence))
                     {
-                        Console.WriteLine($"[VulkanRaster] RenderECS skipped — PP slot {slot} still in flight.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRaster] RenderECS skipped — PP slot {slot} still in flight.");
                         return false;
                     }
                 }
@@ -9877,7 +9888,7 @@ namespace Virtual3D.Draw
                         | PipelineStageFlags2.FragmentShaderBit
                         | PipelineStageFlags2.ComputeShaderBit);
             }
-            //Console.WriteLine($"[VulkanRaster] Recording CMD: {cmd.Handle:X}");
+            //global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRaster] Recording CMD: {cmd.Handle:X}");
 
             _currentNear = near;
             _currentFar = far;
@@ -9916,7 +9927,7 @@ namespace Virtual3D.Draw
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[VulkanRaster] Water planar frames skipped: {ex.Message}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRaster] Water planar frames skipped: {ex.Message}");
                     _waterPlanarFramesValid = false;
                     _waterPlanarPassActive = false;
                     _overrideLitColorView = default;
@@ -10091,7 +10102,7 @@ namespace Virtual3D.Draw
                 catch (Exception ex)
                 {
                     // Missing/default particle sprites must not black out the whole frame.
-                    Console.WriteLine($"[VulkanRaster] GPU particles skipped: {ex.Message}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRaster] GPU particles skipped: {ex.Message}");
                 }
             }
 
@@ -10166,6 +10177,10 @@ namespace Virtual3D.Draw
             };
             Hal(cmd).TransitionImage((nint)(long)_rt.RenderColorImage.Handle, Virtual3D.Graphics.ResourceState.General, Virtual3D.Graphics.ResourceState.General);
             _renderColorLayout = ImageLayout.General;
+
+            // Final MainSdr this frame (no deferred PP) — snapshot into UiStable ring in-CB.
+            if (!deferSdrToPostProcess)
+                _rt.RecordUiStablePublishIfPending(cmd);
 
             Hal(cmd).End();
             }
@@ -13922,7 +13937,7 @@ namespace Virtual3D.Draw
 
         public void Dispose()
         {
-            Console.WriteLine("[VulkanRaster] Dispose begin");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VulkanRaster] Dispose begin");
             DisposeClusterLod();
             // Drop static resolve hooks before destroying GPU objects (SceneView exit).
             ParticleTextureGpu.ResolveIndex = null;
@@ -13951,13 +13966,13 @@ namespace Virtual3D.Draw
             }
             if (_device.Handle == 0)
             {
-                Console.WriteLine("[VulkanRaster] Dispose: device already null");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VulkanRaster] Dispose: device already null");
                 return;
             }
 
             // Never SafeDeviceWaitIdle here during SceneView exit — that + FrameSync reset
             // raced VirtualRender/native resolve and aborted with 0xc0000409. Fence waits only.
-            Console.WriteLine("[VulkanRaster] Dispose: waiting frame fences");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VulkanRaster] Dispose: waiting frame fences");
             try
             {
                 WaitForFrameGpuComplete(0);
@@ -13965,12 +13980,12 @@ namespace Virtual3D.Draw
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[VulkanRaster] Fence wait on dispose: {ex.Message}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRaster] Fence wait on dispose: {ex.Message}");
             }
 
             try
             {
-                Console.WriteLine("[VulkanRaster] Dispose: HAL command buffers");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VulkanRaster] Dispose: HAL command buffers");
                 for (int i = 0; i < 2; i++)
                 {
                     try { _halCommandBuffers[i]?.Dispose(); } catch { }
@@ -13991,8 +14006,8 @@ namespace Virtual3D.Draw
                 _externalHalCommandBuffers.Clear();
                 try { ReleaseTransientExternalHal(); } catch { }
 
-                Console.WriteLine("[VulkanRaster] Dispose: custom resolve + particles");
-                try { CleanupCustomResolveResources(); } catch (Exception ex) { Console.WriteLine($"[VulkanRaster] CleanupCustomResolve: {ex.Message}"); }
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VulkanRaster] Dispose: custom resolve + particles");
+                try { CleanupCustomResolveResources(); } catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRaster] CleanupCustomResolve: {ex.Message}"); }
                 try { _rainSystem?.Unregister(); } catch { }
                 if (_ownsRainGpu)
                 {
@@ -14006,7 +14021,7 @@ namespace Virtual3D.Draw
                 try { DestroyEmissiveBloomResources(); } catch { }
                 try { DestroyToneMapResources(); } catch { }
 
-                Console.WriteLine("[VulkanRaster] Dispose: shadows + buffers");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VulkanRaster] Dispose: shadows + buffers");
                 foreach (var cube in _shadowCubemaps)
                 {
                     try { cube.Dispose(); } catch { }
@@ -14075,7 +14090,7 @@ namespace Virtual3D.Draw
 
                 // HAL PipelineState owns the VkPipeline. Never DestroyPipeline the Silk aliases
                 // and then Dispose the HAL wrapper — that double-free was 0xc0000409 on exit.
-                Console.WriteLine("[VulkanRaster] Dispose: HAL pipelines");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VulkanRaster] Dispose: HAL pipelines");
                 _halSkyboxPipeline = DisposeHalPipeline(_halSkyboxPipeline, ref _skyboxPipeline)!;
                 _halSkyboxPipelineVol = DisposeHalPipeline(_halSkyboxPipelineVol, ref _skyboxPipelineVol);
                 SafeDestroyPipelineLayout(ref _skyboxLayout);
@@ -14225,7 +14240,7 @@ namespace Virtual3D.Draw
                 Console.WriteLine($"[VulkanRaster] Dispose failed: {ex}");
             }
 
-            Console.WriteLine("[VulkanRaster] Dispose done");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VulkanRaster] Dispose done");
         }
 
         private void SafeDestroyPipeline(ref Pipeline pipeline)
@@ -14945,7 +14960,7 @@ namespace Virtual3D.Draw
             _vk.DestroyShaderModule(_device, fragModule, null);
 
             _customResolvePipelines[spvPath] = data;
-            Console.WriteLine($"[VulkanRasterManager] Created custom resolve pipeline for: {System.IO.Path.GetFileName(spvPath)}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRasterManager] Created custom resolve pipeline for: {System.IO.Path.GetFileName(spvPath)}");
             return data;
         }
 
@@ -15353,7 +15368,7 @@ namespace Virtual3D.Draw
             data.Pipeline = ((PipelineStateVK)data.HalPipeline).VkPipeline;
 
             _customForwardAlphaPipelines[pipelineKey] = data;
-            Console.WriteLine($"[VulkanRasterManager] Created mesh {(opaqueColor ? "refraction" : "forward alpha")} pipeline for: {System.IO.Path.GetFileName(spvPath)}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRasterManager] Created mesh {(opaqueColor ? "refraction" : "forward alpha")} pipeline for: {System.IO.Path.GetFileName(spvPath)}");
             return data;
         }
 

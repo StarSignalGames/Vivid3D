@@ -136,7 +136,7 @@ namespace Virtual3D.Draw
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[VulkanRaster] Tone-map pipeline disabled: {ex.Message}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[VulkanRaster] Tone-map pipeline disabled: {ex.Message}");
             }
         }
 
@@ -279,6 +279,9 @@ namespace Virtual3D.Draw
                 RenderGizmo(cmd, _gizmoProj, _gizmoView);
                 RenderSceneNotes(cmd, _gizmoProj, _gizmoView);
             }
+
+            // PP owns final MainSdr — snapshot into UiStable ring on this CB.
+            _rt.RecordUiStablePublishIfPending(cmd);
         }
 
         private void DestroyToneMapResources()

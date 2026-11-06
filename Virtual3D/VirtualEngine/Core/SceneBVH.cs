@@ -22,6 +22,7 @@ namespace Virtual3D.Core
             public Node? Left;
             public Node? Right;
             public List<NodeComponent>? Components; // Leaf node if not null
+            public Node? Parent;
 
             public bool IsLeaf => Components != null;
         }
@@ -29,8 +30,12 @@ namespace Virtual3D.Core
         public Node? Root { get; private set; }
         private int _maxComponentsPerLeaf = 4;
 
+        // Leaf lookup so a single moved component can be refit without rebuilding the tree.
+        private readonly Dictionary<NodeComponent, Node> _leafOf = new(ReferenceEqualityComparer.Instance);
+
         public void Build(List<NodeComponent> components)
         {
+            _leafOf.Clear();
             if (components == null || components.Count == 0)
             {
                 Root = null;
@@ -45,6 +50,44 @@ namespace Virtual3D.Core
                 order[i] = i;
 
             Root = BuildRecursive(work, order, 0, work.Count);
+            IndexLeaves(Root, null);
+        }
+
+        private void IndexLeaves(Node? node, Node? parent)
+        {
+            if (node == null)
+                return;
+            node.Parent = parent;
+            if (node.IsLeaf)
+            {
+                foreach (var comp in node.Components!)
+                    _leafOf[comp] = node;
+                return;
+            }
+            IndexLeaves(node.Left, node);
+            IndexLeaves(node.Right, node);
+        }
+
+        /// <summary>
+        /// Refit only the leaf holding <paramref name="comp"/> and its ancestors, after that
+        /// component's <see cref="NodeComponent.WorldAABB"/> changed. Cost is O(depth), not O(N).
+        /// Components not in the tree are ignored (they are not culled or picked through it).
+        /// </summary>
+        public void RefitComponent(NodeComponent comp)
+        {
+            if (!_leafOf.TryGetValue(comp, out Node? leaf))
+                return;
+
+            var comps = leaf.Components!;
+            leaf.Bounds = comps[0].WorldAABB;
+            for (int i = 1; i < comps.Count; i++)
+                leaf.Bounds.Merge(comps[i].WorldAABB);
+
+            for (Node? n = leaf.Parent; n != null; n = n.Parent)
+            {
+                n.Bounds = n.Left!.Bounds;
+                n.Bounds.Merge(n.Right!.Bounds);
+            }
         }
 
         private Node BuildRecursive(List<NodeComponent> components, int[] order, int start, int count)

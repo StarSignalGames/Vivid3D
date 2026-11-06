@@ -126,6 +126,27 @@ namespace Virtual3D.UI
             set => _autoPlay = value;
         }
 
+        private double _maxPresentFps = 30.0;
+
+        /// <summary>
+        /// Cap on video frame uploads per second. Backdrops default to 30 fps: the GPU upload is a
+        /// synchronous copy, and a full-screen 60 fps source costs frame time while menus are open.
+        /// 0 = present every decoded frame.
+        /// </summary>
+        [ShowInEditor]
+        [Category("Video")]
+        [DisplayName("Max Present FPS")]
+        public double MaxPresentFps
+        {
+            get => _maxPresentFps;
+            set
+            {
+                _maxPresentFps = Math.Max(0.0, value);
+                if (_video != null)
+                    _video.MaxPresentFps = _maxPresentFps;
+            }
+        }
+
         [ShowInEditor]
         [Category("Appearance")]
         [DisplayName("Cover Fill")]
@@ -341,6 +362,7 @@ namespace Virtual3D.UI
                     _fromWarmCache = true;
                     _video.Volume = _volume;
                     _video.IsLooping = _isLooping;
+                    _video.MaxPresentFps = _maxPresentFps;
                     if (_autoPlay && !_video.IsPlaying)
                         _video.Play();
                     return;
@@ -365,6 +387,7 @@ namespace Virtual3D.UI
                 }
 
                 _video = video;
+                _video.MaxPresentFps = _maxPresentFps;
                 _fromWarmCache = true;
 
                 lock (WarmGate)

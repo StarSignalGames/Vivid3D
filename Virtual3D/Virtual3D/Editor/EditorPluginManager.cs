@@ -111,6 +111,13 @@ namespace VirtualEditor.EditorPlugins
                 {
                     _plugins.Add(EditorPluginInfo.FromResonance(mod.ScriptPath, mod.ClassName, mod.MenuPath, mod.Title));
                 }
+
+                if (mods.Count == 0)
+                {
+                    EngineDiagnostics.Print(
+                        "[EditorPluginManager] No Resonance *.editormod EditorWindow plugins in this project " +
+                        "(place class … < EditorWindow under Editor/ or elsewhere).");
+                }
             }
             catch (Exception ex)
             {

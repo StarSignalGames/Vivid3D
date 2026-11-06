@@ -216,8 +216,8 @@ namespace Virtual3D.Core
             // Force disable VSync
             //OpenTK.Windowing.GraphicsLibraryFramework.GLFW.SwapInterval(0);
             
-            // Console.WriteLine($"[System] Renderer: {OpenTK.Graphics.OpenGL4.GL.GetString(OpenTK.Graphics.OpenGL4.StringName.Renderer)}");
-            Console.WriteLine("[System] Window Loaded. Initializing Vulkan...");
+            // global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[System] Renderer: {OpenTK.Graphics.OpenGL4.GL.GetString(OpenTK.Graphics.OpenGL4.StringName.Renderer)}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[System] Window Loaded. Initializing Vulkan...");
 
             if (System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows))
             {
@@ -246,7 +246,7 @@ namespace Virtual3D.Core
             _ = Virtual3D.Graphics.Graphics.DetectPreferredBackend();
             Vulkan.VulkanEngine.Initialize(WindowPtr, (uint)FramebufferSize.X, (uint)FramebufferSize.Y);
             Virtual3D.Graphics.Graphics.Attach(Virtual3D.Graphics.GraphicsBackend.Vulkan);
-            Console.WriteLine("[LightWindow] Graphics backend: Vulkan");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[LightWindow] Graphics backend: Vulkan");
             Virtual3D.Graphics.GraphicsBackendPreferences.Save(Virtual3D.Graphics.GraphicsBackend.Vulkan);
         }
 
@@ -254,7 +254,7 @@ namespace Virtual3D.Core
         {
             if (DisableSplash) return;
             if (_isSplashActive || _hasShownSplash) return;
-            Console.WriteLine("[Splash] Starting Splash Screen...");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Splash] Starting Splash Screen...");
             Virtual3D.Core.ResourceLoadTrace.SetSection("Splash");
             _preSplashState = WindowState;
             _splashRestoresEditorChrome = true;
@@ -292,7 +292,7 @@ namespace Virtual3D.Core
             if (string.IsNullOrEmpty(imagePath))
                 imagePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "editor/splash.png");
 
-            Console.WriteLine($"[Splash] Loading image: {imagePath}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Splash] Loading image: {imagePath}");
 
             try
             {
@@ -307,7 +307,7 @@ namespace Virtual3D.Core
                     string iconFallback = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "editor/v3dicon.png");
                     if (File.Exists(iconFallback))
                     {
-                        Console.WriteLine($"[Splash] Using fallback: {iconFallback}");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Splash] Using fallback: {iconFallback}");
                         _splashImage = new Draw.Tex2D(iconFallback);
                     }
                 }
@@ -326,7 +326,7 @@ namespace Virtual3D.Core
             if (_isSplashActive || _hasShownSplash)
                 return;
 
-            Console.WriteLine($"[Splash] Project splash: {imagePath}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Splash] Project splash: {imagePath}");
             try
             {
                 BeginProjectSplash(new Draw.Tex2D(imagePath));
@@ -345,7 +345,7 @@ namespace Virtual3D.Core
             if (_isSplashActive || _hasShownSplash)
                 return;
 
-            Console.WriteLine($"[Splash] Project splash from bytes ({imageBytes.Length})");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Splash] Project splash from bytes ({imageBytes.Length})");
             try
             {
                 BeginProjectSplash(new Draw.Tex2D(imageBytes));
@@ -375,7 +375,7 @@ namespace Virtual3D.Core
 
         public void EndSplash()
         {
-            Console.WriteLine("[Splash] EndSplash requested.");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Splash] EndSplash requested.");
             _isSplashInitComplete = true;
         }
 
@@ -406,7 +406,7 @@ namespace Virtual3D.Core
 
         private void EndSplashInternal()
         {
-            Console.WriteLine("[Splash] Ending Splash Screen and maximizing window...");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Splash] Ending Splash Screen and maximizing window...");
             _isSplashActive = false;
             _hasShownSplash = true;
 
@@ -423,16 +423,16 @@ namespace Virtual3D.Core
                 && Virtual3D.Graphics.Graphics.Backend == Virtual3D.Graphics.GraphicsBackend.DX12)
             {
                 try { Virtual3D.Graphics.Graphics.API.WaitIdle(); }
-                catch (Exception ex) { Console.WriteLine($"[Splash] DX12 WaitIdle: {ex.Message}"); }
+                catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Splash] DX12 WaitIdle: {ex.Message}"); }
             }
 
             if (!_splashRestoresEditorChrome)
             {
                 try { OnBeforeEndProjectSplash?.Invoke(); }
-                catch (Exception ex) { Console.WriteLine($"[Splash] OnBeforeEndProjectSplash: {ex.Message}"); }
+                catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Splash] OnBeforeEndProjectSplash: {ex.Message}"); }
 
                 try { OnProjectSplashEnded?.Invoke(); }
-                catch (Exception ex) { Console.WriteLine($"[Splash] OnProjectSplashEnded: {ex.Message}"); }
+                catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Splash] OnProjectSplashEnded: {ex.Message}"); }
             }
 
             _splashImage?.Dispose();
@@ -678,7 +678,17 @@ namespace Virtual3D.Core
         private Vector2 _lastScreenMouse = Vector2.Zero;
         private bool _firstMouseUpdate = true;
 
+        private static long _frameTimingStart;
+
         protected override void OnUpdateFrame(FrameEventArgs args)
+        {
+            _frameTimingStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            long t = FrameTimingLog.Start();
+            try { OnUpdateFrameCore(args); }
+            finally { FrameTimingLog.Add("update", t); }
+        }
+
+        private void OnUpdateFrameCore(FrameEventArgs args)
         {
             // Update window title with modified indicator if dirty (avoid per-frame string alloc).
             bool dirty = HistoryManager.IsModified;
@@ -936,6 +946,19 @@ namespace Virtual3D.Core
 
         protected override void OnRenderFrame(FrameEventArgs args)
         {
+            long t = FrameTimingLog.Start();
+            try { OnRenderFrameCore(args); }
+            finally
+            {
+                FrameTimingLog.Add("render", t);
+                double frameMs = _frameTimingStart == 0 ? 0
+                    : System.Diagnostics.Stopwatch.GetElapsedTime(_frameTimingStart).TotalMilliseconds;
+                FrameTimingLog.EndFrame(frameMs);
+            }
+        }
+
+        private void OnRenderFrameCore(FrameEventArgs args)
+        {
             if (Size.X <= 0 || Size.Y <= 0 || FramebufferSize.X <= 0 || FramebufferSize.Y <= 0)
             {
                 return;
@@ -1151,22 +1174,22 @@ namespace Virtual3D.Core
             // Skipping Present leaves ImageAvailable pending → Acquire VUID-01779 crash.
             if (presentResult == Vulkan.OneTimeCommandResult.SubmittedTimedOut)
             {
-                Console.WriteLine("[LightWindow] PresentSrc 2s wait timed out — joining behind SceneView (up to 30s).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[LightWindow] PresentSrc 2s wait timed out — joining behind SceneView (up to 30s).");
                 Virtual3D.Draw.RtHangDiag.Note("PresentSrc join behind SceneView");
                 presentResult = Vulkan.VulkanEngine.Transfer.JoinPendingSubmit(30_000_000_000UL);
                 if (presentResult != Vulkan.OneTimeCommandResult.Succeeded)
                 {
-                    Console.WriteLine("[LightWindow] PresentSrc still live after 30s — DeviceWaitIdle then Present.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[LightWindow] PresentSrc still live after 30s — DeviceWaitIdle then Present.");
                     Virtual3D.Draw.RtHangDiag.Dump("PresentSrc join failed — DeviceWaitIdle");
                     try { Vulkan.VulkanEngine.Context?.SafeDeviceWaitIdle(); }
-                    catch (Exception ex) { Console.WriteLine($"[LightWindow] DeviceWaitIdle: {ex.Message}"); }
+                    catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[LightWindow] DeviceWaitIdle: {ex.Message}"); }
                     presentResult = Vulkan.VulkanEngine.Transfer.JoinPendingSubmit(1_000_000_000UL);
                 }
             }
 
             if (presentResult != Vulkan.OneTimeCommandResult.Succeeded)
             {
-                Console.WriteLine($"[LightWindow] PresentSrc result={presentResult} — skipping Present (diag dump).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[LightWindow] PresentSrc result={presentResult} — skipping Present (diag dump).");
                 Virtual3D.Draw.RtHangDiag.NotePresent($"skip:{presentResult}");
                 Virtual3D.Draw.RtHangDiag.Dump($"PresentSrc {presentResult} — Present skipped");
                 Draw.Draw2D.SetDefaultEndSignal(default);
@@ -1180,7 +1203,7 @@ namespace Virtual3D.Core
 
             // AfterPresent kicks deferred SceneView 3D (sampled inside SceneView / GameRenderer).
             try { AfterSwapchainPresent?.Invoke(); }
-            catch (Exception ex) { Console.WriteLine($"[LightWindow] AfterSwapchainPresent: {ex.Message}"); }
+            catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[LightWindow] AfterSwapchainPresent: {ex.Message}"); }
             FrameDefer.Run(FramePhase.AfterPresent);
 
             if (!_isSplashActive)
@@ -1294,7 +1317,7 @@ namespace Virtual3D.Core
             FrameDefer.Run(FramePhase.BeforePresent);
             api.EndFrame();
             try { AfterSwapchainPresent?.Invoke(); }
-            catch (Exception ex) { Console.WriteLine($"[LightWindow] AfterSwapchainPresent: {ex.Message}"); }
+            catch (Exception ex) { global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[LightWindow] AfterSwapchainPresent: {ex.Message}"); }
             FrameDefer.Run(FramePhase.AfterPresent);
             if (!_isSplashActive)
                 NotificationManager.Render();

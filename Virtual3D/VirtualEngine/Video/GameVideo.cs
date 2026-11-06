@@ -81,7 +81,7 @@ namespace Virtual3D.Video
                 }
             }
             
-            Console.WriteLine($"[GameVideo] Initializing FFmpeg from: {ffmpeg.RootPath}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameVideo] Initializing FFmpeg from: {ffmpeg.RootPath}");
             
             try
             {
@@ -105,6 +105,14 @@ namespace Virtual3D.Video
         /// <summary>True once at least one decoded frame has been uploaded to GPU textures.</summary>
         public bool HasPresentedFrame => _firstFrameUploaded;
         public bool IsLooping { get; set; } = true;
+
+        /// <summary>
+        /// Upper bound on GPU uploads per second (0 = every decoded frame). Each upload is a
+        /// synchronous staging copy + submit, so backdrops that do not need the full source rate
+        /// (e.g. the player-menu background) should cap it. Frames over the cap are dropped.
+        /// </summary>
+        public double MaxPresentFps { get; set; } = 0.0;
+        private double _lastPresentedPts = double.NegativeInfinity;
 
         /// <summary>
         /// When false, video opens without OpenAL / audio decode (silent playback).
@@ -311,7 +319,7 @@ namespace Virtual3D.Video
 
                         Context = ctx;
                         PipelineFormat = format;
-                        Console.WriteLine("[GameVideo] Shared YUV resources ready.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[GameVideo] Shared YUV resources ready.");
                     }
 
                     if (!Pipelines.ContainsKey(samples))
@@ -325,7 +333,7 @@ namespace Virtual3D.Video
                             BlendFactor.SrcAlpha, BlendFactor.OneMinusSrcAlpha, BlendOp.Add,
                             pushConstants: null,
                             rasterizationSamples: sampleFlags);
-                        Console.WriteLine($"[GameVideo] YUV pipeline ready ({samples}× samples).");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameVideo] YUV pipeline ready ({samples}× samples).");
                     }
 
                     return Pipelines.ContainsKey(samples);
@@ -382,7 +390,7 @@ namespace Virtual3D.Video
                 return false;
             }
 
-            Console.WriteLine($"[GameVideo] Opening from memory ({data.Length} bytes): {Path}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameVideo] Opening from memory ({data.Length} bytes): {Path}");
             return OpenFromMemory(data, displayName: Path);
         }
 
@@ -656,7 +664,7 @@ namespace Virtual3D.Video
                 return false;
             }
 
-            Console.WriteLine($"[GameVideo] Opened: {Path} ({w}x{h})");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameVideo] Opened: {Path} ({w}x{h})");
             return true;
         }
 
@@ -956,16 +964,30 @@ namespace Virtual3D.Video
                 present = packet;
             }
 
+            // Rate cap: skip the upload when the candidate is too close to the last presented frame.
+            // A PTS that jumps backwards (loop restart) always presents.
+            if (present.HasValue && _firstFrameUploaded && MaxPresentFps > 0.0)
+            {
+                double minInterval = 1.0 / MaxPresentFps;
+                double sinceLast = present.Value.Pts - _lastPresentedPts;
+                if (sinceLast >= 0.0 && sinceLast < minInterval - 1e-4)
+                {
+                    ReturnPacket(present.Value);
+                    present = null;
+                }
+            }
+
             if (present.HasValue)
             {
                 var packet = present.Value;
                 if (!_firstFrameUploaded)
                 {
-                    Console.WriteLine($"[GameVideo] Uploading first frame: PTS={packet.Pts:F4}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameVideo] Uploading first frame: PTS={packet.Pts:F4}");
                     _firstFrameUploaded = true;
                 }
 
                 UploadYuvFrame(packet.Y, packet.U, packet.V);
+                _lastPresentedPts = packet.Pts;
                 ReturnPacket(packet);
             }
 

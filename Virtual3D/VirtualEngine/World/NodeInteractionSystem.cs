@@ -27,6 +27,10 @@ namespace Virtual3D.World
         public static int InteractionGeneration { get; private set; }
 
         private static readonly List<GraphNode> InteractableScratch = new List<GraphNode>(32);
+        private static readonly List<GraphNode> InteractableCache = new List<GraphNode>(64);
+        private static GameGraph? _interactableCacheGraph;
+        private static long _interactableCacheNextMs;
+        private const long InteractableCacheRefreshMs = 250;
         private static readonly HashSet<NodeInteraction> ActiveEnteredInteractions = new HashSet<NodeInteraction>();
         private static readonly HashSet<NodeInteraction> DesiredEnteredInteractions = new HashSet<NodeInteraction>();
         private static readonly List<NodeInteraction> EnteredIxScratch = new List<NodeInteraction>(16);
@@ -106,9 +110,9 @@ namespace Virtual3D.World
             rayDir /= rayLen;
 
             float maxRange = 3f;
+            RefreshInteractableCache(graph);
             InteractableScratch.Clear();
-            foreach (var root in graph.Roots)
-                CollectInteractables(root, InteractableScratch);
+            InteractableScratch.AddRange(InteractableCache);
             for (int i = 0; i < InteractableScratch.Count; i++)
             {
                 float r = InteractableScratch[i].InteractionRange;
@@ -441,6 +445,18 @@ namespace Virtual3D.World
             }
         }
 
+        static void RefreshInteractableCache(GameGraph graph)
+        {
+            long now = Environment.TickCount64;
+            if (ReferenceEquals(_interactableCacheGraph, graph) && now < _interactableCacheNextMs)
+                return;
+            _interactableCacheGraph = graph;
+            _interactableCacheNextMs = now + InteractableCacheRefreshMs;
+            InteractableCache.Clear();
+            foreach (var root in graph.Roots)
+                CollectInteractables(root, InteractableCache);
+        }
+
         private static void CollectInteractables(GraphNode node, List<GraphNode> list)
         {
             // Held weapons live under the player. They stay Pickupable until the bag
@@ -643,6 +659,16 @@ namespace Virtual3D.World
                 (ndc.X + 1.0f) * 0.5f * viewportSize.X,
                 (1.0f - ndc.Y) * 0.5f * viewportSize.Y);
             return true;
+        }
+
+        /// <summary>Same as <see cref="TryProjectToScreen"/> without an <c>out</c> parameter (Resonance).</summary>
+        public static Vector2? ProjectToScreen(Vector3 worldPos, CameraComponent? camera, Vector2 viewportSize)
+        {
+            if (camera == null)
+                return null;
+            if (!TryProjectToScreen(worldPos, camera, viewportSize, out var screen))
+                return null;
+            return screen;
         }
 
         private static Vector2 ResolveViewportSize()

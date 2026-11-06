@@ -55,13 +55,56 @@ namespace Virtual3D.World
             return null;
         }
 
+        static readonly Dictionary<string, List<GraphNode>> _tagQueryCache = new(StringComparer.OrdinalIgnoreCase);
+        static readonly Dictionary<string, long> _tagQueryNextMs = new(StringComparer.OrdinalIgnoreCase);
+        static GameGraph? _tagQueryGraph;
+        const long TagQueryRefreshMs = 400;
+
+        /// <summary>
+        /// Scene-wide tag query. Results are cached ~400ms per tag so HUD (radar enemies)
+        /// does not DFS+alloc the whole NYBridge every frame.
+        /// Do not mutate the returned list.
+        /// </summary>
         public static List<GraphNode> FindNodesWithTag(string tag)
         {
-            var list = new List<GraphNode>();
-            if (Graph == null || string.IsNullOrWhiteSpace(tag)) return list;
+            var empty = s_emptyTagged;
+            if (Graph == null || string.IsNullOrWhiteSpace(tag))
+                return empty;
+
+            if (!ReferenceEquals(_tagQueryGraph, Graph))
+            {
+                _tagQueryCache.Clear();
+                _tagQueryNextMs.Clear();
+                _tagQueryGraph = Graph;
+            }
+
+            long now = Environment.TickCount64;
+            if (_tagQueryCache.TryGetValue(tag, out var cached)
+                && _tagQueryNextMs.TryGetValue(tag, out var next)
+                && now < next)
+                return cached;
+
+            if (!_tagQueryCache.TryGetValue(tag, out cached) || cached == null)
+            {
+                cached = new List<GraphNode>(16);
+                _tagQueryCache[tag] = cached;
+            }
+            else
+                cached.Clear();
+
             foreach (var root in Graph.Roots)
-                CollectTaggedRecursive(root, tag, list);
-            return list;
+                CollectTaggedRecursive(root, tag, cached);
+            _tagQueryNextMs[tag] = now + TagQueryRefreshMs;
+            return cached;
+        }
+
+        static readonly List<GraphNode> s_emptyTagged = new(0);
+
+        public static void InvalidateTagQueryCache()
+        {
+            _tagQueryCache.Clear();
+            _tagQueryNextMs.Clear();
+            _tagQueryGraph = null;
         }
 
         public static T? FindNearest<T>(Vector3 worldPosition, float maxDistance = float.MaxValue) where T : GraphNode

@@ -96,7 +96,7 @@ namespace Virtual3D.UI
             }
 
             GameUI.PlayTheme = theme;
-            System.Console.WriteLine($"[SceneGuiSettings] Applied GuiTheme={graph.GuiTheme}, GuiFontPath={graph.GuiFontPath ?? "(default)"}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneGuiSettings] Applied GuiTheme={graph.GuiTheme}, GuiFontPath={graph.GuiFontPath ?? "(default)"}");
         }
 
         /// <summary>
@@ -133,11 +133,11 @@ namespace Virtual3D.UI
                     continue;
                 GameUI.PlayFont = font;
                 GameUI.PlayTheme.Font = font;
-                System.Console.WriteLine($"[SceneGuiSettings] Designer font '{path}'");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneGuiSettings] Designer font '{path}'");
                 return;
             }
 
-            System.Console.WriteLine("[SceneGuiSettings] Designer: no game font found. Set Scene GUI Settings → Font, or add game/UI/menufont.ttf to the project.");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[SceneGuiSettings] Designer: no game font found. Set Scene GUI Settings → Font, or add game/UI/menufont.ttf to the project.");
         }
 
         static Font? TryLoadGameFont(string? path)

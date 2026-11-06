@@ -37,6 +37,8 @@ namespace Virtual3D.Draw.VSM
         public bool NeedsScrollRemap { get; private set; }
         public uint FrameBudget { get; private set; } = VSMLimits.PagesPerLight;
         public bool RedrawPages { get; private set; }
+        /// <summary>Leave the 1-page band only after this many page steps (was 1 → hitch every ~5–10 m).</summary>
+        const int ScrollHysteresisPages = 2;
 
         public int Frame { get; set; }
         public VulkanBuffer? PageTable { get; private set; }
@@ -86,6 +88,8 @@ namespace Virtual3D.Draw.VSM
         private int _anchorPageX;
         private int _anchorPageY;
         private int _layoutVersion = -1;
+        VSMPageGpu[]? _remapOldPages;
+        VSMPageGpu[]? _remapNewPages;
         /// <summary>Shadow map updates snap to this step so gizmo drag does not rebuild every pixel.</summary>
         private const float OrientationSnapDegrees = 1.25f;
 
@@ -175,8 +179,10 @@ namespace Virtual3D.Draw.VSM
             float camU = Vector3.Dot(focus, scrollUp);
             int pageX = (int)MathF.Floor(camR / page0);
             int pageY = (int)MathF.Floor(camU / page0);
-            // Scroll when the camera leaves the 1-page hysteresis band around the anchor.
-            bool scrolled = _hasBaked && (Math.Abs(pageX - _anchorPageX) > 1 || Math.Abs(pageY - _anchorPageY) > 1);
+            // Scroll when the camera leaves the hysteresis band around the anchor.
+            bool scrolled = _hasBaked
+                && (Math.Abs(pageX - _anchorPageX) > ScrollHysteresisPages
+                    || Math.Abs(pageY - _anchorPageY) > ScrollHysteresisPages);
 
             float cameraDepth = Vector3.Dot(camera, dirChanged ? snapped : (_hasBaked ? _bakedOrientation : snapped));
             bool depthShift = false;
@@ -226,6 +232,7 @@ namespace Virtual3D.Draw.VSM
                 DepthShifted = depthShift || dirChanged;
                 FillRequests();
                 RedrawPages = true;
+                // Full page budget on scroll — trickle left incomplete pages (broken bridge in FS).
                 FrameBudget = (uint)VSMLimits.PagesPerLight;
                 if (scrolled && !ForcePageRebuild && Allocated)
                 {
@@ -403,8 +410,13 @@ namespace Virtual3D.Draw.VSM
                 return;
 
             int pageCount = VSMLimits.PagesPerLight;
-            var oldPages = new VSMPageGpu[pageCount];
-            var newPages = new VSMPageGpu[pageCount];
+            if (_remapOldPages == null || _remapOldPages.Length != pageCount)
+                _remapOldPages = new VSMPageGpu[pageCount];
+            if (_remapNewPages == null || _remapNewPages.Length != pageCount)
+                _remapNewPages = new VSMPageGpu[pageCount];
+            var oldPages = _remapOldPages;
+            var newPages = _remapNewPages;
+            Array.Clear(newPages, 0, pageCount);
             fixed (VSMPageGpu* dst = oldPages)
                 System.Buffer.MemoryCopy(PageTable.MappedData, dst, (ulong)(pageCount * sizeof(VSMPageGpu)), (ulong)(pageCount * sizeof(VSMPageGpu)));
 
@@ -489,6 +501,9 @@ namespace Virtual3D.Draw.VSM
         }
 
         public static unsafe void Write<T>(VulkanBuffer buffer, T[] data) where T : unmanaged
+            => Write(buffer, data.AsSpan());
+
+        public static unsafe void Write<T>(VulkanBuffer buffer, ReadOnlySpan<T> data) where T : unmanaged
         {
             if (buffer.MappedData == null || data.Length == 0)
                 return;

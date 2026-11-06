@@ -212,7 +212,7 @@ namespace Virtual3D.World
             {
                 started = ConversationRuntime.Start(hud, uiPath, convPath!, graph: graph);
                 if (started)
-                    Console.WriteLine($"[EventRunner] Re-started conversation '{convPath}' after load (no mid-node snapshot).");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] Re-started conversation '{convPath}' after load (no mid-node snapshot).");
             }
 
             _pendingConversationResume = null;
@@ -252,7 +252,7 @@ namespace Virtual3D.World
                     // Run until first block so PostEvent / CompleteEvent side-effects
                     // (e.g. AddQuest) land in the same call — not deferred a frame.
                     runner.PumpUntilBlockedOrDone();
-                    Console.WriteLine($"[EventRunner] Started global '{eventPath}'.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] Started global '{eventPath}'.");
                     return runner;
                 }
 
@@ -260,7 +260,7 @@ namespace Virtual3D.World
                 {
                     var runner = new EventRunner(map, ev, eventPath);
                     runner.PumpUntilBlockedOrDone();
-                    Console.WriteLine($"[EventRunner] Started global '{eventPath}'.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] Started global '{eventPath}'.");
                     return runner;
                 }
 
@@ -338,7 +338,7 @@ namespace Virtual3D.World
             }
 
             runner.ApplySnapshot(snap);
-            Console.WriteLine($"[EventRunner] Restored '{eventPath}' at action {snap.ActionIndex}.");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] Restored '{eventPath}' at action {snap.ActionIndex}.");
             return runner;
         }
 
@@ -442,7 +442,7 @@ namespace Virtual3D.World
             {
                 // Queue empty and no blocks — detach from the global host (survives cine teardown).
                 DetachFromHost();
-                Console.WriteLine($"[EventRunner] Finished event: {Name}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] Finished event: {Name}");
             }
         }
 
@@ -568,7 +568,7 @@ namespace Virtual3D.World
         {
             AbortActions();
             DetachFromHost();
-            Console.WriteLine($"[EventRunner] Ended event: {Name}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] Ended event: {Name}");
         }
 
         /// <summary>
@@ -579,7 +579,7 @@ namespace Virtual3D.World
             AbortActions();
             _running = false;
             HostTimeObjects?.Remove(this);
-            Console.WriteLine($"[EventRunner] Force-stopped event: {Name}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] Force-stopped event: {Name}");
         }
 
         private void AbortActions()
@@ -620,7 +620,7 @@ namespace Virtual3D.World
                 return;
             }
 
-            Console.WriteLine($"[EventRunner] Executing: {action.Type} ({action.Name})");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] Executing: {action.Type} ({action.Name})");
 
             switch (action.Type)
             {
@@ -634,12 +634,24 @@ namespace Virtual3D.World
                     if (!string.IsNullOrEmpty(action.MusicPath))
                     {
                         float vol = Math.Clamp(action.Volume, 0f, 1f);
-                        Virtual3D.Core.GameManager.StateHost?.ThemeMusic.Play(action.MusicPath, vol);
+                        // OpeningFull leaves the bed running (StopAtEndOfCine=false) — kill it
+                        // before ThemeMusic starts or both beds stack.
+                        CineAudioTrack.StopAllActive();
+                        var theme = Virtual3D.Core.GameManager.StateHost?.ThemeMusic;
+                        if (theme == null)
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] PlayMusic: StateHost.ThemeMusic is null.");
+                        else
+                        {
+                            theme.Resume();
+                            theme.Play(action.MusicPath, vol > 0.001f ? vol : 0.5f);
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] PlayMusic: {action.MusicPath} vol={vol}");
+                        }
                     }
                     ProcessNext();
                     break;
 
                 case GameActionType.StopMusic:
+                    CineAudioTrack.StopAllActive();
                     Virtual3D.Core.GameManager.StateHost?.ThemeMusic.Stop();
                     ProcessNext();
                     break;
@@ -648,7 +660,7 @@ namespace Virtual3D.World
                     {
                         if (string.IsNullOrWhiteSpace(action.ObjectPath))
                         {
-                            Console.WriteLine("[EventRunner] ActivateObject: ObjectPath is empty.");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] ActivateObject: ObjectPath is empty.");
                         }
                         else if (!TrySetObjectActive(action.ObjectPath, active: true))
                         {
@@ -662,7 +674,7 @@ namespace Virtual3D.World
                     {
                         if (string.IsNullOrWhiteSpace(action.ObjectPath))
                         {
-                            Console.WriteLine("[EventRunner] DeactivateObject: ObjectPath is empty.");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] DeactivateObject: ObjectPath is empty.");
                         }
                         else if (!TrySetObjectActive(action.ObjectPath, active: false))
                         {
@@ -686,11 +698,11 @@ namespace Virtual3D.World
 
                 case GameActionType.StopEvent:
                     if (string.IsNullOrWhiteSpace(action.EventPath))
-                        Console.WriteLine("[EventRunner] StopEvent: EventPath is empty.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] StopEvent: EventPath is empty.");
                     else
                     {
                         int n = StopByPath(action.EventPath);
-                        Console.WriteLine($"[EventRunner] StopEvent: stopped {n} runner(s) for '{action.EventPath}'.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] StopEvent: stopped {n} runner(s) for '{action.EventPath}'.");
                     }
                     ProcessNext();
                     break;
@@ -709,7 +721,7 @@ namespace Virtual3D.World
                     break;
 
                 case GameActionType.CallScript:
-                    Console.WriteLine("[EventRunner] CallScript is retired — use CustomEvent instead.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] CallScript is retired — use CustomEvent instead.");
                     ProcessNext();
                     break;
 
@@ -723,7 +735,7 @@ namespace Virtual3D.World
                             : (action.ScenePath ?? action.Value);
                         if (string.IsNullOrWhiteSpace(path))
                         {
-                            Console.WriteLine(
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                                 $"[EventRunner] {action.Type}: scene path is empty (Value/ScenePath).");
                             ProcessNext();
                             break;
@@ -780,11 +792,11 @@ namespace Virtual3D.World
                         else
                         {
                             if (hud == null)
-                                Console.WriteLine("[EventRunner] StartConversation: no active HUD (set SceneHud and/or ConversationUI).");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] StartConversation: no active HUD (set SceneHud and/or ConversationUI).");
                             else if (string.IsNullOrEmpty(uiPath))
-                                Console.WriteLine("[EventRunner] StartConversation: Scene ConversationUI is not set.");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] StartConversation: Scene ConversationUI is not set.");
                             else
-                                Console.WriteLine("[EventRunner] StartConversation: ConversationPath is empty.");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] StartConversation: ConversationPath is empty.");
                         }
 
                         if (!action.DoNotWait && started)
@@ -801,7 +813,7 @@ namespace Virtual3D.World
                         if (_fadeHost != null)
                             _fadeHost.FadeOut(duration);
                         else
-                            Console.WriteLine("[EventRunner] FadeOut: no PlayUI/CurrentUI.");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] FadeOut: no PlayUI/CurrentUI.");
 
                         if (!action.DoNotWait)
                             _isBlocking = true;
@@ -820,7 +832,7 @@ namespace Virtual3D.World
                         if (_fadeHost != null)
                             _fadeHost.FadeIn(duration);
                         else
-                            Console.WriteLine("[EventRunner] FadeIn: no PlayUI/CurrentUI.");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] FadeIn: no PlayUI/CurrentUI.");
 
                         if (!action.DoNotWait)
                             _isBlocking = true;
@@ -898,7 +910,7 @@ namespace Virtual3D.World
                     }
                     else
                     {
-                        Console.WriteLine("[EventRunner] SetVariable: VariableName is empty.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] SetVariable: VariableName is empty.");
                     }
                     ProcessNext();
                     break;
@@ -906,7 +918,7 @@ namespace Virtual3D.World
                 case GameActionType.SetRegister:
                     if (string.IsNullOrWhiteSpace(action.VariableName))
                     {
-                        Console.WriteLine("[EventRunner] SetRegister: VariableName is empty.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] SetRegister: VariableName is empty.");
                     }
                     else
                     {
@@ -918,7 +930,7 @@ namespace Virtual3D.World
                 case GameActionType.ToggleRegister:
                     if (string.IsNullOrWhiteSpace(action.VariableName))
                     {
-                        Console.WriteLine("[EventRunner] ToggleRegister: VariableName is empty.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] ToggleRegister: VariableName is empty.");
                     }
                     else
                     {
@@ -930,7 +942,7 @@ namespace Virtual3D.World
 
                 case GameActionType.RemoveRegister:
                     if (string.IsNullOrWhiteSpace(action.VariableName))
-                        Console.WriteLine("[EventRunner] RemoveRegister: VariableName is empty.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] RemoveRegister: VariableName is empty.");
                     else
                         Register.Remove(action.VariableName);
                     ProcessNext();
@@ -939,7 +951,7 @@ namespace Virtual3D.World
                 case GameActionType.AddRegister:
                     if (string.IsNullOrWhiteSpace(action.VariableName))
                     {
-                        Console.WriteLine("[EventRunner] AddRegister: VariableName is empty.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] AddRegister: VariableName is empty.");
                     }
                     else
                     {
@@ -952,7 +964,7 @@ namespace Virtual3D.World
                                 Register.Add(action.VariableName, action.RegisterFloatValue);
                                 break;
                             default:
-                                Console.WriteLine("[EventRunner] AddRegister: RegisterType must be Int or Float.");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] AddRegister: RegisterType must be Int or Float.");
                                 break;
                         }
                     }
@@ -961,7 +973,7 @@ namespace Virtual3D.World
 
                 case GameActionType.SetRegisterOnce:
                     if (string.IsNullOrWhiteSpace(action.VariableName))
-                        Console.WriteLine("[EventRunner] SetRegisterOnce: VariableName is empty.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] SetRegisterOnce: VariableName is empty.");
                     else
                         ApplySetRegisterOnce(action);
                     ProcessNext();
@@ -984,7 +996,7 @@ namespace Virtual3D.World
 
                 case GameActionType.CompareAndSetRegister:
                     if (string.IsNullOrWhiteSpace(action.VariableName))
-                        Console.WriteLine("[EventRunner] CompareAndSetRegister: VariableName is empty.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] CompareAndSetRegister: VariableName is empty.");
                     else
                         ApplyCompareAndSetRegister(action);
                     ProcessNext();
@@ -993,7 +1005,7 @@ namespace Virtual3D.World
                 case GameActionType.CopyRegister:
                     if (string.IsNullOrWhiteSpace(action.VariableName) || string.IsNullOrWhiteSpace(action.RegisterDestName))
                     {
-                        Console.WriteLine("[EventRunner] CopyRegister: VariableName and RegisterDestName are required.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] CopyRegister: VariableName and RegisterDestName are required.");
                     }
                     else if (Register.TryGetDynamic(action.VariableName, out object? copied))
                     {
@@ -1010,14 +1022,14 @@ namespace Virtual3D.World
                     {
                         // VariableName = optional prefix. Empty clears the entire register.
                         int removed = Register.ClearByNamePrefix(action.VariableName);
-                        Console.WriteLine($"[EventRunner] ClearRegisters: removed {removed} entries.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] ClearRegisters: removed {removed} entries.");
                     }
                     ProcessNext();
                     break;
 
                 case GameActionType.PlaySfx:
                     if (string.IsNullOrWhiteSpace(action.AudioPath))
-                        Console.WriteLine("[EventRunner] PlaySfx: AudioPath is empty.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] PlaySfx: AudioPath is empty.");
                     else
                         CurrentScene.PlaySound(action.AudioPath, Math.Clamp(action.Volume, 0f, 1f));
                     ProcessNext();
@@ -1027,7 +1039,7 @@ namespace Virtual3D.World
                     {
                         if (string.IsNullOrWhiteSpace(action.AudioPath))
                         {
-                            Console.WriteLine("[EventRunner] PlaySfxAt: AudioPath is empty.");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] PlaySfxAt: AudioPath is empty.");
                         }
                         else
                         {
@@ -1089,7 +1101,7 @@ namespace Virtual3D.World
                     {
                         if (string.IsNullOrWhiteSpace(action.ObjectPath))
                         {
-                            Console.WriteLine("[EventRunner] UseInteraction: ObjectPath is empty.");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] UseInteraction: ObjectPath is empty.");
                         }
                         else
                         {
@@ -1097,7 +1109,7 @@ namespace Virtual3D.World
                             if (node == null)
                                 Console.WriteLine($"[EventRunner] UseInteraction: GraphNode '{action.ObjectPath}' not found.");
                             else if (!NodeInteractionSystem.InvokeFirst(node, action.InteractionMode))
-                                Console.WriteLine($"[EventRunner] UseInteraction: '{action.ObjectPath}' has no interactions.");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] UseInteraction: '{action.ObjectPath}' has no interactions.");
                         }
                     }
                     ProcessNext();
@@ -1107,7 +1119,7 @@ namespace Virtual3D.World
                     {
                         if (string.IsNullOrWhiteSpace(action.ObjectPath))
                         {
-                            Console.WriteLine("[EventRunner] EnableInteraction: ObjectPath is empty.");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] EnableInteraction: ObjectPath is empty.");
                         }
                         else
                         {
@@ -1125,7 +1137,7 @@ namespace Virtual3D.World
                     {
                         if (string.IsNullOrWhiteSpace(action.ObjectPath))
                         {
-                            Console.WriteLine("[EventRunner] ToggleInteraction: ObjectPath is empty.");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] ToggleInteraction: ObjectPath is empty.");
                         }
                         else
                         {
@@ -1145,7 +1157,7 @@ namespace Virtual3D.World
                         bool active = action.Type == GameActionType.ActivateInteraction;
                         if (string.IsNullOrWhiteSpace(action.ObjectPath))
                         {
-                            Console.WriteLine($"[EventRunner] {action.Type}: ObjectPath is empty.");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] {action.Type}: ObjectPath is empty.");
                         }
                         else
                         {
@@ -1163,12 +1175,12 @@ namespace Virtual3D.World
                 case GameActionType.GotoLabel:
                     if (string.IsNullOrWhiteSpace(action.BranchLabel))
                     {
-                        Console.WriteLine($"[EventRunner] {action.Type}: BranchLabel is empty.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] {action.Type}: BranchLabel is empty.");
                         ProcessNext();
                     }
                     else if (!TryJumpToLabel(action.BranchLabel))
                     {
-                        Console.WriteLine($"[EventRunner] {action.Type}: no BranchLabel named '{action.BranchLabel}' found.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] {action.Type}: no BranchLabel named '{action.BranchLabel}' found.");
                         ProcessNext();
                     }
                     break;
@@ -1193,9 +1205,9 @@ namespace Virtual3D.World
                     {
                         var hud = SceneHudRuntime.Current;
                         if (hud == null)
-                            Console.WriteLine($"[EventRunner] {action.Type}: no active HUD.");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] {action.Type}: no active HUD.");
                         else if (string.IsNullOrWhiteSpace(action.ObjectPath))
-                            Console.WriteLine($"[EventRunner] {action.Type}: ObjectPath (control name) is empty.");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] {action.Type}: ObjectPath (control name) is empty.");
                         else
                         {
                             var control = hud.FindControl<Virtual3D.UI.UIControl>(action.ObjectPath);
@@ -1223,7 +1235,7 @@ namespace Virtual3D.World
                     {
                         if (string.IsNullOrWhiteSpace(action.ObjectPath))
                         {
-                            Console.WriteLine("[EventRunner] SetNodeActive: ObjectPath is empty.");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] SetNodeActive: ObjectPath is empty.");
                         }
                         else if (!TrySetObjectActive(action.ObjectPath, action.RegisterBoolValue))
                         {
@@ -1239,7 +1251,7 @@ namespace Virtual3D.World
                         if (node == null)
                             Console.WriteLine($"[EventRunner] PlayAnimation: GraphNode '{action.ObjectPath}' not found.");
                         else if (string.IsNullOrWhiteSpace(action.Value))
-                            Console.WriteLine("[EventRunner] PlayAnimation: Value (animation name) is empty.");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] PlayAnimation: Value (animation name) is empty.");
                         else
                             node.PlayAnimation(action.Value);
                     }
@@ -1265,14 +1277,14 @@ namespace Virtual3D.World
 
                         if (string.IsNullOrWhiteSpace(action.BranchLabel))
                         {
-                            Console.WriteLine("[EventRunner] BranchIf: BranchLabel target is empty.");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] BranchIf: BranchLabel target is empty.");
                             ProcessNext();
                             break;
                         }
 
                         if (!TryJumpToLabel(action.BranchLabel))
                         {
-                            Console.WriteLine($"[EventRunner] BranchIf: no BranchLabel named '{action.BranchLabel}' found.");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] BranchIf: no BranchLabel named '{action.BranchLabel}' found.");
                             ProcessNext();
                         }
                         break;
@@ -1282,7 +1294,7 @@ namespace Virtual3D.World
                     {
                         if (string.IsNullOrWhiteSpace(action.ObjectPath))
                         {
-                            Console.WriteLine("[EventRunner] ClickInteraction: ObjectPath is empty.");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] ClickInteraction: ObjectPath is empty.");
                         }
                         else
                         {
@@ -1294,7 +1306,7 @@ namespace Virtual3D.World
                             }
                             else if (!NodeInteractionSystem.InvokeFirstClicked(node))
                             {
-                                Console.WriteLine($"[EventRunner] ClickInteraction: '{action.ObjectPath}' has no interactions.");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] ClickInteraction: '{action.ObjectPath}' has no interactions.");
                             }
                         }
                         ProcessNext();
@@ -1319,6 +1331,8 @@ namespace Virtual3D.World
                         }
 
                         CustomEvent.ApplyProperties(custom, action.CustomProperties);
+                        if (custom is RlCustomEvent rlEv)
+                            rlEv.ApplyRlProperties(action.CustomProperties);
                         _customEventContext = new CustomEventContext
                         {
                             Map = _map,
@@ -1350,7 +1364,7 @@ namespace Virtual3D.World
                     }
 
                 default:
-                    Console.WriteLine($"[EventRunner] Action type {action.Type} not specifically implemented in EventRunner.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] Action type {action.Type} not specifically implemented in EventRunner.");
                     ProcessNext();
                     break;
             }
@@ -1392,7 +1406,7 @@ namespace Virtual3D.World
             for (int i = 0; i < owner.Interactions.Count; i++)
                 owner.Interactions[i].IsActive = active;
 
-            Console.WriteLine(
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                 $"[EventRunner] {(active ? "Activate" : "Deactivate")}Interaction: " +
                 $"'{owner.Name}' Interaction={active} ({owner.Interactions.Count} script(s)).");
         }
@@ -1417,7 +1431,7 @@ namespace Virtual3D.World
                 if (active && node is FPSController fps)
                     EnsureFpsGameplayReady(fps);
 
-                Console.WriteLine($"[EventRunner] {(active ? "Activate" : "Deactivate")}Object: GraphNode '{objectPath}' → '{node.Name}' IsActive={active}.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] {(active ? "Activate" : "Deactivate")}Object: GraphNode '{objectPath}' → '{node.Name}' IsActive={active}.");
                 return true;
             }
 
@@ -1427,7 +1441,7 @@ namespace Virtual3D.World
                 if (target != null)
                 {
                     target.IsActive = active;
-                    Console.WriteLine($"[EventRunner] {(active ? "Activate" : "Deactivate")}Object: GameObject '{objectPath}' IsActive={active}.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] {(active ? "Activate" : "Deactivate")}Object: GameObject '{objectPath}' IsActive={active}.");
                     return true;
                 }
             }
@@ -1514,7 +1528,7 @@ namespace Virtual3D.World
         {
             if (string.IsNullOrWhiteSpace(action.PrefabPath))
             {
-                Console.WriteLine("[EventRunner] SpawnPrefab: PrefabPath is empty.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] SpawnPrefab: PrefabPath is empty.");
                 return;
             }
 
@@ -1533,7 +1547,7 @@ namespace Virtual3D.World
             }
             else
             {
-                Console.WriteLine("[EventRunner] SpawnPrefab: map host required (3D graph prefabs not supported here yet).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] SpawnPrefab: map host required (3D graph prefabs not supported here yet).");
             }
         }
 
@@ -1541,7 +1555,7 @@ namespace Virtual3D.World
         {
             if (string.IsNullOrWhiteSpace(action.ObjectPath))
             {
-                Console.WriteLine("[EventRunner] DestroyObject: ObjectPath is empty.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] DestroyObject: ObjectPath is empty.");
                 return;
             }
 
@@ -1578,7 +1592,7 @@ namespace Virtual3D.World
         {
             if (string.IsNullOrWhiteSpace(action.ObjectPath))
             {
-                Console.WriteLine("[EventRunner] SetLight: ObjectPath is empty.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] SetLight: ObjectPath is empty.");
                 return;
             }
 
@@ -1622,7 +1636,7 @@ namespace Virtual3D.World
         {
             if (string.IsNullOrWhiteSpace(action.ObjectPath))
             {
-                Console.WriteLine("[EventRunner] NavigateTo: ObjectPath (agent) is empty.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] NavigateTo: ObjectPath (agent) is empty.");
                 return;
             }
 
@@ -1708,7 +1722,7 @@ namespace Virtual3D.World
             string? registerName = action.VariableName;
             if (string.IsNullOrWhiteSpace(registerName))
             {
-                Console.WriteLine("[EventRunner] BranchIf: VariableName (register) is empty.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[EventRunner] BranchIf: VariableName (register) is empty.");
                 return false;
             }
 
@@ -1866,7 +1880,7 @@ namespace Virtual3D.World
                     Register.Set(name, action.VariableValue ?? "");
                     break;
                 default:
-                    Console.WriteLine($"[EventRunner] SetRegister: unsupported RegisterType {action.RegisterType}.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] SetRegister: unsupported RegisterType {action.RegisterType}.");
                     break;
             }
         }
@@ -1889,7 +1903,7 @@ namespace Virtual3D.World
                     Register.SetOnce(name, action.VariableValue ?? "");
                     break;
                 default:
-                    Console.WriteLine($"[EventRunner] SetRegisterOnce: unsupported RegisterType {action.RegisterType}.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] SetRegisterOnce: unsupported RegisterType {action.RegisterType}.");
                     break;
             }
         }
@@ -1914,7 +1928,7 @@ namespace Virtual3D.World
                     Register.CompareAndSet(name, (string)expected, action.RegisterNewValue ?? "");
                     break;
                 default:
-                    Console.WriteLine($"[EventRunner] CompareAndSetRegister: unsupported RegisterType {action.RegisterType}.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[EventRunner] CompareAndSetRegister: unsupported RegisterType {action.RegisterType}.");
                     break;
             }
         }

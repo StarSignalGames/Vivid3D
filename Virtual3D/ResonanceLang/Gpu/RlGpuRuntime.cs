@@ -122,7 +122,16 @@ public static class RlGpuRuntime
             ShaderCacheKey = type.CachedShaderKey
         };
 
+        bool unpack = ShouldUnpackWrites(gpuObj);
+
+        if (ForceCpu)
+        {
+            RunCpuAndPack(interp, gpuObj, process, args, count, buffers);
+            return RlValue.Null;
+        }
+
         bool ranGpu = false;
+        string? gpuError = null;
         try
         {
             ranGpu = VulkanDispatch?.Invoke(req) == true;
@@ -132,25 +141,54 @@ public static class RlGpuRuntime
         catch (Exception ex)
         {
             interp.PrintSink?.Invoke($"[GClass] Vulkan dispatch failed ({type.Name}): {ex.Message}");
+            gpuError = ex.Message;
             ranGpu = false;
         }
 
-        bool unpack = ShouldUnpackWrites(gpuObj);
-
         if (ranGpu)
         {
+            GpuDispatchCount++;
             AttachBuffers(gpuObj, buffers);
             if (unpack)
-                UnpackWriteBuffers(interp, gpuObj, buffers, count);
+                ScheduleUnpackWriteBuffers(interp, gpuObj, buffers, count);
             return RlValue.Null;
         }
 
+        if (!CpuFallbackEnabled)
+        {
+            // Fallback is off while GPU bring-up is in progress: fail loudly instead of running on the CPU.
+            throw new RlRuntimeException(
+                $"GClass '{type.Name}' did not run on the GPU" +
+                (gpuError != null ? $": {gpuError}" : " (no Vulkan dispatch installed)") +
+                ". CPU fallback is disabled (RlGpuRuntime.CpuFallbackEnabled).");
+        }
+
         // CPU fallback — same semantics; re-pack Writes onto the instance for mesh apply.
+        RunCpuAndPack(interp, gpuObj, process, args, count, buffers);
+        return RlValue.Null;
+    }
+
+    /// <summary>Runs GProcess on the CPU, then packs Write lists into the blobs and attaches them.</summary>
+    static void RunCpuAndPack(
+        Interpreter interp, RlObject gpuObj, FuncDecl process, IReadOnlyList<RlValue> args,
+        int count, IReadOnlyList<RlGpuBufferBlob> buffers)
+    {
         RunCpu(interp, gpuObj, process, args, count);
         PackWriteBuffersFromLists(interp, gpuObj, buffers, count);
         AttachBuffers(gpuObj, buffers);
-        return RlValue.Null;
     }
+
+    /// <summary>
+    /// Automatic CPU fallback when a GPU dispatch does not run. Off while GPU bring-up is in progress:
+    /// a failed GPU dispatch then throws with the reason.
+    /// </summary>
+    public static bool CpuFallbackEnabled { get; set; } = false;
+
+    /// <summary>Run every GProcess on the CPU, never the GPU. Used by the CPU tests.</summary>
+    public static bool ForceCpu { get; set; } = false;
+
+    /// <summary>Number of Process calls that ran on the GPU (diagnostics and tests).</summary>
+    public static int GpuDispatchCount { get; private set; }
 
     static void AttachBuffers(RlObject gpuObj, IReadOnlyList<RlGpuBufferBlob> buffers)
     {
@@ -229,8 +267,9 @@ public static class RlGpuRuntime
             }
             var rl = (RlList)cur.Raw!;
             string elem = field.ElementTypeName ?? "float";
-            while (rl.Count < count)
-                rl.Add(DefaultElement(interp, elem));
+            // Raw count: must not run the pending unpack of the previous frame's output here.
+            while (rl.RawCount < count)
+                rl.AddRaw(DefaultElement(interp, elem));
         }
     }
 
@@ -327,6 +366,58 @@ public static class RlGpuRuntime
         }
     }
 
+    /// <summary>One numeric std430 field as the double the struct accessor stores (float, double, int, bool).</summary>
+    static double ReadNumeric(byte[] src, int offset, string typeName) => typeName switch
+    {
+        "float" => BitConverter.ToSingle(src, offset),
+        "double" => BitConverter.ToDouble(src, offset),
+        "int" or "uint" => BitConverter.ToInt32(src, offset),
+        "bool" => BitConverter.ToInt32(src, offset) != 0 ? 1 : 0,
+        _ => 0,
+    };
+
+    /// <summary>
+    /// Defers the unpack of each Write output into its list: it runs on the first access to the list, and
+    /// hosts can read the packed bytes meanwhile (see <see cref="RlPackedElements"/>).
+    /// </summary>
+    static void ScheduleUnpackWriteBuffers(Interpreter interp, RlObject gpuObj, IReadOnlyList<RlGpuBufferBlob> buffers, int count)
+    {
+        foreach (var blob in buffers)
+        {
+            if (blob.Access is RlGpuBufferAccess.Read) continue;
+            if (!gpuObj.Fields.TryGetValue(blob.Name, out var v) || v.Kind != RlValueKind.List)
+                continue;
+            var rl = (RlList)v.Raw!;
+            var b = blob;
+            rl.Packed = PackedFor(interp, b, count);
+            rl.Pending = _ => UnpackWriteBuffers(interp, gpuObj, new[] { b }, count);
+        }
+    }
+
+    /// <summary>Byte offsets of x, y and z inside one packed element of the blob's type.</summary>
+    static RlPackedElements PackedFor(Interpreter interp, RlGpuBufferBlob blob, int count)
+    {
+        string elem = blob.ElementType;
+        int offX = -1, offY = -1, offZ = -1;
+        if (elem is "Vec2" or "Vec3" or "Vec4")
+        {
+            offX = 0;
+            offY = 4;
+            offZ = elem == "Vec2" ? -1 : 8;
+        }
+        else if (interp.TryGetClass(elem, out var t) && t.Decl != null)
+        {
+            var layout = Std430StructOf(interp, t);
+            int ix = Array.IndexOf(layout.Names, "x");
+            int iy = Array.IndexOf(layout.Names, "y");
+            int iz = Array.IndexOf(layout.Names, "z");
+            offX = ix >= 0 ? layout.Offsets[ix] : -1;
+            offY = iy >= 0 ? layout.Offsets[iy] : -1;
+            offZ = iz >= 0 ? layout.Offsets[iz] : -1;
+        }
+        return new RlPackedElements(blob.Data, count, blob.Stride, offX, offY, offZ);
+    }
+
     static void UnpackWriteBuffers(Interpreter interp, RlObject gpuObj, IReadOnlyList<RlGpuBufferBlob> buffers, int count)
     {
         foreach (var blob in buffers)
@@ -336,13 +427,42 @@ public static class RlGpuRuntime
                 continue;
             var rl = (RlList)v.Raw!;
             string elem = blob.ElementType;
+
+            // Numeric struct element: resolve the layout once per blob, then write each field straight into
+            // the element's payload. No RlValue per field and no string lookup per element.
+            RlStructInfo? payloadInfo = null;
+            Std430Struct? layout = null;
+            if (interp.TryGetClass(elem, out var elemType) && elemType.Decl.IsStruct &&
+                RlStructLayout.TryEmit(elemType, out var emitted))
+            {
+                payloadInfo = emitted;
+                layout = Std430StructOf(interp, elemType);
+            }
+            var bulkCopy = payloadInfo?.BulkCopy;
+
             for (int i = 0; i < count; i++)
             {
                 int off = i * blob.Stride;
+                if (payloadInfo != null && layout != null && i < rl.Count && rl[i].Kind == RlValueKind.Object)
+                {
+                    var obj = rl[i].AsObject();
+                    if (obj.Payload != null && ReferenceEquals(obj.PayloadInfo, payloadInfo))
+                    {
+                        if (bulkCopy != null)
+                        {
+                            bulkCopy(obj.Payload, blob.Data, off);
+                            continue;
+                        }
+                        for (int k = 0; k < layout.Names.Length; k++)
+                            payloadInfo.WriteNumber(obj.Payload, k, ReadNumeric(blob.Data, off + layout.Offsets[k], layout.Types[k]));
+                        continue;
+                    }
+                }
+
                 // Mutate existing Vec/object in place — avoids Construct + MutVersion churn on the list.
                 if (i < rl.Count &&
                     rl[i].Kind == RlValueKind.Object &&
-                    TryWriteElementInPlace(rl[i].AsObject(), blob.Data, off, elem))
+                    TryWriteElementInPlace(interp, rl[i].AsObject(), blob.Data, off, elem))
                     continue;
 
                 var el = ReadElement(blob.Data, off, elem, interp);
@@ -352,7 +472,7 @@ public static class RlGpuRuntime
         }
     }
 
-    static bool TryWriteElementInPlace(RlObject obj, byte[] src, int offset, string typeName)
+    static bool TryWriteElementInPlace(Interpreter interp, RlObject obj, byte[] src, int offset, string typeName)
     {
         switch (typeName)
         {
@@ -378,24 +498,102 @@ public static class RlGpuRuntime
                 obj.Fields["w"] = RlValue.FromNumber(BitConverter.ToSingle(src, offset + 12));
                 return true;
             default:
-                return false;
+            {
+                // User struct element: refill the existing object's fields, so the script's list keeps
+                // its objects across frames instead of allocating new ones every Process.
+                if (interp == null || obj.Type.Name != typeName || !interp.TryGetClass(typeName, out var t))
+                    return false;
+                var layout = Std430StructOf(interp, t);
+                for (int i = 0; i < layout.Names.Length; i++)
+                    obj.SetField(layout.Names[i], ReadElement(src, offset + layout.Offsets[i], layout.Types[i], interp));
+                return true;
+            }
         }
     }
 
-    /// <summary>std430 array stride (vec3 pads to 16).</summary>
+    /// <summary>std430 array stride of one element type (array stride = size rounded up to alignment).</summary>
     public static int StrideOf(Interpreter interp, string typeName)
     {
-        return typeName switch
+        var (size, align) = Std430Of(interp, typeName);
+        return Align(size, align);
+    }
+
+    /// <summary>std430 size and base alignment of a type. Vec3 is 12 bytes aligned to 16.</summary>
+    public static (int Size, int Align) Std430Of(Interpreter interp, string typeName)
+    {
+        switch (typeName)
         {
-            "float" or "int" or "bool" or "uint" => 4,
-            "Vec2" => 8,
-            "Vec3" => 16, // std430 array-of-vec3 stride
-            "Vec4" => 16,
-            "Matrix3" => 48, // 3 × vec4 columns
-            "Matrix4" => 64,
-            _ when interp.TryGetClass(typeName, out var t) =>
-                Align(t.Fields.Sum(f => StrideOf(interp, f.TypeName ?? "float")), 16),
-            _ => 4
+            case "float":
+            case "int":
+            case "bool":
+            case "uint":
+                return (4, 4);
+            case "Vec2":
+                return (8, 8);
+            case "Vec3":
+                return (12, 16);
+            case "Vec4":
+                return (16, 16);
+            case "Matrix3":
+                return (48, 16); // 3 × vec3 columns, each on a 16-byte stride
+            case "Matrix4":
+                return (64, 16);
+            default:
+                if (interp.TryGetClass(typeName, out var t) && t.Decl != null)
+                {
+                    var layout = Std430StructOf(interp, t);
+                    return (layout.Size, layout.Align);
+                }
+                return (4, 4);
+        }
+    }
+
+    /// <summary>
+    /// std430 layout of a struct: each instance field at its own alignment, in declaration order, and
+    /// the struct padded to its largest member alignment. Matches the GLSL struct the emitter declares.
+    /// </summary>
+    public sealed class Std430Struct
+    {
+        public string[] Names { get; init; } = Array.Empty<string>();
+        public string[] Types { get; init; } = Array.Empty<string>();
+        public int[] Offsets { get; init; } = Array.Empty<int>();
+        public int Size { get; init; }
+        public int Align { get; init; }
+    }
+
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<RlClassType, Std430Struct> StructLayouts =
+        new(ReferenceEqualityComparer.Instance);
+
+    public static Std430Struct Std430StructOf(Interpreter interp, RlClassType t) =>
+        StructLayouts.GetOrAdd(t, static (type, ip) => BuildStd430Struct(ip, type), interp);
+
+    static Std430Struct BuildStd430Struct(Interpreter interp, RlClassType t)
+    {
+        var names = new List<string>();
+        var types = new List<string>();
+        var offsets = new List<int>();
+        int offset = 0;
+        int align = 1;
+        foreach (var f in t.Fields)
+        {
+            if (f.IsStatic)
+                continue;
+            string typeName = f.TypeName ?? "float";
+            var (size, a) = Std430Of(interp, typeName);
+            offset = Align(offset, a);
+            names.Add(f.Name);
+            types.Add(typeName);
+            offsets.Add(offset);
+            offset += size;
+            align = Math.Max(align, a);
+        }
+        return new Std430Struct
+        {
+            Names = names.ToArray(),
+            Types = types.ToArray(),
+            Offsets = offsets.ToArray(),
+            Size = Align(offset, align),
+            Align = align,
         };
     }
 
@@ -428,12 +626,13 @@ public static class RlGpuRuntime
             default:
                 if (value.Kind == RlValueKind.Object && interp.TryGetClass(typeName, out var t))
                 {
-                    int o = offset;
-                    foreach (var f in t.Fields)
+                    // Field API, not Fields: numeric structs keep their values in the emitted payload.
+                    var layout = Std430StructOf(interp, t);
+                    var obj = value.AsObject();
+                    for (int i = 0; i < layout.Names.Length; i++)
                     {
-                        value.AsObject().Fields.TryGetValue(f.Name, out var fv);
-                        WriteElement(dest, o, fv, f.TypeName ?? "float", interp);
-                        o += StrideOf(interp, f.TypeName ?? "float");
+                        obj.TryGetField(layout.Names[i], out var fv);
+                        WriteElement(dest, offset + layout.Offsets[i], fv, layout.Types[i], interp);
                     }
                 }
                 break;
@@ -450,7 +649,7 @@ public static class RlGpuRuntime
         for (int i = 0; i < comps; i++)
         {
             float f = 0f;
-            if (o.Fields.TryGetValue(names[i], out var c) && c.Kind == RlValueKind.Number)
+            if (o.TryGetField(names[i], out var c) && c.Kind == RlValueKind.Number)
                 f = (float)c.AsNumber();
             BitConverter.TryWriteBytes(dest.AsSpan(offset + i * 4, 4), f);
         }
@@ -478,20 +677,17 @@ public static class RlGpuRuntime
                 string[] names = n == 4 ? new[] { "x", "y", "z", "w" }
                     : n == 3 ? new[] { "x", "y", "z" } : new[] { "x", "y" };
                 for (int i = 0; i < n; i++)
-                    obj.Fields[names[i]] = RlValue.FromNumber(BitConverter.ToSingle(src, offset + i * 4));
+                    obj.SetField(names[i], RlValue.FromNumber(BitConverter.ToSingle(src, offset + i * 4)));
                 return RlValue.FromObject(obj);
             }
             default:
             {
                 if (!interp.TryGetClass(typeName, out var t))
                     return RlValue.Null;
+                var layout = Std430StructOf(interp, t);
                 var obj = interp.Construct(t).AsObject();
-                int o = offset;
-                foreach (var f in t.Fields)
-                {
-                    obj.Fields[f.Name] = ReadElement(src, o, f.TypeName ?? "float", interp);
-                    o += StrideOf(interp, f.TypeName ?? "float");
-                }
+                for (int i = 0; i < layout.Names.Length; i++)
+                    obj.SetField(layout.Names[i], ReadElement(src, offset + layout.Offsets[i], layout.Types[i], interp));
                 return RlValue.FromObject(obj);
             }
         }
@@ -550,7 +746,7 @@ public static class RlGpuRuntime
                         var o = val.AsObject();
                         foreach (var f in t.Fields)
                         {
-                            o.Fields.TryGetValue(f.Name, out var fv);
+                            o.TryGetField(f.Name, out var fv);
                             WritePushValue(bw, f.TypeName ?? "float", fv, known);
                         }
                     }
@@ -567,10 +763,10 @@ public static class RlGpuRuntime
         if (val.Kind == RlValueKind.Object)
         {
             var o = val.AsObject();
-            if (o.Fields.TryGetValue("x", out var vx)) x = (float)vx.AsNumber();
-            if (o.Fields.TryGetValue("y", out var vy)) y = (float)vy.AsNumber();
-            if (n >= 3 && o.Fields.TryGetValue("z", out var vz)) z = (float)vz.AsNumber();
-            if (n >= 4 && o.Fields.TryGetValue("w", out var vw)) w = (float)vw.AsNumber();
+            if (o.TryGetField("x", out var vx)) x = (float)vx.AsNumber();
+            if (o.TryGetField("y", out var vy)) y = (float)vy.AsNumber();
+            if (n >= 3 && o.TryGetField("z", out var vz)) z = (float)vz.AsNumber();
+            if (n >= 4 && o.TryGetField("w", out var vw)) w = (float)vw.AsNumber();
         }
         bw.Write(x); bw.Write(y);
         if (n >= 3) bw.Write(z);
@@ -688,7 +884,7 @@ public static class RlGpuRuntime
         RlValue Lookup(string name)
         {
             if (_locals.TryGetValue(name, out var v)) return v;
-            if (_self.Fields.TryGetValue(name, out v)) return v;
+            if (_self.TryGetField(name, out v)) return v;
             // Helper method as callable — handled in EvalCall
             return RlValue.Null;
         }
@@ -745,7 +941,7 @@ public static class RlGpuRuntime
         RlValue EvalMember(MemberExpr m)
         {
             var t = Eval(m.Target);
-            if (t.Kind == RlValueKind.Object && t.AsObject().Fields.TryGetValue(m.Name, out var f))
+            if (t.Kind == RlValueKind.Object && t.AsObject().TryGetField(m.Name, out var f))
                 return f;
             return RlValue.Null;
         }
@@ -784,8 +980,8 @@ public static class RlGpuRuntime
             switch (target)
             {
                 case NameExpr n:
-                    if (_self.Fields.ContainsKey(n.Name))
-                        _self.Fields[n.Name] = value;
+                    if (_self.HasField(n.Name))
+                        _self.SetField(n.Name, value);
                     else
                         _locals[n.Name] = value;
                     break;
@@ -793,7 +989,7 @@ public static class RlGpuRuntime
                 {
                     var t = Eval(m.Target);
                     if (t.Kind == RlValueKind.Object)
-                        t.AsObject().Fields[m.Name] = value;
+                        t.AsObject().SetField(m.Name, value);
                     break;
                 }
                 case IndexExpr ix:

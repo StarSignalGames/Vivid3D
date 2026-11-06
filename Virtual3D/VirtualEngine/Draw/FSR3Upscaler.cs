@@ -26,6 +26,9 @@ namespace Virtual3D.Draw
         /// </summary>
         private int _resetFramesRemaining;
         private const int HistoryResetFrames = 16;
+        /// <summary>After a CPU hitch, a short reset avoids one-frame “rewind” from stale FSR history.</summary>
+        private const int HitchResetFrames = 2;
+        float _deltaEmaMs = -1f;
         /// <summary>One settle frame after Init before first dispatch (FFX context warm-up).</summary>
         private bool _deferFirstDispatch;
         /// <summary>Per-worker ping-pong slot (overlapped Task.Run must not share instance fields).</summary>
@@ -189,6 +192,20 @@ namespace Virtual3D.Draw
                 float deltaMS = (float)GameManager.DeltaTime * 1000.0f;
                 if (deltaMS < 1e-3f)
                     deltaMS = 16.0f;
+
+                // Large frame-time spikes leave FSR history on the pre-hitch camera pose.
+                // Reprojecting that into the next frame reads as “went back one frame.”
+                if (_deltaEmaMs < 0f)
+                    _deltaEmaMs = deltaMS;
+                else
+                {
+                    if (deltaMS > 28f && deltaMS > _deltaEmaMs * 2.75f)
+                        RequestHistoryReset(HitchResetFrames);
+                    _deltaEmaMs = _deltaEmaMs * 0.90f + MathF.Min(deltaMS, 50f) * 0.10f;
+                }
+                // Cap what we tell FSR — a 100ms hitch as “frame delta” warps temporal weights.
+                if (deltaMS > 33.3f)
+                    deltaMS = 33.3f;
 
                 var sync = mgr.Context.FrameSync;
                 int fIdx = t_dispatchSlot & 1;
@@ -454,6 +471,7 @@ namespace Virtual3D.Draw
 
             _deferFirstDispatch = false;
             _resetFramesRemaining = 0;
+            _deltaEmaMs = -1f;
         }
 
         /// <summary>

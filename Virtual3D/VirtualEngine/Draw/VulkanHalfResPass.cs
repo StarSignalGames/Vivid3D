@@ -210,9 +210,9 @@ namespace Virtual3D.Draw
 
                 _halfResPipelinesReady = _lightingUpsamplePipeline.Handle != 0;
                 if (_halfResPipelinesReady)
-                    Console.WriteLine("[VulkanRaster] Half-res lighting upsample pipeline ready.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VulkanRaster] Half-res lighting upsample pipeline ready.");
                 if (_gbufferUpsampleReady)
-                    Console.WriteLine("[VulkanRaster] Half-res G-buffer upsample pipelines ready.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VulkanRaster] Half-res G-buffer upsample pipelines ready.");
                 else if (GameRenderer.HalfResResolve)
                     Console.WriteLine("[VulkanRaster] Half-res resolve disabled — gbuffer_upsample shader missing.");
             }

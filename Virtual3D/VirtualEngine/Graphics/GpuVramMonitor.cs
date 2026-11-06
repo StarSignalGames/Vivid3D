@@ -10,17 +10,19 @@ namespace Virtual3D.Graphics
 {
     /// <summary>
     /// Global discrete GPU VRAM: PDH "Dedicated Usage" (system-wide) over DXGI DedicatedVideoMemory (adapter capacity).
-    /// Init runs off the render thread so PDH / DXGI never stalls splash→hub or FPS overlay frames.
+    /// Init and periodic PDH samples run off the UI/render thread — <see cref="PerformanceCounter.NextValue"/>
+    /// on the present path caused a ~1 Hz one-frame hitch while moving in play.
     /// </summary>
-    public static unsafe class GpuVramMonitor
+    // Not an unsafe class: async sampler + unsafe class triggers CS8652 (preview memory rules).
+    public static class GpuVramMonitor
     {
         private static readonly object Gate = new();
         private static int _initState; // 0 = idle, 1 = starting, 2 = ready, 3 = failed
         private static ulong _totalBytes;
         private static PerformanceCounter? _usageCounter;
         private static double _cachedUsedBytes;
-        private static long _lastQueryTicks;
-        private const long RefreshIntervalTicks = TimeSpan.TicksPerSecond; // ~1 Hz
+        private static int _samplerStarted;
+        private static CancellationTokenSource? _samplerCts;
 
         public static bool TryGet(out ulong usedBytes, out ulong totalBytes)
         {
@@ -30,31 +32,13 @@ namespace Virtual3D.Graphics
                 return false;
 
             EnsureInitializedAsync();
-            if (Volatile.Read(ref _initState) != 2 || _usageCounter == null || _totalBytes == 0)
+            if (Volatile.Read(ref _initState) != 2 || _totalBytes == 0)
                 return false;
 
-            long now = Stopwatch.GetTimestamp();
-            lock (Gate)
-            {
-                if (now - _lastQueryTicks >= RefreshIntervalTicks || _lastQueryTicks == 0)
-                {
-                    try
-                    {
-#pragma warning disable CA1416
-                        _cachedUsedBytes = _usageCounter.NextValue();
-#pragma warning restore CA1416
-                        _lastQueryTicks = now;
-                    }
-                    catch
-                    {
-                        return false;
-                    }
-                }
-
-                usedBytes = (ulong)Math.Max(0, Math.Round(_cachedUsedBytes));
-                totalBytes = _totalBytes;
-                return true;
-            }
+            // Read cache only — never call PerformanceCounter on the UI/present thread.
+            usedBytes = (ulong)Math.Max(0, Math.Round(Volatile.Read(ref _cachedUsedBytes)));
+            totalBytes = _totalBytes;
+            return true;
         }
 
         private static string? _cachedOverlayLine;
@@ -150,16 +134,20 @@ namespace Virtual3D.Graphics
                     }
 
                     var counter = new PerformanceCounter("GPU Adapter Memory", "Dedicated Usage", match, readOnly: true);
-                    counter.NextValue(); // warm first sample
+                    float first = counter.NextValue(); // warm first sample
+                    Thread.Sleep(50);
+                    float second = counter.NextValue();
 #pragma warning restore CA1416
 
                     lock (Gate)
                     {
                         _totalBytes = dedicated;
                         _usageCounter = counter;
+                        _cachedUsedBytes = second > 0 ? second : first;
                     }
 
                     Volatile.Write(ref _initState, 2);
+                    EnsureBackgroundSampler();
                 }
                 catch (Exception ex)
                 {
@@ -169,7 +157,50 @@ namespace Virtual3D.Graphics
             });
         }
 
-        private static bool TryPickDiscreteAdapter(out ulong dedicatedVideoMemory, out int luidHigh, out uint luidLow)
+        private static void EnsureBackgroundSampler()
+        {
+            if (Interlocked.CompareExchange(ref _samplerStarted, 1, 0) != 0)
+                return;
+
+            var cts = new CancellationTokenSource();
+            _samplerCts = cts;
+            var token = cts.Token;
+            Task.Run(async () =>
+            {
+                // PDH NextValue is blocking and can take several ms — keep it off present/UI.
+                while (!token.IsCancellationRequested)
+                {
+                    try
+                    {
+                        await Task.Delay(1000, token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+
+                    PerformanceCounter? counter;
+                    lock (Gate)
+                        counter = _usageCounter;
+                    if (counter == null)
+                        continue;
+
+                    try
+                    {
+#pragma warning disable CA1416
+                        float value = counter.NextValue();
+#pragma warning restore CA1416
+                        Volatile.Write(ref _cachedUsedBytes, value);
+                    }
+                    catch
+                    {
+                        // Leave last good sample; overlay keeps showing it.
+                    }
+                }
+            }, token);
+        }
+
+        private static unsafe bool TryPickDiscreteAdapter(out ulong dedicatedVideoMemory, out int luidHigh, out uint luidLow)
         {
             dedicatedVideoMemory = 0;
             luidHigh = 0;

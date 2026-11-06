@@ -1,0 +1,153 @@
+﻿Best of 3 full runs per case (fastest value kept)
+     32.80  rl-general | method call 32.8
+      3.40  rl-general | field read/write 3.4
+    125.50  rl-general | list add + foreach 125.5
+     73.80  rl-general | string concat 73.8
+      2.20  rl-general | loop overhead (baseline) 2.2
+      0.93  rl-hot | baseline local assignment 0.93
+     14.66  rl-hot | script peer call, 1 arg 14.66
+     22.53  rl-hot | script peer call, 3 args 22.53
+      7.72  rl-hot | field self field read+write 7.72
+     30.29  rl-hot | host self this.HasTag(string) 30.29
+     29.42  rl-hot | host value h.HasTag(string) 29.42
+     49.22  rl-hot | host value h.Move(Vec3) 49.22
+     23.65  rl-hot | host value h.Name read 23.65
+     21.43  rl-hot | host value h.Name write 21.43
+     59.67  rl-hot | host value h.Position read (Vec3 out) 59.67
+     57.65  rl-hot | vec3 new Vec3(x,y,z) 57.65
+     71.37  rl-hot | vec3 Vec3 + Vec3 71.37
+     23.14  rl-hot | math MathF.Sqrt 23.14
+     30.72  rl-hot | list list Add 30.72
+     37.94  rl-hot | string string concat 37.94
+      0.46  rl-hot | control if compare (taken) 0.46
+      0.26  rl-host | baseline local assignment 0.26
+     13.45  rl-host | self Noop() 13.45
+     32.04  rl-host | self Scale(float) 32.04
+     23.53  rl-host | self Add(int,int) 23.53
+     82.21  rl-host | self Draw(vec2,vec2,vec4) 82.21
+     97.60  rl-host | self Draw6(vec,vec,vec4,float,bool,string) 97.60
+     23.29  rl-host | self Defaults(float) (default arg) 23.29
+     40.84  rl-host | self Params(float,float,float) 40.84
+     59.97  rl-host | self Pos() (Vec2 return) 59.97
+     19.36  rl-host | self SetMode(enum) 19.36
+      8.48  rl-host | value h.Noop() 8.48
+     19.95  rl-host | value h.Scale(float) 19.95
+     23.48  rl-host | value h.Add(int,int) 23.48
+     82.13  rl-host | value h.Draw(vec2,vec2,vec4) 82.13
+    101.27  rl-host | value h.Draw6(vec,vec,vec4,float,bool,string) 101.27
+     24.30  rl-host | value h.Defaults(float) (default arg) 24.30
+     31.35  rl-host | value h.Params(float,float,float) 31.35
+     60.79  rl-host | value h.Pos() (Vec2 return) 60.79
+     19.70  rl-host | value h.SetMode(enum) 19.70
+     88.25  rl-host | value h.DrawTex(vec,vec,vec4,null,enum) (HUD shape) 88.25
+     66.99  rl-host | value h.DrawObj(vec, object) (non-null object) 66.99
+     29.13  rl-host | value h.HasTag(string) (node) 29.13
+     29.14  rl-host | self this.HasTag(string) (node) 29.14
+     50.07  rl-host | value h.Move(Vec3) (node) 50.07
+     15.82  rl-host | unqualified Noop() (no receiver) 15.82
+     24.93  rl-host | static MathF.Max(float,float) 24.93
+     28.19  rl-host | property read float (Level) 28.19
+     22.18  rl-host | property write float (Level) 22.18
+     56.76  rl-host | property read Vec2 (Origin) 56.76
+     22.76  rl-host | property read Name (node) 22.76
+     20.29  rl-host | property write Name (node) 20.29
+     35.30  rl-general | method call 35.3
+      3.80  rl-general | field read/write 3.8
+    107.20  rl-general | list add + foreach 107.2
+     71.20  rl-general | string concat 71.2
+      2.00  rl-general | loop overhead (baseline) 2.0
+      0.31  rl-hot | baseline local assignment 0.31
+     14.04  rl-hot | script peer call, 1 arg 14.04
+     25.42  rl-hot | script peer call, 3 args 25.42
+      7.87  rl-hot | field self field read+write 7.87
+     28.80  rl-hot | host self this.HasTag(string) 28.80
+     28.52  rl-hot | host value h.HasTag(string) 28.52
+     48.28  rl-hot | host value h.Move(Vec3) 48.28
+     22.29  rl-hot | host value h.Name read 22.29
+     21.14  rl-hot | host value h.Name write 21.14
+     62.52  rl-hot | host value h.Position read (Vec3 out) 62.52
+     61.41  rl-hot | vec3 new Vec3(x,y,z) 61.41
+     66.84  rl-hot | vec3 Vec3 + Vec3 66.84
+     28.03  rl-hot | math MathF.Sqrt 28.03
+     26.33  rl-hot | list list Add 26.33
+     39.04  rl-hot | string string concat 39.04
+      0.48  rl-hot | control if compare (taken) 0.48
+      8.04  rl-host | self Noop() 8.04
+     20.66  rl-host | self Scale(float) 20.66
+     23.98  rl-host | self Add(int,int) 23.98
+     84.37  rl-host | self Draw(vec2,vec2,vec4) 84.37
+     93.30  rl-host | self Draw6(vec,vec,vec4,float,bool,string) 93.30
+     18.33  rl-host | self Defaults(float) (default arg) 18.33
+     28.52  rl-host | self Params(float,float,float) 28.52
+     54.95  rl-host | self Pos() (Vec2 return) 54.95
+     15.96  rl-host | self SetMode(enum) 15.96
+      8.72  rl-host | value h.Noop() 8.72
+     21.23  rl-host | value h.Scale(float) 21.23
+     25.06  rl-host | value h.Add(int,int) 25.06
+     83.86  rl-host | value h.Draw(vec2,vec2,vec4) 83.86
+     95.02  rl-host | value h.Draw6(vec,vec,vec4,float,bool,string) 95.02
+     19.05  rl-host | value h.Defaults(float) (default arg) 19.05
+     30.13  rl-host | value h.Params(float,float,float) 30.13
+     54.24  rl-host | value h.Pos() (Vec2 return) 54.24
+     16.49  rl-host | value h.SetMode(enum) 16.49
+     93.24  rl-host | value h.DrawTex(vec,vec,vec4,null,enum) (HUD shape) 93.24
+     69.11  rl-host | value h.DrawObj(vec, object) (non-null object) 69.11
+     29.61  rl-host | value h.HasTag(string) (node) 29.61
+     29.59  rl-host | self this.HasTag(string) (node) 29.59
+     48.20  rl-host | value h.Move(Vec3) (node) 48.20
+     15.85  rl-host | unqualified Noop() (no receiver) 15.85
+     23.01  rl-host | static MathF.Max(float,float) 23.01
+     26.68  rl-host | property read float (Level) 26.68
+     23.36  rl-host | property write float (Level) 23.36
+     61.22  rl-host | property read Vec2 (Origin) 61.22
+     22.40  rl-host | property read Name (node) 22.40
+     21.46  rl-host | property write Name (node) 21.46
+     33.20  rl-general | method call 33.2
+      4.00  rl-general | field read/write 4.0
+    108.80  rl-general | list add + foreach 108.8
+     70.00  rl-general | string concat 70.0
+     25.08  rl-hot | script peer call, 1 arg 25.08
+     23.35  rl-hot | script peer call, 3 args 23.35
+      7.44  rl-hot | field self field read+write 7.44
+     27.50  rl-hot | host self this.HasTag(string) 27.50
+     28.21  rl-hot | host value h.HasTag(string) 28.21
+     49.61  rl-hot | host value h.Move(Vec3) 49.61
+     22.43  rl-hot | host value h.Name read 22.43
+     21.79  rl-hot | host value h.Name write 21.79
+     63.25  rl-hot | host value h.Position read (Vec3 out) 63.25
+     57.12  rl-hot | vec3 new Vec3(x,y,z) 57.12
+     72.99  rl-hot | vec3 Vec3 + Vec3 72.99
+     23.57  rl-hot | math MathF.Sqrt 23.57
+     27.15  rl-hot | list list Add 27.15
+     38.34  rl-hot | string string concat 38.34
+      0.27  rl-host | baseline local assignment 0.27
+      8.65  rl-host | self Noop() 8.65
+     21.11  rl-host | self Scale(float) 21.11
+     24.03  rl-host | self Add(int,int) 24.03
+     84.41  rl-host | self Draw(vec2,vec2,vec4) 84.41
+     96.01  rl-host | self Draw6(vec,vec,vec4,float,bool,string) 96.01
+     19.19  rl-host | self Defaults(float) (default arg) 19.19
+     30.78  rl-host | self Params(float,float,float) 30.78
+     55.07  rl-host | self Pos() (Vec2 return) 55.07
+     15.64  rl-host | self SetMode(enum) 15.64
+      8.71  rl-host | value h.Noop() 8.71
+     20.92  rl-host | value h.Scale(float) 20.92
+     24.94  rl-host | value h.Add(int,int) 24.94
+     78.95  rl-host | value h.Draw(vec2,vec2,vec4) 78.95
+     97.70  rl-host | value h.Draw6(vec,vec,vec4,float,bool,string) 97.70
+     20.71  rl-host | value h.Defaults(float) (default arg) 20.71
+     31.93  rl-host | value h.Params(float,float,float) 31.93
+     55.76  rl-host | value h.Pos() (Vec2 return) 55.76
+     16.23  rl-host | value h.SetMode(enum) 16.23
+     91.85  rl-host | value h.DrawTex(vec,vec,vec4,null,enum) (HUD shape) 91.85
+     61.90  rl-host | value h.DrawObj(vec, object) (non-null object) 61.90
+     27.12  rl-host | value h.HasTag(string) (node) 27.12
+     27.86  rl-host | self this.HasTag(string) (node) 27.86
+     50.12  rl-host | value h.Move(Vec3) (node) 50.12
+     15.86  rl-host | unqualified Noop() (no receiver) 15.86
+     24.68  rl-host | static MathF.Max(float,float) 24.68
+     27.98  rl-host | property read float (Level) 27.98
+     23.52  rl-host | property write float (Level) 23.52
+     60.00  rl-host | property read Vec2 (Origin) 60.00
+     24.60  rl-host | property read Name (node) 24.60
+     21.02  rl-host | property write Name (node) 21.02

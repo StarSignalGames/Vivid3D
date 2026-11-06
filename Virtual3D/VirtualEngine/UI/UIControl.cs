@@ -460,6 +460,39 @@ namespace Virtual3D.UI
             _childrenScratch.Clear();
         }
 
+        // Local-matrix cache. Inputs are compared each call (cheap) instead of rebuilding the
+        // rotation/perspective chain for every control every frame. No subclass overrides GetLocalMatrix.
+        private Matrix4 _cachedLocalMatrix;
+        private Vector2 _cachedLocalPos;
+        private Vector2 _cachedLocalSize;
+        private Vector3 _cachedLocalTD;
+        private float _cachedLocalRot;
+        private float _cachedLocalPd;
+        private bool _cachedLocalValid;
+
+        internal Matrix4 GetLocalMatrixCached()
+        {
+            float pd = GameManager.Renderer?.PerspectiveDepth ?? 1000.0f;
+            if (_cachedLocalValid
+                && _cachedLocalPos == Position
+                && _cachedLocalSize == Size
+                && _cachedLocalRot == Rotation
+                && _cachedLocalTD == TDRotation
+                && _cachedLocalPd == pd)
+            {
+                return _cachedLocalMatrix;
+            }
+
+            _cachedLocalMatrix = GetLocalMatrix();
+            _cachedLocalPos = Position;
+            _cachedLocalSize = Size;
+            _cachedLocalRot = Rotation;
+            _cachedLocalTD = TDRotation;
+            _cachedLocalPd = pd;
+            _cachedLocalValid = true;
+            return _cachedLocalMatrix;
+        }
+
         public virtual Matrix4 GetLocalMatrix()
         {
             Vector2 center = Size * 0.5f;
@@ -529,7 +562,7 @@ namespace Virtual3D.UI
             if (!_worldMatrixDirty)
                 return _cachedWorldMatrix;
 
-            Matrix4 local = GetLocalMatrix();
+            Matrix4 local = GetLocalMatrixCached();
             if (usesPerspective)
                 _cachedPerspectiveDepth = GameManager.Renderer?.PerspectiveDepth ?? 1000f;
 
@@ -602,6 +635,18 @@ namespace Virtual3D.UI
             }
 
             return HitTestGeometryAt(mousePos, out localHit);
+        }
+
+        /// <summary>
+        /// RL / HostBridge-friendly geometry hit (byref <see cref="HitTestGeometryAt"/> is not bridged).
+        /// Updates <see cref="LocalMouseHit"/> when true — use for parent hover that includes children.
+        /// </summary>
+        public bool HitTestGeometryContains(Vector2 mousePos)
+        {
+            if (!HitTestGeometryAt(mousePos, out Vector2 localHit))
+                return false;
+            LocalMouseHit = localHit;
+            return true;
         }
 
         /// <summary>
@@ -830,8 +875,11 @@ namespace Virtual3D.UI
         [Description("When true, children are clipped to this control's bounds.")]
         public bool ClipsContent { get; set; } = false;
 
-        [ThreadStatic] private static HashSet<UIControl>? _renderedThisPass;
         [ThreadStatic] private static int _renderPassDepth;
+        // Frame stamp for the one-record-per-pass rule. A new pass takes a new id, and a control
+        // is "already rendered" when its stamp equals the current id. No per-frame HashSet.
+        [ThreadStatic] private static int _renderPassId;
+        private int _renderStamp;
 
         /// <summary>
         /// One UI pass records each control once. A docked window left on a root list,
@@ -842,8 +890,7 @@ namespace Virtual3D.UI
         {
             if (_renderPassDepth == 0)
             {
-                _renderedThisPass ??= new HashSet<UIControl>();
-                _renderedThisPass.Clear();
+                _renderPassId = _renderPassId == int.MaxValue ? 1 : _renderPassId + 1;
             }
             _renderPassDepth++;
         }
@@ -856,6 +903,24 @@ namespace Virtual3D.UI
 
         public void Render(Draw2D renderer, Font? font)
         {
+            if (!Virtual3D.Core.GuiFrameProfiler.Profiling)
+            {
+                RenderCore(renderer, font);
+                return;
+            }
+            // Per-control timing (GUI Profiler): exclusive time, so children are not counted in their parent.
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            long prevChild = Virtual3D.Core.GuiFrameProfiler.ChildTicks;
+            Virtual3D.Core.GuiFrameProfiler.ChildTicks = 0;
+            RenderCore(renderer, font);
+            long total = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+            long children = Virtual3D.Core.GuiFrameProfiler.ChildTicks;
+            Virtual3D.Core.GuiFrameProfiler.ChildTicks = prevChild + total;
+            Virtual3D.Core.GuiFrameProfiler.AddTimer("ui:" + (Name ?? GetType().Name), total - children);
+        }
+
+        private void RenderCore(Draw2D renderer, Font? font)
+        {
             if (!IsVisible) return;
             // Collapsed clipped panels (e.g. property categories) previously still walked
             // every child and burned the Draw2D VBO. Overlay controls such as GUI designer
@@ -863,16 +928,29 @@ namespace Virtual3D.UI
             if (ClipsContent && (Size.X <= 0.5f || Size.Y <= 0.5f))
                 return;
 
-            _renderedThisPass ??= new HashSet<UIControl>();
-            if (!_renderedThisPass.Add(this))
-                return;
+            if (_renderPassDepth > 0)
+            {
+                if (_renderStamp == _renderPassId)
+                {
+                    // Already drawn this pass; counted separately so the profiler can tell skips from real draws.
+                    if (Virtual3D.Core.GuiFrameProfiler.Profiling)
+                        Virtual3D.Core.GuiFrameProfiler.AddCount("skip:" + (Name ?? GetType().Name));
+                    return;
+                }
+                _renderStamp = _renderPassId;
+            }
+            if (Virtual3D.Core.GuiFrameProfiler.Profiling)
+            {
+                Virtual3D.Core.GuiFrameProfiler.AddCount("draw:" + (Name ?? GetType().Name));
+                Virtual3D.Core.GuiFrameProfiler.NoteDraw(Name ?? GetType().Name, this);
+            }
 
             Matrix4 localMatrix = Matrix4.Identity;
             bool identityLocal = Position.X == 0f && Position.Y == 0f
                 && Rotation == 0f && TDRotation == Vector3.Zero;
             if (!identityLocal)
             {
-                localMatrix = GetLocalMatrix();
+                localMatrix = GetLocalMatrixCached();
                 renderer.PushTransform(localMatrix);
             }
 
@@ -881,7 +959,19 @@ namespace Virtual3D.UI
                 renderer.PushScissor(Vector2.Zero, Size);
             }
 
-            OnPreRender(renderer, font);
+            if (Virtual3D.Core.GuiFrameProfiler.Profiling)
+            {
+                // Pre-render step on its own, reported as pre:<name> and excluded from the control's own time.
+                long p0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                OnPreRender(renderer, font);
+                long pre = System.Diagnostics.Stopwatch.GetTimestamp() - p0;
+                Virtual3D.Core.GuiFrameProfiler.ChildTicks += pre;
+                Virtual3D.Core.GuiFrameProfiler.AddTimer("pre:" + (Name ?? GetType().Name), pre);
+            }
+            else
+            {
+                OnPreRender(renderer, font);
+            }
             if (PreRendersBackdropChildren)
                 RenderBackdropChildren(renderer, font);
             OnRender(renderer, font);
@@ -975,7 +1065,7 @@ namespace Virtual3D.UI
         {
             if (_absPosRecursionGuard > 100)
             {
-                Console.WriteLine($"[UIControl] CRITICAL: Hierarchy cycle detected at {GetType().Name} ({Name})! Breaking recursion.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[UIControl] CRITICAL: Hierarchy cycle detected at {GetType().Name} ({Name})! Breaking recursion.");
                 return Position;
             }
             
@@ -1073,7 +1163,7 @@ namespace Virtual3D.UI
         {
             if (_processInputRecursionGuard > 100)
             {
-                Console.WriteLine($"[UIControl] CRITICAL: Input recursion loop detected at {GetType().Name} ({Name})! Breaking recursion.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[UIControl] CRITICAL: Input recursion loop detected at {GetType().Name} ({Name})! Breaking recursion.");
                 return true; 
             }
             _processInputRecursionGuard++;
@@ -1086,7 +1176,7 @@ namespace Virtual3D.UI
 
                 if (isInside && GameInput.IsButtonPressed((int)MouseButton.Left))
                 {
-                    //Console.WriteLine($"[UIControl] INPUT ENTRY: {GetType().Name} ({Name}). isInside: {isInside}, Consumed: {inputConsumed}");
+                    //global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[UIControl] INPUT ENTRY: {GetType().Name} ({Name}). isInside: {isInside}, Consumed: {inputConsumed}");
                 }
 
                 bool isLockedByThis = GameUI.MouseLockedControl == this;
@@ -1144,11 +1234,11 @@ namespace Virtual3D.UI
 
                         if (GetType().Name.Contains("Grid") || GetType().Name.Contains("SceneView") || GetType().Name.Contains("TreeView") || GetType().Name.Contains("SceneGraph"))
                         {
-                            Console.WriteLine($"[UIControl] Drop Release check: {GetType().Name} ({Name}) -> isInside={isInside}, mousePos={mousePos}, absPos={GetAbsolutePosition()}, size={Size}, localHit={LocalMouseHit}");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[UIControl] Drop Release check: {GetType().Name} ({Name}) -> isInside={isInside}, mousePos={mousePos}, absPos={GetAbsolutePosition()}, size={Size}, localHit={LocalMouseHit}");
                         }
                         if (isInside)
                         {
-                            Console.WriteLine($"[UIControl] DROP ATTEMPT (Consumed Path) on {GetType().Name} ({Name})");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[UIControl] DROP ATTEMPT (Consumed Path) on {GetType().Name} ({Name})");
                             // DragContent: only sticky target completes (see TryCompleteStickyDragDrop).
                             TryCompleteStickyDragDrop(this, allowIfNoStickyTarget: false);
                         }
@@ -1248,11 +1338,11 @@ namespace Virtual3D.UI
 
                             if (GetType().Name.Contains("Grid") || GetType().Name.Contains("SceneView") || GetType().Name.Contains("TreeView") || GetType().Name.Contains("SceneGraph"))
                             {
-                                Console.WriteLine($"[UIControl] Drop Release check (Primary): {GetType().Name} ({Name}) -> isInside={isInside}, mousePos={mousePos}, absPos={GetAbsolutePosition()}, size={Size}, localHit={LocalMouseHit}");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[UIControl] Drop Release check (Primary): {GetType().Name} ({Name}) -> isInside={isInside}, mousePos={mousePos}, absPos={GetAbsolutePosition()}, size={Size}, localHit={LocalMouseHit}");
                             }
                             if (isInside)
                             {
-                                Console.WriteLine($"[UIControl] DROP ATTEMPT (Primary Path) on {GetType().Name} ({Name})");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[UIControl] DROP ATTEMPT (Primary Path) on {GetType().Name} ({Name})");
                                 // DragContent: only sticky DragDropTarget may complete here; otherwise
                                 // GameUI fallback delivers so random chrome can't cancel property drops.
                                 if (TryCompleteStickyDragDrop(this, allowIfNoStickyTarget: false))
@@ -1276,7 +1366,7 @@ namespace Virtual3D.UI
 
                                     if (GameUI.MouseLockedControl == null && GameUI.DragData == null)
                                     {
-                                        Console.WriteLine($"[UIControl] LOCKING: {GetType().Name} ({Name}) for button {i}");
+                                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[UIControl] LOCKING: {GetType().Name} ({Name}) for button {i}");
                                         GameUI.MouseLockedControl = this;
                                     }
                                     
@@ -1299,7 +1389,7 @@ namespace Virtual3D.UI
 
                                         if (targetSelection != null && !targetSelection.GetType().Name.Contains("Board"))
                                         {
-                                            Console.WriteLine($"[UIControl] SELECTION (Bubbled): {targetSelection.GetType().Name} ({targetSelection.Name})");
+                                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[UIControl] SELECTION (Bubbled): {targetSelection.GetType().Name} ({targetSelection.Name})");
                                             OwnerUI.OnControlSelected?.Invoke(targetSelection);
                                         }
                                     }

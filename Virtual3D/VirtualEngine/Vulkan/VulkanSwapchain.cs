@@ -129,11 +129,11 @@ namespace Virtual3D.Vulkan
             {
                 _khrPresentWait = pw;
                 _presentWaitEnabled = true;
-                Console.WriteLine($"[Vulkan] VK_KHR_present_wait wired on swapchain (pacing: {PresentPacingFramesBack} frame(s) back).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Vulkan] VK_KHR_present_wait wired on swapchain (pacing: {PresentPacingFramesBack} frame(s) back).");
             }
             else if (PreferUncappedPresent && PresentPacingFramesBack > 0)
             {
-                Console.WriteLine("[Vulkan] present_wait pacing skipped (PreferUncappedPresent — ICD vblank pace fights Mailbox).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Vulkan] present_wait pacing skipped (PreferUncappedPresent — ICD vblank pace fights Mailbox).");
             }
 
             // Let GLFW create the platform surface for the OpenTK window. This avoids
@@ -212,7 +212,7 @@ namespace Virtual3D.Vulkan
                     presentMode = PresentModeKHR.FifoRelaxedKhr;
             }
 
-            Console.WriteLine($"[Vulkan] Swapchain present mode: {presentMode} (uncappedPrefer={PreferUncappedPresent})");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Vulkan] Swapchain present mode: {presentMode} (uncappedPrefer={PreferUncappedPresent})");
 
             Extent2D actualExtent;
             if (capabilities.CurrentExtent.Width != uint.MaxValue)
@@ -229,7 +229,7 @@ namespace Virtual3D.Vulkan
             _extent = actualExtent;
             _imageFormat = surfaceFormat.Format;
             _colorSpace = surfaceFormat.ColorSpace;
-            Console.WriteLine($"[Vulkan] Swapchain format={_imageFormat} colorSpace={_colorSpace} hdrPrefer={PreferHdr}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Vulkan] Swapchain format={_imageFormat} colorSpace={_colorSpace} hdrPrefer={PreferHdr}");
 
             uint imageCount = Math.Max(capabilities.MinImageCount + 1, 3u);
             if (capabilities.MaxImageCount > 0 && imageCount > capabilities.MaxImageCount)
@@ -388,7 +388,7 @@ namespace Virtual3D.Vulkan
                 Result waitRes = _ctx.Vk.WaitForFences(_ctx.Device, 1, &fence, true, 2_000_000_000UL);
                 if (waitRes == Result.Timeout)
                 {
-                    Console.WriteLine("[Vulkan] Acquire: InFlightFence wait timed out (2s) — skipping frame.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Vulkan] Acquire: InFlightFence wait timed out (2s) — skipping frame.");
                     return (0, Result.Timeout);
                 }
                 if (waitRes != Result.Success)

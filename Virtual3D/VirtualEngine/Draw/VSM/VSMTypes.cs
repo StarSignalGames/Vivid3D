@@ -26,7 +26,7 @@ namespace Virtual3D.Draw.VSM
         /// </summary>
         public const int MaxCommands = 262144;
         public const int Frames = 3;
-        /// <summary>Legacy trickle budget; scroll/dir/depth always use <see cref="PagesPerLight"/>.</summary>
+        /// <summary>Legacy trickle budget. Full rebuilds use <see cref="PagesPerLight"/>; scroll remaps trickle.</summary>
         public const int PageBudget = 2;
         public const float Level0Half = 32f;
         /// <summary>Bump when clipmap page sizing / coverage rules change so lights rebuild.</summary>

@@ -8,6 +8,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Emit;
 using Virtual3D.Core;
 using Virtual3D.UI;
+using VirtualEngine.Resonance;
 
 namespace Virtual3D.Scripting
 {
@@ -91,6 +92,12 @@ namespace Virtual3D.Scripting
         public void Update()
         {
             if (!_initialized || string.IsNullOrEmpty(_scriptsDirectory))
+                return;
+
+            // Full-tree GetFiles + GetLastWriteTimeUtc is ~tens of ms on NegativePlus. Two
+            // independent 2s scanners (C# + Resonance) phase to ~1 Hz during play and hitch
+            // the present thread — looks like a one-frame rewind while translating.
+            if (ProjectInfo.IsPlaySession)
                 return;
 
             // Init often runs before CurrentUI is assigned — show any deferred failure now.
@@ -434,7 +441,7 @@ namespace Virtual3D.Scripting
                 try { rel = Path.GetRelativePath(_scriptsDirectory, file); }
                 catch { rel = file; }
                 string tag = IsEditorOnlyScript(file) ? " [editor]" : "";
-                EngineDiagnostics.Print($"  - {rel}{tag}");
+                EngineDiagnostics.LogVerbose($"  - {rel}{tag}");
             }
 
             List<SyntaxTree> syntaxTrees = new List<SyntaxTree>(files.Length)
@@ -530,6 +537,23 @@ namespace Virtual3D.Scripting
                     ms.Seek(0, SeekOrigin.Begin);
                     _currentScriptAssembly = Assembly.Load(ms.ToArray());
                     _materialTypeCache.Clear();
+
+                    // Bare RL names (PlayerBag.Tick) resolve via CLR catalog — must index this load.
+                    // Static entry: ScriptManager often compiles before ResonanceSession.BindProject.
+                    try
+                    {
+                        ResonanceClrTypeResolver.ReindexScriptAssembly(_currentScriptAssembly);
+                        var bagType = _currentScriptAssembly.GetType("PlayerBag")
+                            ?? _currentScriptAssembly.GetTypes().FirstOrDefault(t => t.Name == "PlayerBag");
+                        if (bagType == null)
+                            EngineDiagnostics.PrintError("[ScriptManager] Compiled assembly has no PlayerBag — RL PlayerBag.Tick will fail.");
+                        else
+                            ResonanceClrTypeResolver.RegisterType(bagType);
+                    }
+                    catch (Exception ex)
+                    {
+                        EngineDiagnostics.PrintError($"[ScriptManager] CLR catalog reindex failed: {ex.Message}");
+                    }
 
                     var types = _currentScriptAssembly.GetTypes();
                     EngineDiagnostics.Print(
@@ -633,7 +657,9 @@ namespace Virtual3D.Scripting
 
             if (normalized.Contains("/assets/Materials/", StringComparison.OrdinalIgnoreCase) ||
                 normalized.Contains("/temp/", StringComparison.OrdinalIgnoreCase) ||
-                normalized.Contains("/New folder/", StringComparison.OrdinalIgnoreCase))
+                normalized.Contains("/New folder/", StringComparison.OrdinalIgnoreCase) ||
+                normalized.Contains("/dorment/", StringComparison.OrdinalIgnoreCase) ||
+                normalized.StartsWith("dorment/", StringComparison.OrdinalIgnoreCase))
                 return true;
 
             string fileName = normalized.Contains('/') ? normalized[(normalized.LastIndexOf('/') + 1)..] : normalized;
@@ -773,7 +799,7 @@ namespace Virtual3D.Scripting
 
             if (!typeof(World.GameScriptObject).IsAssignableFrom(type))
             {
-                Console.WriteLine($"[ScriptManager] Type {className} is not assignable to GameScriptObject.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ScriptManager] Type {className} is not assignable to GameScriptObject.");
                 return null;
             }
 
@@ -989,7 +1015,7 @@ namespace Virtual3D.Scripting
             if (string.IsNullOrEmpty(stateRel))
                 return null;
 
-            Console.WriteLine($"[ScriptManager] Retrying state '{className}' with full project compile ({stateRel})...");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ScriptManager] Retrying state '{className}' with full project compile ({stateRel})...");
             var files = CollectGameCompileFiles(projectDir, stateRel, Array.Empty<string>());
             if (files.Count == 0)
                 return null;

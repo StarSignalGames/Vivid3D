@@ -13,7 +13,7 @@ namespace Virtual3D.Core
     public static class SkeletalSkinningProfiler
     {
         /// <summary>When false, all hooks are no-ops.</summary>
-        public static bool Enabled { get; set; } = true;
+        public static bool Enabled { get; set; } = false;
 
         public const double FlushIntervalSeconds = 5.0;
 

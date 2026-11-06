@@ -740,7 +740,10 @@ namespace Virtual3D.UI
         {
             if (control.Parent != null) return;
             control.OwnerUI = this;
-            Roots.Add(control);
+            // A control already on Roots (e.g. added with its .ui collection) must not be added again,
+            // or it renders twice per frame.
+            if (!Roots.Contains(control))
+                Roots.Add(control);
         }
 
         public void AddCollection(UICollection collection)
@@ -927,7 +930,7 @@ namespace Virtual3D.UI
             OpenTK.Mathematics.Vector2? previewSize = null,
             OpenTK.Mathematics.Vector2? cursorAnchor = null)
         {
-            Console.WriteLine($"[GameUI] StartDrag: {data?.GetType().Name} from {source?.GetType().Name}");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameUI] StartDrag: {data?.GetType().Name} from {source?.GetType().Name}");
             DragData = data;
             DragSource = source;
             DragDropTarget = null;
@@ -954,7 +957,7 @@ namespace Virtual3D.UI
 
         public static void EndDrag()
         {
-            Console.WriteLine("[GameUI] EndDrag called.");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[GameUI] EndDrag called.");
             DragPreviewManager.Stop();
             DragData = null;
             DragSource = null;
@@ -966,7 +969,7 @@ namespace Virtual3D.UI
 
         public static void ClearStatics()
         {
-            Console.WriteLine("[GameUI] Clearing all static input/drag states.");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[GameUI] Clearing all static input/drag states.");
             DragPreviewManager.Stop();
             MouseLockedControl = null;
             ActiveContextMenu = null;
@@ -982,7 +985,7 @@ namespace Virtual3D.UI
 
         public void ResetAllControls()
         {
-            Console.WriteLine("[GameUI] Systemic UI Interaction Reset started.");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[GameUI] Systemic UI Interaction Reset started.");
             foreach (var root in Roots) root.ResetInteractionState();
             foreach (var root in EditorRoots) root.ResetInteractionState();
             foreach (var root in Overlays) root.ResetInteractionState();
@@ -1140,7 +1143,7 @@ namespace Virtual3D.UI
 
                 if (!isInteractable || MouseLockedControl.OwnerUI == null)
                 {
-                    // Console.WriteLine($"[GameUI] Global clearing of stale MouseLockedControl: {MouseLockedControl.GetType().Name} (Hidden/Disabled or Orphaned)");
+                    // global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameUI] Global clearing of stale MouseLockedControl: {MouseLockedControl.GetType().Name} (Hidden/Disabled or Orphaned)");
                     MouseLockedControl = null;
                 }
                 else if (MouseLockedControl.OwnerUI == this)
@@ -1292,6 +1295,8 @@ namespace Virtual3D.UI
             if (raiseFrameDefer)
                 FrameDefer.Run(FramePhase.BeforeUiPresent);
 
+            // Solid rectangles borrow the UI font's atlas (see Draw2D.SetUiAtlas) so they batch with text.
+            renderer.SetUiAtlas(CurrentFont);
             UIControl.BeginRenderPass();
             bool guiMsaa = GuiMsaaPass.TryBegin(renderer, this);
             try
@@ -1716,7 +1721,7 @@ namespace Virtual3D.UI
                     UIControl target = DragDropTarget;
                     try
                     {
-                        Console.WriteLine($"[GameUI] DROP FALLBACK on {target.GetType().Name} ({target.Name})");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[GameUI] DROP FALLBACK on {target.GetType().Name} ({target.Name})");
                         target.OnDrop(data);
                         DragDropHandled = true;
                     }
@@ -1729,7 +1734,7 @@ namespace Virtual3D.UI
                 else if (!DragDropHandled && DragData is DragContent)
                 {
                     // No sticky target claimed — end without applying (don't leave a stuck ghost).
-                    Console.WriteLine("[GameUI] DragContent release with no DragDropTarget — cancelling drag.");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[GameUI] DragContent release with no DragDropTarget — cancelling drag.");
                     EndDrag();
                 }
                 else

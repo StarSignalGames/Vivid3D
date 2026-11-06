@@ -205,6 +205,64 @@ public sealed class RlClassType
     public List<Ast.FieldDecl> Fields { get; } = new();
     public Dictionary<string, Ast.PropertyDecl> Properties { get; } = new(StringComparer.Ordinal);
 
+    RlFieldLayout? _layout;
+    int _layoutFieldCount = -1;
+    RlFieldLayout? _layoutBase;
+
+    /// <summary>
+    /// Slot layout for declared instance fields. Inherited fields come first, so a base method's slot
+    /// index is valid on every subclass instance. Redeclared names reuse the base slot. A new layout
+    /// object is made whenever the field list or the base layout changes; objects keep the layout they
+    /// were built with, so a stale index can never reach another object's slot.
+    /// </summary>
+    public RlFieldLayout FieldLayout
+    {
+        get
+        {
+            var baseLayout = BaseType?.FieldLayout;
+            if (_layout == null || _layoutFieldCount != Fields.Count || !ReferenceEquals(_layoutBase, baseLayout))
+            {
+                _layout = RlFieldLayout.Build(baseLayout, Fields);
+                _layoutFieldCount = Fields.Count;
+                _layoutBase = baseLayout;
+            }
+            return _layout;
+        }
+    }
+
+    /// <summary>Construction plan owned by the interpreter (instance field initialisation order and slots).</summary>
+    public object? ConstructPlanCache { get; set; }
+
+    private RlFieldLayout? _xyzLayout;
+    private int[]? _xyzSlots;
+
+    /// <summary>Slot indices of x, y, z, w in this class's field layout (-1 when absent). Cached per layout.</summary>
+    public int[] XyzSlots
+    {
+        get
+        {
+            var layout = FieldLayout;
+            if (_xyzSlots == null || !ReferenceEquals(_xyzLayout, layout))
+            {
+                _xyzSlots = new[]
+                {
+                    layout.Index.TryGetValue("x", out int sx) ? sx : -1,
+                    layout.Index.TryGetValue("y", out int sy) ? sy : -1,
+                    layout.Index.TryGetValue("z", out int sz) ? sz : -1,
+                    layout.Index.TryGetValue("w", out int sw) ? sw : -1,
+                };
+                _xyzLayout = layout;
+            }
+            return _xyzSlots;
+        }
+    }
+
+    public IReadOnlyList<string> FieldSlotNames => FieldLayout.Names;
+
+    public IReadOnlyDictionary<string, int> FieldSlotIndex => FieldLayout.Index;
+
+    public int FieldSlotCount => FieldLayout.Names.Length;
+
     /// <summary>AST→CLR compiled methods (name, arity) → delegate. Preferred over the interpreter.</summary>
     public Dictionary<(string Name, int Arity), Compile.RlCompiledMethod> CompiledMethods { get; } =
         new();
@@ -217,8 +275,18 @@ public sealed class RlClassType
     /// <summary>Scratch receiver for type-level (static-style) RL methods such as <c>Matrix4.CreateFromQuaternion</c>.</summary>
     public RlObject TypeScratch => _typeScratch ??= new RlObject(this);
 
-    public bool TryGetCompiled(string name, int arity, out Compile.RlCompiledMethod method) =>
-        CompiledMethods.TryGetValue((name, arity), out method!);
+    /// <summary>Compiled method on this type or an RL base (prefer most-derived).</summary>
+    public bool TryGetCompiled(string name, int arity, out Compile.RlCompiledMethod method)
+    {
+        for (var t = this; t != null; t = t.BaseType)
+        {
+            if (t.CompiledMethods.TryGetValue((name, arity), out method!))
+                return true;
+        }
+
+        method = null!;
+        return false;
+    }
 
     public bool IsInstanceOf(RlClassType? other)
     {
@@ -231,13 +299,74 @@ public sealed class RlClassType
 
 public sealed class RlObject
 {
+    /// <summary>
+    /// Struct values only: set when the value is held by more than one local (copy-on-write). A write through a
+    /// shared value first clones it, so the other holders keep their value.
+    /// </summary>
+    public bool Shared { get; set; }
+
     public RlObject(RlClassType type)
     {
         Type = type;
+        Fields = new RlFieldTable(type.FieldLayout);
     }
 
     public RlClassType Type { get; }
-    public Dictionary<string, RlValue> Fields { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Field storage: declared fields in slots, see <see cref="RlFieldTable"/>.</summary>
+    public RlFieldTable Fields { get; }
+
+    // Field access API. All reads and writes of script fields should go through these methods,
+    // so the storage can change (for example to an emitted value type for structs) in one place.
+
+    /// <summary>
+    /// Emitted value-type storage for a numeric <c>struct</c> (see <see cref="RlStructLayout"/>).
+    /// Null for ordinary objects, which keep their fields in <see cref="Fields"/>.
+    /// </summary>
+    public object? Payload { get; set; }
+    public RlStructInfo? PayloadInfo { get; set; }
+
+    /// <summary>Value of a field, or null when the object has no such field.</summary>
+    public RlValue GetField(string name) =>
+        TryGetField(name, out var v) ? v : RlValue.Null;
+
+    public bool TryGetField(string name, out RlValue value)
+    {
+        if (Payload != null)
+            return RlStructLayout.TryGetPayloadField(Payload, PayloadInfo!, name, out value);
+        return Fields.TryGetValue(name, out value);
+    }
+
+    public bool HasField(string name)
+    {
+        if (Payload != null)
+            return PayloadInfo!.HasField(name);
+        return Fields.ContainsKey(name);
+    }
+
+    /// <summary>Stores a field value. Does not copy structs; callers decide value semantics.</summary>
+    public void SetField(string name, RlValue value)
+    {
+        if (Payload != null)
+        {
+            RlStructLayout.SetPayloadField(Payload, PayloadInfo!, name, value);
+            return;
+        }
+        Fields[name] = value;
+    }
+
+    public IEnumerable<KeyValuePair<string, RlValue>> EnumerateFields()
+    {
+        if (Payload == null)
+            return Fields;
+        var list = new List<KeyValuePair<string, RlValue>>(PayloadInfo!.FieldNames.Length);
+        foreach (var name in PayloadInfo.FieldNames)
+        {
+            RlStructLayout.TryGetPayloadField(Payload, PayloadInfo, name, out var v);
+            list.Add(new KeyValuePair<string, RlValue>(name, v));
+        }
+        return list;
+    }
 
     /// <summary>
     /// Optional C# host (e.g. GraphNode / NodeComponent). Member get/set/call fall through

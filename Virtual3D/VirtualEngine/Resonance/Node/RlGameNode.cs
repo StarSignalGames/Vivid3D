@@ -180,7 +180,56 @@ public class RlGameNode : GameNode
     public override void Update(float dt)
     {
         base.Update(dt);
-        if (IsPlaying)
+        // Same gate as GraphNode.Update: a hidden or deactivated node must not keep running its script.
+        if (IsPlaying && GraphNode.IsEffectivelyVisible(this) && GraphNode.IsEffectivelyUpdateEnabled(this))
             CallRl("OnUpdate", syncProps: false, dt);
+        if (RlProfiling.Enabled) ExceptionWatch.Tick();
     }
 }
+
+// Temporary diagnostics: counts first-chance exceptions and prints the top types about every 2 seconds of play.
+internal static class ExceptionWatch
+{
+    static readonly object Gate = new();
+    static readonly Dictionary<string, int> Counts = new();
+    static int _total;
+    static long _lastPrintTicks;
+    static bool _installed;
+
+    static void Install()
+    {
+        _installed = true;
+        _lastPrintTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+        AppDomain.CurrentDomain.FirstChanceException += (_, e) =>
+        {
+            lock (Gate)
+            {
+                _total++;
+                string msg = e.Exception.Message;
+                if (msg.Length > 90) msg = msg[..90];
+                string key = e.Exception.GetType().Name + ": " + msg;
+                Counts.TryGetValue(key, out int n);
+                Counts[key] = n + 1;
+            }
+        };
+    }
+
+    public static void Tick()
+    {
+        if (!_installed) Install();
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if ((now - _lastPrintTicks) < 2 * System.Diagnostics.Stopwatch.Frequency)
+            return;
+        lock (Gate)
+        {
+            _lastPrintTicks = now;
+            var sb = new System.Text.StringBuilder($"[Exceptions] last 2s: {_total} first-chance");
+            foreach (var kv in Counts.OrderByDescending(k => k.Value).Take(4))
+                sb.Append($" | {kv.Value}x {kv.Key}");
+            EngineDiagnostics.Print(sb.ToString());
+            _total = 0;
+            Counts.Clear();
+        }
+    }
+}
+

@@ -310,7 +310,7 @@ namespace Virtual3D.Core
                 Current._lastBuildFolder = string.IsNullOrWhiteSpace(dto.LastBuildFolder)
                     ? null
                     : dto.LastBuildFolder.Trim();
-                Console.WriteLine($"[ProjectSettings] Loaded GameGlobal={Current._gameGlobalClass ?? "(none)"}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ProjectSettings] Loaded GameGlobal={Current._gameGlobalClass ?? "(none)"}");
             }
             catch (Exception ex)
             {

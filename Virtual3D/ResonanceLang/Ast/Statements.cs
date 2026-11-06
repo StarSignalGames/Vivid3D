@@ -37,6 +37,21 @@ public sealed class ForeachStmt : Stmt
     public IReadOnlyList<Stmt> Body { get; }
 }
 
+/// <summary>
+/// <c>while condition … end</c> — condition re-checked each iteration.
+/// </summary>
+public sealed class WhileStmt : Stmt
+{
+    public WhileStmt(Expr condition, IReadOnlyList<Stmt> body, SourceSpan span) : base(span)
+    {
+        Condition = condition;
+        Body = body;
+    }
+
+    public Expr Condition { get; }
+    public IReadOnlyList<Stmt> Body { get; }
+}
+
 public sealed class ReturnStmt : Stmt
 {
     public ReturnStmt(Expr? value, SourceSpan span) : base(span)

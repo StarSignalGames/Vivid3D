@@ -474,6 +474,10 @@ namespace Virtual3D.Core
             if (graph == null || string.IsNullOrWhiteSpace(stableId))
                 return null;
 
+            // Prefer O(1) index when GameGraph has one (avoids NYBridge full DFS on every resolve).
+            if (graph.TryFindByStableId(stableId, out var indexed))
+                return indexed;
+
             GraphNode? Walk(GraphNode node)
             {
                 if (string.Equals(node.StableId, stableId, StringComparison.OrdinalIgnoreCase))
@@ -609,7 +613,7 @@ namespace Virtual3D.Core
                                 }
                                 else if (interaction != null)
                                 {
-                                    Console.WriteLine($"[SceneSerializer] Deferred interaction ref '{def.Path}' type mismatch for {def.Property.Name} ({def.Property.PropertyType.Name}).");
+                                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneSerializer] Deferred interaction ref '{def.Path}' type mismatch for {def.Property.Name} ({def.Property.PropertyType.Name}).");
                                 }
                                 else
                                 {
@@ -622,7 +626,7 @@ namespace Virtual3D.Core
                             }
                             else
                             {
-                                Console.WriteLine($"[SceneSerializer] Deferred interaction ref unresolved: '{def.Path}'");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneSerializer] Deferred interaction ref unresolved: '{def.Path}'");
                             }
                         }
                     }
@@ -645,12 +649,12 @@ namespace Virtual3D.Core
                                 }
                                 else if (comp != null)
                                 {
-                                    Console.WriteLine($"[SceneSerializer] Deferred component ref '{def.Path}' type mismatch for {def.Property.Name} ({def.Property.PropertyType.Name}).");
+                                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneSerializer] Deferred component ref '{def.Path}' type mismatch for {def.Property.Name} ({def.Property.PropertyType.Name}).");
                                 }
                             }
                             else
                             {
-                                Console.WriteLine($"[SceneSerializer] Deferred component ref unresolved: '{def.Path}'");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneSerializer] Deferred component ref unresolved: '{def.Path}'");
                             }
                         }
                     }
@@ -665,12 +669,12 @@ namespace Virtual3D.Core
                             }
                             else
                             {
-                                Console.WriteLine($"[SceneSerializer] Deferred node ref '{def.Path}' type mismatch for {def.Property.Name} ({def.Property.PropertyType.Name}).");
+                                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneSerializer] Deferred node ref '{def.Path}' type mismatch for {def.Property.Name} ({def.Property.PropertyType.Name}).");
                             }
                         }
                         else
                         {
-                            Console.WriteLine($"[SceneSerializer] Deferred node ref unresolved: '{def.Path}' (byId={def.IsByStableId})");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneSerializer] Deferred node ref unresolved: '{def.Path}' (byId={def.IsByStableId})");
                         }
                     }
                 }
@@ -1016,7 +1020,7 @@ namespace Virtual3D.Core
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[SceneSerializer] PostProcess property '{kv.Key}' on {type.Name}: {ex.Message}");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneSerializer] PostProcess property '{kv.Key}' on {type.Name}: {ex.Message}");
                 }
             }
         }
@@ -1474,7 +1478,7 @@ namespace Virtual3D.Core
                 if (!string.IsNullOrEmpty(dir))
                     Directory.CreateDirectory(dir);
                 File.WriteAllText(absolutePath, json);
-                Console.WriteLine($"[SceneSerializer] Saved scene successfully to: {absolutePath}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneSerializer] Saved scene successfully to: {absolutePath}");
             }
             catch (Exception ex)
             {
@@ -1528,7 +1532,7 @@ namespace Virtual3D.Core
                 if (!string.IsNullOrEmpty(dir))
                     Directory.CreateDirectory(dir);
                 File.WriteAllText(filePath, JsonSerializer.Serialize(data, options));
-                Console.WriteLine($"[SceneSerializer] Saved node '{node.Name}' to: {filePath}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneSerializer] Saved node '{node.Name}' to: {filePath}");
             }
             catch (Exception ex)
             {
@@ -2019,7 +2023,7 @@ namespace Virtual3D.Core
                     try { VulkanRTManager.Current?.SoftResetForPlayRestore(); }
                     catch (Exception ex)
                     {
-                        Console.WriteLine($"[SceneSerializer] SoftResetForPlayRestore: {ex.Message}");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneSerializer] SoftResetForPlayRestore: {ex.Message}");
                     }
                 }
                 else if (options?.GraphOnly != true)
@@ -2094,7 +2098,7 @@ namespace Virtual3D.Core
                         try { GameRenderer.OnSceneRenderSettingsApplied?.Invoke(); }
                         catch (Exception ex)
                         {
-                            Console.WriteLine($"[SceneSerializer] OnSceneRenderSettingsApplied: {ex.Message}");
+                            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneSerializer] OnSceneRenderSettingsApplied: {ex.Message}");
                         }
                     }
                 }
@@ -2103,14 +2107,14 @@ namespace Virtual3D.Core
                 if (!string.IsNullOrEmpty(navigationPath))
                 {
                     if (!ResourceManager.LoadNavigation(graph, navigationPath))
-                        Console.WriteLine($"[SceneSerializer] Navigation not applied from: {navigationPath}");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneSerializer] Navigation not applied from: {navigationPath}");
                 }
                 else if (!IsSceneFile(filePath))
                 {
-                    Console.WriteLine("[SceneSerializer] Save load has no navigation path (Q pathfinding needs the scene .navigation sidecar).");
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[SceneSerializer] Save load has no navigation path (Q pathfinding needs the scene .navigation sidecar).");
                 }
 
-                Console.WriteLine($"[SceneSerializer] Loaded scene successfully from: {filePath}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneSerializer] Loaded scene successfully from: {filePath}");
                 try
                 {
                     string hint = !string.IsNullOrEmpty(scene.SceneName)
@@ -2141,7 +2145,7 @@ namespace Virtual3D.Core
             {
                 _deferredReferences.Clear();
                 _currentSceneDirectory = null;
-                Console.WriteLine($"[SceneSerializer] Out of memory loading scene: {ex.Message}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneSerializer] Out of memory loading scene: {ex.Message}");
                 MemoryPressure.NotifyExhausted($"System RAM exhausted while loading the scene. {ex.Message}");
                 return null;
             }
@@ -2149,7 +2153,7 @@ namespace Virtual3D.Core
             {
                 _deferredReferences.Clear();
                 _currentSceneDirectory = null;
-                Console.WriteLine($"[SceneSerializer] GPU out of memory loading scene: {ex.Message}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneSerializer] GPU out of memory loading scene: {ex.Message}");
                 MemoryPressure.NotifyExhausted(ex.Message);
                 return null;
             }
@@ -3500,7 +3504,7 @@ namespace Virtual3D.Core
                     && !string.Equals(data.Type, nameof(GraphNode), StringComparison.OrdinalIgnoreCase)
                     && !string.Equals(data.Type, nameof(GameNode), StringComparison.OrdinalIgnoreCase))
                 {
-                    Console.WriteLine(
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                         $"[SceneSerializer] Node type '{data.Type}' unresolved — falling back to GraphNode. " +
                         "Custom OnInit/mesh paths will not run for this node.");
                 }
@@ -3518,7 +3522,7 @@ namespace Virtual3D.Core
                     && byName != typeof(GraphNode)
                     && byName != typeof(GameNode))
                 {
-                    Console.WriteLine(
+                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                         $"[SceneSerializer] Node '{data.Name}' was typed '{data.Type}' but matches script " +
                         $"{byName.Name} — restoring script type.");
                     nodeType = byName;
@@ -3956,6 +3960,37 @@ namespace Virtual3D.Core
 
                     default:
                         {
+                            // Prefer Resonance GameComponent when a matching .rl exists (e.g. UIComponent).
+                            try
+                            {
+                                var session = VirtualEngine.Resonance.ResonanceSession.Current;
+                                string className = data.Type;
+                                if (string.Equals(className, "RlGameComponent", StringComparison.OrdinalIgnoreCase) &&
+                                    data.Properties.TryGetValue("ClassName", out var cnObj) && cnObj != null)
+                                    className = cnObj is JsonElement cje2 ? (cje2.GetString() ?? className) : (cnObj.ToString() ?? className);
+
+                                if (!string.IsNullOrWhiteSpace(className) &&
+                                    session.TryFindScriptForClass(className, out var rlPath, out _) &&
+                                    session.IsRlClassOfKind(className, "GameComponent"))
+                                {
+                                    var rlComp = new RlGameComponent
+                                    {
+                                        ScriptPath = data.Properties.TryGetValue("ScriptPath", out var sp2) && sp2 != null
+                                            ? (sp2 is JsonElement spe2 ? spe2.GetString() ?? rlPath : sp2.ToString() ?? rlPath)
+                                            : rlPath,
+                                        ClassName = className,
+                                        IsEnabled = data.IsEnabled,
+                                        Name = className
+                                    };
+                                    global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneSerializer] RL component '{className}' ({Path.GetFileName(rlComp.ScriptPath)})");
+                                    return rlComp;
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                Console.WriteLine($"[SceneSerializer] RL component resolve failed for '{data.Type}': {ex.Message}");
+                            }
+
                             // Try to resolve the type dynamically via ScriptManager or reflection
                              Type? compType = Virtual3D.Scripting.ScriptManager.Instance.GetScriptType(data.Type);
                              if (compType == null)
@@ -4073,6 +4108,45 @@ namespace Virtual3D.Core
         {
             try
             {
+                // Prefer Resonance NodeInteraction when a matching .rl exists.
+                try
+                {
+                    var session = VirtualEngine.Resonance.ResonanceSession.Current;
+                    string className = data.Type;
+                    if (string.Equals(className, "RlNodeInteraction", StringComparison.OrdinalIgnoreCase) &&
+                        data.Properties.TryGetValue("ClassName", out var cn) && cn != null)
+                        className = cn is JsonElement cje ? (cje.GetString() ?? className) : (cn.ToString() ?? className);
+
+                    if (!string.IsNullOrWhiteSpace(className) &&
+                        session.TryFindScriptForClass(className, out var rlPath, out _) &&
+                        session.IsRlClassOfKind(className, "NodeInteraction"))
+                    {
+                        var rlIx = new RlNodeInteraction
+                        {
+                            ScriptPath = data.Properties.TryGetValue("ScriptPath", out var sp) && sp != null
+                                ? (sp is JsonElement spe ? spe.GetString() ?? rlPath : sp.ToString() ?? rlPath)
+                                : rlPath,
+                            ClassName = className,
+                            IsActive = data.IsEnabled,
+                            Name = className
+                        };
+                        if (data.Properties.TryGetValue("Name", out var nm) && nm != null)
+                        {
+                            string? ns = nm is JsonElement nje ? nje.GetString() : nm.ToString();
+                            if (!string.IsNullOrEmpty(ns))
+                                rlIx.Name = ns;
+                        }
+                        rlIx.ApplyScenePropertyBag(data.Properties);
+                        rlIx.EnsureBound();
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneSerializer] RL interaction '{className}' ({Path.GetFileName(rlIx.ScriptPath)})");
+                        return rlIx;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[SceneSerializer] RL interaction resolve failed for '{data.Type}': {ex.Message}");
+                }
+
                 Type? ixType = Virtual3D.Scripting.ScriptManager.Instance.GetScriptType(data.Type);
                 if (ixType == null)
                 {
@@ -4409,11 +4483,11 @@ namespace Virtual3D.Core
                     try { ResolveSharedModelForScene(path); }
                     catch (Exception ex)
                     {
-                        Console.WriteLine($"[SceneSerializer] Prewarm '{path}': {ex.Message}");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[SceneSerializer] Prewarm '{path}': {ex.Message}");
                     }
                 });
 
-            Console.WriteLine(
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose(
                 $"[SceneSerializer] Prewarmed {list.Count} unique model(s) in {sw.Elapsed.TotalMilliseconds:F0}ms");
         }
 

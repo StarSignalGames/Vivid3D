@@ -1,3 +1,54 @@
+03/11/2026 - Crate lid open: settle early-out so EulerRotation is not rewritten every frame (NYBridge HasMoved FPS cliff)
+03/11/2026 - Ladder climb: normalize BeginClimb owner (RlObject vs Host); seed CurrentInput/SecurityKeypad*; throttle UpdateInteraction throw logs
+03/11/2026 - Play: skip ScriptManager + Resonance disk scans (2s GetFiles/stamps → ~1 Hz present hitch / frame rewind)
+03/11/2026 - GpuVramMonitor: drop unsafe class (CS8652 async + preview memory rules); keep unsafe only on DXGI probe
+03/11/2026 - GpuVramMonitor: PDH NextValue off UI thread (FPS overlay ~1 Hz one-frame hitch while moving)
+03/11/2026 - Profiler: do not ClearData every 1s unless baseline/capture active (present-thread hitch)
+03/11/2026 - UiStable: copy Present→ring inside frame CB; ContinuWith only publishes (no one-time QueueSubmit vs Acquire)
+03/11/2026 - SceneView: never blit live SdrOutputTex (MainSdr DontCare flashed previous pose while moving)
+03/11/2026 - BVH cull: gate FrameCount%60 Console.WriteLine behind EnableConsoleProfiling (~1 Hz hitch)
+03/11/2026 - Play: serialize 3D kicks until prior UiStable ContinuWith finishes (prev-frame blit while moving)
+03/11/2026 - UiStable: only advance readIdx after successful copy (skipped one-time fence left stale pose)
+03/11/2026 - UiStable: 4-buffer ring (FIF+1) so ContinuWith copy cannot Undefined under in-flight Draw2D sample
+03/11/2026 - UiStable: publish only newest overlapped kick + Wait pinned slot (1-frame rewind blit, FSR off)
+03/11/2026 - FSR3: reset history + clamp deltaMs on frame-time spikes (1-frame “rewind” after hitch)
+03/11/2026 - VSM scroll: revert page-budget trickle (left bridge incomplete in FS); keep wider hysteresis + buffer reuse
+03/11/2026 - VSM clipmap scroll: wider hysteresis + amortized page budget; reuse remap/instance buffers (bridge run hitch)
+03/11/2026 - Bridge microstutters: cache FindPlayer/tag queries; Flux atlas upload no ToArray; 1 Flux install/frame; interactable cache
+03/11/2026 - RlNodeInteraction: never prop-sync on UpdateInteraction (NeedsNodeRefResolve DFS → ~40fps); GameGraph StableId O(1)
+03/11/2026 - RlScriptProperties: do not Push null Vec2/3/4 over RL field initializers (Crate OpenEulerDegrees.length)
+03/11/2026 - RlNodeInteraction: skip prop Push/Pull + StableId DFS on UpdateInteraction hot path (bridge microstutters)
+03/11/2026 - RlScriptProperties: Pull NodeRefs from proxy Host; do not Push null over live Ensure* assignments
+03/11/2026 - HudRadar: silhouette→atlas single DrawRect (NYBridge wireframe mess / 10fps)
+03/11/2026 - HudRadar: nearby bake + XZ grid + DrawLinesBatched (NYBridge empty/slow)
+03/11/2026 - HudRadar: C# wall cache + culled DrawLineRaw (RL list round-trip left radar blank)
+03/11/2026 - DrawLinesBatched: immediate vert emit after transform flush (radar walls were empty)
+03/11/2026 - Draw2D.DrawLinesBatched: N wall lines → 1 command/GPU batch (HudRadar)
+03/11/2026 - HudRadar wall atlas (1 DrawRect/frame); PlayerMenu Tab toggle closes overlay
+03/11/2026 - PlayMusic stops cine beds (no stacked opening+gameplay music); HudRadar walls drawn in C# (post-cine 5fps)
+03/11/2026 - GameMusic: StartPlayback on main/OpenAL thread (cine+ThemeMusic were silent after async decode); RL string ToUpperInvariant
+03/11/2026 - Play: clear IsAudioScrubbing on StartPlay/Cine.Play; PlayMusic Resume+log; OpeningFull music persists (StopAtEndOfCine false)
+03/11/2026 - RlCustomEvent: honor WaitUntilComplete=false from RL Execute (AddQuest no longer blocks PlayMusic)
+03/11/2026 - RL: untyped *Node fields → NodeRef (Crate TopNode); CallStatic falls back to RL twin (QuestObjectiveTarget/GameNotify)
+03/11/2026 - RL ScriptPropsJson: accept string numbers/bools in float+Vec props (scene bags)
+03/11/2026 - Flux LOD: max 2 parallel cooks (queue rest) — NYBridge no longer floods status bar/thread pool on show
+03/11/2026 - ToRl/ToRlArg: RlList stays List through InvokeRl (QuestListScroll.Bind foreach)
+03/11/2026 - AOT: this.InitScreen / base.OnInit use RL inheritance (not Host-only) after late BaseType relink
+03/11/2026 - RlUIControl ToRl returns live RL instance (not GameNode proxy); OnUpdate skips when hidden; inventory layout on render
+03/11/2026 - Scene/play hitch: no full-project re-AOT on catalog; TryCreateInstance loads bases only; ui/ → Code/ui/ for gamehud.ui
+03/11/2026 - RL inherit relink + catalog load before Construct (PMInventory OnRender); host→RL no CLR bounce (Tab SO); TryGetCompiled walks bases; full project AOT after catalog
+03/11/2026 - Sequence.Add/Clear via HostBridge Source (UICollection foreach + ui.Add); GameHud AddUI iterable again
+03/11/2026 - ToRl: UICollection stays host (not Sequence) so OnBuild ui.Add works (PlayerMenu Tab)
+03/11/2026 - ToRl: pass through RlObject (Bag.Clear); PlayerMenu static Background*; TypeScratch after CLR miss
+03/11/2026 - RlFpsController: auto-attach UIComponent.rl when player Components empty (Tab/Esc play menus)
+03/11/2026 - Resonance: parse failures no longer reuse prior-file spans; failed .rl cached (no per-frame reload spam)
+03/11/2026 - AOT: local.method (list.add) not routed as CLR static; PlayerBag catalog RegisterType + AppDomain resolve
+03/11/2026 - PlayerBag.Tick null: AOT CallStaticByName/GetStaticByName + AppDomain catalog fallback; bind AotServices on Call
+03/11/2026 - PlayerBag.Tick null: reindex Roslyn script assembly into CLR catalog; Prefer newest script types
+03/11/2026 - RL load O(n²) AOT: compile only classes from the loaded .rl (not every class on each Load)
+03/11/2026 - Resonance parse errors name the .rl file + diagnostics; mut ui / is-Type bind no longer footguns
+03/11/2026 - Resonance AOT: ui…end lowered via Interpreter trampoline — EditorWindow Build works again after IL switch
+03/11/2026 - HostBridge: RlObject is convertible — SetComputeWriteUnpack / SetMeshFromComputeWrite register (WaveDemo OnPlay)
 02/11/2026 - SetMeshVertexPositions: UpsertGlobalMeshGeometryAll so play ECS atlas shows deformed verts (Upsert alone was overlay-only)
 02/11/2026 - GClass GLSL: helper params (waveY x/z/t) no longer rewritten as pc.* — SPIR-V compile works; Wave mesh animates
 02/11/2026 - Resonance AOT: GProcess not lowered (index Null); nested try unusedRet; GetMember throws for duck-typed Maths; enums/modules/properties via GetNamedMember

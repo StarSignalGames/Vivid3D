@@ -167,15 +167,18 @@ float SoftShadowPointCubePcss(
         / shadowFar;
 
     int centerFace = SoftShadowCubeFaceAxis(dir);
+    // Taps that cross onto another cube face cannot be compared against this face's depth.
+    // Counting them as lit left a bright seam along shadow edges that touch a face boundary.
+    // They take the center point's visibility instead: no false umbra, no false light.
+    float centerVis = SoftShadowCompareCube(shadowMap, shadowMapStatic, useStatic, dir, zReceiverCenter);
     float phi = SoftShadowIgn(gl_FragCoord.xy) * 6.28318530718;
     float lit = 0.0;
     float weight = 0.0;
     for (int i = 0; i < taps; i++) {
         vec2 o = SoftShadowVogel(i, taps, phi) * angularRadius;
         vec3 tapDir = normalize(dir + tangent * o.x + bitangent * o.y);
-        // Crossing a cube face samples another depth projection → false umbra.
         if (SoftShadowCubeFaceAxis(tapDir) != centerFace) {
-            lit += 1.0;
+            lit += centerVis;
             weight += 1.0;
             continue;
         }

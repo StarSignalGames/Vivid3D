@@ -21,6 +21,12 @@ namespace Virtual3D.Audio
 
         public static bool IsInitialized { get; private set; } = false;
 
+        /// <summary>Managed thread id that called <see cref="InitAudio"/> (OpenAL context owner).</summary>
+        public static int MainThreadId { get; private set; } = -1;
+
+        public static bool IsMainThread =>
+            MainThreadId < 0 || Environment.CurrentManagedThreadId == MainThreadId;
+
         /// <summary>
         /// Last listener world position pushed to OpenAL (camera or cinematic camera track).
         /// Used by <see cref="Channel"/> for distance-based 3D volume.
@@ -77,14 +83,15 @@ namespace Virtual3D.Audio
                 }
 
                 _alc.MakeContextCurrent(_context);
-                
+                MainThreadId = Environment.CurrentManagedThreadId;
+
                 // Initialize EFX extension using the standard retrieval method
                 if (_alc.IsExtensionPresent(_device, "ALC_EXT_EFX"))
                 {
                     if (_al.TryGetExtension(out EffectExtension? efx))
                     {
                         EFX = efx;
-                        Console.WriteLine("[GameAudio] OpenAL EFX (Effects Extension) supported and initialized.");
+                        global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[GameAudio] OpenAL EFX (Effects Extension) supported and initialized.");
                     }
                 }
                 else
@@ -94,8 +101,9 @@ namespace Virtual3D.Audio
 
                 CheckError("Init");
                 IsInitialized = true;
-                
-                Console.WriteLine("[GameAudio] Bespoke OpenAL system initialized successfully.");
+
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[GameAudio] Bespoke OpenAL system initialized successfully.");
+
             }
             catch (Exception ex)
             {
@@ -111,6 +119,14 @@ namespace Virtual3D.Audio
             {
                 Console.WriteLine($"[OpenAL Error] {label}: {error}");
             }
+        }
+
+        /// <summary>Re-bind the process OpenAL context to this thread before GenSource / buffer ops.</summary>
+        public static unsafe void EnsureContextCurrent()
+        {
+            if (!IsInitialized || _alc == null || _context == null)
+                return;
+            _alc.MakeContextCurrent(_context);
         }
 
         /// <summary>
@@ -392,7 +408,7 @@ namespace Virtual3D.Audio
             }
 
             IsInitialized = false;
-            Console.WriteLine("[GameAudio] OpenAL system shut down.");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[GameAudio] OpenAL system shut down.");
         }
     }
 }

@@ -4,7 +4,9 @@ using System.Globalization;
 using System.Reflection;
 using OpenTK.Mathematics;
 using ResonanceLang;
+using ResonanceLang.Compile;
 using ResonanceLang.Runtime;
+using Virtual3D.UI;
 using Virtual3D.World;
 
 namespace VirtualEngine.Resonance;
@@ -49,8 +51,18 @@ public sealed class CsReflectBridge : IRlHostBridge
         "GameComponent" => typeof(GameComponent),
         "NodeInteraction" => typeof(NodeInteraction),
         "GraphNode" => typeof(GraphNode),
+        "HudBase" => typeof(HudBase),
+        "UIControl" => typeof(UIControl),
+        "InGameUI" => typeof(InGameUI),
+        "GameGlobal" => typeof(GameGlobal),
+        "CustomEvent" => typeof(CustomEvent),
+        "State" => typeof(Virtual3D.States.State),
+        "GameState" => typeof(Virtual3D.States.GameState),
         _ => null
     };
+
+    /// <summary>Box a CLR value the way host member reads do (Vec*, enums, opaque objects).</summary>
+    public RlValue Export(object? value) => ToRl(value);
 
     public bool TryGetStatic(Type clrType, string name, out RlValue value)
     {
@@ -121,6 +133,78 @@ public sealed class CsReflectBridge : IRlHostBridge
         var members = GetStaticMembers(clrType);
         if (!members.Methods.TryGetValue(name, out var overloads) || overloads.Count == 0)
             return false;
+
+        return TryInvokeOverloads(null, overloads, args, out result);
+    }
+
+    /// <summary>
+    /// Static call from a compiled call site: caches the single exact-arity overload on the site, like
+    /// <see cref="TryInvokeSite"/> does for instance methods.
+    /// </summary>
+    public bool TryInvokeStaticSite(Type clrType, RlHostCallSite site, IReadOnlyList<RlValue> args, out RlValue result)
+    {
+        result = RlValue.Null;
+        if (clrType == null || string.IsNullOrEmpty(site.Name)) return false;
+
+        if (ReferenceEquals(site.HostType, clrType) && site.Cache is MethodInvoker variadic
+            && ArityApplies(variadic, args.Count) && (variadic.IsParamArray || variadic.ParamTypes.Length != args.Count))
+        {
+            var vt = variadic.TypedFor(args.Count, _rt);
+            if (vt != null && vt.KindsMatch(args) && vt.Invoke(null!, args) is { } tv)
+            {
+                result = tv;
+                return true;
+            }
+        }
+
+        if (ReferenceEquals(site.HostType, clrType) && site.Cache is MethodInvoker cached
+            && !cached.IsParamArray && cached.ParamTypes.Length == args.Count)
+        {
+            var typed = cached.TypedFor(args.Count, _rt);
+            if (typed != null && typed.KindsMatch(args) && typed.Invoke(null!, args) is { } tv)
+            {
+                // Exceptions are not caught here: the method already ran, and a retry would duplicate its side effects.
+                result = tv;
+                return true;
+            }
+
+            var buf = new object?[args.Count];
+            bool ok = true;
+            for (int i = 0; i < args.Count; i++)
+            {
+                if (!TryFromRl(args[i], cached.ParamTypes[i], out buf[i]!))
+                {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok)
+            {
+                // Exceptions are not caught here: the method already ran, and a retry would duplicate its side effects.
+                var raw = cached.Invoke(null!, buf);
+                result = cached.ReturnType == typeof(void) ? RlValue.Null : ToRl(raw);
+                return true;
+            }
+        }
+
+        var members = GetStaticMembers(clrType);
+        if (!members.Methods.TryGetValue(site.Name, out var overloads) || overloads.Count == 0)
+            return false;
+
+        MethodInvoker? unique = null;
+        int matches = 0;
+        for (int o = 0; o < overloads.Count; o++)
+        {
+            var inv = overloads[o];
+            if (!ArityApplies(inv, args.Count)) continue;
+            unique = inv;
+            matches++;
+        }
+        if (matches == 1 && unique != null)
+        {
+            site.HostType = clrType;
+            site.Cache = unique;
+        }
 
         return TryInvokeOverloads(null, overloads, args, out result);
     }
@@ -264,6 +348,70 @@ public sealed class CsReflectBridge : IRlHostBridge
         }
     }
 
+    /// <summary>
+    /// Property read from a compiled site: the resolved accessor is cached on the site, keyed by the host's type.
+    /// </summary>
+    public bool TryGetSite(object host, RlHostCallSite site, out RlValue value)
+    {
+        value = RlValue.Null;
+        if (host == null || string.IsNullOrEmpty(site.Name)) return false;
+
+        var hostType = host.GetType();
+        PropAccessor? prop;
+        if (ReferenceEquals(site.HostType, hostType) && site.Cache is PropAccessor cached && cached.Getter != null)
+        {
+            prop = cached;
+        }
+        else
+        {
+            var members = GetMembers(hostType);
+            if (!members.Properties.TryGetValue(site.Name, out prop) || prop.Getter == null)
+                return false;
+            site.HostType = hostType;
+            site.Cache = prop;
+        }
+
+        object? raw;
+        try { raw = prop.Getter!(host); }
+        catch { return false; }
+
+        value = ToRl(raw);
+        return true;
+    }
+
+    /// <summary>Property write from a compiled site, with the accessor cached on the site (see <see cref="TryGetSite"/>).</summary>
+    public bool TrySetSite(object host, RlHostCallSite site, RlValue value)
+    {
+        if (host == null || string.IsNullOrEmpty(site.Name)) return false;
+
+        var hostType = host.GetType();
+        PropAccessor prop;
+        if (ReferenceEquals(site.HostType, hostType) && site.Cache is PropAccessor cached && cached.Setter != null)
+        {
+            prop = cached;
+        }
+        else
+        {
+            var members = GetMembers(hostType);
+            if (!members.Properties.TryGetValue(site.Name, out prop) || prop.Setter == null || prop.PropertyType == null)
+                return false;
+            site.HostType = hostType;
+            site.Cache = prop;
+        }
+
+        if (!TryFromRl(value, prop.PropertyType!, out var clr))
+            return false;
+        try
+        {
+            prop.Setter!(host, clr);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public bool TryInvoke(object host, string name, IReadOnlyList<RlValue> args, out RlValue result)
     {
         result = RlValue.Null;
@@ -280,10 +428,12 @@ public sealed class CsReflectBridge : IRlHostBridge
     {
         result = RlValue.Null;
 
+        // Exact arity (non-params) first.
         for (int o = 0; o < overloads.Count; o++)
         {
             var inv = overloads[o];
-            if (inv.ParamTypes.Length != args.Count) continue;
+            if (inv.IsParamArray) continue;
+                if (inv.ParamTypes.Length != args.Count) continue;
             var buf = new object?[args.Count];
             bool ok = true;
             for (int i = 0; i < args.Count; i++)
@@ -295,6 +445,48 @@ public sealed class CsReflectBridge : IRlHostBridge
                 }
             }
             if (!ok) continue;
+            // Exceptions are not caught here: the method already ran, and a retry would duplicate its side effects.
+            var raw = inv.Invoke(host!, buf);
+            result = inv.ReturnType == typeof(void) ? RlValue.Null : ToRl(raw);
+            return true;
+        }
+
+        // `params` methods: pack trailing RL args into the final array parameter.
+        for (int o = 0; o < overloads.Count; o++)
+        {
+            var inv = overloads[o];
+            if (!inv.IsParamArray || inv.ParamTypes.Length == 0) continue;
+            int fixedCount = inv.ParamTypes.Length - 1;
+            if (args.Count < inv.RequiredCount) continue;
+            if (args.Count < fixedCount) continue;
+
+            var elemType = inv.ParamTypes[^1].GetElementType() ?? typeof(object);
+            var buf = new object?[inv.ParamTypes.Length];
+            bool ok = true;
+            for (int i = 0; i < fixedCount; i++)
+            {
+                if (!TryFromRl(args[i], inv.ParamTypes[i], out buf[i]!))
+                {
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok) continue;
+
+            int packLen = args.Count - fixedCount;
+            var packed = Array.CreateInstance(elemType, packLen);
+            for (int i = 0; i < packLen; i++)
+            {
+                if (!TryFromRl(args[fixedCount + i], elemType, out var el) || el == null && elemType.IsValueType)
+                {
+                    ok = false;
+                    break;
+                }
+                packed.SetValue(el, i);
+            }
+            if (!ok) continue;
+            buf[^1] = packed;
+
             try
             {
                 var raw = inv.Invoke(host!, buf);
@@ -307,6 +499,7 @@ public sealed class CsReflectBridge : IRlHostBridge
         for (int o = 0; o < overloads.Count; o++)
         {
             var inv = overloads[o];
+            if (inv.IsParamArray) continue;
             if (args.Count > inv.ParamTypes.Length) continue;
             if (args.Count < inv.RequiredCount) continue;
             var buf = new object?[inv.ParamTypes.Length];
@@ -483,6 +676,7 @@ public sealed class CsReflectBridge : IRlHostBridge
         var types = new Type[ps.Length];
         var defaults = new object?[ps.Length];
         int required = ps.Length;
+        bool paramArray = ps.Length > 0 && Attribute.IsDefined(ps[^1], typeof(ParamArrayAttribute));
         for (int i = 0; i < ps.Length; i++)
         {
             types[i] = ps[i].ParameterType;
@@ -492,6 +686,9 @@ public sealed class CsReflectBridge : IRlHostBridge
                 defaults[i] = ps[i].DefaultValue;
             }
         }
+        // `params T[]` — fixed prefix is required; the array itself may be empty.
+        if (paramArray && required == ps.Length)
+            required = ps.Length - 1;
 
         var method = m;
         return new MethodInvoker(
@@ -499,7 +696,127 @@ public sealed class CsReflectBridge : IRlHostBridge
             required,
             defaults,
             method.ReturnType,
-            (o, a) => method.Invoke(o, a));
+            LazyCompiledInvoke(method, ps),
+            paramArray,
+            method);
+    }
+
+    /// <summary>
+    /// Compiled call delegate built on first use (not at member-scan time, so large host types do not
+    /// compile hundreds of methods up front). Falls back to reflection if compilation fails.
+    /// </summary>
+    static Func<object, object?[], object?> LazyCompiledInvoke(MethodInfo method, ParameterInfo[] ps)
+    {
+        Func<object, object?[], object?>? compiled = null;
+        return (o, a) =>
+        {
+            compiled ??= CompileInvoke(method, ps);
+            return compiled(o, a);
+        };
+    }
+
+    static Func<object, object?[], object?> CompileInvoke(MethodInfo method, ParameterInfo[] ps)
+    {
+        try
+        {
+            var oP = System.Linq.Expressions.Expression.Parameter(typeof(object), "o");
+            var aP = System.Linq.Expressions.Expression.Parameter(typeof(object?[]), "a");
+            var callArgs = new System.Linq.Expressions.Expression[ps.Length];
+            for (int i = 0; i < ps.Length; i++)
+            {
+                callArgs[i] = System.Linq.Expressions.Expression.Convert(
+                    System.Linq.Expressions.Expression.ArrayIndex(aP, System.Linq.Expressions.Expression.Constant(i)),
+                    ps[i].ParameterType);
+            }
+            System.Linq.Expressions.Expression call = method.IsStatic
+                ? System.Linq.Expressions.Expression.Call(method, callArgs)
+                : System.Linq.Expressions.Expression.Call(
+                    System.Linq.Expressions.Expression.Convert(oP, method.DeclaringType!), method, callArgs);
+            System.Linq.Expressions.Expression body = method.ReturnType == typeof(void)
+                ? System.Linq.Expressions.Expression.Block(call, System.Linq.Expressions.Expression.Constant(null, typeof(object)))
+                : System.Linq.Expressions.Expression.Convert(call, typeof(object));
+            return System.Linq.Expressions.Expression
+                .Lambda<Func<object, object?[], object?>>(body, oP, aP)
+                .Compile();
+        }
+        catch
+        {
+            return (o, a) => method.Invoke(o, a);
+        }
+    }
+
+    /// <summary>
+    /// Host call from a compiled RL call site. Caches the single exact-arity overload for the host's
+    /// CLR type on the site; anything else goes through full overload resolution as before.
+    /// </summary>
+    public bool TryInvokeSite(object host, RlHostCallSite site, IReadOnlyList<RlValue> args, out RlValue result)
+    {
+        result = RlValue.Null;
+        if (host == null || string.IsNullOrEmpty(site.Name)) return false;
+
+        var hostType = host.GetType();
+        if (ReferenceEquals(site.HostType, hostType) && site.Cache is MethodInvoker variadic
+            && ArityApplies(variadic, args.Count) && (variadic.IsParamArray || variadic.ParamTypes.Length != args.Count))
+        {
+            var vt = variadic.TypedFor(args.Count, _rt);
+            if (vt != null && vt.KindsMatch(args) && vt.Invoke(host, args) is { } tv)
+            {
+                result = tv;
+                return true;
+            }
+        }
+
+        if (ReferenceEquals(site.HostType, hostType) && site.Cache is MethodInvoker cached
+            && !cached.IsParamArray && cached.ParamTypes.Length == args.Count)
+        {
+            var typed = cached.TypedFor(args.Count, _rt);
+            if (typed != null && typed.KindsMatch(args) && typed.Invoke(host, args) is { } tv)
+            {
+                // Exceptions are not caught here: the method already ran, and a retry would duplicate its side effects.
+                result = tv;
+                return true;
+            }
+
+            var buf = new object?[args.Count];
+            bool ok = true;
+            for (int i = 0; i < args.Count; i++)
+            {
+                if (!TryFromRl(args[i], cached.ParamTypes[i], out buf[i]!))
+                {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok)
+            {
+                // Exceptions are not caught here: the method already ran, and a retry would duplicate its side effects.
+                var raw = cached.Invoke(host, buf);
+                result = cached.ReturnType == typeof(void) ? RlValue.Null : ToRl(raw);
+                return true;
+            }
+        }
+
+        var members = GetMembers(hostType);
+        if (!members.Methods.TryGetValue(site.Name, out var overloads) || overloads.Count == 0)
+            return false;
+
+        // Cache only when the match is unambiguous: one non-params overload with this arity.
+        MethodInvoker? unique = null;
+        int matches = 0;
+        for (int o = 0; o < overloads.Count; o++)
+        {
+            var inv = overloads[o];
+            if (!ArityApplies(inv, args.Count)) continue;
+            unique = inv;
+            matches++;
+        }
+        if (matches == 1 && unique != null)
+        {
+            site.HostType = hostType;
+            site.Cache = unique;
+        }
+
+        return TryInvokeOverloads(host, overloads, args, out result);
     }
 
     static Func<object, object?> CompileInstanceGetter(MethodInfo get)
@@ -551,14 +868,24 @@ public sealed class CsReflectBridge : IRlHostBridge
         type = Nullable.GetUnderlyingType(type) ?? type;
         if (type.IsPrimitive || type == typeof(string) || type == typeof(decimal)) return true;
         if (type.IsEnum) return true;
+        // Struct DTOs (GameNotifyEntry and similar). Boxed values round-trip through WrapOpaque.
+        if (type.IsValueType && !type.IsPrimitive && !type.IsPointer && !type.IsByRef)
+            return true;
         if (type == typeof(Vector2) || type == typeof(Vector3) || type == typeof(Vector4)) return true;
         if (type == typeof(Matrix3) || type == typeof(Matrix4)) return true;
         if (type == typeof(Quaternion)) return true;
+        // RL script / GClass instances passed into HostBridge (SetMeshFromComputeWrite, …)
+        if (type == typeof(RlObject)) return true;
         if (typeof(GraphNode).IsAssignableFrom(type)) return true;
         if (typeof(NodeComponent).IsAssignableFrom(type)) return true;
         if (typeof(GameObject).IsAssignableFrom(type)) return true;
         // Any C# list / array / enumerable for foreach + HostBridge get
         if (typeof(IEnumerable).IsAssignableFrom(type) && type != typeof(string)) return true;
+        // System.Object — params object[] / boxed host args.
+        if (type == typeof(object)) return true;
+        // Opaque CLR option/DTO classes (e.g. SecurityKeypadBindOptions); not delegates.
+        if (type.IsClass && !typeof(Delegate).IsAssignableFrom(type))
+            return true;
         return false;
     }
 
@@ -587,13 +914,33 @@ public sealed class CsReflectBridge : IRlHostBridge
             // Numeric enum values so RL can pass MouseButton/Keys into int/enum params
             // (e.g. GameInput.IsButtonDown(MouseButton.Right)) without a cast.
             case Enum e: return RlValue.FromNumber(Convert.ToDouble(e, CultureInfo.InvariantCulture));
+            // Never WrapOpaque an RL instance — that stamped GameNode+Host=RlObject and broke Bag.Clear().
+            case RlObject ro: return RlValue.FromObject(ro);
+            // InvokeRl(params object[]) boxes RlList — must stay List for foreach in Bind, etc.
+            case RlList list: return RlValue.FromList(list);
+            case RlHostSequence seq: return RlValue.FromSequence(seq);
+            // Before GameObject: return live script instance, not a GameNode proxy.
+            case RlUIControl uiCtrl:
+                if (uiCtrl.TryGetInstance(out var uiInst))
+                {
+                    uiInst.Host = uiCtrl;
+                    return RlValue.FromObject(uiInst);
+                }
+                return WrapOpaque(uiCtrl);
+            case RlInGameUI inGame:
+                if (inGame.TryGetInstance(out var menuInst))
+                {
+                    menuInst.Host = inGame;
+                    return RlValue.FromObject(menuInst);
+                }
+                return WrapOpaque(inGame);
             case GraphNode gn: return WrapHost(gn, PreferClass(gn, "GameNode"));
             case NodeComponent nc: return WrapHost(nc, PreferClass(nc, "GameComponent"));
-            case GameObject go: return WrapHost(go, "GameNode");
+            case GameObject go: return WrapHost(go, PreferClass(go, "GameNode"));
             default:
                 if (raw.GetType().IsEnum)
                     return RlValue.FromNumber(Convert.ToDouble(raw, CultureInfo.InvariantCulture));
-                // List<T>, T[], IList, GraphChildren, and any other IEnumerable from C#
+                // List<T>, T[], IList, UICollection, GraphChildren — Sequence (foreach) + host methods via CallValue
                 if (IsEnumerableHost(raw))
                     return RlValue.FromSequence(new RlHostSequence((IEnumerable)raw, ToRl));
                 // Opaque CLR reference (RayCastHit, etc.) — HostBridge reflects members
@@ -633,6 +980,12 @@ public sealed class CsReflectBridge : IRlHostBridge
         if (host is RlGameComponent rlc && !string.IsNullOrWhiteSpace(rlc.ClassName) &&
             _rt.TryGetClass(rlc.ClassName, out _))
             return rlc.ClassName;
+        if (host is RlUIControl rlu && !string.IsNullOrWhiteSpace(rlu.ClassName) &&
+            _rt.TryGetClass(rlu.ClassName, out _))
+            return rlu.ClassName;
+        if (host is RlInGameUI rli && !string.IsNullOrWhiteSpace(rli.ClassName) &&
+            _rt.TryGetClass(rli.ClassName, out _))
+            return rli.ClassName;
         if (host is FPSController && _rt.TryGetClass("FPSController", out _)) return "FPSController";
         if (host is GameNode && _rt.TryGetClass("GameNode", out _)) return "GameNode";
         if (host is GameComponent && _rt.TryGetClass("GameComponent", out _)) return "GameComponent";
@@ -652,6 +1005,16 @@ public sealed class CsReflectBridge : IRlHostBridge
         {
             existingNode.Host = boundNode;
             return RlValue.FromObject(existingNode);
+        }
+        if (host is RlUIControl boundUi && boundUi.TryGetInstance(out var existingUi))
+        {
+            existingUi.Host = boundUi;
+            return RlValue.FromObject(existingUi);
+        }
+        if (host is RlInGameUI boundMenu && boundMenu.TryGetInstance(out var existingMenu))
+        {
+            existingMenu.Host = boundMenu;
+            return RlValue.FromObject(existingMenu);
         }
         if (host is RlGameComponent boundComp)
         {
@@ -691,6 +1054,32 @@ public sealed class CsReflectBridge : IRlHostBridge
 
         try
         {
+            // Box anything for `object` / `params object[]` element conversion.
+            if (targetType == typeof(object))
+            {
+                switch (value.Kind)
+                {
+                    case RlValueKind.Bool:
+                        clr = value.AsBool();
+                        return true;
+                    case RlValueKind.Number:
+                        clr = value.AsNumber();
+                        return true;
+                    case RlValueKind.String:
+                        clr = value.AsString();
+                        return true;
+                    case RlValueKind.Object:
+                    {
+                        var obj = value.AsObject();
+                        clr = obj.Host ?? (object)obj;
+                        return true;
+                    }
+                    default:
+                        clr = value.Raw;
+                        return true;
+                }
+            }
+
             if (targetType == typeof(bool))
             {
                 clr = value.AsBool();
@@ -753,6 +1142,29 @@ public sealed class CsReflectBridge : IRlHostBridge
                 return false;
             }
 
+            // GClass output not yet read by the script: take x/y/z straight from the packed GPU bytes, so the list
+            // is never unpacked for the mesh.
+            if (targetType == typeof(Vector3[]) && value.Kind == RlValueKind.List &&
+                value.Raw is RlList packedList && packedList.Pending != null &&
+                packedList.Packed is { OffX: >= 0, OffY: >= 0 } pk)
+            {
+                int n = pk.Count;
+                var arr = t_vec3Scratch;
+                if (arr == null || arr.Length != n)
+                    t_vec3Scratch = arr = new Vector3[n];
+                var data = pk.Data;
+                for (int i = 0; i < n; i++)
+                {
+                    int o = i * pk.Stride;
+                    arr[i] = new Vector3(
+                        BitConverter.ToSingle(data, o + pk.OffX),
+                        BitConverter.ToSingle(data, o + pk.OffY),
+                        pk.OffZ >= 0 ? BitConverter.ToSingle(data, o + pk.OffZ) : 0f);
+                }
+                clr = arr;
+                return true;
+            }
+
             // RL List of Maths Vec3/Vec4 → Vector3[] (mesh deformation, etc.)
             if (targetType == typeof(Vector3[]) && value.Kind == RlValueKind.List)
             {
@@ -763,9 +1175,8 @@ public sealed class CsReflectBridge : IRlHostBridge
                     t_vec3Scratch = arr = new Vector3[n];
                 for (int i = 0; i < n; i++)
                 {
-                    if (!RlMathInterop.TryFromRl(rlList[i], typeof(Vector3), out var v) || v is not Vector3 v3)
+                    if (!RlMathInterop.TryReadVector3(rlList[i], out arr[i]))
                         return false;
-                    arr[i] = v3;
                 }
                 clr = arr;
                 return true;
@@ -796,6 +1207,17 @@ public sealed class CsReflectBridge : IRlHostBridge
 
                 clr = items;
                 return true;
+            }
+
+            // Host sequence (UICollection / List<T> / …) → original CLR enumerable
+            if (value.Kind == RlValueKind.Sequence)
+            {
+                var src = ((RlHostSequence)value.Raw!).Source;
+                if (targetType.IsInstanceOfType(src))
+                {
+                    clr = src;
+                    return true;
+                }
             }
 
             // Opaque host already boxed
@@ -872,13 +1294,17 @@ public sealed class CsReflectBridge : IRlHostBridge
             int requiredCount,
             object?[] defaultValues,
             Type returnType,
-            Func<object, object?[], object?> invoke)
+            Func<object, object?[], object?> invoke,
+            bool isParamArray = false,
+            MethodInfo? method = null)
         {
             ParamTypes = paramTypes;
             RequiredCount = requiredCount;
             DefaultValues = defaultValues;
             ReturnType = returnType;
             Invoke = invoke;
+            IsParamArray = isParamArray;
+            Method = method;
         }
 
         public Type[] ParamTypes { get; }
@@ -886,12 +1312,264 @@ public sealed class CsReflectBridge : IRlHostBridge
         public object?[] DefaultValues { get; }
         public Type ReturnType { get; }
         public Func<object, object?[], object?> Invoke { get; }
+        public bool IsParamArray { get; }
+
+        /// <summary>The method this invoker calls (null when not known).</summary>
+        public MethodInfo? Method { get; }
+
+        Dictionary<int, TypedCall?>? _typedByCount;
+
+        /// <summary>
+        /// Typed call for an argument count, built on first use. Null when the signature is not covered.
+        /// </summary>
+        public TypedCall? TypedFor(int argc, ResonanceRT rt)
+        {
+            // Most call sites repeat one argument count: check the last one before the dictionary.
+            if (_lastArgc == argc && _lastTypedSet)
+                return _lastTyped;
+            var found = TypedForSlow(argc, rt);
+            _lastArgc = argc;
+            _lastTyped = found;
+            _lastTypedSet = true;
+            return found;
+        }
+
+        int _lastArgc;
+        TypedCall? _lastTyped;
+        bool _lastTypedSet;
+
+        TypedCall? TypedForSlow(int argc, ResonanceRT rt)
+        {
+            _typedByCount ??= new Dictionary<int, TypedCall?>();
+            if (!_typedByCount.TryGetValue(argc, out var t))
+            {
+                t = CsReflectBridge.BuildTypedCore(this, argc, rt);
+                _typedByCount[argc] = t;
+            }
+            return t;
+        }
     }
 
-    sealed class ReferenceEqualityComparer : IEqualityComparer<object>
+    /// <summary>Compiled call with its per-argument kinds. Invoke returns null when a vector argument fails its check.</summary>
+    public sealed class TypedCall
     {
-        public static readonly ReferenceEqualityComparer Instance = new();
-        public new bool Equals(object? x, object? y) => ReferenceEquals(x, y);
-        public int GetHashCode(object obj) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj);
+        public TypedCall(Func<object, IReadOnlyList<RlValue>, RlValue?> invoke, RlValueKind[] kinds)
+        {
+            Invoke = invoke;
+            Kinds = kinds;
+        }
+
+        public Func<object, IReadOnlyList<RlValue>, RlValue?> Invoke { get; }
+        public RlValueKind[] Kinds { get; }
+
+        public bool KindsMatch(IReadOnlyList<RlValue> args)
+        {
+            for (int i = 0; i < Kinds.Length; i++)
+                if (Kinds[i] != CsReflectBridge.AnyKind && args[i].Kind != Kinds[i])
+                    return false;
+            return true;
+        }
+    }
+
+    /// <summary>True when the overload can take <paramref name="argc"/> arguments (exact, defaulted, or params).</summary>
+    static bool ArityApplies(MethodInvoker inv, int argc) =>
+        inv.IsParamArray
+            ? argc >= inv.ParamTypes.Length - 1
+            : argc >= inv.RequiredCount && argc <= inv.ParamTypes.Length;
+
+    /// <summary>Kind and optional structural reader for one parameter type; false when the type is not covered.</summary>
+    static bool ArgKindFor(Type pt, out RlValueKind kind, out Func<RlValue, bool>? reader)
+    {
+        reader = null;
+        kind = default;
+        var scalar = ScalarKind(pt);
+        if (scalar != null) { kind = scalar.Value; return true; }
+        if (pt.IsEnum) { kind = RlValueKind.Number; return true; }
+        if (pt == typeof(Vector2)) { kind = RlValueKind.Object; reader = v => RlMathInterop.TryReadVector2Arg(v, out _); return true; }
+        if (pt == typeof(Vector3)) { kind = RlValueKind.Object; reader = v => RlMathInterop.TryReadVector3Arg(v, out _); return true; }
+        if (pt == typeof(Vector4)) { kind = RlValueKind.Object; reader = v => RlMathInterop.TryReadVector4Arg(v, out _); return true; }
+        if (pt == typeof(object)) { kind = AnyKind; return true; }
+        if (!pt.IsValueType && pt != typeof(string)) { kind = RlValueKind.Null; return true; }
+        return false;
+    }
+
+    /// <summary>Kind marker for parameters that accept any value (object parameters: null, host object, or RL object).</summary>
+    internal const RlValueKind AnyKind = (RlValueKind)255;
+
+    /// <summary>The host object of an RL object, or the RL object itself when it wraps no host; null for an RL null (same rule as TryFromRl for object).</summary>
+    static object? HostOrSelf(RlValue value)
+    {
+        if (value.Kind == RlValueKind.Null) return null;
+        var obj = value.AsObject();
+        return obj.Host ?? obj;
+    }
+
+    static readonly MethodInfo HostOrSelfMethod = typeof(CsReflectBridge).GetMethod(nameof(HostOrSelf), System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+
+    /// <summary>Argument expression for one supplied RL value converted to the parameter type.</summary>
+    static System.Linq.Expressions.Expression ArgExpression(System.Linq.Expressions.ParameterExpression argsP, int index, Type pt, RlValueKind kind)
+    {
+        var value = System.Linq.Expressions.Expression.Call(argsP, ReadOnlyListItemMethod,
+            System.Linq.Expressions.Expression.Constant(index));
+        System.Linq.Expressions.Expression arg;
+        if (pt == typeof(Vector2))
+            arg = System.Linq.Expressions.Expression.Call(ReadVector2Method, value);
+        else if (pt == typeof(Vector3))
+            arg = System.Linq.Expressions.Expression.Call(ReadVector3Method, value);
+        else if (pt == typeof(Vector4))
+            arg = System.Linq.Expressions.Expression.Call(ReadVector4Method, value);
+        else if (pt.IsEnum)
+            arg = System.Linq.Expressions.Expression.Convert(
+                System.Linq.Expressions.Expression.Convert(
+                    System.Linq.Expressions.Expression.Call(value, RlAsNumberMethod), typeof(int)), pt);
+        else if (pt == typeof(object))
+            arg = System.Linq.Expressions.Expression.Call(HostOrSelfMethod, value);
+        else if (kind == RlValueKind.Null)
+            arg = System.Linq.Expressions.Expression.Constant(null, pt);
+        else if (kind == RlValueKind.Number)
+            arg = System.Linq.Expressions.Expression.Call(value, RlAsNumberMethod);
+        else if (kind == RlValueKind.Bool)
+            arg = System.Linq.Expressions.Expression.Call(value, RlAsBoolMethod);
+        else
+            arg = System.Linq.Expressions.Expression.Call(value, RlAsStringMethod);
+        if (arg.Type != pt)
+            arg = System.Linq.Expressions.Expression.Convert(arg, pt);
+        return arg;
+    }
+
+    /// <summary>
+    /// Typed call for one argument count of an overload (exact, defaulted, or params). Vector arguments are
+    /// checked and converted in a single read; a failed check returns null, which sends the call down the general path.
+    /// </summary>
+    static TypedCall? BuildTypedCore(MethodInvoker inv, int argc, ResonanceRT rt)
+    {
+        var m = inv.Method;
+        if (m == null || m.ContainsGenericParameters) return null;
+        if (!m.IsStatic && (m.DeclaringType == null || m.DeclaringType.IsValueType)) return null;
+        if (!ArityApplies(inv, argc)) return null;
+
+        var ps = inv.ParamTypes;
+        int fixedCount = inv.IsParamArray ? ps.Length - 1 : ps.Length;
+        Type? elemType = inv.IsParamArray ? ps[^1].GetElementType() : null;
+        if (inv.IsParamArray && elemType == null) return null;
+
+        var kinds = new RlValueKind[argc];
+        for (int i = 0; i < argc; i++)
+        {
+            var argType = i < fixedCount ? ps[i] : elemType!;
+            if (!ArgKindFor(argType, out var kind, out _)) return null;
+            kinds[i] = kind;
+        }
+        if (inv.ReturnType != typeof(void) && ScalarKind(inv.ReturnType) == null
+            && inv.ReturnType != typeof(Vector2) && inv.ReturnType != typeof(Vector3) && inv.ReturnType != typeof(Vector4))
+            return null;
+
+        try
+        {
+            var hostP = System.Linq.Expressions.Expression.Parameter(typeof(object), "host");
+            var argsP = System.Linq.Expressions.Expression.Parameter(typeof(IReadOnlyList<RlValue>), "args");
+            var variables = new List<System.Linq.Expressions.ParameterExpression>();
+            var checks = new List<System.Linq.Expressions.Expression>();
+
+            System.Linq.Expressions.Expression ArgFor(int index, Type pt)
+            {
+                if (pt == typeof(Vector2) || pt == typeof(Vector3) || pt == typeof(Vector4))
+                {
+                    var value = System.Linq.Expressions.Expression.Call(argsP, ReadOnlyListItemMethod,
+                        System.Linq.Expressions.Expression.Constant(index));
+                    var tmp = System.Linq.Expressions.Expression.Variable(pt, "v" + index);
+                    variables.Add(tmp);
+                    var tryRead = pt == typeof(Vector2) ? TryReadVector2Method
+                        : pt == typeof(Vector3) ? TryReadVector3Method : TryReadVector4Method;
+                    checks.Add(System.Linq.Expressions.Expression.Call(tryRead, value, tmp));
+                    return tmp;
+                }
+                return ArgExpression(argsP, index, pt, kinds[index]);
+            }
+
+            var callArgs = new System.Linq.Expressions.Expression[ps.Length];
+            int supplied = Math.Min(argc, fixedCount);
+            for (int i = 0; i < supplied; i++)
+                callArgs[i] = ArgFor(i, ps[i]);
+            for (int i = supplied; i < fixedCount; i++)
+                callArgs[i] = System.Linq.Expressions.Expression.Constant(inv.DefaultValues[i], ps[i]);
+            if (inv.IsParamArray)
+            {
+                int packed = argc - fixedCount;
+                var items = new System.Linq.Expressions.Expression[packed];
+                for (int j = 0; j < packed; j++)
+                    items[j] = ArgFor(fixedCount + j, elemType!);
+                callArgs[ps.Length - 1] = System.Linq.Expressions.Expression.NewArrayInit(elemType!, items);
+            }
+
+            System.Linq.Expressions.Expression call = m.IsStatic
+                ? System.Linq.Expressions.Expression.Call(m, callArgs)
+                : System.Linq.Expressions.Expression.Call(
+                    System.Linq.Expressions.Expression.Convert(hostP, m.DeclaringType!), m, callArgs);
+
+            var returnType = inv.ReturnType;
+            System.Linq.Expressions.Expression body;
+            if (returnType == typeof(void))
+                body = System.Linq.Expressions.Expression.Block(call,
+                    System.Linq.Expressions.Expression.Constant(RlValue.Null));
+            else if (returnType == typeof(bool))
+                body = System.Linq.Expressions.Expression.Call(RlFromBoolMethod, call);
+            else if (returnType == typeof(string))
+                body = System.Linq.Expressions.Expression.Call(RlFromStringMethod, call);
+            else if (ScalarKind(returnType) != null)
+                body = System.Linq.Expressions.Expression.Call(RlFromNumberMethod,
+                    System.Linq.Expressions.Expression.Convert(call, typeof(double)));
+            else if (returnType == typeof(Vector2) || returnType == typeof(Vector3) || returnType == typeof(Vector4))
+                body = System.Linq.Expressions.Expression.Call(
+                    returnType == typeof(Vector2) ? VectorResult2Method
+                    : returnType == typeof(Vector3) ? VectorResult3Method : VectorResult4Method,
+                    System.Linq.Expressions.Expression.Constant(rt, typeof(ResonanceRT)), call);
+            else
+                return null;
+
+            System.Linq.Expressions.Expression condition = checks.Count == 0
+                ? System.Linq.Expressions.Expression.Constant(true)
+                : checks.Aggregate((a, b) => System.Linq.Expressions.Expression.AndAlso(a, b));
+            var guarded = System.Linq.Expressions.Expression.Condition(condition,
+                System.Linq.Expressions.Expression.Convert(body, typeof(RlValue?)),
+                System.Linq.Expressions.Expression.Constant(null, typeof(RlValue?)));
+            var block = System.Linq.Expressions.Expression.Block(typeof(RlValue?), variables, guarded);
+
+            var lambda = System.Linq.Expressions.Expression
+                .Lambda<Func<object, IReadOnlyList<RlValue>, RlValue?>>(block, hostP, argsP)
+                .Compile();
+            return new TypedCall(lambda, kinds);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    static readonly MethodInfo VectorResult2Method = typeof(RlMathInterop).GetMethod(nameof(RlMathInterop.VectorResult2))!;
+    static readonly MethodInfo VectorResult3Method = typeof(RlMathInterop).GetMethod(nameof(RlMathInterop.VectorResult3))!;
+    static readonly MethodInfo VectorResult4Method = typeof(RlMathInterop).GetMethod(nameof(RlMathInterop.VectorResult4))!;
+    static readonly MethodInfo TryReadVector2Method = typeof(RlMathInterop).GetMethod(nameof(RlMathInterop.TryReadVector2Arg))!;
+    static readonly MethodInfo TryReadVector3Method = typeof(RlMathInterop).GetMethod(nameof(RlMathInterop.TryReadVector3Arg))!;
+    static readonly MethodInfo TryReadVector4Method = typeof(RlMathInterop).GetMethod(nameof(RlMathInterop.TryReadVector4Arg))!;
+
+    static readonly MethodInfo ReadVector2Method = typeof(RlMathInterop).GetMethod(nameof(RlMathInterop.ReadVector2Unchecked))!;
+    static readonly MethodInfo ReadVector3Method = typeof(RlMathInterop).GetMethod(nameof(RlMathInterop.ReadVector3Unchecked))!;
+    static readonly MethodInfo ReadVector4Method = typeof(RlMathInterop).GetMethod(nameof(RlMathInterop.ReadVector4Unchecked))!;
+
+    static readonly MethodInfo RlAsNumberMethod = typeof(RlValue).GetMethod(nameof(RlValue.AsNumber), Type.EmptyTypes)!;
+    static readonly MethodInfo RlAsBoolMethod = typeof(RlValue).GetMethod(nameof(RlValue.AsBool), Type.EmptyTypes)!;
+    static readonly MethodInfo RlAsStringMethod = typeof(RlValue).GetMethod(nameof(RlValue.AsString), Type.EmptyTypes)!;
+    static readonly MethodInfo RlFromNumberMethod = typeof(RlValue).GetMethod(nameof(RlValue.FromNumber), new[] { typeof(double) })!;
+    static readonly MethodInfo RlFromBoolMethod = typeof(RlValue).GetMethod(nameof(RlValue.FromBool), new[] { typeof(bool) })!;
+    static readonly MethodInfo RlFromStringMethod = typeof(RlValue).GetMethod(nameof(RlValue.FromString), new[] { typeof(string) })!;
+    static readonly MethodInfo ReadOnlyListItemMethod = typeof(IReadOnlyList<RlValue>).GetProperty("Item")!.GetGetMethod()!;
+
+    static RlValueKind? ScalarKind(Type t)
+    {
+        if (t == typeof(double) || t == typeof(float) || t == typeof(int) || t == typeof(long)) return RlValueKind.Number;
+        if (t == typeof(bool)) return RlValueKind.Bool;
+        if (t == typeof(string)) return RlValueKind.String;
+        return null;
     }
 }

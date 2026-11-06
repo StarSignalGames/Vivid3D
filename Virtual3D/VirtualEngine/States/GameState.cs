@@ -159,6 +159,9 @@ namespace Virtual3D.States
         }
 
         private bool _sceneRenderPrepared;
+        // Framebuffer size the last scene frame was recorded at. A menu freeze only reuses that frame.
+        private int _scenePreparedW;
+        private int _scenePreparedH;
         private int _physicsWarmupFrames;
         private readonly EnvironmentIblHost _iblHost = new();
         private bool IsDx12 => Virtual3D.Graphics.Graphics.IsInitialized
@@ -494,6 +497,9 @@ namespace Virtual3D.States
             }
 
             CurrentScene.Bind(SceneGraph, ActiveCamera);
+            FPSController.InvalidateFindPlayerCache();
+            CurrentScene.InvalidateTagQueryCache();
+            SceneGraph.InvalidateStableIdIndex();
             CurrentScene.SetParticleSystem(Renderer?.RasterManager?.ParticleSystem);
             // Keep host play-camera hooks in sync after mid-play OpenScene / SetScene
             // (same issue as editor: cine restore can leave a previous-scene camera selected).
@@ -589,8 +595,21 @@ namespace Virtual3D.States
             GameGraph drawGraph = CurrentScene.PreviewGraph ?? SceneGraph;
 
             // While async SetScene is running the graph may be mid-replace — skip 3D.
+            // While a full-screen play menu is open the world is covered (the menu draws its own
+            // background), so the last recorded frame is reused instead of re-rendering the scene.
+            // Only when a frame exists at this exact size; any resize or scene load renders once.
+            bool menuFrozen = ProjectInfo.CurrentRunMode == RunMode.Playing
+                && GameManager.ActiveInGameUI != null
+                && _sceneRenderPrepared
+                && !_sceneLoadBusy
+                && _scenePreparedW == fbW && _scenePreparedH == fbH;
+
             bool recorded = false;
-            if (!_sceneLoadBusy && viewCam != null && Renderer != null)
+            if (menuFrozen)
+            {
+                recorded = true;
+            }
+            else if (!_sceneLoadBusy && viewCam != null && Renderer != null)
             {
                 if (IsDx12 && DxRenderContext != null)
                 {
@@ -630,8 +649,12 @@ namespace Virtual3D.States
 
             // Only mark prepared when a record actually ran — otherwise RenderScene would blit
             // a prior/empty frame (Create Build early-prepare used to hit this with Mode=Editor).
-            if (recorded)
+            if (recorded && !menuFrozen)
+            {
                 _sceneRenderPrepared = true;
+                _scenePreparedW = fbW;
+                _scenePreparedH = fbH;
+            }
         }
 
         public void BlitSceneToSwapchain()
@@ -698,6 +721,8 @@ namespace Virtual3D.States
             var renderDoneValue = _sceneLoadBusy ? 0UL : (Renderer?.GetRenderFinishedTimelineValue() ?? 0);
             var uiDoneSem = swapchain?.UiDrawFinishedSemaphore ?? default;
 
+            long guiT0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            Virtual3D.Core.GuiFrameProfiler.BeginFrame();
             UIRenderer.Begin(BlendMode.Solid);
             if (sceneTex != null)
                 UIRenderer.DrawRect(Vector2.Zero, fbSize, Vector4.One, sceneTex, new Vector2(0, 0), new Vector2(1, 1));
@@ -714,6 +739,8 @@ namespace Virtual3D.States
                         fbSize);
                 }
                 UI.Render(UIRenderer, includePlayOverlays: false);
+                GuiFrameProfiler.NoteUi(System.Diagnostics.Stopwatch.GetTimestamp() - guiT0, Draw2D.LastFrameFlushCount,
+                    GameManager.ActiveInGameUI != null);
                 if (!_sceneLoadBusy)
                 {
                     _activeHud?.DrawFrame(UIRenderer);
@@ -726,6 +753,7 @@ namespace Virtual3D.States
             }
             UIRenderer.End(waitSemaphore: renderDoneSem, waitTimelineValue: renderDoneValue, signalSemaphore: uiDoneSem);
             SubmittedSwapchainUi = uiDoneSem.Handle != 0;
+            GuiFrameProfiler.EndFrame();
         }
 
         public void RenderScene()

@@ -20,7 +20,13 @@ namespace Virtual3D.Draw
         public DeviceMemory Memory => _memory;
         public ulong Size => _size;
 
-        public VulkanBuffer(Vk vk, Device device, PhysicalDevice physicalDevice, ulong size, BufferUsageFlags usage, MemoryPropertyFlags properties, string? debugName = null)
+        private bool _nonCoherent;
+
+        /// <param name="preferred">
+        /// Optional memory type to try first (for example host-cached readback memory). When no such memory
+        /// type exists, the buffer falls back to <paramref name="properties"/>.
+        /// </param>
+        public VulkanBuffer(Vk vk, Device device, PhysicalDevice physicalDevice, ulong size, BufferUsageFlags usage, MemoryPropertyFlags properties, string? debugName = null, MemoryPropertyFlags? preferred = null)
         {
             _vk = vk;
             _device = device;
@@ -55,11 +61,23 @@ namespace Virtual3D.Draw
             MemoryRequirements memReqs;
             _vk.GetBufferMemoryRequirements(_device, _buffer, out memReqs);
 
+            uint memoryType;
+            if (preferred is { } pref && TryFindMemoryType(physicalDevice, memReqs.MemoryTypeBits, pref, out uint preferredIndex))
+            {
+                memoryType = preferredIndex;
+                // Cached memory without the coherent bit must be invalidated before the host reads it.
+                _nonCoherent = !pref.HasFlag(MemoryPropertyFlags.HostCoherentBit);
+            }
+            else
+            {
+                memoryType = FindMemoryType(physicalDevice, memReqs.MemoryTypeBits, properties);
+            }
+
             var allocInfo = new MemoryAllocateInfo
             {
                 SType = StructureType.MemoryAllocateInfo,
                 AllocationSize = memReqs.Size,
-                MemoryTypeIndex = FindMemoryType(physicalDevice, memReqs.MemoryTypeBits, properties)
+                MemoryTypeIndex = memoryType
             };
 
             var flagsInfo = new MemoryAllocateFlagsInfo
@@ -140,6 +158,40 @@ namespace Virtual3D.Draw
                 Buffer = _buffer
             };
             return _vk.GetBufferDeviceAddress(_device, &addressInfo);
+        }
+
+        /// <summary>
+        /// Makes GPU writes visible to the host. Needed before reading a non-coherent mapped buffer, after the
+        /// GPU work that wrote it has finished (its fence has signalled).
+        /// </summary>
+        public void InvalidateHostRange()
+        {
+            if (!_nonCoherent || _mappedData == null || _memory.Handle == 0)
+                return;
+            var range = new MappedMemoryRange
+            {
+                SType = StructureType.MappedMemoryRange,
+                Memory = _memory,
+                Offset = 0,
+                Size = ~0UL // VK_WHOLE_SIZE
+            };
+            _vk.InvalidateMappedMemoryRanges(_device, 1, &range);
+        }
+
+        private bool TryFindMemoryType(PhysicalDevice physicalDevice, uint typeFilter, MemoryPropertyFlags properties, out uint index)
+        {
+            PhysicalDeviceMemoryProperties memProperties;
+            _vk.GetPhysicalDeviceMemoryProperties(physicalDevice, out memProperties);
+            for (uint i = 0; i < memProperties.MemoryTypeCount; i++)
+            {
+                if ((typeFilter & (1 << (int)i)) != 0 && (memProperties.MemoryTypes[(int)i].PropertyFlags & properties) == properties)
+                {
+                    index = i;
+                    return true;
+                }
+            }
+            index = 0;
+            return false;
         }
 
         private uint FindMemoryType(PhysicalDevice physicalDevice, uint typeFilter, MemoryPropertyFlags properties)

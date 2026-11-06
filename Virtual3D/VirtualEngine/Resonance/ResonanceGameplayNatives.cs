@@ -17,6 +17,13 @@ public static class ResonanceGameplayNatives
     static Type? _playerBagType;
     static bool _playerBagResolved;
 
+    /// <summary>Call after ScriptManager recompiles so PlayerBag is rediscovered.</summary>
+    public static void InvalidatePlayerBagTypeCache()
+    {
+        _playerBagResolved = false;
+        _playerBagType = null;
+    }
+
     public static void Register(ResonanceRT rt)
     {
         rt.RegisterNative("play_ui_blocked", _ =>

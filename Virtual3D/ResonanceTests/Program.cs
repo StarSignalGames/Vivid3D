@@ -226,4 +226,17 @@ static int RunEverything()
     return 1;
 }
 
+if (args.Contains("--alias"))
+{
+    return ResonanceTests.Language.RlStructAliasTests.Run();
+}
+
+if (args.Contains("--bench"))
+{
+    ResonanceTests.Language.RlGeneralBench.Run();
+    ResonanceTests.Language.RlHotPathBench.Run();
+    ResonanceTests.Language.RlHostCallBench.Run();
+    return 0;
+}
+
 return RunEverything();

@@ -70,8 +70,10 @@ public sealed class ClassDecl : Decl
         IReadOnlyList<AstNode> members,
         SourceSpan span,
         bool isGpu = false,
-        bool isGStruct = false) : base(span)
+        bool isGStruct = false,
+        bool isStruct = false) : base(span)
     {
+        IsStruct = isStruct;
         IsVirtual = isVirtual;
         Name = name;
         BaseName = baseName;
@@ -83,6 +85,11 @@ public sealed class ClassDecl : Decl
     }
 
     public bool IsVirtual { get; }
+    /// <summary>
+    /// <c>struct</c> declaration: a value type. Assignment copies the instance, so mutating a copy
+    /// never changes the original.
+    /// </summary>
+    public bool IsStruct { get; }
     public string Name { get; }
     /// <summary>RL base class name (<c>class Foo &lt; GameNode</c>), or null.</summary>
     public string? BaseName { get; }
@@ -105,7 +112,8 @@ public sealed class FieldDecl : Decl
         Expr? initializer,
         SourceSpan span,
         string? elementTypeName = null,
-        RlGpuBufferAccess gpuAccess = RlGpuBufferAccess.None)
+        RlGpuBufferAccess gpuAccess = RlGpuBufferAccess.None,
+        bool isStatic = false)
         : base(span)
     {
         TypeName = typeName;
@@ -114,10 +122,12 @@ public sealed class FieldDecl : Decl
         Initializer = initializer;
         ElementTypeName = elementTypeName;
         GpuAccess = gpuAccess;
+        IsStatic = isStatic;
     }
 
     public string? TypeName { get; }
     public bool IsMut { get; }
+    public bool IsStatic { get; }
     public string Name { get; }
     public Expr? Initializer { get; }
     /// <summary>Element type for <c>List T Name Read|Write</c> GPU buffers.</summary>
@@ -196,12 +206,14 @@ public sealed class FuncDecl : Decl
         IReadOnlyList<ParameterSyntax> parameters,
         IReadOnlyList<FuncGuard> guards,
         IReadOnlyList<Stmt> body,
-        SourceSpan span) : base(span)
+        SourceSpan span,
+        bool isStatic = false) : base(span)
     {
         IsMut = isMut;
         IsVirtual = isVirtual;
         IsOverride = isOverride;
         IsOperator = isOperator;
+        IsStatic = isStatic;
         Name = name;
         OperatorLexeme = operatorLexeme;
         TypeParams = typeParams;
@@ -214,6 +226,7 @@ public sealed class FuncDecl : Decl
     public bool IsVirtual { get; }
     public bool IsOverride { get; }
     public bool IsOperator { get; }
+    public bool IsStatic { get; }
     public string Name { get; }
     public string? OperatorLexeme { get; }
     public IReadOnlyList<string> TypeParams { get; }

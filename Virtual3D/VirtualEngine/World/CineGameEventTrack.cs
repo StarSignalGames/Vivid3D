@@ -76,7 +76,7 @@ namespace Virtual3D.World
 
             var runner = EventRunner.Start(normalized, graph, map);
             if (runner != null)
-                Console.WriteLine($"[CineGameEventTrack] Started global '{normalized}'.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[CineGameEventTrack] Started global '{normalized}'.");
         }
 
         /// <summary>Display name helper for UI (filename without extension).</summary>

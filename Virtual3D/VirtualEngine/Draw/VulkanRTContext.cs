@@ -193,7 +193,7 @@ namespace Virtual3D.Draw
                 !layers.Contains("VK_LAYER_KHRONOS_validation"))
             {
                 layers.Add("VK_LAYER_KHRONOS_validation");
-                Console.WriteLine("[Vulkan] V3D_VK_VALIDATION=1 — enabling VK_LAYER_KHRONOS_validation (Release A/B)");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Vulkan] V3D_VK_VALIDATION=1 — enabling VK_LAYER_KHRONOS_validation (Release A/B)");
             }
 
             var pExtensions = (byte**)SilkMarshal.StringArrayToPtr(extensions);
@@ -217,7 +217,7 @@ namespace Virtual3D.Draw
                 pExtensions = (byte**)SilkMarshal.StringArrayToPtr(extensions);
                 createInfo.EnabledExtensionCount = (uint)extensions.Count;
                 createInfo.PpEnabledExtensionNames = pExtensions;
-                Console.WriteLine("[Vulkan] VK_EXT_swapchain_colorspace unavailable — HDR surface color spaces disabled.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Vulkan] VK_EXT_swapchain_colorspace unavailable — HDR surface color spaces disabled.");
                 instResult = _vk.CreateInstance(&createInfo, null, out _instance);
             }
 
@@ -349,7 +349,7 @@ namespace Virtual3D.Draw
             // Keep classic layouts until descriptors call VulkanSync.NormalizeLayout end-to-end.
             SupportsUnifiedImageLayouts = false;
             if (_optionalFeatures.UnifiedImageLayouts)
-                Console.WriteLine("[Vulkan] VK_KHR_unified_image_layouts available — deferred (descriptor layouts not migrated).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Vulkan] VK_KHR_unified_image_layouts available — deferred (descriptor layouts not migrated).");
             SupportsExtendedDynamicState3 = _optionalFeatures.SupportsExtendedDynamicState3;
             // Enabling VK_KHR_present_wait on the device makes some Windows ICDs pace
             // QueuePresent to vblank even when WaitForPresent is never called — never
@@ -381,7 +381,7 @@ namespace Virtual3D.Draw
             if ((supported & SampleCountFlags.Count4Bit) != 0) mask |= 4;
             if ((supported & SampleCountFlags.Count8Bit) != 0) mask |= 8;
             GameRenderer.SupportedMsaaSampleMask = mask;
-            Console.WriteLine($"[Vulkan] MSAA sample mask: 0x{mask:X} (color={colorSamples}, depth={depthSamples})");
+            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Vulkan] MSAA sample mask: 0x{mask:X} (color={colorSamples}, depth={depthSamples})");
 
             PhysicalDeviceMemoryProperties memProps;
             _vk.GetPhysicalDeviceMemoryProperties(_physicalDevice, out memProps);
@@ -474,11 +474,11 @@ namespace Virtual3D.Draw
                     _vrsTexelSize = new Extent2D(8, 8);
                 }
                 _vrsSupported = true;
-                Console.WriteLine($"[Vulkan] VRS Supported. Texel size: {_vrsTexelSize.Width}x{_vrsTexelSize.Height}");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Vulkan] VRS Supported. Texel size: {_vrsTexelSize.Width}x{_vrsTexelSize.Height}");
             }
             else
             {
-                Console.WriteLine("[Vulkan] VRS NOT supported on this device.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Vulkan] VRS NOT supported on this device.");
             }
 
             var extensions = new List<string>
@@ -805,19 +805,19 @@ namespace Virtual3D.Draw
             SupportsExtendedDynamicState2 = _optionalFeatures.ExtendedDynamicState2;
 
             if (SupportsUnifiedImageLayouts)
-                Console.WriteLine("[Vulkan] VK_KHR_unified_image_layouts enabled.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Vulkan] VK_KHR_unified_image_layouts enabled.");
             else if (_deviceCaps.HasUnifiedImageLayouts && !_optionalFeatures.UnifiedImageLayouts)
-                Console.WriteLine("[Vulkan] VK_KHR_unified_image_layouts advertised but not supported by driver.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Vulkan] VK_KHR_unified_image_layouts advertised but not supported by driver.");
             if (SupportsExtendedDynamicState3)
-                Console.WriteLine("[Vulkan] VK_EXT_extended_dynamic_state3 enabled.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Vulkan] VK_EXT_extended_dynamic_state3 enabled.");
             else if (_deviceCaps.HasExtendedDynamicState3 && !_optionalFeatures.SupportsExtendedDynamicState3)
-                Console.WriteLine("[Vulkan] VK_EXT_extended_dynamic_state3 advertised but no usable features reported.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Vulkan] VK_EXT_extended_dynamic_state3 advertised but no usable features reported.");
             if (_optionalFeatures.ExtendedDynamicState2 && !_optionalFeatures.ExtendedDynamicState2LogicOp)
-                Console.WriteLine("[Vulkan] VK_EXT_extended_dynamic_state2 enabled (logic op not supported on this GPU).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Vulkan] VK_EXT_extended_dynamic_state2 enabled (logic op not supported on this GPU).");
             if (SupportsPresentWait)
-                Console.WriteLine("[Vulkan] VK_KHR_present_wait enabled.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Vulkan] VK_KHR_present_wait enabled.");
             else if (_deviceCaps.HasPresentWait || _deviceCaps.HasPresentId)
-                Console.WriteLine("[Vulkan] VK_KHR_present_wait/id not enabled (driver feature bits unavailable).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Vulkan] VK_KHR_present_wait/id not enabled (driver feature bits unavailable).");
             if (SupportsMeshShaders)
                 Console.WriteLine(SupportsTaskShaders
                     ? "[Vulkan] VK_EXT_mesh_shader enabled (mesh+task)."
@@ -827,23 +827,23 @@ namespace Virtual3D.Draw
                     ? "[Vulkan] VK_EXT_mesh_shader advertised but required feature bits were unavailable."
                     : "[Vulkan] VK_EXT_mesh_shader advertised but maintenance4 was not enabled/supported.");
             if (!_deviceCaps.HasBufferMarker)
-                Console.WriteLine("[Vulkan] VK_AMD_buffer_marker not available (optional).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Vulkan] VK_AMD_buffer_marker not available (optional).");
             if (SupportsInvocationReorder)
             {
                 string serExt = SupportsInvocationReorderNv
                     ? Vulkan.VulkanDeviceCapabilities.RayTracingInvocationReorderNv
                     : Vulkan.VulkanDeviceCapabilities.RayTracingInvocationReorder;
-                Console.WriteLine($"[Vulkan] {serExt} enabled (SER).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Vulkan] {serExt} enabled (SER).");
                 EngineDiagnostics.PrintEditor($"[Vulkan] {serExt} enabled (SER).");
             }
             else if (_deviceCaps.HasRayTracingInvocationReorder)
             {
-                Console.WriteLine("[Vulkan] ray_tracing_invocation_reorder advertised but feature bit unavailable.");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Vulkan] ray_tracing_invocation_reorder advertised but feature bit unavailable.");
                 EngineDiagnostics.PrintEditor("[Vulkan] SER extension present but feature bit unavailable.");
             }
             else
             {
-                Console.WriteLine("[Vulkan] ray_tracing_invocation_reorder not available (optional).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Vulkan] ray_tracing_invocation_reorder not available (optional).");
                 EngineDiagnostics.PrintEditor("[Vulkan] SER not available on this GPU (optional).");
             }
 
@@ -857,7 +857,7 @@ namespace Virtual3D.Draw
             Vulkan.VulkanSync.ConfigureDeviceFeatures(deviceFeatures, rayTracingPipeline: true);
             Vulkan.VulkanSync.ConfigureUnifiedImageLayouts(SupportsUnifiedImageLayouts);
             if (SupportsUnifiedImageLayouts)
-                Console.WriteLine("[Vulkan] Barrier layouts collapsed to General (unified image layouts).");
+                global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[Vulkan] Barrier layouts collapsed to General (unified image layouts).");
         }
 
         private void LoadExtensions()
