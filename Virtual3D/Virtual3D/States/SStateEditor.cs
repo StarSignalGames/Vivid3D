@@ -62,6 +62,7 @@ namespace VirtualEditor.States
         public override void RenderState(FrameEventArgs args)
         {
             if (_renderer == null) return;
+            // Editor GUI frames feed the GUI profiler too (GameState only covers the game).
             _renderer.Begin();
             UI.Render(_renderer);
             _renderer.End();

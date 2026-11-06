@@ -13,6 +13,9 @@ namespace Virtual3D.Vulkan
         public Pipeline Handle => _pipeline;
         public PipelineLayout Layout => _layout;
 
+        /// <summary>True when the pipeline samples from the shared bindless texture array.</summary>
+        public bool Bindless { get; set; }
+
         public VulkanPipeline(Draw.VulkanRTContext ctx, 
             byte[] vertCode, byte[] fragCode, 
             DescriptorSetLayout[] descriptorLayouts, 
@@ -22,7 +25,8 @@ namespace Virtual3D.Vulkan
             BlendFactor dstBlend = BlendFactor.OneMinusSrcAlpha,
             BlendOp blendOp = BlendOp.Add,
             PushConstantRange[]? pushConstants = null,
-            SampleCountFlags rasterizationSamples = SampleCountFlags.Count1Bit)
+            SampleCountFlags rasterizationSamples = SampleCountFlags.Count1Bit,
+            bool wideVertex2D = false)
         {
             _ctx = ctx;
 
@@ -51,11 +55,11 @@ namespace Virtual3D.Vulkan
             var bindingDescription = new VertexInputBindingDescription
             {
                 Binding = 0,
-                Stride = 10 * sizeof(float),
+                Stride = wideVertex2D ? 76u : 40u,
                 InputRate = VertexInputRate.Vertex
             };
 
-            var attributeDescriptions = stackalloc VertexInputAttributeDescription[3];
+            var attributeDescriptions = stackalloc VertexInputAttributeDescription[8];
             // Position
             attributeDescriptions[0] = new VertexInputAttributeDescription
             {
@@ -80,13 +84,53 @@ namespace Virtual3D.Vulkan
                 Format = Format.R32G32B32A32Sfloat,
                 Offset = 6 * sizeof(float)
             };
+            // Texture slot in the bindless array (read only by bindless shaders; 44-byte vertices).
+            if (wideVertex2D)
+            {
+                attributeDescriptions[3] = new VertexInputAttributeDescription
+                {
+                    Binding = 0,
+                    Location = 3,
+                    Format = Format.R32Uint,
+                    Offset = 10 * sizeof(float)
+                };
+                // Rounded-fill shape: size (vec2) and corner radius (float).
+                attributeDescriptions[4] = new VertexInputAttributeDescription
+                {
+                    Binding = 0,
+                    Location = 4,
+                    Format = Format.R32G32Sfloat,
+                    Offset = 44
+                };
+                attributeDescriptions[5] = new VertexInputAttributeDescription
+                {
+                    Binding = 0,
+                    Location = 5,
+                    Format = Format.R32Sfloat,
+                    Offset = 52
+                };
+                attributeDescriptions[6] = new VertexInputAttributeDescription
+                {
+                    Binding = 0,
+                    Location = 6,
+                    Format = Format.R32G32B32A32Sfloat,
+                    Offset = 56
+                };
+                attributeDescriptions[7] = new VertexInputAttributeDescription
+                {
+                    Binding = 0,
+                    Location = 7,
+                    Format = Format.R32Sfloat,
+                    Offset = 72
+                };
+            }
 
             var vertexInputInfo = new PipelineVertexInputStateCreateInfo
             {
                 SType = StructureType.PipelineVertexInputStateCreateInfo,
                 VertexBindingDescriptionCount = 1,
                 PVertexBindingDescriptions = &bindingDescription,
-                VertexAttributeDescriptionCount = 3,
+                VertexAttributeDescriptionCount = wideVertex2D ? 8u : 3u,
                 PVertexAttributeDescriptions = attributeDescriptions
             };
 

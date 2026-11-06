@@ -25,6 +25,7 @@ namespace Virtual3D.Graphics.Vulkan
 
         internal Pipeline VkPipeline => _pipeline?.Handle ?? _vkPipeline;
         internal PipelineLayout VkLayout => _pipeline?.Layout ?? _vkLayout;
+        internal bool Bindless => _pipeline?.Bindless ?? false;
         internal VulkanPipeline Inner => _pipeline
             ?? throw new InvalidOperationException("This pipeline is not backed by VulkanPipeline.");
 

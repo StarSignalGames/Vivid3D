@@ -313,7 +313,7 @@ namespace Virtual3D.Video
 
                         Vbo = new VulkanBuffer(
                             ctx.Vk, ctx.Device, ctx.PhysicalDevice,
-                            (ulong)(6 * sizeof(Draw2DVertex)),
+                            (ulong)(6 * sizeof(Draw2DVertexLegacy)),
                             BufferUsageFlags.VertexBufferBit,
                             MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
 
@@ -1223,7 +1223,7 @@ namespace Virtual3D.Video
 
             ctx.Vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, videoPipeline.Layout, 0, 1, &descSet, 0, null);
 
-            Draw2DVertex* vertices = (Draw2DVertex*)_vbo.MappedData;
+            Draw2DVertexLegacy* vertices = (Draw2DVertexLegacy*)_vbo.MappedData;
             
             vertices[0].Position = c0;
             vertices[0].TexCoord = new Vector2(0.0f, 0.0f);

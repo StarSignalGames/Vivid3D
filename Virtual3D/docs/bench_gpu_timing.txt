@@ -1,12 +1,12 @@
 === Bench GPU timing (EMA, low-rate) ===
-Time: 2026-11-06 14:47:56
+Time: 2026-11-06 16:08:41
 Scene: Hudson River, New York.
 Mode: Editor | Play=False
-FPS: 462.4
-Cull C: 28  NC: 21  BVH draws: 6  Pool: 0
-GPU Vis: 0.16 ms
-GPU Resolve: 0.21 ms
-GPU Deferred: 0.19 ms
+FPS: 282.0
+Cull C: 30  NC: 19  BVH draws: 19  Pool: 49
+GPU Vis: 0.26 ms
+GPU Resolve: 0.30 ms
+GPU Deferred: 0.34 ms
 GPU CSM: 0.00 ms
 Flux: meshlets=False cut=True ready=True jobs=0 orig=0 after=0 
 

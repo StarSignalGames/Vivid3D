@@ -379,6 +379,18 @@ namespace Virtual3D.Graphics.Vulkan
                 GPUBufferUsage.Vertex, desc.Memory, desc.Usage);
         }
 
+        private BindlessTableVK? _bindless;
+
+        /// <summary>Shared bindless texture array for 2D draws (created on first use).</summary>
+        public BindlessTableVK Bindless
+        {
+            get
+            {
+                EnsureInitialized();
+                return _bindless ??= new BindlessTableVK(Context);
+            }
+        }
+
         public override PipelineState Create2DPipeline(PipelineKind2D kind)
             => Create2DPipeline(kind, sampleCount: 1);
 
@@ -392,16 +404,17 @@ namespace Virtual3D.Graphics.Vulkan
         {
             EnsureInitialized();
 
-            byte[] vertCode = VulkanShaderCompiler.LoadShaderBytes("default.vert.spv");
+                        bool bindless = kind == PipelineKind2D.Default;
+            byte[] vertCode = VulkanShaderCompiler.LoadShaderBytes(bindless ? "ui_bindless.vert.spv" : "default.vert.spv");
             byte[] fragCode = kind switch
             {
                 PipelineKind2D.Blur => VulkanShaderCompiler.LoadShaderBytes("blur_chromatic.frag.spv"),
                 PipelineKind2D.RoundedRect => VulkanShaderCompiler.LoadShaderBytes("rounded_rect.frag.spv"),
                 PipelineKind2D.Glitch => VulkanShaderCompiler.LoadShaderBytes("glitch.frag.spv"),
-                _ => VulkanShaderCompiler.LoadShaderBytes("default.frag.spv")
+                _ => VulkanShaderCompiler.LoadShaderBytes(bindless ? "ui_bindless.frag.spv" : "default.frag.spv")
             };
 
-            var layouts = new[] { DescriptorSetLayout.Handle };
+            var layouts = bindless ? new[] { Bindless.Layout } : new[] { DescriptorSetLayout.Handle };
             Format format = Swapchain.ImageFormat;
             int samples = sampleCount <= 1 ? 1 : GameRenderer.ClampMsaaSampleCount(sampleCount);
             var sampleFlags = VulkanConversions.ToVkSampleCount(samples);
@@ -460,7 +473,9 @@ namespace Virtual3D.Graphics.Vulkan
                 dstBlend,
                 Silk.NET.Vulkan.BlendOp.Add,
                 push,
-                sampleFlags);
+                sampleFlags,
+                wideVertex2D: true);
+            pipeline.Bindless = bindless;
 
             return new PipelineStateVK(pipeline, kind);
         }

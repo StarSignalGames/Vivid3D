@@ -16,6 +16,25 @@ namespace Virtual3D.Draw
         public Vector4 Position;
         public Vector2 TexCoord;
         public Vector4 Color;
+        /// <summary>Slot in the shared bindless texture array (Vulkan 2D).</summary>
+        public uint TexIndex;
+        /// <summary>Size of the rounded quad this vertex belongs to (used when ShapeRadius &gt;= 0).</summary>
+        public Vector2 ShapeSize;
+        /// <summary>Corner radius of a rounded fill; negative = plain quad (no corner cut).</summary>
+        public float ShapeRadius;
+        /// <summary>Border colour of a rounded outline (used when BorderWidth &gt; 0).</summary>
+        public Vector4 BorderColor;
+        /// <summary>Border width of a rounded outline; 0 = fill only.</summary>
+        public float BorderWidth;
+    }
+
+    /// <summary>Pre-bindless 40-byte 2D vertex (GameVideo keeps its own fixed-stride buffer).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Draw2DVertexLegacy
+    {
+        public Vector4 Position;
+        public Vector2 TexCoord;
+        public Vector4 Color;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -343,6 +362,9 @@ namespace Virtual3D.Draw
             }
 
             _halWhite = _api.CreateTexture2D(1, 1);
+            // Register white first so it owns bindless slot 0 (the fallback for every unresolved texture).
+            if (_api is Virtual3D.Graphics.Vulkan.GraphicsAPIVK whiteApi && _halWhite is Virtual3D.Graphics.Vulkan.TextureVK whiteVk && whiteVk.VkTexture != null)
+                whiteApi.Bindless.GetOrAddSlot(whiteVk.VkTexture);
             _halWhite.UploadRGBA8(new byte[] { 255, 255, 255, 255 });
             _halPipelineDefault = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.Default);
             try
@@ -354,6 +376,8 @@ namespace Virtual3D.Draw
             catch (Exception ex) { Console.WriteLine($"Warning: Could not load shaders: {ex.Message}"); }
 
             _state = new Draw2DState(width, height);
+            _state.SlotForTexture = ResolveBindlessSlot;
+            _state.CrossTextureBatching = _api is Virtual3D.Graphics.Vulkan.GraphicsAPIVK;
             RustDebug.StartSession("Draw2D ctor");
             RustDebug.LogDraw2D(
                 $"Create ok (managed) size={width}x{height} vboBytes={CurrentHalVbo.SizeBytes} frames={_halVbos.Length} mapped=0x{(IntPtr)CurrentHalVbo.MappedData:X} backend={_api.Backend}");
@@ -742,6 +766,19 @@ namespace Virtual3D.Draw
             RecordSetPipeline(pipeline);
             recordDraw();
             RecordSetPipeline(previous);
+        }
+
+        /// <summary>Bindless slot for a texture drawn by Draw2DState. Slot 0 is the white texture (fallback).</summary>
+        private uint ResolveBindlessSlot(ulong textureId)
+        {
+            if (_api is not Virtual3D.Graphics.Vulkan.GraphicsAPIVK vkApi)
+                return 0;
+            if (textureId == 0)
+                textureId = WhiteTextureId;
+            _textureCache.TryGetValue(textureId, out var cached);
+            if ((cached ?? _halWhite) is not Virtual3D.Graphics.Vulkan.TextureVK vk || vk.VkTexture == null)
+                return 0;
+            return vkApi.Bindless.GetOrAddSlot(vk.VkTexture);
         }
 
         private ulong ResolveTextureId(Tex2D? tex, out VulkanTexture? vulkanTex)
@@ -1820,6 +1857,10 @@ namespace Virtual3D.Draw
 
         public void DrawRectGradient(Vector2 position, Vector2 size, Vector4 colorLeft, Vector4 colorRight, Tex2D? tex, Vector2 uvMin, Vector2 uvMax, BlendMode mode = BlendMode.Alpha)
         {
+            // Opaque solid fills give the same pixels under Alpha as under Solid (src*1 + dst*0 = src),
+            // so they join the Alpha batches with the text instead of breaking them.
+            if (mode == BlendMode.Solid && tex == null && colorLeft.W >= 1f && colorRight.W >= 1f)
+                mode = BlendMode.Alpha;
             ResolveSolidFill(ref tex, ref uvMin, ref uvMax);
             ulong textureId = ResolveTextureId(tex, out _);
             _cmdWriter.DrawRectGradient(
@@ -2147,6 +2188,14 @@ namespace Virtual3D.Draw
 
         public void DrawRoundedRect(Vector2 position, Vector2 size, Vector4 color, Tex2D? tex, Vector2 uvMin, Vector2 uvMax, float radius, float blurRadius = 0.0f, float glassBrightness = 1.0f, BlendMode mode = BlendMode.Alpha)
         {
+            // Fill-only rounded rects stay in the default batch (no pipeline switch, no flush).
+            if (_state.CrossTextureBatching && _halPipelineRounded != null && radius >= 0.5f && blurRadius <= 0.01f)
+            {
+                ulong fillTex = ResolveTextureId(tex, out _);
+                _cmdWriter.DrawRoundedFill(position.X, position.Y, size.X, size.Y, color, color,
+                    fillTex, uvMin, uvMax, radius, (int)mode, vertical: false);
+                return;
+            }
             if (_halPipelineRounded == null || radius < 0.5f)
             {
                 DrawRect(position, size, color, tex, uvMin, uvMax, mode);
@@ -2167,6 +2216,13 @@ namespace Virtual3D.Draw
 
         public void DrawRoundedRectGradientVertical(Vector2 position, Vector2 size, Vector4 colorTop, Vector4 colorBottom, float radius, BlendMode mode = BlendMode.Alpha)
         {
+            if (_state.CrossTextureBatching && _halPipelineRounded != null && radius >= 0.5f)
+            {
+                ulong fillTex = ResolveTextureId(null, out _);
+                _cmdWriter.DrawRoundedFill(position.X, position.Y, size.X, size.Y, colorTop, colorBottom,
+                    fillTex, Vector2.Zero, Vector2.One, radius, (int)mode, vertical: true);
+                return;
+            }
             if (_halPipelineRounded == null || radius < 0.5f)
             {
                 DrawRectGradientVertical(position, size, colorTop, colorBottom, null, mode);
@@ -2182,6 +2238,11 @@ namespace Virtual3D.Draw
         public void DrawRoundedRectOutline(Vector2 position, Vector2 size, Vector4 color, float radius, float thickness = 1.0f, BlendMode mode = BlendMode.Alpha)
         {
             ApplyThinStrokeCompensation(ref thickness, ref color);
+            if (_state.CrossTextureBatching && _halPipelineRounded != null && radius >= 0.5f)
+            {
+                _cmdWriter.DrawRoundedOutline(position.X, position.Y, size.X, size.Y, color, radius, thickness, (int)mode);
+                return;
+            }
             if (_halPipelineRounded == null || radius < 0.5f)
             {
                 // Already compensated — call writer directly (DrawRectOutline would boost again).

@@ -74,6 +74,19 @@ namespace Virtual3D.Draw
         private ulong _vboCapacityBytes;
         private int _maxVertices = MaxVertices;
         private ulong _whiteTextureId;
+
+        /// <summary>Maps a batch texture id to its bindless slot (set by Draw2D; null = slot 0).</summary>
+        public Func<ulong, uint>? SlotForTexture;
+        /// <summary>When true (bindless Vulkan), default-pipeline batches span textures instead of splitting on them.</summary>
+        public bool CrossTextureBatching;
+        private uint _batchSlot;
+        private ulong _batchSlotKey;
+        private bool _batchSlotValid;
+        // Shape stamped on emitted vertices: negative radius = plain quad.
+        private Vector2 _shapeSize;
+        private float _shapeRadius = -1f;
+        private Vector4 _borderColor;
+        private float _borderWidth;
         private bool _transformIdentity = true;
         private readonly List<float> _alphaStack = new();
         private float _alphaMul = 1f;
@@ -418,11 +431,17 @@ namespace Virtual3D.Draw
                         next = IntersectScissor(next, _scissors[_scissorCount - 1]);
                     if (ScissorEquals(next, CurrentScissor()))
                     {
+                        Virtual3D.Core.GuiFrameProfiler.AddCount("clip:push-noop");
                         PushScissorValue(next);
                         return 0;
                     }
                     if (_vertexCount > 0)
+                    {
+                        // Counted once per real change: the retry after this flush takes the zero-vertex path.
+                        Virtual3D.Core.GuiFrameProfiler.AddCount("clip:push-change-flush");
                         return 1;
+                    }
+                    Virtual3D.Core.GuiFrameProfiler.AddCount("clip:push-change");
                     PushScissorValue(next);
                     return 0;
                 }
@@ -430,11 +449,16 @@ namespace Virtual3D.Draw
                 {
                     if (_scissorCount >= 2 && ScissorEquals(_scissors[_scissorCount - 1], _scissors[_scissorCount - 2]))
                     {
+                        Virtual3D.Core.GuiFrameProfiler.AddCount("clip:pop-noop");
                         PopOneScissor();
                         return 0;
                     }
                     if (_vertexCount > 0)
+                    {
+                        Virtual3D.Core.GuiFrameProfiler.AddCount("clip:pop-change-flush");
                         return 1;
+                    }
+                    Virtual3D.Core.GuiFrameProfiler.AddCount("clip:pop-change");
                     PopOneScissor();
                     return 0;
                 }
@@ -480,6 +504,16 @@ namespace Virtual3D.Draw
                         ReadF32(slot, 52), ReadF32(slot, 56), ReadF32(slot, 60), ReadF32(slot, 64),
                         ReadF32(slot, 68), ReadF32(slot, 72), ReadF32(slot, 76),
                         ReadI32(slot, 8));
+                case Draw2DCommands.DrawRoundedOutline:
+                    return DrawRoundedOutlineFill(
+                        ReadF32(slot, 12), ReadF32(slot, 16), ReadF32(slot, 20), ReadF32(slot, 24),
+                        ReadF32x4(slot, 28), ReadF32(slot, 44), ReadF32(slot, 48), ReadI32(slot, 8));
+                case Draw2DCommands.DrawRoundedFill:
+                    return DrawRoundedFill(
+                        ReadF32(slot, 12), ReadF32(slot, 16), ReadF32(slot, 20), ReadF32(slot, 24),
+                        ReadF32x4(slot, 28), ReadF32x4(slot, 44), ReadU64(slot, 60),
+                        ReadF32(slot, 68), ReadF32(slot, 72), ReadF32(slot, 76), ReadF32(slot, 80),
+                        ReadF32(slot, 84), ReadI32(slot, 8), ReadI32(slot, 88) != 0);
                 case Draw2DCommands.DrawRoundedRectGradV:
                     return DrawRoundedRectGradientVertical(
                         ReadF32(slot, 12), ReadF32(slot, 16), ReadF32(slot, 20), ReadF32(slot, 24),
@@ -897,7 +931,7 @@ namespace Virtual3D.Draw
                 if (_vboOffset + pendingBytes + neededBytes > _vboCapacityBytes)
                     return true;
             }
-            if (_currentTextureId != textureId)
+            if (_currentTextureId != textureId && !(CrossTextureBatching && _batchPipelineId == PipelineDefault))
             {
                 FlushByTexture++;
                 NoteElementFlush();
@@ -976,6 +1010,12 @@ namespace Virtual3D.Draw
             _currentTextureId = textureId;
             _currentBlendMode = blendMode;
             _batchPipelineId = _currentPipelineId;
+            if (SlotForTexture != null && (!_batchSlotValid || _batchSlotKey != textureId))
+            {
+                _batchSlot = SlotForTexture(textureId);
+                _batchSlotKey = textureId;
+                _batchSlotValid = true;
+            }
         }
 
         private int EnsureBatch(ulong textureId, int blendMode, int needed)
@@ -1102,6 +1142,11 @@ namespace Virtual3D.Draw
             }
             vtx->TexCoord = new Vector2(u, v);
             vtx->Color = color;
+            vtx->TexIndex = _batchSlot;
+            vtx->ShapeSize = _shapeSize;
+            vtx->ShapeRadius = _shapeRadius;
+            vtx->BorderColor = _borderColor;
+            vtx->BorderWidth = _borderWidth;
             _vertexCount++;
         }
 
@@ -1127,6 +1172,11 @@ namespace Virtual3D.Draw
             vtx->Position = new Vector4(x, y, 0f, 1f);
             vtx->TexCoord = new Vector2(u, v);
             vtx->Color = color;
+            vtx->TexIndex = _batchSlot;
+            vtx->ShapeSize = _shapeSize;
+            vtx->ShapeRadius = _shapeRadius;
+            vtx->BorderColor = _borderColor;
+            vtx->BorderWidth = _borderWidth;
             _vertexCount++;
         }
 
@@ -1152,6 +1202,11 @@ namespace Virtual3D.Draw
             vtx->Position = new Vector4(x, y, z, w);
             vtx->TexCoord = new Vector2(u, v);
             vtx->Color = color;
+            vtx->TexIndex = _batchSlot;
+            vtx->ShapeSize = _shapeSize;
+            vtx->ShapeRadius = _shapeRadius;
+            vtx->BorderColor = _borderColor;
+            vtx->BorderWidth = _borderWidth;
             _vertexCount++;
         }
 
@@ -1519,9 +1574,9 @@ namespace Virtual3D.Draw
             float length = MathF.Sqrt(dx * dx + dy * dy);
             if (length < 1e-6f)
                 return 0;
-            if (BeginBatchIfEmpty(whiteTextureId, 0, 6))
+            if (BeginBatchIfEmpty(whiteTextureId, _currentBlendMode, 6))
                 return 1;
-            PrepareBatch(whiteTextureId, 0);
+            PrepareBatch(whiteTextureId, _currentBlendMode);
             AddLineVerts(startX, startY, endX, endY, color, thickness);
             return 0;
         }
@@ -1530,9 +1585,9 @@ namespace Virtual3D.Draw
         {
             segments = Math.Max(3, segments);
             int needed = segments * 3;
-            if (BeginBatchIfEmpty(whiteTextureId, 0, needed))
+            if (BeginBatchIfEmpty(whiteTextureId, _currentBlendMode, needed))
                 return 1;
-            PrepareBatch(whiteTextureId, 0);
+            PrepareBatch(whiteTextureId, _currentBlendMode);
             const float twoPi = MathF.Tau;
             for (int i = 0; i < segments; i++)
             {
@@ -1547,6 +1602,37 @@ namespace Virtual3D.Draw
                 AddVertex(x2, y2, 0, 0.5f, 0.5f, color);
             }
             return 0;
+        }
+
+        private int DrawRoundedOutlineFill(
+            float px, float py, float sx, float sy, Vector4 borderColor, float radius, float thickness, int blendMode)
+        {
+            _shapeSize = new Vector2(sx, sy);
+            _shapeRadius = radius;
+            _borderColor = borderColor;
+            _borderWidth = thickness;
+            var fill = borderColor;
+            fill.W = 0;
+            int result = DrawRectGradient(px, py, sx, sy, fill, fill, _whiteTextureId, 0, 0, 1, 1, blendMode);
+            _shapeRadius = -1f;
+            _shapeSize = Vector2.Zero;
+            _borderColor = Vector4.Zero;
+            _borderWidth = 0f;
+            return result;
+        }
+
+        private int DrawRoundedFill(
+            float px, float py, float sx, float sy, Vector4 colorA, Vector4 colorB, ulong textureId,
+            float uvMinX, float uvMinY, float uvMaxX, float uvMaxY, float radius, int blendMode, bool vertical)
+        {
+            _shapeSize = new Vector2(sx, sy);
+            _shapeRadius = radius;
+            int result = vertical
+                ? DrawRectGradientVertical(px, py, sx, sy, colorA, colorB, textureId, uvMinX, uvMinY, uvMaxX, uvMaxY, blendMode)
+                : DrawRectGradient(px, py, sx, sy, colorA, colorB, textureId, uvMinX, uvMinY, uvMaxX, uvMaxY, blendMode);
+            _shapeRadius = -1f;
+            _shapeSize = Vector2.Zero;
+            return result;
         }
 
         private int DrawRoundedRect(

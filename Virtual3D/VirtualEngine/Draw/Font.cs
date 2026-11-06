@@ -239,6 +239,12 @@ namespace Virtual3D.Draw
             EnsureGlyphs(sb.ToString());
         }
 
+        // Exact glyph-run cache: the same text at the same place, scale and colour reuses its quads.
+        // Static UI redraws identical strings every frame, so those skip the per-glyph measuring.
+        private readonly record struct GlyphRunKey(string Text, float X, float Y, float Scale, Vector4 Color);
+        private readonly Dictionary<GlyphRunKey, GlyphQuad[]> _glyphRunCache = new();
+        private const int GlyphRunCacheLimit = 2048;
+
         public void DrawString(Draw2D renderer, string text, Vector2 position, float scale, Vector4 color)
         {
             DrawString(renderer, text, position, scale, color, ReadOnlySpan<float>.Empty);
@@ -254,6 +260,17 @@ namespace Virtual3D.Draw
                 DrawStringUnicode(renderer, text, position, scale, color, charAlphas);
                 return;
             }
+
+            bool cacheable = charAlphas.IsEmpty && text.Length <= 256;
+            var runKey = new GlyphRunKey(text, position.X, position.Y, scale, color);
+            if (cacheable && _glyphRunCache.TryGetValue(runKey, out var cachedRun))
+            {
+                Virtual3D.Core.GuiFrameProfiler.AddCount("text:hit");
+                renderer.DrawGlyphQuads(_fontTexture, cachedRun);
+                return;
+            }
+            if (cacheable)
+                Virtual3D.Core.GuiFrameProfiler.AddCount("text:miss");
 
             bool perChar = charAlphas.Length >= text.Length;
             const int stackLimit = 256;
@@ -301,7 +318,15 @@ namespace Virtual3D.Draw
             }
 
             if (quadCount > 0)
+            {
                 renderer.DrawGlyphQuads(_fontTexture, quads.Slice(0, quadCount));
+                if (cacheable)
+                {
+                    if (_glyphRunCache.Count >= GlyphRunCacheLimit)
+                        _glyphRunCache.Clear();
+                    _glyphRunCache[runKey] = quads.Slice(0, quadCount).ToArray();
+                }
+            }
             if (rented != null)
                 ArrayPool<GlyphQuad>.Shared.Return(rented);
         }

@@ -328,6 +328,22 @@ namespace Virtual3D.Graphics.Vulkan
                 throw new ArgumentException("Texture must be TextureVK.", nameof(texture));
             if (_boundPipeline == null)
                 throw new InvalidOperationException("BindPipeline before BindTdexture.");
+            if (_boundPipeline.Bindless)
+            {
+                // Bindless 2D: the vertices already name this texture's slot in the shared array.
+                Silk.NET.Vulkan.DescriptorSet bindlessSet = _api.Bindless.Set;
+                _api.Context.Vk.CmdBindDescriptorSets(
+                    _cmd.Handle,
+                    Silk.NET.Vulkan.PipelineBindPoint.Graphics,
+                    _boundPipeline.VkLayout,
+                    0,
+                    1,
+                    &bindlessSet,
+                    0,
+                    null);
+                _boundTexture = vkTex;
+                return;
+            }
             if (ReferenceEquals(_boundTexture, vkTex))
                 return;
 

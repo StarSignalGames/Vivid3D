@@ -58,6 +58,10 @@ namespace Virtual3D.Draw
         public const uint DrawGlitchedRect = 25;
         /// <summary>Many lines → one vertex batch (scratch offset + count). Resume index at +28.</summary>
         public const uint DrawLines = 26;
+        /// <summary>Rounded fill (no blur/border) drawn in the default batch: gradient colours, texture, radius.</summary>
+        public const uint DrawRoundedFill = 27;
+        /// <summary>Rounded outline (border ring) drawn in the default batch.</summary>
+        public const uint DrawRoundedOutline = 28;
     }
 
     public unsafe struct Draw2DCommandWriter
@@ -398,6 +402,43 @@ namespace Virtual3D.Draw
             WriteF32(slot, 68, rotation);
             WriteF32(slot, 72, origin.X);
             WriteF32(slot, 76, origin.Y);
+        }
+
+        public void DrawRoundedOutline(
+            float px, float py, float sx, float sy, Vector4 borderColor, float radius, float thickness, int blendMode)
+        {
+            byte* slot = NextSlot();
+            WriteU32(slot, 0, Draw2DCommands.DrawRoundedOutline);
+            WriteI32(slot, 8, blendMode);
+            WriteF32(slot, 12, px);
+            WriteF32(slot, 16, py);
+            WriteF32(slot, 20, sx);
+            WriteF32(slot, 24, sy);
+            WriteColor(slot, 28, borderColor);
+            WriteF32(slot, 44, radius);
+            WriteF32(slot, 48, thickness);
+        }
+
+        public void DrawRoundedFill(
+            float px, float py, float sx, float sy, Vector4 colorA, Vector4 colorB,
+            ulong textureId, Vector2 uvMin, Vector2 uvMax, float radius, int blendMode, bool vertical)
+        {
+            byte* slot = NextSlot();
+            WriteU32(slot, 0, Draw2DCommands.DrawRoundedFill);
+            WriteI32(slot, 8, blendMode);
+            WriteF32(slot, 12, px);
+            WriteF32(slot, 16, py);
+            WriteF32(slot, 20, sx);
+            WriteF32(slot, 24, sy);
+            WriteColor(slot, 28, colorA);
+            WriteColor(slot, 44, colorB);
+            WriteU64(slot, 60, textureId);
+            WriteF32(slot, 68, uvMin.X);
+            WriteF32(slot, 72, uvMin.Y);
+            WriteF32(slot, 76, uvMax.X);
+            WriteF32(slot, 80, uvMax.Y);
+            WriteF32(slot, 84, radius);
+            WriteI32(slot, 88, vertical ? 1 : 0);
         }
 
         public void DrawStreak(

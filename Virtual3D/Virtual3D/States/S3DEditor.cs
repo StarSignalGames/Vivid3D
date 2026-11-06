@@ -3479,6 +3479,18 @@ namespace VirtualEditor.States
 
             if (_uiRenderer != null)
             {
+                // Editor GUI frames feed the GUI profiler (the play HUD and game UI have their own hooks).
+                if (!_guiProfileDiagPrinted)
+                {
+                    _guiProfileDiagPrinted = true;
+                    bool rlOn = ResonanceLang.Runtime.RlProfiling.Enabled;
+                    bool setOn = global::Virtual3D.Core.EngineSettings.GuiProfileEnabled;
+                    bool loaded = global::Virtual3D.Core.EngineSettings.Current != null;
+                    bool profOn = global::Virtual3D.Core.GuiFrameProfiler.Enabled;
+                    Console.WriteLine("[GuiProfile] editor diag: profiler=" + rlOn + " setting=" + setOn + " settingsLoaded=" + loaded + " enabled=" + profOn);
+                }
+                global::Virtual3D.Core.GuiFrameProfiler.BeginFrame();
+                long guiT0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 _uiRenderer.Begin();
 
                 // Draw header panel area (hidden during Full play)
@@ -3490,8 +3502,15 @@ namespace VirtualEditor.States
 
                 UI.Render(_uiRenderer);
                 _uiRenderer.End();
+                global::Virtual3D.Core.GuiFrameProfiler.NoteUi(
+                    System.Diagnostics.Stopwatch.GetTimestamp() - guiT0,
+                    global::Virtual3D.Draw.Draw2D.LastFrameFlushCount,
+                    false);
+                global::Virtual3D.Core.GuiFrameProfiler.EndFrame();
             }
         }
+
+        private bool _guiProfileDiagPrinted;
 
         private void OnHdrPresentModeChanged()
         {

@@ -23,6 +23,7 @@ namespace Virtual3D.Graphics.Vulkan
 
         public override nint NativeHandle => _texture != null ? (nint)(long)_texture.Handle.Handle : 0;
         public override nint NativeViewHandle => _texture != null ? (nint)(long)_texture.ImageView.Handle : 0;
+        internal VulkanTexture? VkTexture => _texture;
         public override uint Width => _width;
         public override uint Height => _height;
         public override uint Depth => _depth;
