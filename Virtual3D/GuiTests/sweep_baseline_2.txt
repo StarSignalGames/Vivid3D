@@ -1,0 +1,103 @@
+
+Type                      PerItemUs                                                                     Fails Heavy TimedOut
+----                      ---------                                                                     ----- ----- --------
+AccentBar                 3.631 / 0.002 / 3.866 / 0.002 / 3.702 / 0.002 / 3.745 / 0.002 / 4.038 / 0.002     0 False    False
+AssetPreviewControl       4.741 / 0.004                                                                     0 False    False
+CategoryItem              3.324 / 0.002                                                                     0 False    False
+ColorArea                 4.357 / 0.002                                                                     0 False    False
+ColorSwatch               4.759 / 0.002                                                                     0 False    False
+ContentFavoriteChip       3.717 / 0.004                                                                     0 False    False
+ControlGroup              5.254 / 0.012                                                                     0 False    False
+ControlGroupMenu          3.913 / 0.017                                                                     0 False    False
+Dropdown                  3.923 / 0.008                                                                     0 False    False
+EditorTabGroup            7.849 / 0.143                                                                     0 False    False
+EnumSelector              5.839 / 0.012                                                                     0 False    False
+FileBrowserListView       8.373 / 0.005                                                                     0 False    False
+FileBrowserWindow         110.947 / 0.507                                                                   0 False    False
+FolderBrowserCaptionLabel 4.044 / 0.003                                                                     0 False    False
+FolderBrowserInsetPanel   4.489 / 0.003                                                                     0 False    False
+FolderBrowserListView     7.478 / 0.006                                                                     0 False    False
+FolderBrowserSidebarView  3.602 / 0.003                                                                     0 False    False
+FolderBrowserWindow       102.091 / 0.518                                                                   0 False    False
+GameSceneLoadOverlay      7.382 / 0.018                                                                     0 False    False
+HighlightedTextLabel      3.587 / 0.004                                                                     0 False    False
+HueBar                    4.455 / 0.002                                                                     0 False    False
+I3DView                   3.863 / 0.003                                                                     0 False    False
+IAnimationSelector        44.850 / 0.252                                                                    0 False    False
+IBlurBG                   62.957 / 0.004                                                                    0 False    False
+IBuildProgressWindow      41.511 / 0.334                                                                    0 False    False
+IButton                   3.930 / 0.013                                                                     0 False    False
+ICategorySelector         4.220 / 0.040                                                                     0 False    False
+ICheckbox                 3.913 / 0.012                                                                     0 False    False
+IClassReferenceField      5.186 / 0.002                                                                     0 False    False
+ICleverText               4.221 / 0.003                                                                     0 False    False
+ICodeView                 6.403 / 0.010                                                                     0 False    False
+IColorPicker              44.268 / 0.227                                                                    0 False    False
+ICommandPalette           40.437 / 0.114                                                                    0 False    False
+IEditorJobRow             4.150 / 0.002                                                                     0 False    False
+IEditorJobsWindow         37.716 / 0.266                                                                    0 False    False
+IEditorShellTitleBar      5.011 / 0.004                                                                     0 False    False
+IEditorStatusBar          4.866 / 0.058                                                                     0 False    False
+IEditorWindow             33.828 / 0.103                                                                    0 False    False
+IGameMapTreeView          3.609 / 0.010                                                                     0 False    False
+IGraphEditor              8.037 / 0.004                                                                     0 False    False
+IHBox                     3.425 / 0.004                                                                     0 False    False
+IHistoryWindow            41.352 / 0.192                                                                    0 False    False
+IImage                    3.369 / 0.002                                                                     0 False    False
+IImageGrid                3.587 / 0.002                                                                     0 False    False
+IInsetPanel               4.423 / 0.003                                                                     0 False    False
+IIntellisensePopup        3.359 / 0.003                                                                     0 False    False
+ILabel                    3.585 / 0.004                                                                     0 False    False
+IListItem                 3.771 / 0.002                                                                     0 False    False
+IListView                 5.434 / 0.058                                                                     0 False    False
+IMainMenu                 3.730 / 0.004                                                                     0 False    False
+IMenuItem                 3.583 / 0.008                                                                     0 False    False
+IMessageBox               48.434 / 0.399                                                                    0 False    False
+INodeControl              5.769 / 0.002                                                                     0 False    False
+INodeReferenceField       4.955 / 0.003                                                                     0 False    False
+IProgressBar              5.315 / 0.005                                                                     0 False    False
+IPropertiesEditor         16.180 / 0.182                                                                    0 False    False
+IPropertyRangePopup       50.465 / 0.699                                                                    0 False    False
+IRadioButton              3.791 / 0.002                                                                     0 False    False
+IScrollContainer          5.326 / 0.015                                                                     0 False    False
+ISelector                 5.240 / 0.012                                                                     0 False    False
+ISlider                   4.414 / 0.008                                                                     0 False    False
+ISmartText                3.379 / 0.003                                                                     0 False    False
+ISplitter                 4.073 / 0.002                                                                     0 False    False
+ITextEditor               6.689 / 0.008                                                                     0 False    False
+IThrobber                 6.207 / 0.004                                                                     0 False    False
+IToggleSwitch             8.365 / 0.005                                                                     0 False    False
+IToolBar                  3.810 / 0.004                                                                     0 False    False
+ITreeNode                 3.847 / 0.003                                                                     0 False    False
+IVBox                     3.548 / 0.004                                                                     0 False    False
+IVerticalMenu             3.384 / 0.002                                                                     0 False    False
+IVerticalScroller         3.788 / 0.007                                                                     0 False    False
+IVideoPanel               4.057 / 0.007                                                                     0 False    False
+IWindow                   33.375 / 0.105                                                                    0 False    False
+ListViewContent                                                                                             0 False    False
+NumberInput               4.918 / 0.013                                                                     0 False    False
+PaletteHeader                                                                                               0 False    False
+PaletteRow                3.620 / 0.002                                                                     0 False    False
+PathBrowserToolBar        3.648 / 0.004                                                                     0 False    False
+PropertyCategoryHeader    5.100 / 0.005                                                                     0 False    False
+PropertyCategorySection   7.141 / 0.031                                                                     0 False    False
+PropertyGroupHeader       3.633 / 0.004                                                                     0 False    False
+PropertyListHeader        5.110 / 0.006                                                                     0 False    False
+PropertyRow               3.594 / 0.002                                                                     0 False    False
+PropertyRowBackground     3.954 / 0.004                                                                     0 False    False
+RlEditorWindow            33.753 / 0.106                                                                    0 False    False
+RlUIControl               3.672 / 0.028                                                                     0 False    False
+TargetIdentityBanner      4.418 / 0.007                                                                     0 False    False
+TextButton                3.580 / 0.003                                                                     0 False    False
+TextInput                 4.647 / 0.013                                                                     0 False    False
+TextLabel                 3.367 / 0.003                                                                     0 False    False
+TextPanel                 4.125 / 0.002                                                                     0 False    False
+ToolbarOverflowFlyout     4.360 / 0.007                                                                     0 False    False
+ToolCluster               3.956 / 0.002                                                                     0 False    False
+ToolDivider               3.692 / 0.002                                                                     0 False    False
+UIControl                 3.622 / 0.002                                                                     0 False    False
+VectorAccentControl       3.659 / 0.004                                                                     0 False    False
+WindowDockManager         3.576 / 0.006                                                                     0 False    False
+
+
+

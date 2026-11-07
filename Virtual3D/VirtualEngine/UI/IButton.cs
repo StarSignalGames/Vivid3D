@@ -125,6 +125,55 @@ namespace Virtual3D.UI
         private float _hoverT;
         private float _selectT;
 
+        private Font? _wrapFont;
+        private string? _wrapText;
+        private float _wrapWidth = float.NaN;
+        private float _wrapScale = float.NaN;
+        private List<string> _wrapLines = new List<string>();
+
+        private List<string> WrappedLines(Font font, string text, float maxWidth, float scale)
+        {
+            if (ReferenceEquals(font, _wrapFont) && string.Equals(text, _wrapText, StringComparison.Ordinal)
+                && maxWidth == _wrapWidth && scale == _wrapScale)
+                return _wrapLines;
+
+            var lines = new List<string>();
+            string[] paragraphs = text.Split('\n');
+            foreach (var paragraph in paragraphs)
+            {
+                if (string.IsNullOrEmpty(paragraph))
+                {
+                    lines.Add("");
+                    continue;
+                }
+
+                string[] words = paragraph.Split(' ');
+                string currentLine = "";
+                foreach (var word in words)
+                {
+                    string testLine = string.IsNullOrEmpty(currentLine) ? word : currentLine + " " + word;
+                    float testWidth = font.MeasureString(testLine, scale).X;
+                    if (testWidth > maxWidth && !string.IsNullOrEmpty(currentLine))
+                    {
+                        lines.Add(currentLine);
+                        currentLine = word;
+                    }
+                    else
+                    {
+                        currentLine = testLine;
+                    }
+                }
+                if (!string.IsNullOrEmpty(currentLine)) lines.Add(currentLine);
+            }
+
+            _wrapFont = font;
+            _wrapText = text;
+            _wrapWidth = maxWidth;
+            _wrapScale = scale;
+            _wrapLines = lines;
+            return lines;
+        }
+
         public override void OnRender(Draw2D renderer, Font? font)
         {
             base.OnRender(renderer, font);
@@ -316,39 +365,9 @@ namespace Virtual3D.UI
                     }
                     else
                     {
-                        // Calculate wrapped lines
+                        // Wrapped lines depend only on the text, width, scale and font: reuse them while those are unchanged.
                         float maxWidth = Size.X - 8; // Small padding
-                        List<string> lines = new List<string>();
-                        string[] paragraphs = Text.Split('\n');
-
-                        foreach (var paragraph in paragraphs)
-                        {
-                            if (string.IsNullOrEmpty(paragraph))
-                            {
-                                lines.Add("");
-                                continue;
-                            }
-
-                            string[] words = paragraph.Split(' ');
-                            string currentLine = "";
-
-                            foreach (var word in words)
-                            {
-                                string testLine = string.IsNullOrEmpty(currentLine) ? word : currentLine + " " + word;
-                                float testWidth = drawFont.MeasureString(testLine, TextScale).X;
-
-                                if (testWidth > maxWidth && !string.IsNullOrEmpty(currentLine))
-                                {
-                                    lines.Add(currentLine);
-                                    currentLine = word;
-                                }
-                                else
-                                {
-                                    currentLine = testLine;
-                                }
-                            }
-                            if (!string.IsNullOrEmpty(currentLine)) lines.Add(currentLine);
-                        }
+                        List<string> lines = WrappedLines(drawFont, Text, maxWidth, TextScale);
 
                         // Render lines
                         float lineHeight = drawFont.Height * TextScale;

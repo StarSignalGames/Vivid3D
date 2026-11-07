@@ -112,7 +112,7 @@ namespace VirtualEditor.UI
                 return;
 
             float textMaxW = Math.Max(8f, Size.X - x - PadX);
-            string drawText = _isHovered ? Label : Truncate(drawFont, Label, LabelScale, textMaxW);
+            string drawText = _isHovered ? Label : TruncateCached(drawFont, Label, LabelScale, textMaxW);
             float ty = (Size.Y - drawFont.Height * LabelScale) * 0.5f + drawFont.Ascent * LabelScale;
             drawFont.DrawString(renderer, drawText, new Vector2(x, ty), LabelScale, textColor);
         }
@@ -122,6 +122,26 @@ namespace VirtualEditor.UI
             float target = _isHovered ? _expandedW : _collapsedW;
             if (force || Math.Abs(Size.X - target) > 0.5f)
                 Size = new Vector2(target, ChipHeight);
+        }
+
+        // Truncation is a search over text measurements, so repeat it only when its inputs change.
+        private Font? _truncFont;
+        private string? _truncText;
+        private float _truncScale = float.NaN;
+        private float _truncWidth = float.NaN;
+        private string _truncResult = "";
+
+        private string TruncateCached(Font font, string text, float scale, float maxWidth)
+        {
+            if (ReferenceEquals(font, _truncFont) && string.Equals(text, _truncText, StringComparison.Ordinal)
+                && scale == _truncScale && maxWidth == _truncWidth)
+                return _truncResult;
+            _truncFont = font;
+            _truncText = text;
+            _truncScale = scale;
+            _truncWidth = maxWidth;
+            _truncResult = Truncate(font, text, scale, maxWidth);
+            return _truncResult;
         }
 
         private static string Truncate(Font font, string text, float scale, float maxWidth)

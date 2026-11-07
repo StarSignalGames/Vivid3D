@@ -403,6 +403,26 @@ namespace Virtual3D.UI
         }
 
         // ── Rendering ─────────────────────────────────────────────────────────
+        // Parsed colour runs per formatted line, reused while the line text and default colour are unchanged.
+        private readonly Dictionary<string, List<TextRun>> _runCache = new Dictionary<string, List<TextRun>>(StringComparer.Ordinal);
+        private Vector4 _runCacheColor = new Vector4(float.NaN);
+
+        private List<TextRun> CachedRuns(string line, Vector4 defaultColor)
+        {
+            if (defaultColor != _runCacheColor)
+            {
+                _runCache.Clear();
+                _runCacheColor = defaultColor;
+            }
+            if (_runCache.TryGetValue(line, out var runs))
+                return runs;
+            if (_runCache.Count >= 4096)
+                _runCache.Clear();
+            runs = ParseFormattedLine(line, defaultColor);
+            _runCache[line] = runs;
+            return runs;
+        }
+
         public override void OnRender(Draw2D renderer, Font? font)
         {
             renderer.DrawRect(Vector2.Zero, Size,
@@ -446,7 +466,7 @@ namespace Virtual3D.UI
                 }
 
                 // Colourised text runs
-                var runs = ParseFormattedLine(fmtLine, theme.NormalColor);
+                var runs = CachedRuns(fmtLine, theme.NormalColor);
                 float curX = Padding - _scroll.X;
                 foreach (var run in runs)
                 {

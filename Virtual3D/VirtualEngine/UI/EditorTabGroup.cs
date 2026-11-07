@@ -100,8 +100,30 @@ namespace Virtual3D.UI
             if (IsSingleTabHeader)
                 return Math.Max(1f, Size.X);
 
-            float textW = font != null ? font.MeasureString(Windows[index].Title, TabTitleScale).X : 56f;
+            string? title = Windows[index].Title;
+            float textW = font != null
+                ? (title != null ? CachedTitleWidth(font, title) : font.MeasureString(title, TabTitleScale).X)
+                : 56f;
             return TabTitlePadX + textW + CloseInset + CloseSize + 8f;
+        }
+
+        // Title widths are needed several times per frame (update, layout, render). They only change with the font or the text.
+        private Font? _titleWidthFont;
+        private readonly Dictionary<string, float> _titleWidths = new(StringComparer.Ordinal);
+
+        private float CachedTitleWidth(Font font, string title)
+        {
+            if (!ReferenceEquals(font, _titleWidthFont) || _titleWidths.Count > 256)
+            {
+                _titleWidths.Clear();
+                _titleWidthFont = font;
+            }
+            if (!_titleWidths.TryGetValue(title, out float w))
+            {
+                w = font.MeasureString(title, TabTitleScale).X;
+                _titleWidths[title] = w;
+            }
+            return w;
         }
 
         private WindowDockManager? FindDockManager()

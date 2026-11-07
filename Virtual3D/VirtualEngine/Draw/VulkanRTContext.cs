@@ -174,6 +174,10 @@ namespace Virtual3D.Draw
                 "VK_EXT_debug_utils"
             };
             // Optional: HDR color spaces (scRGB / HDR10). Missing on some ICDs — try, don't require.
+            // Colour spaces are an extension of the surface extension, so the surface one must be listed too
+            // (VUID-vkCreateInstance-ppEnabledExtensionNames-01388). Headless devices never get it from GLFW.
+            if (!extensions.Contains("VK_KHR_surface", StringComparer.Ordinal))
+                extensions.Add("VK_KHR_surface");
             extensions.Add("VK_EXT_swapchain_colorspace");
             foreach (string extension in GLFW.GetRequiredInstanceExtensions())
             {

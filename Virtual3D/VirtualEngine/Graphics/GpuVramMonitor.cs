@@ -45,7 +45,7 @@ namespace Virtual3D.Graphics
         private static ulong _cachedOverlayUsed;
         private static ulong _cachedOverlayTotal;
 
-        /// <summary>e.g. "VRAM: 4.2/12.0 GB"</summary>
+        /// <summary>e.g. "VRAM Total: 4.2/12.0 GB" (system-wide dedicated used / adapter capacity)</summary>
         public static string? TryFormatOverlayLine()
         {
             if (!TryGet(out ulong used, out ulong total) || total == 0)
@@ -59,7 +59,7 @@ namespace Virtual3D.Graphics
             double totalGb = total / (1024.0 * 1024.0 * 1024.0);
             _cachedOverlayUsed = used;
             _cachedOverlayTotal = total;
-            _cachedOverlayLine = string.Format(CultureInfo.InvariantCulture, "VRAM: {0:0.0}/{1:0.0} GB", usedGb, totalGb);
+            _cachedOverlayLine = string.Format(CultureInfo.InvariantCulture, "VRAM Total: {0:0.0}/{1:0.0} GB", usedGb, totalGb);
             return _cachedOverlayLine;
         }
 

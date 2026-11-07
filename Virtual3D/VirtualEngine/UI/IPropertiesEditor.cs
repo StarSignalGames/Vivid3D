@@ -1352,7 +1352,7 @@ namespace Virtual3D.UI
 
             // Properties Area (Scrollable)
             _scroller = new IScrollContainer { AllowScrolling = true, Position = Vector2.Zero };
-            _propertiesContainer = new IVBox { Padding = new Vector4(5, 5, 5, 40), Interval = 2, AutoSizeChildren = false };
+            _propertiesContainer = new IVBox { Padding = new Vector4(5, 5, 5, 40), Interval = 0, AutoSizeChildren = false };
             _scroller.SetContent(_propertiesContainer);
             _scroller.AfterUpdateLayout = AlignPointerAnchor;
             _scroller.UserScrolled = () =>
@@ -1436,9 +1436,9 @@ namespace Virtual3D.UI
                 if (_modifierActions != null)
                 {
                     _modifierActions.Size = new Vector2(rootSize.X, ModifierActionsHeight);
-                    if (_btnCancelModifier != null)
+                    if (_btnCancelModifier != null && _btnCancelModifier.Text != CancelModifierCaption)
                         _btnCancelModifier.Text = CancelModifierCaption;
-                    if (_btnApplyModifier != null)
+                    if (_btnApplyModifier != null && _btnApplyModifier.Text != ApplyModifierCaption)
                         _btnApplyModifier.Text = ApplyModifierCaption;
                 }
                 _scroller.Size = new Vector2(rootSize.X, Math.Max(0f, rootSize.Y - headerH));
@@ -3289,23 +3289,54 @@ namespace Virtual3D.UI
                 float textScale = (isComponent ? 0.78f : 0.86f) * 0.85f * 0.80f;
                 float textY = (Size.Y - drawFont.Height * textScale) * 0.5f + drawFont.Ascent * textScale;
 
-                if (TrySplitComponentTitle(Title, out string primary, out string secondary))
+                EnsureTitleLayout(drawFont, textScale);
+                if (_titleSplit)
                 {
-                    string primaryText = primary.ToUpperInvariant();
-                    drawFont.DrawString(renderer, primaryText, new Vector2(textX, textY), textScale, theme.PropHeaderTextColor);
-
-                    float primaryWidth = drawFont.MeasureString(primaryText, textScale).X;
-                    string divider = "  ·  ";
-                    drawFont.DrawString(renderer, divider, new Vector2(textX + primaryWidth, textY), textScale, theme.PropHeaderTextColor * new Vector4(1f, 1f, 1f, 0.35f));
-
-                    float dividerWidth = drawFont.MeasureString(divider, textScale).X;
-                    drawFont.DrawString(renderer, secondary, new Vector2(textX + primaryWidth + dividerWidth, textY), textScale, theme.PropListHeaderTextColor * new Vector4(1f, 1f, 1f, 0.95f));
+                    drawFont.DrawString(renderer, _titlePrimaryUpper, new Vector2(textX, textY), textScale, theme.PropHeaderTextColor);
+                    drawFont.DrawString(renderer, TitleDivider, new Vector2(textX + _titlePrimaryWidth, textY), textScale, theme.PropHeaderTextColor * new Vector4(1f, 1f, 1f, 0.35f));
+                    drawFont.DrawString(renderer, _titleSecondary, new Vector2(textX + _titlePrimaryWidth + _titleDividerWidth, textY), textScale, theme.PropListHeaderTextColor * new Vector4(1f, 1f, 1f, 0.95f));
                 }
                 else
                 {
-                    string display = FormatSimpleTitle(Title);
-                    drawFont.DrawString(renderer, display, new Vector2(textX, textY), textScale, theme.PropHeaderTextColor);
+                    drawFont.DrawString(renderer, _titleDisplay, new Vector2(textX, textY), textScale, theme.PropHeaderTextColor);
                 }
+            }
+
+            private const string TitleDivider = "  ·  ";
+            private string? _titleKey;
+            private bool _titleSplit;
+            private string _titlePrimaryUpper = "";
+            private string _titleSecondary = "";
+            private string _titleDisplay = "";
+            private Font? _titleFont;
+            private float _titleScale = float.NaN;
+            private float _titlePrimaryWidth;
+            private float _titleDividerWidth;
+
+            // Title parsing and divider measurement only depend on Title, font and scale.
+            private void EnsureTitleLayout(Font font, float scale)
+            {
+                if (!string.Equals(_titleKey, Title, StringComparison.Ordinal))
+                {
+                    _titleKey = Title;
+                    _titleFont = null;
+                    _titleSplit = TrySplitComponentTitle(Title, out string primary, out string secondary);
+                    if (_titleSplit)
+                    {
+                        _titlePrimaryUpper = primary.ToUpperInvariant();
+                        _titleSecondary = secondary;
+                    }
+                    else
+                    {
+                        _titleDisplay = FormatSimpleTitle(Title);
+                    }
+                }
+                if (!_titleSplit || (ReferenceEquals(_titleFont, font) && _titleScale == scale))
+                    return;
+                _titleFont = font;
+                _titleScale = scale;
+                _titlePrimaryWidth = font.MeasureString(_titlePrimaryUpper, scale).X;
+                _titleDividerWidth = font.MeasureString(TitleDivider, scale).X;
             }
 
             private static Vector4 ScaleColor(Vector4 color, float factor) =>
@@ -3475,9 +3506,9 @@ namespace Virtual3D.UI
         {
             var box = new IHBox { Size = new Vector2(width, 24), Interval = 0, AutoSizeChildren = false };
             bool flat = GameUI.CurrentTheme.FlatChrome;
-            float accentW = flat && axis != ' ' ? 14f : 4f;
+            float accentW = flat && axis != ' ' ? 13f : 4f;
             var accent = new VectorAccentControl { Size = new Vector2(accentW, 24), Color = color, Axis = axis };
-            var input = new NumberInput { Value = value, Size = new Vector2(Math.Max(20f, width - accentW), 24), TextScale = 0.65f, CanFocus = true };
+            var input = new NumberInput { Value = value, Size = new Vector2(Math.Max(20f, width - accentW), 24), TextScale = 0.65f, CanFocus = true, SquareCorners = flat && axis != ' ' };
             if (showMixed)
                 input.Text = MixedValueLabel;
 
@@ -3552,6 +3583,18 @@ namespace Virtual3D.UI
             return input;
         }
 
+        /// <summary>
+        /// Picks near-black or white, whichever has the higher WCAG contrast against the fill.
+        /// </summary>
+        private static Vector4 ContrastingText(Vector4 bg)
+        {
+            static float Lin(float c) => c <= 0.03928f ? c / 12.92f : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
+            float l = 0.2126f * Lin(bg.X) + 0.7152f * Lin(bg.Y) + 0.0722f * Lin(bg.Z);
+            float contrastWhite = 1.05f / (l + 0.05f);
+            float contrastDark = (l + 0.05f) / (0.012f + 0.05f); // near-black ~ L 0.012
+            return contrastDark >= contrastWhite ? new Vector4(0.06f, 0.06f, 0.08f, 1f) : Vector4.One;
+        }
+
         private class VectorAccentControl : UIControl
         {
             public Vector4 Color { get; set; }
@@ -3616,18 +3659,30 @@ namespace Virtual3D.UI
                 var theme = GameUI.CurrentTheme;
                 if (theme.FlatChrome)
                 {
-                    Vector4 fill = Color;
-                    fill.W = _scrubbing ? 1f : (_isHovered ? 0.95f : 0.82f);
-                    renderer.DrawRoundedRect(new Vector2(1f, 4f), new Vector2(Size.X - 2f, Size.Y - 8f), fill, 3f);
+                    // Dark neutral chip matching the panel; the axis colour is a thin top line.
+                    Vector4 fill = theme.PropRowLabelBgColor;
+                    fill.W = 1f;
+                    if (_scrubbing) fill = Vector4.Lerp(fill, theme.PropHeaderHoverColor, 0.6f);
+                    else if (_isHovered) fill = Vector4.Lerp(fill, theme.PropHeaderHoverColor, 0.3f);
+                    Vector4 letterColor = theme.PropHeaderTextColor;
+
+                    // Full-height, square chip flush with the field beside it.
+                    renderer.DrawRect(Vector2.Zero, Size, fill, null, BlendMode.Solid);
+                    Vector4 axisLine = Color;
+                    axisLine.W = 1f;
+                    renderer.DrawRect(Vector2.Zero, new Vector2(2f, Size.Y), axisLine, null, BlendMode.Solid);
+
                     Font? drawFont = font ?? theme.Font ?? GameUI.CurrentFont;
                     if (drawFont != null && Axis != ' ')
                     {
                         string letter = Axis.ToString();
-                        float ts = 0.58f;
+                        float ts = 0.66f;
                         Vector2 m = drawFont.MeasureString(letter, ts);
-                        float tx = (Size.X - m.X) * 0.5f;
-                        float ty = (Size.Y - drawFont.Height * ts) * 0.5f + drawFont.Ascent * ts;
-                        drawFont.DrawString(renderer, letter, new Vector2(tx, ty), ts, theme.CheckboxCheckColor);
+                        float cx = (Size.X - m.X) * 0.5f + 1f;
+                        float cy = (Size.Y - drawFont.Height * ts) * 0.5f + drawFont.Ascent * ts;
+                        // Second pass offset by 0.5px for a heavier stroke.
+                        drawFont.DrawString(renderer, letter, new Vector2(cx, cy), ts, letterColor);
+                        drawFont.DrawString(renderer, letter, new Vector2(cx + 0.5f, cy), ts, letterColor);
                     }
                     return;
                 }
@@ -4178,6 +4233,10 @@ namespace Virtual3D.UI
                 if (valueW > 0.5f)
                     renderer.DrawRect(new Vector2(labelW, 0f), new Vector2(valueW, Size.Y), theme.PropRowValueBgColor, null);
 
+                // Single hairline between rows (rows are packed with no gap).
+                Vector4 rowLine = theme.PropRowValueBgColor;
+                renderer.DrawRect(Vector2.Zero, new Vector2(Size.X, 1f), new Vector4(rowLine.X * 0.6f, rowLine.Y * 0.6f, rowLine.Z * 0.6f, 1f), null);
+
                 Vector4 accent = theme.ButtonSelectedBorderColor;
                 Vector4 wash = theme.PropHeaderHoverColor;
                 Vector2 inset = new Vector2(4f, 1f);
@@ -4445,7 +4504,7 @@ namespace Virtual3D.UI
 
             if (name.EndsWith("MeshPath", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("Shield Mesh", StringComparison.OrdinalIgnoreCase))
-                return new[] { ".fbx" };
+                return new[] { ".fbx", ".obj" };
 
             if (name.EndsWith("FXPath", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("PFXPath", StringComparison.OrdinalIgnoreCase) ||
@@ -4486,7 +4545,7 @@ namespace Virtual3D.UI
 
             // Generic asset-path fallback used by the preview control.
             return new[] { ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".event", ".ui", ".conv",
-                ".wav", ".mp3", ".fbx", ".pfx", ".cs", ".ttf", ".otf", ".cine", ".scene", ".lgraph",
+                ".wav", ".mp3", ".fbx", ".obj", ".pfx", ".cs", ".ttf", ".otf", ".cine", ".scene", ".lgraph",
                 ".quest.json", ".json" };
         }
 
@@ -5505,18 +5564,18 @@ namespace Virtual3D.UI
             else if (propType == typeof(Vector2))
             {
                 Vector2 v = (Vector2)(val ?? Vector2.Zero);
-                float itemW = (valWidth - 5) / 2;
-                var vrow = new IHBox { Size = new Vector2(valWidth, 24), Interval = 5, AutoSizeChildren = false };
+                float itemW = valWidth / 2;
+                var vrow = new IHBox { Size = new Vector2(valWidth, 24), Interval = 0, AutoSizeChildren = false };
                 bool mixX = isMixed || IsVectorComponentMixed(prop, 0);
                 bool mixY = isMixed || IsVectorComponentMixed(prop, 1);
                 
-                var xIn = CreateVectorInput(vrow, v.X, itemW, new Vector4(0.8f, 0.2f, 0.2f, 1.0f), (t) => {
+                var xIn = CreateVectorInput(vrow, v.X, itemW, new Vector4(0.78f, 0.36f, 0.38f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float x)) {
                         var val2 = prop.GetValue(_target) as Vector2? ?? Vector2.Zero;
                         WritePropertyToAllTargets(prop, new Vector2(x, val2.Y));
                     }
                 }, prop, mixX, 'X');
-                var yIn = CreateVectorInput(vrow, v.Y, itemW, new Vector4(0.2f, 0.8f, 0.2f, 1.0f), (t) => {
+                var yIn = CreateVectorInput(vrow, v.Y, itemW, new Vector4(0.56f, 0.70f, 0.38f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) {
                         var val2 = prop.GetValue(_target) as Vector2? ?? Vector2.Zero;
                         WritePropertyToAllTargets(prop, new Vector2(val2.X, y));
@@ -5530,15 +5589,15 @@ namespace Virtual3D.UI
             else if (propType == typeof(Vector3))
             {
                 Vector3 v = (Vector3)(val ?? Vector3.Zero);
-                float itemW = (valWidth - 10) / 3;
-                var vrow = new IHBox { Size = new Vector2(valWidth, 24), Interval = 5, AutoSizeChildren = false };
-                var xIn = CreateVectorInput(vrow, v.X, itemW, new Vector4(0.8f, 0.2f, 0.2f, 1.0f), (t) => {
+                float itemW = valWidth / 3;
+                var vrow = new IHBox { Size = new Vector2(valWidth, 24), Interval = 0, AutoSizeChildren = false };
+                var xIn = CreateVectorInput(vrow, v.X, itemW, new Vector4(0.78f, 0.36f, 0.38f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float x)) { var curVal = prop.GetValue(_target) as Vector3? ?? Vector3.Zero; WritePropertyToAllTargets(prop, new Vector3(x, curVal.Y, curVal.Z)); }
                 }, prop, isMixed || IsVectorComponentMixed(prop, 0), 'X');
-                var yIn = CreateVectorInput(vrow, v.Y, itemW, new Vector4(0.2f, 0.8f, 0.2f, 1.0f), (t) => {
+                var yIn = CreateVectorInput(vrow, v.Y, itemW, new Vector4(0.56f, 0.70f, 0.38f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) { var curVal = prop.GetValue(_target) as Vector3? ?? Vector3.Zero; WritePropertyToAllTargets(prop, new Vector3(curVal.X, y, curVal.Z)); }
                 }, prop, isMixed || IsVectorComponentMixed(prop, 1), 'Y');
-                var zIn = CreateVectorInput(vrow, v.Z, itemW, new Vector4(0.2f, 0.2f, 0.8f, 1.0f), (t) => {
+                var zIn = CreateVectorInput(vrow, v.Z, itemW, new Vector4(0.38f, 0.54f, 0.80f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float z)) { var curVal = prop.GetValue(_target) as Vector3? ?? Vector3.Zero; WritePropertyToAllTargets(prop, new Vector3(curVal.X, curVal.Y, z)); }
                 }, prop, isMixed || IsVectorComponentMixed(prop, 2), 'Z');
                 
@@ -5550,15 +5609,15 @@ namespace Virtual3D.UI
             else if (propType == typeof(Vector4))
             {
                 Vector4 v = (Vector4)(val ?? Vector4.Zero);
-                float itemW = (valWidth - 15) / 4;
-                var vrow = new IHBox { Size = new Vector2(valWidth, 24), Interval = 5, AutoSizeChildren = false };
-                var xIn = CreateVectorInput(vrow, v.X, itemW, new Vector4(0.8f, 0.2f, 0.2f, 1.0f), (t) => {
+                float itemW = valWidth / 4;
+                var vrow = new IHBox { Size = new Vector2(valWidth, 24), Interval = 0, AutoSizeChildren = false };
+                var xIn = CreateVectorInput(vrow, v.X, itemW, new Vector4(0.78f, 0.36f, 0.38f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float x)) { var curVal = prop.GetValue(_target) as Vector4? ?? Vector4.Zero; WritePropertyToAllTargets(prop, new Vector4(x, curVal.Y, curVal.Z, curVal.W)); }
                 }, prop, isMixed || IsVectorComponentMixed(prop, 0), 'X');
-                var yIn = CreateVectorInput(vrow, v.Y, itemW, new Vector4(0.2f, 0.8f, 0.2f, 1.0f), (t) => {
+                var yIn = CreateVectorInput(vrow, v.Y, itemW, new Vector4(0.56f, 0.70f, 0.38f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) { var curVal = prop.GetValue(_target) as Vector4? ?? Vector4.Zero; WritePropertyToAllTargets(prop, new Vector4(curVal.X, y, curVal.Z, curVal.W)); }
                 }, prop, isMixed || IsVectorComponentMixed(prop, 1), 'Y');
-                var zIn = CreateVectorInput(vrow, v.Z, itemW, new Vector4(0.2f, 0.2f, 0.8f, 1.0f), (t) => {
+                var zIn = CreateVectorInput(vrow, v.Z, itemW, new Vector4(0.38f, 0.54f, 0.80f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float z)) { var curVal = prop.GetValue(_target) as Vector4? ?? Vector4.Zero; WritePropertyToAllTargets(prop, new Vector4(curVal.X, curVal.Y, z, curVal.W)); }
                 }, prop, isMixed || IsVectorComponentMixed(prop, 2), 'Z');
                 var wIn = CreateVectorInput(vrow, v.W, itemW, new Vector4(0.8f, 0.8f, 0.8f, 1.0f), (t) => {
@@ -6185,7 +6244,7 @@ namespace Virtual3D.UI
                     bool isPFX = ext == ".pfx";
                     bool isEvent = ext == ".event";
                     bool isMaterial = ext == ".cs";
-                    bool isMesh = ext == ".fbx";
+                    bool isMesh = ext == ".fbx" || ext == ".obj";
                     bool isUI = ext == ".ui";
                     bool isConv = ext == ".conv";
                     bool isFont = ext == ".ttf" || ext == ".otf";

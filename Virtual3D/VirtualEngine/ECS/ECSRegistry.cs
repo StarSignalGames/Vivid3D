@@ -58,6 +58,11 @@ namespace Virtual3D.ECS
         public float InnerAngle;
         public float OuterAngle;
         public int ShadowResolution;
+        /// <summary>
+        /// Per-frame VRAM-governed face size written by <c>VulkanShadowBudget</c>. 0 = use
+        /// <see cref="ShadowResolution"/> as requested. Rebuilt from the scene each frame.
+        /// </summary>
+        public int EffectiveShadowResolution;
         public bool SoftShadows;
         public SoftShadowsQuality SoftShadowsQuality;
         public LightMobility Mobility;
@@ -67,7 +72,7 @@ namespace Virtual3D.ECS
 
     public class ECSRegistry
     {
-        public const int MaxEntities = 10000;
+        public const int MaxEntities = 65536; // was 10000; large scenes (50k+ instances) need the headroom
         
         // Parallel arrays for high performance cache locality
         public ETransform[] Transforms = new ETransform[MaxEntities];
@@ -85,19 +90,32 @@ namespace Virtual3D.ECS
         private int _entityCount = 0;
         public int EntityCount => _entityCount;
 
+        // Where the free-slot search starts. EntityActive is also written directly by callers, so the hint is only a
+        // starting point: the search wraps around, so it always finds a free slot if one exists.
+        private int _freeHint = 0;
+
         public int CreateEntity()
         {
-            for (int i = 0; i < MaxEntities; i++)
+            for (int i = _freeHint; i < MaxEntities; i++)
             {
                 if (!EntityActive[i])
-                {
-                    EntityActive[i] = true;
-                    ComponentMask[i] = 0;
-                    _entityCount = Math.Max(_entityCount, i + 1);
-                    return i;
-                }
+                    return Claim(i);
+            }
+            for (int i = 0; i < _freeHint && i < MaxEntities; i++)
+            {
+                if (!EntityActive[i])
+                    return Claim(i);
             }
             return -1;
+        }
+
+        private int Claim(int i)
+        {
+            EntityActive[i] = true;
+            ComponentMask[i] = 0;
+            _entityCount = Math.Max(_entityCount, i + 1);
+            _freeHint = i + 1 < MaxEntities ? i + 1 : 0;
+            return i;
         }
 
         public void AddTransform(int entity, Matrix4 initialMatrix)
@@ -155,6 +173,7 @@ namespace Virtual3D.ECS
                 ComponentMask[i] = 0;
             }
             _entityCount = 0;
+            _freeHint = 0;
         }
         public bool IsEntityActive(int i) => EntityActive[i];
         public byte GetComponentMask(int i) => ComponentMask[i];
@@ -169,6 +188,7 @@ namespace Virtual3D.ECS
         public void CopyFrom(ECSRegistry source)
         {
             this._entityCount = source._entityCount;
+            this._freeHint = source._freeHint;
             Array.Copy(source.Transforms, this.Transforms, source._entityCount);
             Array.Copy(source.Renderables, this.Renderables, source._entityCount);
             Array.Copy(source.Lights, this.Lights, source._entityCount);
@@ -180,6 +200,7 @@ namespace Virtual3D.ECS
         public void CopyDynamicFrom(ECSRegistry source)
         {
             this._entityCount = source._entityCount;
+            this._freeHint = source._freeHint;
             Array.Copy(source.Transforms, this.Transforms, source._entityCount);
             Array.Copy(source.Renderables, this.Renderables, source._entityCount);
             Array.Copy(source.Lights, this.Lights, source._entityCount);

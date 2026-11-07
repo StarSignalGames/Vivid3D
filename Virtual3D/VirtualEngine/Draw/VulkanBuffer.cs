@@ -109,24 +109,21 @@ namespace Virtual3D.Draw
                 _mappedData = pData;
             }
 
-            // Trace large buffers. Named growable pools upsert; dispose clears the row.
-            if (memReqs.Size >= 256 * 1024)
+            // Trace EVERY buffer allocation. Each buffer gets its own ledger row (unique key) that Dispose clears.
+            // Previously named buffers shared one live row (replaceLive), so e.g. all "as.BLAS" storage collapsed
+            // into one entry and most BLAS VRAM was invisible to the trace.
+            try
             {
-                try
+                string hostOrDevice = properties.HasFlag(MemoryPropertyFlags.HostVisibleBit) ? "HostVisible" : "DeviceLocal";
+                bool named = !string.IsNullOrWhiteSpace(debugName);
+                // Particle pools are NoteGpuResourceLive'd by ParticleSystemManager.
+                if (!(named && debugName!.StartsWith("particles.", StringComparison.Ordinal)))
                 {
-                    string hostOrDevice = properties.HasFlag(MemoryPropertyFlags.HostVisibleBit) ? "HostVisible" : "DeviceLocal";
-                    bool named = !string.IsNullOrWhiteSpace(debugName);
-                    // Particle pools are NoteGpuResourceLive'd by ParticleSystemManager.
-                    if (!(named && debugName!.StartsWith("particles.", StringComparison.Ordinal)))
-                    {
-                        string name = named ? debugName! : $"vk.Buffer {memReqs.Size}";
-                        // Named buffers replace a single live row; anonymous still get a unique key cleared on Dispose.
-                        bool live = named;
-                        _traceKey = ResourceLoadTrace.NoteGpuResource(name, (long)memReqs.Size, hostOrDevice, replaceLive: live);
-                    }
+                    string name = named ? debugName! : $"vk.Buffer {memReqs.Size}";
+                    _traceKey = ResourceLoadTrace.NoteGpuResource(name, (long)memReqs.Size, hostOrDevice, replaceLive: false);
                 }
-                catch { /* ignore */ }
             }
+            catch { /* ignore */ }
         }
 
         private static void ThrowBufferFailure(string operation, ulong size, Result result)

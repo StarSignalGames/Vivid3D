@@ -259,7 +259,7 @@ namespace Virtual3D.Draw
         {
             if (view.Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, view, null); view = default; }
             if (image.Handle != 0) { _ctx.Vk.DestroyImage(_ctx.Device, image, null); image = default; }
-            if (mem.Handle != 0) { _ctx.Vk.FreeMemory(_ctx.Device, mem, null); mem = default; }
+            if (mem.Handle != 0) { Virtual3D.Core.ResourceLoadTrace.ReleaseDeviceMemory(mem.Handle); _ctx.Vk.FreeMemory(_ctx.Device, mem, null); mem = default; }
         }
 
         private void DestroyShaftTargets()
@@ -292,6 +292,7 @@ namespace Virtual3D.Draw
                 MemoryTypeIndex = FindMemoryType(memReq.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit)
             };
             _ctx.Vk.AllocateMemory(_ctx.Device, &alloc, null, out memory);
+            Virtual3D.Core.ResourceLoadTrace.NoteDeviceMemory(memory.Handle, (long)alloc.AllocationSize, "cloud.shafts");
             _ctx.Vk.BindImageMemory(_ctx.Device, image, memory, 0);
             var viewInfo = new ImageViewCreateInfo
             {

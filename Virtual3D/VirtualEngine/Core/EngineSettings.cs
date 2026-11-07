@@ -366,7 +366,11 @@ namespace Virtual3D.Core
         private GameRenderer.InstanceCullMode _instanceCullMode = GameRenderer.InstanceCullMode.GpuBvhCull;
         private bool _enableOcclusionCulling = true;
         private bool _softShadowUmbraFloor;
+        private bool _shadowBudgetEnabled;
+        private int _shadowBudgetMaxLights = 3;
+        private int _shadowBudgetMaxSpotLights = 3;
         private bool _guiProfile;
+        private bool _presentUncapped;
         private bool _playHud = true;
         private string _hudHidden = "";
 
@@ -387,6 +391,9 @@ namespace Virtual3D.Core
 
         /// <summary>True when the GUI frame profiler is enabled (Engine settings → Diagnostics).</summary>
         public static bool GuiProfileEnabled => Current != null && Current._guiProfile;
+
+        /// <summary>True when the swapchain presents without waiting for the display (Engine settings → Graphics). Off by default.</summary>
+        public static bool PresentUncappedEnabled => Current != null && Current._presentUncapped;
 
 
         /// <summary>True when the play HUD should be drawn (Engine settings → Diagnostics). Defaults to on.</summary>
@@ -766,6 +773,24 @@ namespace Virtual3D.Core
         }
 
         [ShowInEditor]
+        [Category("Graphics")]
+        [DisplayName("Uncapped present")]
+        [Description("Present without waiting for the display refresh (immediate or mailbox). Frame rate is no longer tied to vsync. Takes effect when the swapchain is next created.")]
+        public bool PresentUncapped
+        {
+            get => _presentUncapped;
+            set
+            {
+                if (_presentUncapped == value)
+                    return;
+                _presentUncapped = value;
+                Virtual3D.Vulkan.VulkanSwapchain.PreferUncappedPresent = value;
+                if (!_suppressNotify)
+                    Save();
+            }
+        }
+
+        [ShowInEditor]
         [Category("Diagnostics")]
         [DisplayName("GUI Profiler")]
         [Description("Prints HUD/menu timing every 300 frames to the console: build time, draw flushes, and fps.")]
@@ -799,6 +824,71 @@ namespace Virtual3D.Core
                     Save();
             }
         }
+
+        [ShowInEditor]
+        [Category("Budget")]
+        [DisplayName("Shadow Light Budget")]
+        [Description("When on, point-light shadows come from a fixed pool of cube maps (Max Shadow Lights). The closest / brightest lights to the camera get a slot; the rest cast no shadows. Off = one cube per shadow-casting light (default).")]
+        public bool ShadowBudgetEnabled
+        {
+            get => _shadowBudgetEnabled;
+            set
+            {
+                if (_shadowBudgetEnabled == value)
+                    return;
+                _shadowBudgetEnabled = value;
+                if (!_suppressNotify)
+                    Save();
+                NotifyChanged();
+            }
+        }
+
+        [ShowInEditor]
+        [Category("Budget")]
+        [DisplayName("Max Shadow Lights")]
+        [Description("Number of point-light shadow cube maps allocated when Shadow Light Budget is on. Each cube is allocated once and reused; more slots = more VRAM.")]
+        public int ShadowBudgetMaxLights
+        {
+            get => _shadowBudgetMaxLights;
+            set
+            {
+                int next = Math.Clamp(value, 1, 16);
+                if (_shadowBudgetMaxLights == next)
+                    return;
+                _shadowBudgetMaxLights = next;
+                if (!_suppressNotify)
+                    Save();
+                NotifyChanged();
+            }
+        }
+
+        [ShowInEditor]
+        [Category("Budget")]
+        [DisplayName("Max Spot Shadow Lights")]
+        [Description("Number of spot-light shadow maps allocated when Shadow Light Budget is on. Spots closest to the camera and widest in cone get the slots; the rest cast no shadow.")]
+        public int ShadowBudgetMaxSpotLights
+        {
+            get => _shadowBudgetMaxSpotLights;
+            set
+            {
+                int next = Math.Clamp(value, 1, 16);
+                if (_shadowBudgetMaxSpotLights == next)
+                    return;
+                _shadowBudgetMaxSpotLights = next;
+                if (!_suppressNotify)
+                    Save();
+                NotifyChanged();
+            }
+        }
+
+        /// <summary>Number of spot-light shadow slots when the budget is on.</summary>
+        public static int ShadowBudgetSpotSlots => Current == null ? 3 : Current._shadowBudgetMaxSpotLights;
+
+        /// <summary>Shadow light budget is on (read by the renderer).</summary>
+        public static bool ShadowBudgetActive => Current != null && Current._shadowBudgetEnabled;
+
+        /// <summary>Number of point-light shadow slots when the budget is on.</summary>
+        public static int ShadowBudgetSlots => Current == null ? 3 : Current._shadowBudgetMaxLights;
 
         /// <summary>True when graph update should use <see cref="EngineJobSystem"/> fan-out.</summary>
         public static bool GraphJobsEnabled => Current._multiThreadedGraphUpdate;
@@ -1674,6 +1764,9 @@ namespace Virtual3D.Core
                 Current._instanceCullMode = GameRenderer.InstanceCullMode.GpuBvhCull;
                 Current._enableOcclusionCulling = true;
                 Current._softShadowUmbraFloor = false;
+                Current._shadowBudgetEnabled = false;
+                Current._shadowBudgetMaxLights = 3;
+                Current._shadowBudgetMaxSpotLights = 3;
 
                 string? json = TryReadJson(projectPath);
                 if (string.IsNullOrWhiteSpace(json))
@@ -1709,7 +1802,12 @@ namespace Virtual3D.Core
                 Current._instanceCullMode = NormalizeCullMode(dto.InstanceCullMode, dto.EnableGpuBvhCull);
                 Current._enableOcclusionCulling = dto.EnableOcclusionCulling ?? true;
                 Current._softShadowUmbraFloor = dto.SoftShadowUmbraFloor ?? false;
+                Current._shadowBudgetEnabled = dto.ShadowBudgetEnabled ?? false;
+                Current._shadowBudgetMaxLights = Math.Clamp(dto.ShadowBudgetMaxLights ?? 3, 1, 16);
+                Current._shadowBudgetMaxSpotLights = Math.Clamp(dto.ShadowBudgetMaxSpotLights ?? 3, 1, 16);
                 Current._guiProfile = dto.GuiProfile ?? false;
+                Current._presentUncapped = dto.PresentUncapped ?? false;
+                Virtual3D.Vulkan.VulkanSwapchain.PreferUncappedPresent = Current._presentUncapped;
                 Current._playHud = dto.PlayHud ?? true;
                 Current._hudHidden = dto.HudHidden ?? "";
                 if (Current._graphicsPreset != GraphicsPreset.Custom
@@ -1754,6 +1852,9 @@ namespace Virtual3D.Core
                 Current._instanceCullMode = GameRenderer.InstanceCullMode.GpuBvhCull;
                 Current._enableOcclusionCulling = true;
                 Current._softShadowUmbraFloor = false;
+                Current._shadowBudgetEnabled = false;
+                Current._shadowBudgetMaxLights = 3;
+                Current._shadowBudgetMaxSpotLights = 3;
                 ClampUnsupportedToGpu();
                 if (apply)
                 {
@@ -1805,7 +1906,11 @@ namespace Virtual3D.Core
                     EnableGpuBvhCull = Current._instanceCullMode == GameRenderer.InstanceCullMode.GpuBvhCull,
                     EnableOcclusionCulling = Current._enableOcclusionCulling,
                     SoftShadowUmbraFloor = Current._softShadowUmbraFloor,
+                    ShadowBudgetEnabled = Current._shadowBudgetEnabled,
+                    ShadowBudgetMaxLights = Current._shadowBudgetMaxLights,
+                    ShadowBudgetMaxSpotLights = Current._shadowBudgetMaxSpotLights,
                     GuiProfile = Current._guiProfile,
+                    PresentUncapped = Current._presentUncapped,
                     PlayHud = Current._playHud,
                     HudHidden = Current._hudHidden
                 };
@@ -1896,8 +2001,16 @@ namespace Virtual3D.Core
             public bool? EnableOcclusionCulling { get; set; }
             /// <summary>Soft 12% umbra floor. Null = legacy (default off = hard black umbras).</summary>
             public bool? SoftShadowUmbraFloor { get; set; }
+            /// <summary>Budget category: fixed point-shadow slot pool. Null = off.</summary>
+            public bool? ShadowBudgetEnabled { get; set; }
+            /// <summary>Budget category: number of shadow slots. Null = 3.</summary>
+            public int? ShadowBudgetMaxLights { get; set; }
+            /// <summary>Budget category: number of spot shadow slots. Null = 3.</summary>
+            public int? ShadowBudgetMaxSpotLights { get; set; }
             /// <summary>GUI frame profiler. Null = off.</summary>
             public bool? GuiProfile { get; set; }
+            /// <summary>Present without waiting for the display. Null = off.</summary>
+            public bool? PresentUncapped { get; set; }
             /// <summary>Play HUD drawn during play. Null = on.</summary>
             public bool? PlayHud { get; set; }
             /// <summary>Comma-separated HUD element names not drawn during play. Null = none.</summary>

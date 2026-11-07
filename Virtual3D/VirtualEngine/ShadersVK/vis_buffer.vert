@@ -43,6 +43,8 @@ layout(push_constant) uniform Constants {
 
 layout(location = 0) flat out uint vInstanceID;
 layout(location = 1) out vec2 vUV;
+layout(location = 2) flat out uint vMaterialIndex;
+layout(location = 3) flat out uint vSkeletal;
 layout(location = 8) out float vPlaneClip;
 
 void main() {
@@ -50,12 +52,18 @@ void main() {
 
     uint instIdx = aInstanceID & 0xFFFFFu;
     InstanceData instance = instances[instIdx];
+    // Per-instance values the fragment stage needs. Passing them here means the per-pixel stage does not read the
+    // whole instance record again (the record is ~224 bytes; per-pixel reads are the expensive part).
+    vMaterialIndex = instance.materialIndex;
+    vSkeletal = uint(instance.flags & 1ul);
 
     VertexBuffer vBuf = VertexBuffer(instance.vertexAddress);
     vec3 pos = vBuf[gl_VertexIndex].pos;
     vUV = vBuf[gl_VertexIndex].uv;
 
-    vec4 worldPos = instance.model * vec4(pos, 1.0);
+    // aModel is the world model matrix (CulledInstanceData.ModelView = Model on every vis draw path), bound per instance.
+    // Using it avoids a 64-byte SSBO matrix read per vertex.
+    vec4 worldPos = aModel * vec4(pos, 1.0);
     gl_Position = push.uViewProj * worldPos;
     vPlaneClip = dot(push.uClipPlane.xyz, push.uClipPlane.xyz) > 1e-8
         ? dot(worldPos, push.uClipPlane)

@@ -31,7 +31,7 @@ namespace Virtual3D.Scripting
         public Assembly? CurrentAssembly
         {
             get => _currentScriptAssembly;
-            set => _currentScriptAssembly = value;
+            set => SetScriptAssembly(value);
         }
 
         public string LastCompilationError { get; private set; } = string.Empty;
@@ -535,7 +535,7 @@ namespace Virtual3D.Scripting
                 {
                     LastCompilationError = string.Empty;
                     ms.Seek(0, SeekOrigin.Begin);
-                    _currentScriptAssembly = Assembly.Load(ms.ToArray());
+                    SetScriptAssembly(Assembly.Load(ms.ToArray()));
                     _materialTypeCache.Clear();
 
                     // Bare RL names (PlayerBag.Tick) resolve via CLR catalog — must index this load.
@@ -748,11 +748,30 @@ namespace Virtual3D.Scripting
             return compileList.ToList();
         }
 
+        // Lookups scan every loaded assembly's types, which is costly for names that are not scripts (scene loads ask
+        // for many such names). A result is reused while the script assembly and the loaded-assembly count are the same.
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (Assembly? Current, int AsmCount, Type? Type)> _scriptTypeCache = new(StringComparer.Ordinal);
+
         public Type? GetScriptType(string className)
         {
             if (string.IsNullOrWhiteSpace(className))
                 return null;
 
+            int asmCount = AppDomain.CurrentDomain.GetAssemblies().Length;
+            var current = _currentScriptAssembly;
+            if (_scriptTypeCache.TryGetValue(className, out var entry)
+                && ReferenceEquals(entry.Current, current) && entry.AsmCount == asmCount)
+                return entry.Type;
+
+            Type? found = GetScriptTypeUncached(className);
+            _scriptTypeCache[className] = (current, asmCount, found);
+            return found;
+        }
+
+        private void SetScriptAssembly(Assembly? assembly) => _currentScriptAssembly = assembly;
+
+        private Type? GetScriptTypeUncached(string className)
+        {
             if (_currentScriptAssembly != null)
             {
                 var types = _currentScriptAssembly.GetTypes();
@@ -904,7 +923,7 @@ namespace Virtual3D.Scripting
 
                 Type? type = CompileIsolatedSource(source, className, $"MaterialPreview_{className}");
                 if (type?.Assembly != null)
-                    _currentScriptAssembly = type.Assembly;
+                    SetScriptAssembly(type.Assembly);
                 return type;
             }
         }

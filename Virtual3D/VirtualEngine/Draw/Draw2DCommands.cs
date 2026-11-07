@@ -62,6 +62,8 @@ namespace Virtual3D.Draw
         public const uint DrawRoundedFill = 27;
         /// <summary>Rounded outline (border ring) drawn in the default batch.</summary>
         public const uint DrawRoundedOutline = 28;
+        /// <summary>Several rectangles and quads recorded as one command (scratch offset + count). Resume index at +28.</summary>
+        public const uint DrawFused = 29;
     }
 
     public unsafe struct Draw2DCommandWriter
@@ -275,6 +277,15 @@ namespace Virtual3D.Draw
         /// Batch of screen-space lines from <see cref="Draw2DState"/> line scratch.
         /// Layout: color@12, thickness@28, offset@32, count@36, resume@40.
         /// </summary>
+        public void DrawFused(int primOffset, int primCount)
+        {
+            byte* slot = NextSlot();
+            WriteU32(slot, 0, Draw2DCommands.DrawFused);
+            WriteI32(slot, 8, primOffset);
+            WriteI32(slot, 12, primCount);
+            WriteI32(slot, 28, 0);
+        }
+
         public void DrawLines(Vector4 color, float thickness, int lineOffset, int lineCount)
         {
             byte* slot = NextSlot();

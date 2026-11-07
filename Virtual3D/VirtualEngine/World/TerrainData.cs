@@ -1163,7 +1163,7 @@ namespace Virtual3D.World
 
         private void MarkDirty()
         {
-            HasMoved = true;
+            NoteMoved();
             if (Graph != null)
                 Graph.IsDirty = true;
         }

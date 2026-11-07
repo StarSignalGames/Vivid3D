@@ -194,7 +194,7 @@ namespace Virtual3D.World
             VulkanRTManager.Current?.GetOrImportMesh(_mesh);
             if (Owner != null)
             {
-                Owner.HasMoved = true;
+                Owner.NoteMoved();
                 if (Owner.Graph != null)
                     Owner.Graph.StructureDirty = true;
                 RefreshWorldAABB();

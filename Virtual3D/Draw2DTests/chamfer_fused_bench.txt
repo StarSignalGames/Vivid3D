@@ -1,0 +1,17 @@
+BENCH [Batch] Chamfer boxes
+[Vulkan] VK_EXT_mesh_shader enabled (mesh+task).
+      flushes in last frame: 3
+      record (CPU, minus GC) min    5.390  median    5.644  mean    5.771  p90    6.027  ms
+      flush (EndOffscreen)   min    2.482  median    2.673  mean    2.730  p90    2.853  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    1.632  median    1.694  mean    1.735  p90    1.829  ms (total - record)
+      total                  min    7.110  median    7.356  mean    7.506  p90    7.716  ms
+BENCH [Batch] Isolate: N axis-aligned quads (same geometry as chamfer body)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.531  median    0.539  mean    0.570  p90    0.670  ms
+      flush (EndOffscreen)   min    0.282  median    0.287  mean    0.300  p90    0.324  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.305  median    0.412  mean    0.411  p90    0.442  ms (total - record)
+      total                  min    0.924  median    0.961  mean    0.981  p90    1.063  ms
+
+2 passed, 0 failed, 0 skipped

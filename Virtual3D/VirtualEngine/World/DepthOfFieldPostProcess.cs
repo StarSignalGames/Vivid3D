@@ -2,7 +2,9 @@ using OpenTK.Graphics.OpenGL4;
 using OpenTK.Mathematics;
 using System;
 using System.IO;
+using Silk.NET.Vulkan;
 using Virtual3D.Draw;
+using Virtual3D.Vulkan;
 
 namespace Virtual3D.World
 {
@@ -40,6 +42,43 @@ namespace Virtual3D.World
             Enabled = true;
             LoadShaders();
         }
+
+        // Vulkan path: the engine's camera depth-of-field pass (CameraDepthOfFieldPass) does the work. This effect
+        // supplies its own focus settings to that pass for the duration of one apply, then restores the camera.
+        private Draw.CameraDepthOfFieldPass? _vkPass;
+
+        public override void ApplyVulkan(VulkanRTManager rt, CommandBuffer cmd, Image sourceImage, ImageView sourceView,
+            Image dstImage, ImageView dstView, CameraComponent camera)
+        {
+            if (!Enabled || camera == null)
+                return;
+
+            _vkPass ??= new Draw.CameraDepthOfFieldPass();
+
+            bool savedEnabled = camera.EnableDepthOfField;
+            float savedIntensity = camera.DoFIntensity;
+            float savedDistance = camera.FocusDistance;
+            float savedRange = camera.FocusRange;
+            float savedBlur = camera.MaxBlurSize;
+            try
+            {
+                camera.EnableDepthOfField = true;
+                camera.DoFIntensity = 1f;
+                camera.FocusDistance = FocusPoint;
+                camera.FocusRange = FocusRange;
+                camera.MaxBlurSize = BlurAmount;
+                _vkPass.Apply(rt, cmd, sourceImage, sourceView, dstImage, dstView, camera, rt.PostProcessFrameIndex & 1);
+            }
+            finally
+            {
+                camera.EnableDepthOfField = savedEnabled;
+                camera.DoFIntensity = savedIntensity;
+                camera.FocusDistance = savedDistance;
+                camera.FocusRange = savedRange;
+                camera.MaxBlurSize = savedBlur;
+            }
+        }
+
 
         private void LoadShaders()
         {
@@ -167,6 +206,8 @@ namespace Virtual3D.World
         public override void Dispose()
         {
             base.Dispose();
+            _vkPass?.Dispose();
+            _vkPass = null;
             DisposeTargets();
             _cocShader?.Dispose();
             _dilateShader?.Dispose();

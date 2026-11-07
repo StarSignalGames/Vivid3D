@@ -1064,7 +1064,7 @@ namespace Virtual3D.World
         private bool _bakeStructureDirty;
         private List<NodeComponent>? _boneComps;
         private readonly List<(BodyID id1, BodyID id2, CollisionContact contact)> _pendingContactsScratch = new();
-        private readonly HashSet<int> _liveRenderableEntitiesScratch = new HashSet<int>();
+        private bool[] _liveRenderableFlagsScratch = Array.Empty<bool>();
         public SceneBVH BVH { get; } = new SceneBVH();
         private bool _bvhNeedsRebuild = true;
         public NavMesh? NavMesh { get; set; }
@@ -3393,50 +3393,99 @@ namespace Virtual3D.World
 
             // Traverse all renderables in the graph and bake/update them.
             // CreateEntity is not thread-safe → ensure entities on this thread, then fan out refreshes.
-            var liveRenderableEntities = _liveRenderableEntitiesScratch;
-            liveRenderableEntities.Clear();
+            // Live entity ids as a flag array (ids are small and bounded), reused across frames.
+            var liveFlags = _liveRenderableFlagsScratch;
+            if (liveFlags.Length < ECSRegistry.MaxEntities)
+                liveFlags = _liveRenderableFlagsScratch = new bool[ECSRegistry.MaxEntities];
+            else
+                Array.Clear(liveFlags, 0, liveFlags.Length);
+            Profiler.BeginSampleIfCapturing("Bake: snapshot");
             var renderables = SnapshotAllRenderables();
             int renderableCount = renderables.Count;
             bool structureDirty = StructureDirty;
+            Profiler.EndSampleIfCapturing("Bake: snapshot");
 
-            for (int ri = 0; ri < renderableCount; ri++)
-                EnsureRenderableEcsEntity(renderables[ri], ecs, structureDirty);
+            // Entity setup, the live set and the sweep only change when the renderable set, the enabled flags, the
+            // visibility or the structure changed. When none of that moved since the last bake, they are skipped.
+            bool liveSetUnchanged = !structureDirty
+                && ReferenceEquals(_bakeKeyEcs, ecs)
+                && _bakeKeyChildVersion == LightStructureVersion
+                && _bakeKeyVisibilitySerial == EffectiveVisibilitySerial
+                && _bakeKeyRootCount == Roots.Count
+                && _bakeKeyRenderableCount == renderableCount;
+
+            Profiler.BeginSampleIfCapturing("Bake: ensure entities");
+            if (!liveSetUnchanged)
+            {
+                for (int ri = 0; ri < renderableCount; ri++)
+                    EnsureRenderableEcsEntity(renderables[ri], ecs, structureDirty);
+            }
+            Profiler.EndSampleIfCapturing("Bake: ensure entities");
 
             // Bake refresh is render-prep: honor either MT Graph or MT Render.
             _bakeRenderables = renderables;
             _bakeEcs = ecs;
             _bakeStructureDirty = structureDirty;
+            Profiler.BeginSampleIfCapturing("Bake: refresh");
             CpuParallel.ForGraphOrRender(renderableCount, _bakeRefreshAt);
+            Profiler.EndSampleIfCapturing("Bake: refresh");
 
-            for (int ri = 0; ri < renderableCount; ri++)
+            if (!liveSetUnchanged)
             {
-                NodeComponent component = renderables[ri];
-                if (!component.IsEnabled
-                    || component.Owner == null
-                    || !GraphNode.IsEffectivelyVisible(component.Owner))
-                    continue;
-                if (component.EntityID >= 0)
-                    liveRenderableEntities.Add(component.EntityID);
-            }
+                Profiler.BeginSampleIfCapturing("Bake: live set");
+                for (int ri = 0; ri < renderableCount; ri++)
+                {
+                    NodeComponent component = renderables[ri];
+                    if (!component.IsEnabled
+                        || component.Owner == null
+                        || !GraphNode.IsEffectivelyVisible(component.Owner))
+                        continue;
+                    if (component.EntityID >= 0 && component.EntityID < liveFlags.Length)
+                        liveFlags[component.EntityID] = true;
+                }
+                Profiler.EndSampleIfCapturing("Bake: live set");
 
-            // Drop ECS renderables that left AllRenderables (deactivated/hidden subtrees).
-            for (int i = 0; i < ecs.EntityCount; i++)
-            {
-                if (!ecs.EntityActive[i]) continue;
-                if ((ecs.ComponentMask[i] & ECSRegistry.MaskRenderable) == 0) continue;
-                if (liveRenderableEntities.Contains(i)) continue;
+                // Drop ECS renderables that left AllRenderables (deactivated/hidden subtrees).
+                Profiler.BeginSampleIfCapturing("Bake: sweep");
+                for (int i = 0; i < ecs.EntityCount; i++)
+                {
+                    if (!ecs.EntityActive[i]) continue;
+                    if ((ecs.ComponentMask[i] & ECSRegistry.MaskRenderable) == 0) continue;
+                    if (liveFlags[i]) continue;
 
-                ecs.EntityActive[i] = false;
-                ecs.ComponentMask[i] = (byte)(ecs.ComponentMask[i] & ~ECSRegistry.MaskRenderable);
+                    ecs.EntityActive[i] = false;
+                    ecs.ComponentMask[i] = (byte)(ecs.ComponentMask[i] & ~ECSRegistry.MaskRenderable);
+                }
+                Profiler.EndSampleIfCapturing("Bake: sweep");
+
+                _bakeKeyEcs = ecs;
+                _bakeKeyChildVersion = LightStructureVersion;
+                _bakeKeyVisibilitySerial = EffectiveVisibilitySerial;
+                _bakeKeyRootCount = Roots.Count;
+                _bakeKeyRenderableCount = renderableCount;
             }
 
             // Traverse lights (CreateEntity — keep serial)
-            CopyRootsSnapshot();
-            for (int ri = 0; ri < _rootsSnapshot.Count; ri++)
-                UpdateNodeLightsRecursive(_rootsSnapshot[ri], ecs);
+            Profiler.BeginSampleIfCapturing("Bake: lights");
+            // Lights come from the registry. A light under a hidden node is removed from the ECS, as the full walk did.
+            RefreshLightRegistry();
+            for (int li = 0; li < _lightRegistry.Count; li++)
+            {
+                var lightComp = _lightRegistry[li];
+                var owner = lightComp.Owner;
+                if (owner == null)
+                    continue;
+                if (!GraphNode.IsEffectivelyVisible(owner))
+                    RemoveNodeLightFromEcs(lightComp, ecs);
+                else
+                    ApplyLightToEcs(lightComp, owner, ecs);
+            }
+            Profiler.EndSampleIfCapturing("Bake: lights");
 
+            Profiler.BeginSampleIfCapturing("Bake: clear moved");
             CopyRootsSnapshot();
             SceneGraphParallel.For(_rootsSnapshot.Count, _clearMovedAt);
+            Profiler.EndSampleIfCapturing("Bake: clear moved");
 
             StructureDirty = false;
         }
@@ -3692,17 +3741,47 @@ namespace Virtual3D.World
             return dot < 0.9995f;
         }
 
-        private void UpdateNodeLightsRecursive(GraphNode node, ECSRegistry ecs)
-        {
-            // Hierarchical: hidden / inactive nodes (and their entire subtree) contribute no lights.
-            if (!GraphNode.IsEffectivelyVisible(node))
-            {
-                PurgeNodeLightsRecursive(node, ecs);
-                return;
-            }
+        // Key of the last entity-setup/live-set pass (see BakeToECSCore).
+        private ECSRegistry? _bakeKeyEcs;
+        private int _bakeKeyChildVersion = -1;
+        private int _bakeKeyVisibilitySerial = -1;
+        private int _bakeKeyRootCount = -1;
+        private int _bakeKeyRenderableCount = -1;
 
+        // Lights known to this graph (every GameLight3D under the roots, hidden or not). Rebuilt only when the light
+        // structure changes, so a bake does not walk the whole graph to find the lights.
+        private readonly List<GameLight3D> _lightRegistry = new();
+        private int _lightRegistryVersion = -1;
+        private int _lightRegistryRootCount = -1;
+
+        /// <summary>Marks the light registry stale. Called whenever nodes or components are added or removed.</summary>
+        internal void BumpLightStructure() => LightStructureVersion++;
+
+        /// <summary>Incremented on any node or component structure change under this graph.</summary>
+        internal int LightStructureVersion { get; private set; }
+
+        private void RefreshLightRegistry()
+        {
+            if (_lightRegistryVersion == LightStructureVersion && _lightRegistryRootCount == Roots.Count)
+                return;
+            _lightRegistry.Clear();
+            for (int i = 0; i < Roots.Count; i++)
+                CollectLightsRecursive(Roots[i]);
+            _lightRegistryVersion = LightStructureVersion;
+            _lightRegistryRootCount = Roots.Count;
+        }
+
+        private void CollectLightsRecursive(GraphNode node)
+        {
             var light = node.GetComponent<GameLight3D>();
             if (light != null)
+                _lightRegistry.Add(light);
+            foreach (var child in node.GraphChildren)
+                CollectLightsRecursive(child);
+        }
+
+        private void ApplyLightToEcs(GameLight3D light, GraphNode node, ECSRegistry ecs)
+        {
             {
                 // Disabled / inactive lights must leave the ECS light mask so DX + VK ignore them.
                 if (!light.IsEnabled || !light.IsActive)
@@ -3754,11 +3833,6 @@ namespace Virtual3D.World
                     }
                     ecs.Lights[light.EntityID].Position = node.WorldPosition;
                 }
-            }
-
-            foreach (var child in node.GraphChildren)
-            {
-                UpdateNodeLightsRecursive(child, ecs);
             }
         }
 

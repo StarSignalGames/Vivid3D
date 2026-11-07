@@ -132,6 +132,10 @@ namespace Virtual3D.UI
             return true;
         }
 
+        private string? _tipText;
+        private bool _tipExpanded;
+        private string? _tipGroup;
+
         public override void OnUpdate(FrameEventArgs args)
         {
             base.OnUpdate(args);
@@ -143,11 +147,18 @@ namespace Virtual3D.UI
 
             if (_gripHovered)
             {
-                Tooltip = IsExpanded
-                    ? (string.IsNullOrEmpty(GroupName) ? "Minimize group" : $"Minimize {GroupName}")
-                    : (string.IsNullOrEmpty(GroupName)
-                        ? "Click: menu · Double-click: expand"
-                        : $"{GroupName}: click menu · double-click expand");
+                // The tooltip text depends only on the expanded state and the group name: build it when those change.
+                if (_tipText == null || _tipExpanded != IsExpanded || _tipGroup != GroupName)
+                {
+                    _tipExpanded = IsExpanded;
+                    _tipGroup = GroupName;
+                    _tipText = IsExpanded
+                        ? (string.IsNullOrEmpty(GroupName) ? "Minimize group" : $"Minimize {GroupName}")
+                        : (string.IsNullOrEmpty(GroupName)
+                            ? "Click: menu · Double-click: expand"
+                            : $"{GroupName}: click menu · double-click expand");
+                }
+                Tooltip = _tipText;
             }
         }
 

@@ -75,6 +75,35 @@ namespace Virtual3D.Vulkan
             Fence fence,
             PipelineStageFlags waitStage = PipelineStageFlags.ColorAttachmentOutputBit)
         {
+            // A one-time command cannot start while another is being recorded on this thread: the shared
+            // sync fence is not yet submitted, so the nested call would wait out its timeout and drop its work
+            // (for example a texture upload, which then samples as black). Refuse at once and say why.
+            if (_recordingOnThisThread)
+            {
+                Console.WriteLine("[VulkanTransfer] nested ExecuteOneTimeCommand rejected: a one-time command is " +
+                                  "already being recorded on this thread. Upload textures (Tex2D.PrepareVulkanTexture) before recording.");
+                return OneTimeCommandResult.Failed;
+            }
+            _recordingOnThisThread = true;
+            try
+            {
+                return ExecuteOneTimeCommandCore(action, waitSemaphore, signalSemaphore, fence, waitStage);
+            }
+            finally
+            {
+                _recordingOnThisThread = false;
+            }
+        }
+
+        [ThreadStatic] private static bool _recordingOnThisThread;
+
+        private OneTimeCommandResult ExecuteOneTimeCommandCore(
+            Action<VulkanCommandBuffer> action,
+            Silk.NET.Vulkan.Semaphore waitSemaphore,
+            Silk.NET.Vulkan.Semaphore signalSemaphore,
+            Fence fence,
+            PipelineStageFlags waitStage)
+        {
             lock (_gate)
             {
                 EnsureSyncFence();

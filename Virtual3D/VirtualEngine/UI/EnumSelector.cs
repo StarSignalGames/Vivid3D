@@ -78,6 +78,22 @@ namespace Virtual3D.UI
         private string GetEnumLabel(object value) =>
             LabelFormatter != null ? LabelFormatter(EnumType, value) : FormatEnumLabel(value);
 
+        // Label of the selected value, reused while the value and the formatter are unchanged (it is needed every frame).
+        private object? _cachedLabelValue;
+        private object? _cachedLabelFormatter;
+        private string _cachedLabel = "";
+
+        private string CachedEnumLabel(object value)
+        {
+            var formatter = (object?)LabelFormatter;
+            if (ReferenceEquals(value, _cachedLabelValue) && ReferenceEquals(formatter, _cachedLabelFormatter) && _cachedLabel.Length > 0)
+                return _cachedLabel;
+            _cachedLabelValue = value;
+            _cachedLabelFormatter = formatter;
+            _cachedLabel = GetEnumLabel(value);
+            return _cachedLabel;
+        }
+
         private string GetTypeLabel() =>
             TypeLabelFormatter != null ? TypeLabelFormatter(EnumType) : FormatTypeLabel(EnumType);
 
@@ -217,7 +233,7 @@ namespace Virtual3D.UI
             _hoverT = UIAnim.Approach(_hoverT, IsHovered ? 1f : 0f, dt, UIAnim.Fast);
             _openT = UIAnim.Approach(_openT, _activeDropdown != null ? 1f : 0f, dt, UIAnim.Fast);
             if (Compact && SelectedValue != null)
-                Tooltip = ShowTypePrefix ? GetTypeLabel() + ": " + GetEnumLabel(SelectedValue) : GetEnumLabel(SelectedValue);
+                Tooltip = ShowTypePrefix ? GetTypeLabel() + ": " + CachedEnumLabel(SelectedValue) : CachedEnumLabel(SelectedValue);
         }
 
         private Vector2 FlyoutOrigin(float dropW, float dropH)
@@ -263,7 +279,7 @@ namespace Virtual3D.UI
                     }
                     string valueName = !string.IsNullOrEmpty(ValueDisplayOverride)
                         ? ValueDisplayOverride
-                        : GetEnumLabel(SelectedValue);
+                        : CachedEnumLabel(SelectedValue);
                     font.DrawString(renderer, valueName, new Vector2(currentX, textY), TextScale, theme.TextColor);
                     ChromeGlyphs.DrawChevron(renderer, new Vector2(Size.X - 14f, Size.Y * 0.5f), _openT, theme.TextColor * 0.65f);
                 }
@@ -302,7 +318,7 @@ namespace Virtual3D.UI
                 // Draw Value
                 string valueName = !string.IsNullOrEmpty(ValueDisplayOverride)
                     ? ValueDisplayOverride
-                    : GetEnumLabel(SelectedValue);
+                    : CachedEnumLabel(SelectedValue);
                 font.DrawString(renderer, valueName, new Vector2(currentX, textY), TextScale, GameUI.CurrentTheme.TextColor);
 
                 // Draw Dropdown Arrow
@@ -331,7 +347,7 @@ namespace Virtual3D.UI
             }
             else if (GameUI.CurrentFont != null && SelectedValue != null)
             {
-                string letter = GetEnumLabel(SelectedValue);
+                string letter = CachedEnumLabel(SelectedValue);
                 if (letter.Length > 1)
                     letter = letter.Substring(0, 1);
                 var font = GameUI.CurrentFont;

@@ -4015,6 +4015,7 @@ namespace Virtual3D.Draw
             var allocInfo = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = reqs.Size, MemoryTypeIndex = FindMemoryType(reqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
             _ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out _dummyMemory);
             _ctx.Vk.BindImageMemory(_ctx.Device, _dummyImage, _dummyMemory, 0);
+            try { ResourceLoadTrace.NoteGpuResource("dummy.Image", (long)reqs.Size); } catch { }
             
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _dummyImage, ViewType = ImageViewType.Type2D, Format = Format.R8G8B8A8Unorm, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _dummyView);
@@ -4064,6 +4065,7 @@ namespace Virtual3D.Draw
             var alloc2D = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = reqs2D.Size, MemoryTypeIndex = FindMemoryType(reqs2D.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
             _ctx.Vk.AllocateMemory(_ctx.Device, &alloc2D, null, out _dummy2DMemory);
             _ctx.Vk.BindImageMemory(_ctx.Device, _dummy2DImage, _dummy2DMemory, 0);
+            try { ResourceLoadTrace.NoteGpuResource("dummy.Image2D", (long)reqs2D.Size); } catch { }
 
             var view2DInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _dummy2DImage, ViewType = ImageViewType.Type2D, Format = Format.R8G8B8A8Unorm, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &view2DInfo, null, out _dummy2DView);

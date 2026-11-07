@@ -16,7 +16,23 @@ namespace Virtual3D.World
         public GraphNode? Owner => Parent as GraphNode;
 
         [Browsable(false)]
-        public bool IsEnabled { get; set; } = true;
+        private bool _isEnabled = true;
+
+        /// <summary>
+        /// Enables or disables this component. A change bumps the owning graph's structure version, so the bake
+        /// re-checks which renderables and lights are live.
+        /// </summary>
+        public bool IsEnabled
+        {
+            get => _isEnabled;
+            set
+            {
+                if (_isEnabled == value)
+                    return;
+                _isEnabled = value;
+                Owner?.Graph?.BumpLightStructure();
+            }
+        }
 
         [Browsable(false)]
         public bool IsVisible { get; set; } = true;

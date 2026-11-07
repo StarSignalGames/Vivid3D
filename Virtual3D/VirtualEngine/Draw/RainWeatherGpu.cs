@@ -1166,6 +1166,7 @@ namespace Virtual3D.Draw
                 MemoryTypeIndex = _rt.Context.FindMemoryType(req.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit)
             };
             _vk.AllocateMemory(_device, &alloc, null, out memory);
+            Virtual3D.Core.ResourceLoadTrace.NoteDeviceMemory(memory.Handle, (long)alloc.AllocationSize, "rain.weather");
             _vk.BindImageMemory(_device, image, memory, 0);
             var viewInfo = new ImageViewCreateInfo
             {
@@ -1203,6 +1204,7 @@ namespace Virtual3D.Draw
                 MemoryTypeIndex = _rt.Context.FindMemoryType(req.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit)
             };
             _vk.AllocateMemory(_device, &alloc, null, out memory);
+            Virtual3D.Core.ResourceLoadTrace.NoteDeviceMemory(memory.Handle, (long)alloc.AllocationSize, "rain.weather");
             _vk.BindImageMemory(_device, image, memory, 0);
             var viewInfo = new ImageViewCreateInfo
             {
@@ -1472,7 +1474,7 @@ namespace Virtual3D.Draw
             DestroyImage(ref _height, ref _heightMem, ref _heightView);
             if (_topDownDepthView.Handle != 0) { _vk.DestroyImageView(_device, _topDownDepthView, null); _topDownDepthView = default; }
             if (_topDownDepth.Handle != 0) { _vk.DestroyImage(_device, _topDownDepth, null); _topDownDepth = default; }
-            if (_topDownDepthMem.Handle != 0) { _vk.FreeMemory(_device, _topDownDepthMem, null); _topDownDepthMem = default; }
+            if (_topDownDepthMem.Handle != 0) { Virtual3D.Core.ResourceLoadTrace.ReleaseDeviceMemory(_topDownDepthMem.Handle); _vk.FreeMemory(_device, _topDownDepthMem, null); _topDownDepthMem = default; }
             DestroyImage(ref _puddle, ref _puddleMem, ref _puddleView);
             for (int i = 0; i < PuddleSlots; i++)
                 DestroyImage(ref _puddleHalf[i], ref _puddleHalfMem[i], ref _puddleHalfView[i]);
@@ -1507,7 +1509,7 @@ namespace Virtual3D.Draw
         {
             if (view.Handle != 0) { _vk.DestroyImageView(_device, view, null); view = default; }
             if (img.Handle != 0) { _vk.DestroyImage(_device, img, null); img = default; }
-            if (mem.Handle != 0) { _vk.FreeMemory(_device, mem, null); mem = default; }
+            if (mem.Handle != 0) { Virtual3D.Core.ResourceLoadTrace.ReleaseDeviceMemory(mem.Handle); _vk.FreeMemory(_device, mem, null); mem = default; }
         }
 
         [StructLayout(LayoutKind.Sequential)]

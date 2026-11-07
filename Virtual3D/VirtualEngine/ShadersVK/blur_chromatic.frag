@@ -111,8 +111,9 @@ void main()
         return;
     }
 
-    // Dense local Gaussian: ~1px steps, fixed iteration budget.
-    float stepPx = 1.0;
+    // Local Gaussian. Radius 3 and up samples every second texel (bilinear filtering covers the gaps): about
+    // half the taps at the same radius, approved as a pixel change for speed.
+    float stepPx = r >= 3.0 ? 2.0 : 1.0;
     int halfTaps = int(clamp(ceil(r / stepPx), 1.0, 20.0));
     float sigma = max(r * 0.4, 0.75);
     float invTwoSigmaSq = 1.0 / (2.0 * sigma * sigma);

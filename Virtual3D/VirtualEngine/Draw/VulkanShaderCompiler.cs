@@ -797,7 +797,14 @@ namespace Virtual3D.Draw
                 throw new InvalidOperationException(
                     $"Shader failed to compile: {Path.GetFileName(src)}\n{output}\n{error}");
             }
+
+            // Progress readout: one line every 50 shaders compiled this session.
+            _compiledShaderCount++;
+            if (_compiledShaderCount % 50 == 0)
+                Console.WriteLine($"[ShaderCompiler] {_compiledShaderCount} shaders compiled so far (latest: {Path.GetFileName(src)})");
         }
+
+        private static int _compiledShaderCount;
 
         /// <summary>
         /// OpenGL-only sources that must not be compiled to SPIR-V (Vulkan uses other paths:

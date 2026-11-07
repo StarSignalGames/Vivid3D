@@ -81,6 +81,7 @@ namespace Virtual3D.Draw
             // Recreate history image at new display size
             if (_historyView.Handle != 0) mgr.Context.Vk.DestroyImageView(mgr.Context.Device, _historyView, null);
             if (_historyImage.Handle != 0) mgr.Context.Vk.DestroyImage(mgr.Context.Device, _historyImage, null);
+            if (_historyMemory.Handle != 0) Virtual3D.Core.ResourceLoadTrace.ReleaseDeviceMemory(_historyMemory.Handle);
             if (_historyMemory.Handle != 0) mgr.Context.Vk.FreeMemory(mgr.Context.Device, _historyMemory, null);
 
             CreateHistoryImage(mgr);
@@ -132,6 +133,7 @@ namespace Virtual3D.Draw
 
             if (mgr.Context.Vk.AllocateMemory(mgr.Context.Device, &allocInfo, null, out _historyMemory) != Result.Success)
                 throw new Exception("[TSR] Failed to allocate history memory.");
+            Virtual3D.Core.ResourceLoadTrace.NoteDeviceMemory(_historyMemory.Handle, (long)allocInfo.AllocationSize, "tsr.history");
 
             mgr.Context.Vk.BindImageMemory(mgr.Context.Device, _historyImage, _historyMemory, 0);
 
@@ -478,6 +480,7 @@ namespace Virtual3D.Draw
 
             if (_historyView.Handle != 0) mgr.Context.Vk.DestroyImageView(mgr.Context.Device, _historyView, null);
             if (_historyImage.Handle != 0) mgr.Context.Vk.DestroyImage(mgr.Context.Device, _historyImage, null);
+            if (_historyMemory.Handle != 0) Virtual3D.Core.ResourceLoadTrace.ReleaseDeviceMemory(_historyMemory.Handle);
             if (_historyMemory.Handle != 0) mgr.Context.Vk.FreeMemory(mgr.Context.Device, _historyMemory, null);
 
             if (_fences[0].Handle != 0) mgr.Context.Vk.DestroyFence(mgr.Context.Device, _fences[0], null);

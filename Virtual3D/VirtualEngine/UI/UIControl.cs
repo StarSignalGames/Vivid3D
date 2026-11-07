@@ -998,9 +998,31 @@ namespace Virtual3D.UI
                 {
                     if (PreRendersBackdropChildren && uiChild.IsCosmeticBackdrop)
                         continue;
+                    if (CullOffscreenLeafChildren && IsCullableLeafOutside(uiChild))
+                        continue;
                     uiChild.Render(renderer, font);
                 }
             }
+        }
+
+        /// <summary>
+        /// When true, a leaf child that lies entirely outside this control's clipped area is not rendered. Its pixels
+        /// would be removed by this control's scissor anyway, so the picture does not change. Only applied when this
+        /// control clips its content.
+        /// </summary>
+        public static bool CullOffscreenLeafChildren { get; set; } = true;
+
+        private bool IsCullableLeafOutside(UIControl child)
+        {
+            if (!ClipsContent || !child.IsVisible || child.Children.Count > 0)
+                return false;
+            if (child.Rotation != 0f || child.TDRotation != Vector3.Zero || child.Scale != 1f)
+                return false;
+            // The margin keeps children whose drawing may reach back into view (shadows, glows, overflowing text).
+            const float margin = 64f;
+            Vector2 p = child.Position, s = child.Size;
+            return p.X + s.X <= -margin || p.Y + s.Y <= -margin
+                || p.X >= Size.X + margin || p.Y >= Size.Y + margin;
         }
 
         private void RenderBackdropChildren(Draw2D renderer, Font? font)

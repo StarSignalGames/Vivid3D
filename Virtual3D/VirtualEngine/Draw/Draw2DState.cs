@@ -299,6 +299,7 @@ namespace Virtual3D.Draw
             _executeIndex = 0;
             _glyphScratch.Clear();
             _lineScratch.Clear();
+            _fusedScratch.Clear();
             Draw2DCommandWriter.ResetOverflowState();
             if (_commandCountPin != IntPtr.Zero)
                 *(int*)_commandCountPin = 0;
@@ -314,6 +315,51 @@ namespace Virtual3D.Draw
         }
 
         private IntPtr _commandCountPin;
+
+        private readonly List<Draw2DFusedPrim> _fusedScratch = new();
+
+        /// <summary>
+        /// Appends primitives recorded by <see cref="Draw2D"/> as one fused command. Returns the first index.
+        /// </summary>
+        public int AppendFusedScratch(ReadOnlySpan<Draw2DFusedPrim> prims)
+        {
+            int offset = _fusedScratch.Count;
+            for (int i = 0; i < prims.Length; i++)
+                _fusedScratch.Add(prims[i]);
+            return offset;
+        }
+
+        /// <summary>Runs fused primitives from <paramref name="start"/>. Returns 1 when a batch flush is needed first (resume at start).</summary>
+        private int ExecuteFused(int offset, int count, ref int start)
+        {
+            for (int i = start; i < count; i++)
+            {
+                Draw2DFusedPrim p = _fusedScratch[offset + i];
+                int r;
+                switch (p.Kind)
+                {
+                    case Draw2DFusedPrim.KindRectGradient:
+                        r = DrawRectGradient(p.A, p.B, p.C, p.D, p.C0, p.C1, p.Tex, p.U0, p.V0, p.U1, p.V1, p.Blend);
+                        break;
+                    case Draw2DFusedPrim.KindRectRotated:
+                        r = DrawRectRotated(p.A, p.B, p.C, p.D, p.C0, p.Tex, p.U0, p.V0, p.U1, p.V1, p.E, p.F, p.G, p.Blend);
+                        break;
+                    case Draw2DFusedPrim.KindChamfer:
+                        r = DrawChamferQuad(p.A, p.B, p.C, p.D, p.C0, p.C1, p.E, p.F, p.Blend);
+                        break;
+                    default:
+                        r = DrawQuad(p.A, p.B, p.C, p.D, p.E, p.F, p.G, p.H, p.C0, p.Tex, p.U0, p.V0, p.U1, p.V1, p.Blend);
+                        break;
+                }
+                if (r != 0)
+                {
+                    start = i;
+                    return 1;
+                }
+            }
+            start = count;
+            return 0;
+        }
 
         public int AppendGlyphScratch(GlyphQuad* glyphs, int count)
         {
@@ -435,7 +481,7 @@ namespace Virtual3D.Draw
                         PushScissorValue(next);
                         return 0;
                     }
-                    if (_vertexCount > 0)
+                    if (_vertexCount > 0 && ScissorChangeNeedsFlush())
                     {
                         // Counted once per real change: the retry after this flush takes the zero-vertex path.
                         Virtual3D.Core.GuiFrameProfiler.AddCount("clip:push-change-flush");
@@ -453,7 +499,7 @@ namespace Virtual3D.Draw
                         PopOneScissor();
                         return 0;
                     }
-                    if (_vertexCount > 0)
+                    if (_vertexCount > 0 && ScissorChangeNeedsFlush())
                     {
                         Virtual3D.Core.GuiFrameProfiler.AddCount("clip:pop-change-flush");
                         return 1;
@@ -570,6 +616,15 @@ namespace Virtual3D.Draw
                     *(int*)(slot + 28) = start;
                     return result;
                 }
+                case Draw2DCommands.DrawFused:
+                {
+                    int offset = ReadI32(slot, 8);
+                    int count = ReadI32(slot, 12);
+                    int start = ReadI32(slot, 28);
+                    int result = ExecuteFused(offset, count, ref start);
+                    *(int*)(slot + 28) = start;
+                    return result;
+                }
                 case Draw2DCommands.DrawLines:
                 {
                     Vector4 color = ReadF32x4(slot, 12);
@@ -601,9 +656,25 @@ namespace Virtual3D.Draw
             return 0;
         }
 
+        /// <summary>True when the matrix is exactly a translation (identity linear part, zero perspective row).</summary>
+        private static bool IsExactTranslation(float[] m) =>
+            m[0] == 1f && m[1] == 0f && m[2] == 0f && m[3] == 0f
+            && m[4] == 0f && m[5] == 1f && m[6] == 0f && m[7] == 0f
+            && m[8] == 0f && m[9] == 0f && m[10] == 1f && m[11] == 0f
+            && m[15] == 1f;
+
         private void PushTransform(float[] matrix)
         {
             PushTransformDepth();
+            // Two exact translations compose to their offsets added together. That is the same value the full
+            // matrix product gives (each term multiplies by an exact 0 or 1), so this skips the 4x4 multiply.
+            if (IsExactTranslation(matrix) && IsExactTranslation(_currentTransform))
+            {
+                _currentTransform[12] = matrix[12] + _currentTransform[12];
+                _currentTransform[13] = matrix[13] + _currentTransform[13];
+                RefreshTransformMode();
+                return;
+            }
             MulMatrix(matrix, _currentTransform, _mulScratch);
             CopyMatrix(_mulScratch, _currentTransform);
             RefreshTransformMode();
@@ -664,6 +735,14 @@ namespace Virtual3D.Draw
             return _scissors[_scissorCount - 1];
         }
 
+        /// <summary>
+        /// Scissor changes need a flush only for pending blur/glitch batches: those draw with the hardware
+        /// scissor. Every other batch is clipped on the CPU against its scissor polygon, so it does not care
+        /// which scissor is active when it is submitted.
+        /// </summary>
+        private bool ScissorChangeNeedsFlush() =>
+            _batchPipelineId == PipelineBlur || _batchPipelineId == PipelineGlitch;
+
         private void PushScissorValue(Scissor4 screen)
         {
             EnsurePolySlots(_scissorCount + 1);
@@ -716,6 +795,28 @@ namespace Virtual3D.Draw
                     ys[i] = _polyY[src + i];
                 }
                 n = ClipPolyToRect(xs, ys, pc, screen.X, screen.Y, screen.X + screen.W, screen.Y + screen.H);
+            }
+            else
+            {
+                // Axis-aligned scissor with no transform and no parent clip: the rectangle itself is the polygon.
+                xs[0] = screen.X; ys[0] = screen.Y;
+                xs[1] = screen.X + screen.W; ys[1] = screen.Y;
+                xs[2] = screen.X + screen.W; ys[2] = screen.Y + screen.H;
+                xs[3] = screen.X; ys[3] = screen.Y + screen.H;
+                n = 4;
+            }
+
+            // The hardware scissor this replaces is an integer rectangle (truncated like the GPU does), so the
+            // polygon is clipped to that rectangle too. Pixel centres then fall on the same side of every edge.
+            // A rectangle that is already whole pixels (ComputeScissor snaps to whole pixels) is its own integer
+            // rectangle, so the clip above already produced the result and this pass would change nothing.
+            bool wholePixels = screen.X == MathF.Floor(screen.X) && screen.Y == MathF.Floor(screen.Y)
+                            && screen.W == MathF.Floor(screen.W) && screen.H == MathF.Floor(screen.H);
+            if (n >= 3 && !wholePixels)
+            {
+                int ix = (int)screen.X, iy = (int)screen.Y;
+                int iw = (int)Math.Max(0, screen.W), ih = (int)Math.Max(0, screen.H);
+                n = ClipPolyToRect(xs, ys, n, ix, iy, ix + iw, iy + ih);
             }
 
             if (n > MaxClipVerts)
@@ -1109,8 +1210,7 @@ namespace Virtual3D.Draw
             ClipAndEmitTriangle();
         }
 
-        private bool HasShapeClip() =>
-            _scissorCount > 0 && _polyCount[_scissorCount - 1] >= 3;
+        private bool HasShapeClip() => _scissorCount > 0;
 
         private void EmitTransformed(float x, float y, float z, float u, float v, Vector4 color)
         {
@@ -1218,6 +1318,16 @@ namespace Virtual3D.Draw
 
         private void ClipAndEmitTriangle()
         {
+            // An empty scissor polygon means nothing is visible.
+            if (_polyCount[_scissorCount - 1] < 3)
+                return;
+            if (TriangleInsideAxisRect(_scissorCount - 1))
+            {
+                EmitHomogeneous(_tpX0, _tpY0, _tpZ0, _tpW0, _tpU0, _tpV0, _tpC0);
+                EmitHomogeneous(_tpX1, _tpY1, _tpZ1, _tpW1, _tpU1, _tpV1, _tpC1);
+                EmitHomogeneous(_tpX2, _tpY2, _tpZ2, _tpW2, _tpU2, _tpV2, _tpC2);
+                return;
+            }
             if (MathF.Abs(_tpW0) < 1e-5f || MathF.Abs(_tpW1) < 1e-5f || MathF.Abs(_tpW2) < 1e-5f)
             {
                 EmitHomogeneous(_tpX0, _tpY0, _tpZ0, _tpW0, _tpU0, _tpV0, _tpC0);
@@ -1263,6 +1373,44 @@ namespace Virtual3D.Draw
                 EmitScreen(poly[i].X, poly[i].Y, poly[i].U, poly[i].V, poly[i].C);
                 EmitScreen(poly[i + 1].X, poly[i + 1].Y, poly[i + 1].U, poly[i + 1].V, poly[i + 1].C);
             }
+        }
+
+        /// <summary>
+        /// Fast accept for the common case: the slot's clip polygon is an axis-aligned rectangle and the
+        /// triangle lies strictly inside it. Only then is the triangle emitted unchanged, so the output matches
+        /// the full clip (which would keep the same triangle). Anything near an edge takes the full clip.
+        /// </summary>
+        private bool TriangleInsideAxisRect(int slot)
+        {
+            int pc = _polyCount[slot];
+            if (pc != 4)
+                return false;
+            int b = slot * MaxClipVerts;
+            float minX = float.PositiveInfinity, minY = float.PositiveInfinity;
+            float maxX = float.NegativeInfinity, maxY = float.NegativeInfinity;
+            for (int i = 0; i < 4; i++)
+            {
+                float x = _polyX[b + i], y = _polyY[b + i];
+                minX = MathF.Min(minX, x); maxX = MathF.Max(maxX, x);
+                minY = MathF.Min(minY, y); maxY = MathF.Max(maxY, y);
+            }
+            // Every vertex must sit on a corner of its bounding box, otherwise the polygon is not a rectangle.
+            for (int i = 0; i < 4; i++)
+            {
+                float x = _polyX[b + i], y = _polyY[b + i];
+                bool onX = x == minX || x == maxX;
+                bool onY = y == minY || y == maxY;
+                if (!onX || !onY)
+                    return false;
+            }
+
+            if (MathF.Abs(_tpW0) < 1e-5f || MathF.Abs(_tpW1) < 1e-5f || MathF.Abs(_tpW2) < 1e-5f)
+                return false;
+            float x0 = _tpX0 / _tpW0, y0 = _tpY0 / _tpW0;
+            float x1 = _tpX1 / _tpW1, y1 = _tpY1 / _tpW1;
+            float x2 = _tpX2 / _tpW2, y2 = _tpY2 / _tpW2;
+            return MathF.Min(x0, MathF.Min(x1, x2)) > minX && MathF.Max(x0, MathF.Max(x1, x2)) < maxX
+                && MathF.Min(y0, MathF.Min(y1, y2)) > minY && MathF.Max(y0, MathF.Max(y1, y2)) < maxY;
         }
 
         private bool TriangleInsidePoly(Span<ClipVert> tri, int pc, int basei)
@@ -1479,12 +1627,80 @@ namespace Virtual3D.Draw
                 $"[Draw2D] UI vertex budget exhausted (MaxQuads={MaxQuads}). Later draws this frame were dropped — collapse property categories or raise MaxQuads.");
         }
 
+        /// <summary>
+        /// True when vertices can be written straight into the buffer: no transform, no scissor clip and full
+        /// alpha, so <see cref="AddVertex"/> would only copy the position and colour. Checked once per call instead
+        /// of once per vertex. The vertex values written are the same as the general path produces.
+        /// </summary>
+        private bool CanWriteFast(int n) =>
+            _transformIdentity && _scissorCount == 0 && _alphaMul >= 0.9999f && _mappedVertices != null
+            && _vertexCount + n <= _maxVertices
+            && (_vboCapacityBytes == 0 || _vboOffset + (ulong)(_vertexCount + n) * (ulong)sizeof(Draw2DVertex) <= _vboCapacityBytes);
+
+        /// <summary>
+        /// Like <see cref="CanWriteFast"/>, but also accepts a rectangle inside the active scissor when that scissor is an
+        /// axis-aligned rectangle. The clip path emits a triangle unchanged when it lies inside or on the boundary of the
+        /// clip (TriangleInsidePoly, with tolerance), so writing these triangles directly gives identical vertices.
+        /// </summary>
+        private bool CanWriteRectFast(float left, float top, float right, float bottom)
+        {
+            if (!(_transformIdentity && _alphaMul >= 0.9999f && _mappedVertices != null && _vertexCount + 6 <= _maxVertices
+                && (_vboCapacityBytes == 0 || _vboOffset + (ulong)(_vertexCount + 6) * (ulong)sizeof(Draw2DVertex) <= _vboCapacityBytes)))
+                return false;
+            if (_scissorCount == 0)
+                return true;
+            int slot = _scissorCount - 1;
+            int pc = _polyCount[slot];
+            if (pc != 4)
+                return false;
+            int b = slot * MaxClipVerts;
+            float minX = float.PositiveInfinity, minY = float.PositiveInfinity;
+            float maxX = float.NegativeInfinity, maxY = float.NegativeInfinity;
+            for (int i = 0; i < 4; i++)
+            {
+                float x = _polyX[b + i], y = _polyY[b + i];
+                minX = MathF.Min(minX, x); maxX = MathF.Max(maxX, x);
+                minY = MathF.Min(minY, y); maxY = MathF.Max(maxY, y);
+            }
+            for (int i = 0; i < 4; i++)
+            {
+                float x = _polyX[b + i], y = _polyY[b + i];
+                if ((x != minX && x != maxX) || (y != minY && y != maxY))
+                    return false;
+            }
+            return left >= minX && right <= maxX && top >= minY && bottom <= maxY;
+        }
+
+        private void PutVertex(Draw2DVertex* vtx, float x, float y, float u, float v, Vector4 color)
+        {
+            vtx->Position = new Vector4(x, y, 0f, 1f);
+            vtx->TexCoord = new Vector2(u, v);
+            vtx->Color = color;
+            vtx->TexIndex = _batchSlot;
+            vtx->ShapeSize = _shapeSize;
+            vtx->ShapeRadius = _shapeRadius;
+            vtx->BorderColor = _borderColor;
+            vtx->BorderWidth = _borderWidth;
+        }
+
         private void AddRectGradientVerts(
             float px, float py, float sx, float sy,
             Vector4 colorLeft, Vector4 colorRight,
             float uvMinX, float uvMinY, float uvMaxX, float uvMaxY)
         {
             float left = px, right = px + sx, top = py, bottom = py + sy;
+            if (CanWriteRectFast(left, top, right, bottom))
+            {
+                Draw2DVertex* v = _mappedVertices + _vertexCount;
+                PutVertex(v + 0, left, top, uvMinX, uvMinY, colorLeft);
+                PutVertex(v + 1, left, bottom, uvMinX, uvMaxY, colorLeft);
+                PutVertex(v + 2, right, bottom, uvMaxX, uvMaxY, colorRight);
+                PutVertex(v + 3, left, top, uvMinX, uvMinY, colorLeft);
+                PutVertex(v + 4, right, bottom, uvMaxX, uvMaxY, colorRight);
+                PutVertex(v + 5, right, top, uvMaxX, uvMinY, colorRight);
+                _vertexCount += 6;
+                return;
+            }
             AddVertex(left, top, 0, uvMinX, uvMinY, colorLeft);
             AddVertex(left, bottom, 0, uvMinX, uvMaxY, colorLeft);
             AddVertex(right, bottom, 0, uvMaxX, uvMaxY, colorRight);
@@ -1508,6 +1724,18 @@ namespace Virtual3D.Draw
             float p2x = startX - normalX, p2y = startY - normalY;
             float p3x = endX - normalX, p3y = endY - normalY;
             float p4x = endX + normalX, p4y = endY + normalY;
+            if (CanWriteFast(6))
+            {
+                Draw2DVertex* v = _mappedVertices + _vertexCount;
+                PutVertex(v + 0, p1x, p1y, 0, 0, color);
+                PutVertex(v + 1, p2x, p2y, 0, 1, color);
+                PutVertex(v + 2, p3x, p3y, 1, 1, color);
+                PutVertex(v + 3, p1x, p1y, 0, 0, color);
+                PutVertex(v + 4, p3x, p3y, 1, 1, color);
+                PutVertex(v + 5, p4x, p4y, 1, 0, color);
+                _vertexCount += 6;
+                return;
+            }
             AddVertex(p1x, p1y, 0, 0, 0, color);
             AddVertex(p2x, p2y, 0, 0, 1, color);
             AddVertex(p3x, p3y, 0, 1, 1, color);
@@ -1541,6 +1769,18 @@ namespace Virtual3D.Draw
                 return 1;
             PrepareBatch(textureId, blendMode);
             float left = px, right = px + sx, top = py, bottom = py + sy;
+            if (CanWriteRectFast(left, top, right, bottom))
+            {
+                Draw2DVertex* v = _mappedVertices + _vertexCount;
+                PutVertex(v + 0, left, top, uvMinX, uvMinY, colorTop);
+                PutVertex(v + 1, left, bottom, uvMinX, uvMaxY, colorBottom);
+                PutVertex(v + 2, right, bottom, uvMaxX, uvMaxY, colorBottom);
+                PutVertex(v + 3, left, top, uvMinX, uvMinY, colorTop);
+                PutVertex(v + 4, right, bottom, uvMaxX, uvMaxY, colorBottom);
+                PutVertex(v + 5, right, top, uvMaxX, uvMinY, colorTop);
+                _vertexCount += 6;
+                return 0;
+            }
             AddVertex(left, top, 0, uvMinX, uvMinY, colorTop);
             AddVertex(left, bottom, 0, uvMinX, uvMaxY, colorBottom);
             AddVertex(right, bottom, 0, uvMaxX, uvMaxY, colorBottom);
@@ -1558,6 +1798,18 @@ namespace Virtual3D.Draw
             if (BeginBatchIfEmpty(textureId, blendMode, 6))
                 return 1;
             PrepareBatch(textureId, blendMode);
+            if (CanWriteFast(6))
+            {
+                Draw2DVertex* v = _mappedVertices + _vertexCount;
+                PutVertex(v + 0, p1x, p1y, uvMinX, uvMinY, color);
+                PutVertex(v + 1, p2x, p2y, uvMinX, uvMaxY, color);
+                PutVertex(v + 2, p3x, p3y, uvMaxX, uvMaxY, color);
+                PutVertex(v + 3, p1x, p1y, uvMinX, uvMinY, color);
+                PutVertex(v + 4, p3x, p3y, uvMaxX, uvMaxY, color);
+                PutVertex(v + 5, p4x, p4y, uvMaxX, uvMinY, color);
+                _vertexCount += 6;
+                return 0;
+            }
             AddVertex(p1x, p1y, 0, uvMinX, uvMinY, color);
             AddVertex(p2x, p2y, 0, uvMinX, uvMaxY, color);
             AddVertex(p3x, p3y, 0, uvMaxX, uvMaxY, color);
@@ -1581,6 +1833,30 @@ namespace Virtual3D.Draw
             return 0;
         }
 
+        // Unit-circle table for one segment count. The values come from the same expressions the circle
+        // loops used before, so the emitted vertices are bit-identical; only the repeated trig calls are gone.
+        private int _unitSegments = -1;
+        private float[] _unitCos = Array.Empty<float>();
+        private float[] _unitSin = Array.Empty<float>();
+
+        private void EnsureUnitCircle(int segments)
+        {
+            if (segments == _unitSegments)
+                return;
+            const float twoPi = MathF.Tau;
+            var cos = new float[segments + 1];
+            var sin = new float[segments + 1];
+            for (int i = 0; i <= segments; i++)
+            {
+                float angle = i / (float)segments * twoPi;
+                cos[i] = MathF.Cos(angle);
+                sin[i] = MathF.Sin(angle);
+            }
+            _unitCos = cos;
+            _unitSin = sin;
+            _unitSegments = segments;
+        }
+
         private int DrawCircle(float cx, float cy, float radius, Vector4 color, int segments, ulong whiteTextureId)
         {
             segments = Math.Max(3, segments);
@@ -1588,18 +1864,37 @@ namespace Virtual3D.Draw
             if (BeginBatchIfEmpty(whiteTextureId, _currentBlendMode, needed))
                 return 1;
             PrepareBatch(whiteTextureId, _currentBlendMode);
-            const float twoPi = MathF.Tau;
+            EnsureUnitCircle(segments);
+            var cos = _unitCos;
+            var sin = _unitSin;
+            float x1 = cx + cos[0] * radius;
+            float y1 = cy + sin[0] * radius;
+            if (CanWriteFast(segments * 3))
+            {
+                Draw2DVertex* v = _mappedVertices + _vertexCount;
+                for (int i = 0; i < segments; i++)
+                {
+                    float x2 = cx + cos[i + 1] * radius;
+                    float y2 = cy + sin[i + 1] * radius;
+                    PutVertex(v + 0, cx, cy, 0.5f, 0.5f, color);
+                    PutVertex(v + 1, x1, y1, 0.5f, 0.5f, color);
+                    PutVertex(v + 2, x2, y2, 0.5f, 0.5f, color);
+                    v += 3;
+                    x1 = x2;
+                    y1 = y2;
+                }
+                _vertexCount += segments * 3;
+                return 0;
+            }
             for (int i = 0; i < segments; i++)
             {
-                float angle1 = i / (float)segments * twoPi;
-                float angle2 = (i + 1) / (float)segments * twoPi;
-                float x1 = cx + MathF.Cos(angle1) * radius;
-                float y1 = cy + MathF.Sin(angle1) * radius;
-                float x2 = cx + MathF.Cos(angle2) * radius;
-                float y2 = cy + MathF.Sin(angle2) * radius;
+                float x2 = cx + cos[i + 1] * radius;
+                float y2 = cy + sin[i + 1] * radius;
                 AddVertex(cx, cy, 0, 0.5f, 0.5f, color);
                 AddVertex(x1, y1, 0, 0.5f, 0.5f, color);
                 AddVertex(x2, y2, 0, 0.5f, 0.5f, color);
+                x1 = x2;
+                y1 = y2;
             }
             return 0;
         }
@@ -1708,6 +2003,24 @@ namespace Virtual3D.Draw
             return DrawRectGradient(px, py, sx, sy, color, color, textureId, 0, 0, 1, 1, blendMode);
         }
 
+        /// <summary>
+        /// A chamfer box as one quad in the default batch. The fragment shader cuts the bottom-right corner and draws the
+        /// edge ring, from the per-vertex shape data (ShapeRadius = -2 - cut marks a chamfer).
+        /// </summary>
+        private int DrawChamferQuad(float px, float py, float sx, float sy, Vector4 fill, Vector4 edge, float cut, float thickness, int blendMode)
+        {
+            _shapeSize = new Vector2(sx, sy);
+            _shapeRadius = -2f - cut;
+            _borderColor = edge;
+            _borderWidth = thickness;
+            int result = DrawRectGradient(px, py, sx, sy, fill, fill, _whiteTextureId, 0, 0, 1, 1, blendMode);
+            _shapeRadius = -1f;
+            _shapeSize = Vector2.Zero;
+            _borderColor = Vector4.Zero;
+            _borderWidth = 0f;
+            return result;
+        }
+
         private int DrawRectRotated(
             float positionX, float positionY, float sizeX, float sizeY, Vector4 color, ulong textureId,
             float uvMinX, float uvMinY, float uvMaxX, float uvMaxY,
@@ -1766,16 +2079,18 @@ namespace Virtual3D.Draw
             int needed = segments * 6;
             if (EnsureBatch(whiteTextureId, 0, needed) != 0)
                 return 1;
-            const float twoPi = MathF.Tau;
+            EnsureUnitCircle(segments);
+            var cos = _unitCos;
+            var sin = _unitSin;
+            float x1 = cx + cos[0] * radius;
+            float y1 = cy + sin[0] * radius;
             for (int i = 0; i < segments; i++)
             {
-                float angle1 = i / (float)segments * twoPi;
-                float angle2 = (i + 1) / (float)segments * twoPi;
-                float x1 = cx + MathF.Cos(angle1) * radius;
-                float y1 = cy + MathF.Sin(angle1) * radius;
-                float x2 = cx + MathF.Cos(angle2) * radius;
-                float y2 = cy + MathF.Sin(angle2) * radius;
+                float x2 = cx + cos[i + 1] * radius;
+                float y2 = cy + sin[i + 1] * radius;
                 AddLineVerts(x1, y1, x2, y2, color, thickness);
+                x1 = x2;
+                y1 = y2;
             }
             return 0;
         }

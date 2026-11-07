@@ -23,24 +23,32 @@ namespace Virtual3D.Graphics.Vulkan
         private Silk.NET.Vulkan.DescriptorPool _pool;
         private Silk.NET.Vulkan.DescriptorSet _set;
         private uint _next = 1;
+        private readonly uint _capacity;
         private bool _overflowLogged;
         private bool _disposed;
 
         /// <summary>Layout of the shared set (set 0 for bindless 2D pipelines).</summary>
         public Silk.NET.Vulkan.DescriptorSetLayout Layout => _layout;
 
+        /// <summary>True when the layout, pool and shared set were all created.</summary>
+        public bool IsCreated => _layout.Handle != 0 && _pool.Handle != 0 && _set.Handle != 0;
+
         /// <summary>The single shared descriptor set holding every slot.</summary>
         public Silk.NET.Vulkan.DescriptorSet Set => _set;
 
-        public BindlessTableVK(Virtual3D.Draw.VulkanRTContext ctx)
+        /// <param name="capacity">Number of slots (default <see cref="Capacity"/>). Smaller values let tests reach overflow cheaply.</param>
+        public BindlessTableVK(Virtual3D.Draw.VulkanRTContext ctx, uint capacity = Capacity)
         {
             _ctx = ctx ?? throw new ArgumentNullException(nameof(ctx));
+            if (capacity < 2)
+                throw new ArgumentOutOfRangeException(nameof(capacity), "A table needs at least two slots (slot 0 is reserved).");
+            _capacity = capacity;
 
             var binding = new DescriptorSetLayoutBinding
             {
                 Binding = 0,
                 DescriptorType = Silk.NET.Vulkan.DescriptorType.CombinedImageSampler,
-                DescriptorCount = Capacity,
+                DescriptorCount = _capacity,
                 StageFlags = ShaderStageFlags.FragmentBit
             };
             var bindingFlags = DescriptorBindingFlags.UpdateAfterBindBit | DescriptorBindingFlags.PartiallyBoundBit;
@@ -64,7 +72,7 @@ namespace Virtual3D.Graphics.Vulkan
             var poolSize = new Silk.NET.Vulkan.DescriptorPoolSize
             {
                 Type = Silk.NET.Vulkan.DescriptorType.CombinedImageSampler,
-                DescriptorCount = Capacity
+                DescriptorCount = _capacity
             };
             var poolInfo = new DescriptorPoolCreateInfo
             {
@@ -99,12 +107,12 @@ namespace Virtual3D.Graphics.Vulkan
                 throw new ObjectDisposedException(nameof(BindlessTableVK));
             if (_slots.TryGetValue(texture, out uint existing))
                 return existing;
-            if (_next >= Capacity)
+            if (_next >= _capacity)
             {
                 if (!_overflowLogged)
                 {
                     _overflowLogged = true;
-                    Console.WriteLine($"[Bindless] {Capacity} texture slots exhausted; further textures draw from slot 0 (white).");
+                    Console.WriteLine($"[Bindless] {_capacity} texture slots exhausted; further textures draw from slot 0 (white).");
                 }
                 return 0;
             }

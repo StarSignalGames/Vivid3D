@@ -838,7 +838,7 @@ namespace VirtualEditor.UI
                         labelY = top + SectionHeaderLabelOffset + font.Ascent * 0.58f;
                     }
 
-                    font.DrawString(renderer, item.Label.ToUpperInvariant(),
+                    font.DrawString(renderer, UpperCachedForRow(i, item.Label),
                         new Vector2(10, labelY), 0.58f,
                         theme.TextColor * new Vector4(1f, 1f, 1f, 0.48f));
                     continue;
@@ -875,11 +875,35 @@ namespace VirtualEditor.UI
                     new Vector2(iconSize, iconSize),
                     Vector4.One, ProceduralIcons.Folder32);
 
-                string text = TruncateLabel(font, item.Label, Width - 44f, 0.7f);
+                string text = TruncatedForRow(i, font, item.Label, Width - 44f, 0.7f);
                 font.DrawString(renderer, text,
                     new Vector2(rowPos.X + 30, rowPos.Y + (rowSize.Y - font.Height * 0.7f) * 0.5f + font.Ascent * 0.7f),
                     0.7f, selected ? theme.TabActiveTextColor : theme.TextColor);
             }
+        }
+
+        // Per-row caches: labels, widths and fonts only change when the items or the layout change, not every frame.
+        private readonly Dictionary<int, (string Src, string Upper)> _upperCache = new();
+        private readonly Dictionary<int, (string Src, Font? Font, float MaxW, string Result)> _truncCache = new();
+
+        private string UpperCachedForRow(int row, string label)
+        {
+            if (_upperCache.TryGetValue(row, out var c) && string.Equals(c.Src, label, StringComparison.Ordinal))
+                return c.Upper;
+            string upper = label.ToUpperInvariant();
+            _upperCache[row] = (label, upper);
+            return upper;
+        }
+
+        private string TruncatedForRow(int row, Font font, string label, float maxW, float scale)
+        {
+            if (_truncCache.TryGetValue(row, out var c)
+                && ReferenceEquals(c.Font, font) && c.MaxW == maxW
+                && string.Equals(c.Src, label, StringComparison.Ordinal))
+                return c.Result;
+            string result = TruncateLabel(font, label, maxW, scale);
+            _truncCache[row] = (label, font, maxW, result);
+            return result;
         }
 
         private static string TruncateLabel(Font font, string text, float maxW, float scale)
@@ -914,6 +938,8 @@ namespace VirtualEditor.UI
         public Action<string, Vector2>? OnFolderContextMenu { get; set; }
 
         private int _hoverIndex = -1;
+        private Font? _badgeFont;
+        private Vector2 _badgeSize;
 
         public FolderBrowserListView()
         {
@@ -1235,7 +1261,12 @@ namespace VirtualEditor.UI
                     if (HighlightProjectRoots && entry.IsProjectRoot)
                     {
                         const string badge = "project";
-                        Vector2 badgeSize = font.MeasureString(badge, 0.56f);
+                        if (!ReferenceEquals(font, _badgeFont))
+                        {
+                            _badgeFont = font;
+                            _badgeSize = font.MeasureString(badge, 0.56f);
+                        }
+                        Vector2 badgeSize = _badgeSize;
                         float bx = rowPos.X + rowSize.X - badgeSize.X - 14f;
                         float by = rowPos.Y + (rowSize.Y - badgeSize.Y) * 0.5f;
                         renderer.DrawRoundedRect(

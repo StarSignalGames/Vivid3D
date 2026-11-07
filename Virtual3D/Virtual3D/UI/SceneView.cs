@@ -1989,6 +1989,7 @@ namespace VirtualEditor.UI
             string? fluxOrigText = _cachedFluxOrigText;
             string? fluxAfterText = _cachedFluxAfterText;
             string? vramText = Virtual3D.Graphics.GpuVramMonitor.TryFormatOverlayLine();
+            string vtuText = FormatSceneTextureVtuLine();
             const float textScale = 2.8f * 0.4f;
             const float lineGap = 2f;
             const float padX = 8f;
@@ -1998,11 +1999,13 @@ namespace VirtualEditor.UI
             Vector2 fluxOrigSize = fluxOrigText != null ? font.MeasureString(fluxOrigText, textScale) : Vector2.Zero;
             Vector2 fluxAfterSize = fluxAfterText != null ? font.MeasureString(fluxAfterText, textScale) : Vector2.Zero;
             Vector2 vramSize = vramText != null ? font.MeasureString(vramText, textScale) : Vector2.Zero;
-            float contentW = MathF.Max(fpsSize.X, MathF.Max(fluxOrigSize.X, MathF.Max(fluxAfterSize.X, vramSize.X)));
+            Vector2 vtuSize = font.MeasureString(vtuText, textScale);
+            float contentW = MathF.Max(MathF.Max(fpsSize.X, MathF.Max(fluxOrigSize.X, MathF.Max(fluxAfterSize.X, vramSize.X))), vtuSize.X);
             float lineH = MathF.Max(font.Height * textScale, fpsSize.Y);
             float contentH = lineH
                 + (fluxOrigText != null ? lineGap + lineH + lineGap + lineH : 0f)
-                + (vramText != null ? lineGap + lineH : 0f);
+                + (vramText != null ? lineGap + lineH : 0f)
+                + lineGap + lineH;
             float boxW = contentW + padX * 2f;
             float boxH = contentH + padY * 2f;
             float boxX = margin;
@@ -2026,7 +2029,35 @@ namespace VirtualEditor.UI
                 nextBaseline += lineH + lineGap;
             }
             if (vramText != null)
+            {
                 font.DrawString(renderer, vramText, new Vector2(boxX + padX, nextBaseline), textScale, new Vector4(0.55f, 0.95f, 0.55f, 1f));
+                nextBaseline += lineH + lineGap;
+            }
+            font.DrawString(renderer, vtuText, new Vector2(boxX + padX, nextBaseline), textScale, new Vector4(0.55f, 0.8f, 1f, 1f));
+        }
+
+        // Throttled live-texture VRAM (VTU) sample: the ledger walk is cheap but not free.
+        private long _vtuBytesCached;
+        private long _vtuNextSampleTick;
+        private string _vtuTextCached = "VTU: --";
+
+        /// <summary>"VTU: 812.4 MB" — GPU bytes of textures currently resident in the scene (excludes GUI previews).</summary>
+        private string FormatSceneTextureVtuLine()
+        {
+            long now = Environment.TickCount64;
+            if (now >= _vtuNextSampleTick)
+            {
+                _vtuNextSampleTick = now + 500;
+                long bytes = Virtual3D.Core.ResourceLoadTrace.SumLiveSceneTextureGpuBytes();
+                if (bytes != _vtuBytesCached || _vtuTextCached == "VTU: --")
+                {
+                    _vtuBytesCached = bytes;
+                    _vtuTextCached = bytes >= 1024L * 1024 * 1024
+                        ? "VTU: " + (bytes / (1024.0 * 1024 * 1024)).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " GB"
+                        : "VTU: " + (bytes / (1024.0 * 1024)).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " MB";
+                }
+            }
+            return _vtuTextCached;
         }
 
         internal void UpdatePlayInputContext()

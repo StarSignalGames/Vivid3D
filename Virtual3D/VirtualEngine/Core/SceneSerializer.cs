@@ -970,6 +970,16 @@ namespace Virtual3D.Core
             _pendingLegacyEnableSsr = null;
         }
 
+        // Property metadata is fixed per type, so each (type, name) lookup is done once per process.
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Type, string), PropertyInfo?> _writablePropertyCache = new();
+
+        private static PropertyInfo? FindWritablePublicProperty(Type type, string name) =>
+            _writablePropertyCache.GetOrAdd((type, name), key =>
+            {
+                var p = key.Item1.GetProperty(key.Item2, BindingFlags.Public | BindingFlags.Instance);
+                return p != null && p.CanWrite ? p : null;
+            });
+
         private static void ApplyPostProcessProperties(PostProcess target, Dictionary<string, object?>? properties)
         {
             if (properties == null || properties.Count == 0) return;
@@ -977,8 +987,8 @@ namespace Virtual3D.Core
             var type = target.GetType();
             foreach (var kv in properties)
             {
-                var prop = type.GetProperty(kv.Key, BindingFlags.Public | BindingFlags.Instance);
-                if (prop == null || !prop.CanWrite) continue;
+                var prop = FindWritablePublicProperty(type, kv.Key);
+                if (prop == null) continue;
 
                 try
                 {
@@ -3992,18 +4002,9 @@ namespace Virtual3D.Core
                             }
 
                             // Try to resolve the type dynamically via ScriptManager or reflection
-                             Type? compType = Virtual3D.Scripting.ScriptManager.Instance.GetScriptType(data.Type);
-                             if (compType == null)
-                             {
-                                 // Try fallback assembly type lookup (incl. engine Resonance bridges)
-                                 compType = Type.GetType(data.Type) ??
-                                            AppDomain.CurrentDomain.GetAssemblies()
-                                            .Select(a =>
-                                                a.GetType(data.Type)
-                                                ?? a.GetType("Virtual3D.World." + data.Type)
-                                                ?? a.GetType("VirtualEngine.Resonance." + data.Type))
-                                            .FirstOrDefault(t => t != null);
-                             }
+                             // Resolved types are cached by name. Only successful lookups are cached, so a script that
+                             // is compiled later is still found on the next attempt.
+                             Type? compType = ResolveComponentTypeCached(data.Type);
                              if (compType == null)
                              {
                                  string? source = ResourceManager.LoadVFileText(data.Type + ".cs");
@@ -4029,19 +4030,21 @@ namespace Virtual3D.Core
                                         try
                                         {
                                             object? convertedVal = null;
+                                            // Values from the scene file are already JsonElements: read them directly
+                                            // instead of re-serialising them (the round trip was most of the load cost).
                                             if (prop.PropertyType == typeof(Vector2))
                                             {
-                                                var v2Data = JsonSerializer.Deserialize<Vector2Data>(JsonSerializer.Serialize(val));
+                                                var v2Data = val is JsonElement e2 ? e2.Deserialize<Vector2Data>() : JsonSerializer.Deserialize<Vector2Data>(JsonSerializer.Serialize(val));
                                                 if (v2Data != null) convertedVal = v2Data.ToVector2();
                                             }
                                             else if (prop.PropertyType == typeof(Vector3))
                                             {
-                                                var v3Data = JsonSerializer.Deserialize<Vector3Data>(JsonSerializer.Serialize(val));
+                                                var v3Data = val is JsonElement e3 ? e3.Deserialize<Vector3Data>() : JsonSerializer.Deserialize<Vector3Data>(JsonSerializer.Serialize(val));
                                                 if (v3Data != null) convertedVal = v3Data.ToVector3();
                                             }
                                             else if (prop.PropertyType == typeof(Vector4))
                                             {
-                                                var v4Data = JsonSerializer.Deserialize<Vector4Data>(JsonSerializer.Serialize(val));
+                                                var v4Data = val is JsonElement e4 ? e4.Deserialize<Vector4Data>() : JsonSerializer.Deserialize<Vector4Data>(JsonSerializer.Serialize(val));
                                                 if (v4Data != null) convertedVal = v4Data.ToVector4();
                                             }
                                             else
@@ -4102,6 +4105,31 @@ namespace Virtual3D.Core
                 Console.WriteLine($"[SceneSerializer] Error deserializing component {data.Type}: {ex.Message}");
             }
             return null;
+        }
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Type> _componentTypeCache = new(StringComparer.Ordinal);
+
+        /// <summary>Resolves a component type name the way the loader always has, caching successful results.</summary>
+        private static Type? ResolveComponentTypeCached(string typeName)
+        {
+            if (_componentTypeCache.TryGetValue(typeName, out var cached))
+                return cached;
+
+            Type? compType = Virtual3D.Scripting.ScriptManager.Instance.GetScriptType(typeName);
+            if (compType == null)
+            {
+                // Try fallback assembly type lookup (incl. engine Resonance bridges)
+                compType = Type.GetType(typeName) ??
+                           AppDomain.CurrentDomain.GetAssemblies()
+                           .Select(a =>
+                               a.GetType(typeName)
+                               ?? a.GetType("Virtual3D.World." + typeName)
+                               ?? a.GetType("VirtualEngine.Resonance." + typeName))
+                           .FirstOrDefault(t => t != null);
+            }
+            if (compType != null)
+                _componentTypeCache[typeName] = compType;
+            return compType;
         }
 
         private static NodeInteraction? DeserializeInteraction(ComponentData data)

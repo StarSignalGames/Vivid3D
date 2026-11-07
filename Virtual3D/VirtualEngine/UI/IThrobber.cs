@@ -53,16 +53,20 @@ namespace Virtual3D.UI
             int drawSegments = Segments - (int)(Segments * (GapAngle / 360f));
             float step = (360f - GapAngle) / (float)drawSegments;
             
+            // Each segment's end point is the next segment's start point: compute each point once.
+            Vector2 p1 = PointOnRing(center, radius, _rotation);
             for (int i = 0; i < drawSegments; i++)
             {
-                float a1 = MathHelper.DegreesToRadians(_rotation + i * step);
-                float a2 = MathHelper.DegreesToRadians(_rotation + (i + 1) * step);
-
-                Vector2 p1 = center + new Vector2((float)Math.Cos(a1), (float)Math.Sin(a1)) * radius;
-                Vector2 p2 = center + new Vector2((float)Math.Cos(a2), (float)Math.Sin(a2)) * radius;
-
+                Vector2 p2 = PointOnRing(center, radius, _rotation + (i + 1) * step);
                 renderer.DrawLine(p1, p2, TextColor, Thickness);
+                p1 = p2;
             }
+        }
+
+        private static Vector2 PointOnRing(Vector2 center, float radius, float degrees)
+        {
+            float a = MathHelper.DegreesToRadians(degrees);
+            return center + new Vector2((float)Math.Cos(a), (float)Math.Sin(a)) * radius;
         }
     }
 }

@@ -251,7 +251,8 @@ namespace Virtual3D.Graphics.Vulkan
                 return;
             }
 
-            var presentResult = Swapchain.Present(_imageIndex);
+            // This path submits no render-finished signal, so presenting must not wait on it (VUID-03268).
+            var presentResult = Swapchain.Present(_imageIndex, waitOnRenderFinished: false);
             _frameActive = false;
 
             if (presentResult == Result.ErrorOutOfDateKhr || presentResult == Result.SuboptimalKhr)

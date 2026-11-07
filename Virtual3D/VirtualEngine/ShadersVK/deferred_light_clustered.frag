@@ -716,7 +716,7 @@ void main()
     vec3 ambient = hemiAmb * envIntensity;
 
     if (!skipLighting && !skipEnv && enableIblProbes && envIntensity > 1e-4) {
-        float NdotV = max(dot(N, V), 0.0);
+        // NdotV (world) equals the view-space NdotV computed above: the view matrix is rigid.
         vec3 F_ibl = fresnelSchlickRoughness(NdotV, F0, roughness);
 
         // Diffuse: SH L2 (PBR sky) or cosine irradiance cube (HDR probes). No Fresnel kD (Filament).

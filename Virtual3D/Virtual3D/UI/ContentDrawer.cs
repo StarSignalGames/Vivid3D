@@ -188,6 +188,13 @@ namespace VirtualEditor.UI
                 return inputConsumed;
 
             bool inSheet = InSheet(mouse - Position);
+
+            // The drawer is full-canvas, so outside the sheet it would otherwise claim hover and
+            // swallow the input. That hides the scene view and tree from the drag: they never get
+            // OnDragEnter, so the drop is lost. While a drag is live, let the canvas underneath see it.
+            if (GameUI.DragData != null && !inSheet)
+                return inputConsumed;
+
             if (!inputConsumed && !inSheet && _openT > 0.85f && GameInput.IsButtonPressed((int)MouseButton.Left))
             {
                 Close();

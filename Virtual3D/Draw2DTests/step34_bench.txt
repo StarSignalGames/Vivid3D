@@ -1,0 +1,487 @@
+BENCH [Batch] Baseline: empty canvas
+[Vulkan] VK_EXT_mesh_shader enabled (mesh+task).
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.007  median    0.007  mean    0.009  p90    0.013  ms
+      flush (EndOffscreen)   min    0.004  median    0.005  mean    0.006  p90    0.007  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.068  median    0.070  mean    0.078  p90    0.095  ms (total - record)
+      total                  min    0.075  median    0.078  mean    0.087  p90    0.112  ms
+BENCH [Batch] Solid rects, Solid blend
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.505  median    0.582  mean    0.619  p90    0.822  ms
+      flush (EndOffscreen)   min    0.270  median    0.304  mean    0.325  p90    0.414  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.330  median    0.417  mean    0.420  p90    0.464  ms (total - record)
+      total                  min    0.900  median    1.004  mean    1.040  p90    1.233  ms
+BENCH [Batch] Solid rects, Alpha blend
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.530  median    0.536  mean    0.572  p90    0.682  ms
+      flush (EndOffscreen)   min    0.283  median    0.287  mean    0.308  p90    0.380  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.306  median    0.448  mean    0.434  p90    0.468  ms (total - record)
+      total                  min    0.923  median    0.994  mean    1.006  p90    1.061  ms
+BENCH [Batch] Textured rects (white texture)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.904  median    0.966  mean    1.003  p90    1.133  ms
+      flush (EndOffscreen)   min    0.272  median    0.294  mean    0.309  p90    0.368  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.313  median    0.450  mean    0.437  p90    0.487  ms (total - record)
+      total                  min    1.318  median    1.420  mean    1.440  p90    1.526  ms
+BENCH [Batch] Textured rects (grid texture, UV sub-rect)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.882  median    0.926  mean    0.981  p90    1.124  ms
+      flush (EndOffscreen)   min    0.270  median    0.281  mean    0.303  p90    0.369  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.326  median    0.458  mean    0.449  p90    0.496  ms (total - record)
+      total                  min    1.311  median    1.422  mean    1.430  p90    1.523  ms
+BENCH [Batch] Rect outlines
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+      flushes in last frame: 4
+      record (CPU, minus GC) min    1.038  median    1.144  mean    1.174  p90    1.323  ms
+      flush (EndOffscreen)   min    0.869  median    0.977  mean    0.997  p90    1.157  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.868  median    0.947  mean    0.946  p90    1.007  ms (total - record)
+      total                  min    1.975  median    2.087  mean    2.120  p90    2.283  ms
+BENCH [Batch] Horizontal gradient rects
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.516  median    0.556  mean    0.598  p90    0.724  ms
+      flush (EndOffscreen)   min    0.270  median    0.283  mean    0.303  p90    0.374  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.343  median    0.445  mean    0.443  p90    0.495  ms (total - record)
+      total                  min    0.921  median    1.007  mean    1.041  p90    1.210  ms
+BENCH [Batch] Vertical gradient rects
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.530  median    0.543  mean    0.603  p90    0.778  ms
+      flush (EndOffscreen)   min    0.281  median    0.285  mean    0.304  p90    0.360  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.300  median    0.439  mean    0.433  p90    0.540  ms (total - record)
+      total                  min    0.947  median    1.013  mean    1.035  p90    1.133  ms
+BENCH [Batch] Three-stop vertical gradient rects
+      flushes in last frame: 1
+      record (CPU, minus GC) min    1.076  median    1.159  mean    1.185  p90    1.346  ms
+      flush (EndOffscreen)   min    0.549  median    0.568  mean    0.605  p90    0.722  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.537  median    0.616  mean    0.618  p90    0.663  ms (total - record)
+      total                  min    1.668  median    1.783  mean    1.803  p90    1.965  ms
+BENCH [Batch] Rotated rects
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.627  median    0.641  mean    0.702  p90    0.898  ms
+      flush (EndOffscreen)   min    0.381  median    0.387  mean    0.421  p90    0.514  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.313  median    0.440  mean    0.422  p90    0.460  ms (total - record)
+      total                  min    1.017  median    1.091  mean    1.124  p90    1.240  ms
+BENCH [Batch] Rotated rect outlines
+      flushes in last frame: 2
+      record (CPU, minus GC) min    2.259  median    2.574  mean    2.543  p90    2.731  ms
+      flush (EndOffscreen)   min    0.986  median    1.019  mean    1.089  p90    1.304  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.909  median    0.987  mean    0.990  p90    1.049  ms (total - record)
+      total                  min    3.206  median    3.550  mean    3.533  p90    3.719  ms
+BENCH [Batch] Quads
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.476  median    0.482  mean    0.523  p90    0.656  ms
+      flush (EndOffscreen)   min    0.242  median    0.246  mean    0.262  p90    0.306  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.309  median    0.446  mean    0.429  p90    0.469  ms (total - record)
+      total                  min    0.840  median    0.931  mean    0.952  p90    1.061  ms
+BENCH [Batch] Quad outlines
+      flushes in last frame: 2
+      record (CPU, minus GC) min    1.798  median    2.122  mean    2.065  p90    2.280  ms
+      flush (EndOffscreen)   min    0.981  median    1.052  mean    1.115  p90    1.393  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.909  median    0.992  mean    0.984  p90    1.021  ms (total - record)
+      total                  min    2.775  median    3.107  mean    3.049  p90    3.238  ms
+BENCH [Batch] Rounded fills
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.660  median    0.717  mean    0.751  p90    0.913  ms
+      flush (EndOffscreen)   min    0.313  median    0.324  mean    0.346  p90    0.407  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.073  p90    0.000  ms
+      submit+GPU             min    0.319  median    0.436  mean    0.436  p90    0.476  ms (total - record)
+      total                  min    1.070  median    1.157  mean    1.260  p90    1.400  ms
+BENCH [Batch] Rounded fills (textured)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    1.048  median    1.075  mean    1.145  p90    1.305  ms
+      flush (EndOffscreen)   min    0.314  median    0.325  mean    0.348  p90    0.406  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.007  p90    0.000  ms
+      submit+GPU             min    0.318  median    0.456  mean    0.448  p90    0.494  ms (total - record)
+      total                  min    1.462  median    1.548  mean    1.600  p90    1.768  ms
+BENCH [Batch] Rounded outlines
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.578  median    0.634  mean    0.667  p90    0.800  ms
+      flush (EndOffscreen)   min    0.328  median    0.343  mean    0.374  p90    0.434  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.007  p90    0.000  ms
+      submit+GPU             min    0.324  median    0.465  mean    0.447  p90    0.500  ms (total - record)
+      total                  min    0.999  median    1.099  mean    1.120  p90    1.206  ms
+BENCH [Batch] Rounded vertical gradient
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.634  median    0.663  mean    0.731  p90    0.918  ms
+      flush (EndOffscreen)   min    0.315  median    0.326  mean    0.368  p90    0.491  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.008  p90    0.000  ms
+      submit+GPU             min    0.326  median    0.433  mean    0.432  p90    0.488  ms (total - record)
+      total                  min    1.043  median    1.132  mean    1.172  p90    1.356  ms
+BENCH [Batch] Chamfer boxes
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+[Draw2D] Command buffer full (65536); further draws this frame skipped.
+      flushes in last frame: 2
+      record (CPU, minus GC) min    5.234  median    5.512  mean    5.618  p90    5.864  ms
+      flush (EndOffscreen)   min    2.244  median    2.445  mean    2.521  p90    2.719  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    1.324  median    1.442  mean    1.456  p90    1.505  ms (total - record)
+      total                  min    6.659  median    7.023  mean    7.074  p90    7.322  ms
+BENCH [Batch] Lines
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.532  median    0.543  mean    0.566  p90    0.633  ms
+      flush (EndOffscreen)   min    0.250  median    0.258  mean    0.270  p90    0.289  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.295  median    0.431  mean    0.413  p90    0.445  ms (total - record)
+      total                  min    0.886  median    0.978  mean    0.979  p90    1.031  ms
+BENCH [Batch] Raw lines
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.376  median    0.383  mean    0.408  p90    0.469  ms
+      flush (EndOffscreen)   min    0.249  median    0.255  mean    0.270  p90    0.315  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.336  median    0.418  mean    0.421  p90    0.444  ms (total - record)
+      total                  min    0.728  median    0.817  mean    0.828  p90    0.903  ms
+BENCH [Batch] Streaks
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.461  median    0.471  mean    0.483  p90    0.499  ms
+      flush (EndOffscreen)   min    0.286  median    0.292  mean    0.301  p90    0.319  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.297  median    0.432  mean    0.418  p90    0.447  ms (total - record)
+      total                  min    0.775  median    0.902  mean    0.900  p90    0.941  ms
+BENCH [Batch] Filled circles (8 segments)
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+      flushes in last frame: 3
+      record (CPU, minus GC) min    0.892  median    0.942  mean    0.985  p90    1.084  ms
+      flush (EndOffscreen)   min    0.766  median    0.802  mean    0.847  p90    0.955  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.857  median    0.945  mean    0.949  p90    1.015  ms (total - record)
+      total                  min    1.761  median    1.902  mean    1.934  p90    2.093  ms
+BENCH [Batch] Filled circles (32 segments)
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+      flushes in last frame: 6
+      record (CPU, minus GC) min    2.265  median    2.588  mean    2.536  p90    2.678  ms
+      flush (EndOffscreen)   min    2.132  median    2.393  mean    2.379  p90    2.517  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    2.818  median    3.055  mean    3.016  p90    3.108  ms (total - record)
+      total                  min    5.361  median    5.560  mean    5.553  p90    5.701  ms
+BENCH [Batch] Circle outlines (SDF ring, one quad each)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.616  median    0.645  mean    0.687  p90    0.766  ms
+      flush (EndOffscreen)   min    0.322  median    0.330  mean    0.355  p90    0.424  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.007  p90    0.000  ms
+      submit+GPU             min    0.324  median    0.449  mean    0.431  p90    0.479  ms (total - record)
+      total                  min    1.020  median    1.097  mean    1.125  p90    1.229  ms
+BENCH [Batch] Circle outlines (32 segments)
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+      flushes in last frame: 12
+      record (CPU, minus GC) min    5.901  median    6.326  mean    6.381  p90    6.693  ms
+      flush (EndOffscreen)   min    5.733  median    6.146  mean    6.196  p90    6.519  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    5.694  median    5.883  mean    5.890  p90    6.012  ms (total - record)
+      total                  min   11.773  median   12.243  mean   12.271  p90   12.582  ms
+BENCH [Batch] Scissor push/pop around each rect
+      flushes in last frame: 1
+      record (CPU, minus GC) min    1.541  median    1.642  mean    1.676  p90    1.785  ms
+      flush (EndOffscreen)   min    1.100  median    1.138  mean    1.177  p90    1.272  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.341  median    0.453  mean    0.448  p90    0.505  ms (total - record)
+      total                  min    1.993  median    2.108  mean    2.124  p90    2.220  ms
+BENCH [Batch] Alpha push/pop around each rect
+      flushes in last frame: 1
+      record (CPU, minus GC) min    1.188  median    1.262  mean    1.292  p90    1.398  ms
+      flush (EndOffscreen)   min    0.755  median    0.776  mean    0.820  p90    0.960  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.364  median    0.483  mean    0.482  p90    0.529  ms (total - record)
+      total                  min    1.627  median    1.781  mean    1.775  p90    1.908  ms
+BENCH [Batch] Transform push/pop around each rect
+      flushes in last frame: 1
+      record (CPU, minus GC) min    2.044  median    2.136  mean    2.152  p90    2.286  ms
+      flush (EndOffscreen)   min    1.318  median    1.378  mean    1.400  p90    1.516  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.407  median    0.478  mean    0.478  p90    0.543  ms (total - record)
+      total                  min    2.459  median    2.627  mean    2.630  p90    2.760  ms
+BENCH [Batch] Blurred rects (radius 4)
+      flushes in last frame: 10001
+      record (CPU, minus GC) min    3.384  median    3.619  mean    3.647  p90    3.779  ms
+      flush (EndOffscreen)   min    2.393  median    2.590  mean    2.582  p90    2.752  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.007  p90    0.000  ms
+      submit+GPU             min    4.913  median    5.014  mean    5.015  p90    5.076  ms (total - record)
+      total                  min    8.363  median    8.637  mean    8.669  p90    8.859  ms
+BENCH [Batch] Glitched textures
+      flushes in last frame: 10001
+      record (CPU, minus GC) min    5.758  median    6.095  mean    6.120  p90    6.290  ms
+      flush (EndOffscreen)   min    4.790  median    5.030  mean    5.087  p90    5.267  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.005  p90    0.000  ms
+      submit+GPU             min    1.479  median    1.638  mean    1.632  p90    1.677  ms (total - record)
+      total                  min    7.396  median    7.691  mean    7.757  p90    7.982  ms
+BENCH [Batch] Compass chrome
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.009  median    0.009  mean    0.009  p90    0.010  ms
+      flush (EndOffscreen)   min    0.005  median    0.005  mean    0.005  p90    0.005  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.069  median    0.070  mean    0.070  p90    0.070  ms (total - record)
+      total                  min    0.079  median    0.079  mean    0.079  p90    0.080  ms
+BENCH [Batch] Text: 1,000 strings of 19 glyphs
+[VulkanTransfer] nested ExecuteOneTimeCommand rejected: a one-time command is already being recorded on this thread. Upload textures (Tex2D.PrepareVulkanTexture) before recording.
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.480  median    0.490  mean    0.498  p90    0.502  ms
+      flush (EndOffscreen)   min    0.339  median    0.343  mean    0.348  p90    0.349  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.510  median    0.578  mean    0.579  p90    0.625  ms (total - record)
+      total                  min    0.992  median    1.072  mean    1.077  p90    1.132  ms
+BENCH [Batch] Text: same strings, 4 pt scale (sub-pixel)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.481  median    0.496  mean    0.534  p90    0.658  ms
+      flush (EndOffscreen)   min    0.339  median    0.345  mean    0.376  p90    0.471  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.526  median    0.586  mean    0.585  p90    0.640  ms (total - record)
+      total                  min    1.008  median    1.080  mean    1.119  p90    1.234  ms
+BENCH [Batch] Render target push/pop (100 rects per target)
+      flushes in last frame: 101
+      record (CPU, minus GC) min    0.693  median    0.705  mean    0.729  p90    0.811  ms
+      flush (EndOffscreen)   min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.940  median    0.986  mean    0.999  p90    1.058  ms (total - record)
+      total                  min    1.647  median    1.697  mean    1.728  p90    1.814  ms
+BENCH [Batch] Isolate: scissor push/pop only (no draws)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.891  median    0.933  mean    0.980  p90    1.149  ms
+      flush (EndOffscreen)   min    0.670  median    0.706  mean    0.742  p90    0.870  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.105  median    0.175  mean    0.174  p90    0.196  ms (total - record)
+      total                  min    1.049  median    1.113  mean    1.154  p90    1.274  ms
+BENCH [Batch] Isolate: N rects inside one scissor
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.656  median    0.671  mean    0.723  p90    0.847  ms
+      flush (EndOffscreen)   min    0.420  median    0.428  mean    0.455  p90    0.540  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.310  median    0.444  mean    0.426  p90    0.472  ms (total - record)
+      total                  min    1.056  median    1.134  mean    1.148  p90    1.243  ms
+BENCH [Batch] Isolate: N rotated strokes (DrawLine-free)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.593  median    0.616  mean    0.686  p90    0.906  ms
+      flush (EndOffscreen)   min    0.284  median    0.292  mean    0.321  p90    0.400  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.301  median    0.445  mean    0.428  p90    0.476  ms (total - record)
+      total                  min    0.997  median    1.070  mean    1.114  p90    1.248  ms
+BENCH [Batch] Isolate: N axis-aligned quads (same geometry as chamfer body)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.505  median    0.518  mean    0.553  p90    0.674  ms
+      flush (EndOffscreen)   min    0.268  median    0.274  mean    0.295  p90    0.369  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.306  median    0.410  mean    0.411  p90    0.453  ms (total - record)
+      total                  min    0.903  median    0.941  mean    0.964  p90    1.044  ms
+BENCH [Batch] Mixed HUD-like frame
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+      flushes in last frame: 3
+      record (CPU, minus GC) min    0.965  median    1.091  mean    1.147  p90    1.358  ms
+      flush (EndOffscreen)   min    0.709  median    0.806  mean    0.812  p90    0.919  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.022  p90    0.000  ms
+      submit+GPU             min    0.796  median    0.907  mean    0.910  p90    0.995  ms (total - record)
+      total                  min    1.774  median    1.999  mean    2.079  p90    2.283  ms
+
+39 passed, 0 failed, 0 skipped

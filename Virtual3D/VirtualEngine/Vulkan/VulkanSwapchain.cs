@@ -17,12 +17,13 @@ namespace Virtual3D.Vulkan
         /// </summary>
         public static bool PreferUncappedPresent { get; set; }
         private Draw.VulkanRTContext _ctx;
-        private SwapchainKHR _swapchain;
         private SurfaceKHR _surface;
         private KhrSurface _khrSurface;
         private KhrSwapchain _khrSwapchain;
+        private SwapchainKHR _swapchain;
         private KhrPresentWait? _khrPresentWait;
         private bool _presentWaitEnabled;
+        private PresentModeKHR _presentMode = PresentModeKHR.FifoKhr;
         private ulong _nextPresentId = 1;
         private ulong[] _pendingPresentIds = Array.Empty<ulong>();
 
@@ -50,19 +51,15 @@ namespace Virtual3D.Vulkan
         public int CurrentFrame => _currentFrame;
         public Silk.NET.Vulkan.Semaphore ImageAvailableSemaphore => _imageAvailableSemaphores[_currentFrame];
         public Silk.NET.Vulkan.Semaphore RenderFinishedSemaphore => _renderFinishedSemaphores[_currentFrame];
-        /// <summary>Signaled when the game UI blit to the swapchain image has been submitted.</summary>
         public Silk.NET.Vulkan.Semaphore UiDrawFinishedSemaphore => _uiDrawFinishedSemaphores[_currentFrame];
         public Fence InFlightFence => _inFlightFences[_currentFrame];
 
-        public SwapchainKHR Handle => _swapchain;
         public SurfaceKHR Surface => _surface;
         public Image[] Images => _images;
         public ImageView[] ImageViews => _imageViews;
         public Format ImageFormat => _imageFormat;
         public ColorSpaceKHR ColorSpace => _colorSpace;
-        public bool IsHdrSwapchain => _colorSpace != ColorSpaceKHR.SpaceSrgbNonlinearKhr;
         public Extent2D Extent => _extent;
-        /// <summary>True when swapchain images were created with TRANSFER_SRC (UI region capture).</summary>
         public bool SupportsTransferSrc { get; private set; }
 
         public bool SupportsHdrFormat(Format format, ColorSpaceKHR colorSpace)
@@ -117,8 +114,6 @@ namespace Virtual3D.Vulkan
 
             if (!_ctx.Vk.TryGetInstanceExtension(_ctx.Instance, out _khrSurface))
                 throw new Exception("VK_KHR_surface not found.");
-            if (!_ctx.Vk.TryGetDeviceExtension(_ctx.Instance, _ctx.Device, out _khrSwapchain))
-                throw new Exception("VK_KHR_swapchain not found.");
 
             // PreferUncappedPresent already cleared SupportsPresentWait at device create;
             // still refuse wiring if someone toggles pacing later while uncapped.
@@ -129,7 +124,6 @@ namespace Virtual3D.Vulkan
             {
                 _khrPresentWait = pw;
                 _presentWaitEnabled = true;
-                global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Vulkan] VK_KHR_present_wait wired on swapchain (pacing: {PresentPacingFramesBack} frame(s) back).");
             }
             else if (PreferUncappedPresent && PresentPacingFramesBack > 0)
             {
@@ -153,6 +147,9 @@ namespace Virtual3D.Vulkan
                 throw new Exception($"Surface not supported on queue family {_ctx.QueueFamilyIndex}.");
             }
 
+            if (!_ctx.Vk.TryGetDeviceExtension(_ctx.Instance, _ctx.Device, out _khrSwapchain))
+                throw new Exception("VK_KHR_swapchain not found.");
+
             CreateOrRecreate(width, height);
         }
 
@@ -164,9 +161,10 @@ namespace Virtual3D.Vulkan
         private void CreateOrRecreate(uint width, uint height)
         {
             _ctx.SafeDeviceWaitIdle();
+            // The old swapchain is handed to the driver as a hint and destroyed only once the new one exists.
+            var oldSwapchain = _swapchain;
             Cleanup();
 
-            // Present ids are per-swapchain; reset when the swapchain handle changes.
             _nextPresentId = 1;
             _currentFrame = 0;
             if (_pendingPresentIds.Length > 0)
@@ -212,7 +210,8 @@ namespace Virtual3D.Vulkan
                     presentMode = PresentModeKHR.FifoRelaxedKhr;
             }
 
-            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Vulkan] Swapchain present mode: {presentMode} (uncappedPrefer={PreferUncappedPresent})");
+
+            _presentMode = presentMode;
 
             Extent2D actualExtent;
             if (capabilities.CurrentExtent.Width != uint.MaxValue)
@@ -229,7 +228,6 @@ namespace Virtual3D.Vulkan
             _extent = actualExtent;
             _imageFormat = surfaceFormat.Format;
             _colorSpace = surfaceFormat.ColorSpace;
-            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[Vulkan] Swapchain format={_imageFormat} colorSpace={_colorSpace} hdrPrefer={PreferHdr}");
 
             uint imageCount = Math.Max(capabilities.MinImageCount + 1, 3u);
             if (capabilities.MaxImageCount > 0 && imageCount > capabilities.MaxImageCount)
@@ -281,7 +279,7 @@ namespace Virtual3D.Vulkan
                 CompositeAlpha = compositeAlpha,
                 PresentMode = presentMode,
                 Clipped = true,
-                OldSwapchain = default
+                OldSwapchain = oldSwapchain
             };
 
             var result = _khrSwapchain.CreateSwapchain(_ctx.Device, &createInfo, null, out _swapchain);
@@ -289,6 +287,8 @@ namespace Virtual3D.Vulkan
             {
                 throw new Exception($"Failed to create Swapchain. Error: {result}");
             }
+            if (oldSwapchain.Handle != 0)
+                _khrSwapchain.DestroySwapchain(_ctx.Device, oldSwapchain, null);
 
             _khrSwapchain.GetSwapchainImages(_ctx.Device, _swapchain, &imageCount, null);
             _images = new Image[imageCount];
@@ -359,7 +359,7 @@ namespace Virtual3D.Vulkan
                 _imageViews = null!;
             }
 
-            if (_swapchain.Handle != 0)
+            if (_imageAvailableSemaphores != null)
             {
                 for (int i = 0; i < _maxFramesInFlight; i++)
                 {
@@ -369,9 +369,8 @@ namespace Virtual3D.Vulkan
                     _ctx.Vk.DestroyFence(_ctx.Device, _inFlightFences[i], null);
                 }
 
-                _khrSwapchain.DestroySwapchain(_ctx.Device, _swapchain, null);
-                _swapchain = default;
             }
+
         }
 
         public uint CurrentImageIndex { get; private set; }
@@ -419,11 +418,13 @@ namespace Virtual3D.Vulkan
         }
 
         /// <summary>
-        /// Whether VK_KHR_present_wait is active on this swapchain. When true, <see cref="Present"/>
         /// tags each present with a unique id and <see cref="WaitForPreviousPresent"/> can block on
         /// the actual on-screen presentation.
         /// </summary>
         public bool PresentWaitEnabled => _presentWaitEnabled;
+
+        /// <summary>The present mode chosen when the swapchain was last created.</summary>
+        public PresentModeKHR PresentMode => _presentMode;
 
         /// <summary>
         /// When &gt; 0, <see cref="Pace"/> waits until the present submitted this many frames ago
@@ -448,16 +449,15 @@ namespace Virtual3D.Vulkan
         public Result Present(uint imageIndex, bool waitOnRenderFinished = true)
         {
             var waitSemaphore = RenderFinishedSemaphore;
-            var swapchain = _swapchain;
 
             ulong presentId = _presentWaitEnabled ? _nextPresentId++ : 0;
             var presentIdKhr = new PresentIdKHR
             {
                 SType = (StructureType)1000294000,
-                SwapchainCount = 1,
                 PPresentIds = &presentId,
             };
 
+            var swapchain = _swapchain;
             var presentInfo = new PresentInfoKHR
             {
                 SType = StructureType.PresentInfoKhr,
@@ -524,13 +524,18 @@ namespace Virtual3D.Vulkan
         public void Dispose()
         {
             Cleanup();
+            if (_swapchain.Handle != 0)
+            {
+                _khrSwapchain.DestroySwapchain(_ctx.Device, _swapchain, null);
+                _swapchain = default;
+            }
             if (_surface.Handle != 0)
             {
                 _khrSurface.DestroySurface(_ctx.Instance, _surface, null);
                 _surface = default;
             }
-            _khrSurface?.Dispose();
             _khrSwapchain?.Dispose();
+            _khrSurface?.Dispose();
             _khrPresentWait?.Dispose();
         }
     }

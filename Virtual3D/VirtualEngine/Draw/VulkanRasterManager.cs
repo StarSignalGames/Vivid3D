@@ -97,6 +97,11 @@ namespace Virtual3D.Draw
         private Virtual3D.Graphics.PipelineState _halRainHeightPipeline = null!;
         private Virtual3D.Graphics.PipelineState _halShadowCubeColorPipeline = null!;
         private List<VulkanShadowCubemap> _shadowCubemaps = new List<VulkanShadowCubemap>();
+        private readonly VulkanShadowBudget _shadowBudget = new VulkanShadowBudget();
+        private readonly VulkanShadowBudget _spotBudget = new VulkanShadowBudget();
+        private int _spotSlotBase;
+        /// <summary>Set at the start of Dispose; stale render tasks must not touch the destroyed device.</summary>
+        private volatile bool _disposed;
         private List<ImageLayout> _shadowCubemapLayouts = new List<ImageLayout>();
         private List<ImageLayout> _shadowColorCubemapLayouts = new List<ImageLayout>();
         private List<VulkanShadow2DMap> _shadow2DMaps = new List<VulkanShadow2DMap>();
@@ -5701,6 +5706,8 @@ namespace Virtual3D.Draw
 
         private VulkanShadowCubemap CreateShadowCubemap(uint size)
         {
+            if (_disposed || _device.Handle == 0)
+                throw new InvalidOperationException("VulkanRasterManager is disposed; cannot create shadow cubemap.");
             var cubemap = new VulkanShadowCubemap { Size = size };
             var imageInfo = new ImageCreateInfo
             {
@@ -5728,6 +5735,7 @@ namespace Virtual3D.Draw
             var allocInfo = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = memReqs.Size, MemoryTypeIndex = _rt.Context.FindMemoryType(memReqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
             _vk.AllocateMemory(_device, &allocInfo, null, out cubemap.Memory);
             _vk.BindImageMemory(_device, cubemap.Image, cubemap.Memory, 0);
+            try { ResourceLoadTrace.NoteGpuResource($"shadow.cube.depth 0x{cubemap.Image.Handle:x};", (long)memReqs.Size); } catch { }
 
             var cubeViewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = cubemap.Image, ViewType = ImageViewType.TypeCube, Format = Format.D32Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 6) };
             _vk.CreateImageView(_device, &cubeViewInfo, null, out cubemap.CubeView);
@@ -5749,6 +5757,7 @@ namespace Virtual3D.Draw
             allocInfo = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = memReqs.Size, MemoryTypeIndex = _rt.Context.FindMemoryType(memReqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
             _vk.AllocateMemory(_device, &allocInfo, null, out cubemap.ColorMemory);
             _vk.BindImageMemory(_device, cubemap.ColorImage, cubemap.ColorMemory, 0);
+            try { ResourceLoadTrace.NoteGpuResource($"shadow.cube.color 0x{cubemap.ColorImage.Handle:x};", (long)memReqs.Size); } catch { }
 
             var colorCubeViewInfo = new ImageViewCreateInfo
             {
@@ -5791,6 +5800,12 @@ namespace Virtual3D.Draw
                 _vk.DestroyImageView(_device, map.CubeView, null);
             if (map.ColorCubeView.Handle != 0)
                 _vk.DestroyImageView(_device, map.ColorCubeView, null);
+            try
+            {
+                ResourceLoadTrace.ClearGpuResourcesByNamePrefix($"shadow.cube.depth 0x{map.Image.Handle:x};");
+                ResourceLoadTrace.ClearGpuResourcesByNamePrefix($"shadow.cube.color 0x{map.ColorImage.Handle:x};");
+            }
+            catch { /* ignore */ }
             if (map.Image.Handle != 0)
                 _vk.DestroyImage(_device, map.Image, null);
             if (map.ColorImage.Handle != 0)
@@ -5838,6 +5853,7 @@ namespace Virtual3D.Draw
             var allocInfo = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = memReqs.Size, MemoryTypeIndex = _rt.Context.FindMemoryType(memReqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
             _vk.AllocateMemory(_device, &allocInfo, null, out map.Memory);
             _vk.BindImageMemory(_device, map.Image, map.Memory, 0);
+            try { ResourceLoadTrace.NoteGpuResource($"shadow.2d.depth 0x{map.Image.Handle:x};", (long)memReqs.Size); } catch { }
 
             var depthViewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = map.Image, ViewType = ImageViewType.Type2D, Format = Format.D32Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1) };
             _vk.CreateImageView(_device, &depthViewInfo, null, out map.DepthView);
@@ -11653,6 +11669,69 @@ namespace Virtual3D.Draw
             }
         }
 
+        /// <summary>Face size for a point light's cube. Slot mode: every slot is the same pool size.</summary>
+        private uint PointShadowFaceFor(ELight light)
+        {
+            if (VulkanShadowBudget.SlotModeActive)
+                return (uint)EngineSettings.ResolveShadowMapPixels(Light3DType.Point, LightShadowQualityUtil.MidPixels);
+            return (uint)EngineSettings.ResolveShadowMapPixels(
+                Light3DType.Point,
+                light.EffectiveShadowResolution > 0 ? light.EffectiveShadowResolution
+                    : light.ShadowResolution > 0 ? light.ShadowResolution : LightShadowQualityUtil.MidPixels);
+        }
+
+        /// <summary>Allocate slots 0..count-1 once; release cubes above <paramref name="count"/>.</summary>
+        private void EnsurePointSlotPool(int count)
+        {
+            uint face = PointShadowFaceFor(default);
+            for (int s = 0; s < count; s++)
+                EnsureShadowCubemap(s, face);
+
+            for (int s = count; s < _shadowCubemaps.Count; s++)
+            {
+                if (_shadowCubemaps[s].ColorImage.Handle == 0 && _shadowCubemaps[s].Image.Handle == 0)
+                    continue;
+                DestroyShadowCubemap(_shadowCubemaps[s]);
+                // Empty placeholder (no images): EnsureShadowCubemap recreates it if the slot is used again.
+                _shadowCubemaps[s] = new VulkanShadowCubemap();
+                _shadowCubemapLayouts[s] = ImageLayout.Undefined;
+                _shadowColorCubemapLayouts[s] = ImageLayout.Undefined;
+            }
+        }
+
+        /// <summary>Spot 2D maps for pool slots base..base+count-1; release any above that in the pool range.</summary>
+        private void EnsureSpotSlotPool(int baseIdx, int count)
+        {
+            uint face = (uint)EngineSettings.ResolveShadowMapPixels(Light3DType.Spot, LightShadowQualityUtil.MidPixels);
+            for (int s = baseIdx; s < baseIdx + count; s++)
+                EnsureShadow2DMap(s, face);
+        }
+
+        /// <summary>Spot pool slot changed owner (pool-local slot index).</summary>
+        private void InvalidateSpotSlot(int slot)
+        {
+            int abs = _spotSlotBase + slot;
+            if (abs < 0 || abs >= MaxShadowSlots)
+                return;
+            _shadowMapValid[abs] = false;
+            _shadowsDirty[0] = true;
+            _shadowsDirty[1] = true;
+        }
+
+        /// <summary>A slot changed owner: drop everything cached for it so the new light renders fresh.</summary>
+        private void InvalidatePointSlot(int slot)
+        {
+            if (slot < 0 || slot >= MaxShadowSlots)
+                return;
+            ClearPointFaceSlot(_pointDynamicFaceValid, _pointDynamicFaceHash, slot);
+            ClearPointFaceSlot(_pointStaticFaceValid, _pointStaticFaceHash, slot);
+            if ((uint)slot < (uint)_pointDynamicLightValid.Length)
+                _pointDynamicLightValid[slot] = false;
+            _shadowMapValid[slot] = false;
+            _shadowsDirty[0] = true;
+            _shadowsDirty[1] = true;
+        }
+
         private VulkanShadowCubemap EnsureShadowCubemap(int slot, uint size)
         {
             while (_shadowCubemaps.Count <= slot)
@@ -11720,6 +11799,8 @@ namespace Virtual3D.Draw
 
         private void DestroyShadow2DMap(VulkanShadow2DMap map)
         {
+            try { ResourceLoadTrace.ClearGpuResourcesByNamePrefix($"shadow.2d.depth 0x{map.Image.Handle:x};"); }
+            catch { /* ignore */ }
             if (map.DepthView.Handle != 0)
                 _vk.DestroyImageView(_device, map.DepthView, null);
             if (map.Image.Handle != 0)
@@ -11850,9 +11931,13 @@ namespace Virtual3D.Draw
                 float far = light.Type == Light3DType.Directional
                     ? Math.Max(light.Range, 100f)
                     : Math.Max(light.Range, 0.11f);
-                uint shadowRes = (uint)EngineSettings.ResolveShadowMapPixels(
-                    light.Type,
-                    light.ShadowResolution > 0 ? light.ShadowResolution : LightShadowQualityUtil.MidPixels);
+                uint shadowRes = light.Type == Light3DType.Point
+                    ? PointShadowFaceFor(light)
+                    : light.Type == Light3DType.Spot && VulkanShadowBudget.SlotModeActive
+                    ? (uint)EngineSettings.ResolveShadowMapPixels(Light3DType.Spot, LightShadowQualityUtil.MidPixels)
+                    : (uint)EngineSettings.ResolveShadowMapPixels(
+                        light.Type,
+                        light.ShadowResolution > 0 ? light.ShadowResolution : LightShadowQualityUtil.MidPixels);
                 int slot = light.ShadowMapIdx;
 
                 // Split point cubes decide per face. The light-parameter cache would skip that
@@ -12154,6 +12239,8 @@ namespace Virtual3D.Draw
 
         private void PreUpdateShadowsECS(List<int> lightIndices, ECSRegistry registry)
         {
+            if (_disposed || _device.Handle == 0)
+                return;
             int shadowIdx = 0;
             _vsmShadowLightCount = 0;
             bool vsmEnabled = UseVirtualShadowMaps;
@@ -12162,6 +12249,32 @@ namespace Virtual3D.Draw
 
             // VSM permanently off — point lights always use traditional cubemaps.
             _vsmShadowLightCount = 0;
+
+            bool slotMode = VulkanShadowBudget.SlotModeActive;
+            if (slotMode)
+            {
+                // Fixed point-shadow pool: N cubes, reused. The closest / brightest lights hold the slots.
+                int slots = Math.Clamp(EngineSettings.ShadowBudgetSlots, 1, 16);
+                int spotSlots = Math.Clamp(EngineSettings.ShadowBudgetSpotSlots, 1, 16);
+                // Index layout: point cubes 0..N-1, spot 2D maps N..N+M-1, everything else after.
+                _spotSlotBase = slots;
+                _shadowBudget.AssignSlots(lightIndices, registry, _rt.CurrentCamPos, slots, Light3DType.Point, InvalidatePointSlot);
+                _spotBudget.AssignSlots(lightIndices, registry, _rt.CurrentCamPos, spotSlots, Light3DType.Spot, InvalidateSpotSlot);
+                EnsurePointSlotPool(slots);
+                EnsureSpotSlotPool(_spotSlotBase, spotSlots);
+                shadowIdx = slots + spotSlots;
+                maxSlots = Math.Min(MaxShadowSlots, shadowIdx + 16);
+            }
+            else
+            {
+                // VRAM-governed point-light face sizes (writes ELight.EffectiveShadowResolution).
+                ulong usedVram = 0, totalVram = 0;
+                if (!Virtual3D.Graphics.GpuVramMonitor.TryGet(out usedVram, out totalVram))
+                    usedVram = 0;
+                _shadowBudget.Update(lightIndices, registry, _rt.CurrentCamPos,
+                    VulkanShadowBudget.Enabled ? GpuGraphicsCaps.DeviceLocalHeapBytes : ulong.MaxValue,
+                    usedVram);
+            }
 
             for (int i = 0; i < lightIndices.Count; i++)
             {
@@ -12172,14 +12285,24 @@ namespace Virtual3D.Draw
                 light.ShadowView = Matrix4.Identity;
                 light.ShadowProj = Matrix4.Identity;
 
-                if (light.CastShadows && shadowIdx < maxSlots)
+                if (slotMode && light.Type == Light3DType.Point)
+                {
+                    if (light.CastShadows && _shadowBudget.SlotOfEntity.TryGetValue(entityIdx, out int slot))
+                        light.ShadowMapIdx = slot;
+                }
+                else if (slotMode && light.Type == Light3DType.Spot)
+                {
+                    if (light.CastShadows && _spotBudget.SlotOfEntity.TryGetValue(entityIdx, out int spotSlot))
+                        light.ShadowMapIdx = _spotSlotBase + spotSlot;
+                }
+                else if (light.CastShadows && shadowIdx < maxSlots)
+                {
                     light.ShadowMapIdx = shadowIdx++;
+                }
 
                 if (light.CastShadows && light.Type == Light3DType.Point && light.Mobility != LightMobility.Moving && light.ShadowMapIdx >= 0)
                 {
-                    uint face = (uint)EngineSettings.ResolveShadowMapPixels(
-                        Light3DType.Point,
-                        light.ShadowResolution > 0 ? light.ShadowResolution : LightShadowQualityUtil.MidPixels);
+                    uint face = PointShadowFaceFor(light);
                     EnsureShadowCubemap(light.ShadowMapIdx, face);
                     EnsureStaticShadowCubemap(light.ShadowMapIdx, face);
                 }
@@ -13127,7 +13250,7 @@ namespace Virtual3D.Draw
             for (int i = 0; i < 16; i++)
             {
                 var view = bindRealCubeMaps
-                    ? ((i < _shadowCubemaps.Count) ? _shadowCubemaps[i].CubeView : dummyCube)
+                    ? ((i < _shadowCubemaps.Count && _shadowCubemaps[i] != null && _shadowCubemaps[i].CubeView.Handle != 0) ? _shadowCubemaps[i].CubeView : dummyCube)
                     : dummyCube;
                 
                 imageInfos[i] = new DescriptorImageInfo
@@ -13938,6 +14061,7 @@ namespace Virtual3D.Draw
         public void Dispose()
         {
             global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[VulkanRaster] Dispose begin");
+            _disposed = true;
             DisposeClusterLod();
             // Drop static resolve hooks before destroying GPU objects (SceneView exit).
             ParticleTextureGpu.ResolveIndex = null;

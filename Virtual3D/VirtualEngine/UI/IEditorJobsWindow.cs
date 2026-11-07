@@ -130,6 +130,12 @@ namespace Virtual3D.UI
         private string _status = "";
         private float _progress;
         private bool _active;
+
+        // Percentage label cache: rebuilt only when the displayed percent or the font changes.
+        private int _pctValue = int.MinValue;
+        private Font? _pctFont;
+        private string _pctText = "";
+        private Vector2 _pctSize;
         private bool _failed;
 
         public IEditorJobRow()
@@ -169,8 +175,16 @@ namespace Virtual3D.UI
 
             drawFont.DrawString(renderer, _name, new Vector2(10f, 6f + drawFont.Ascent * scale), scale, nameCol);
 
-            string pct = $"{(int)Math.Round(_progress * 100.0)}%";
-            Vector2 pctSize = drawFont.MeasureString(pct, scale);
+            int pctValue = (int)Math.Round(_progress * 100.0);
+            if (pctValue != _pctValue || !ReferenceEquals(drawFont, _pctFont))
+            {
+                _pctValue = pctValue;
+                _pctFont = drawFont;
+                _pctText = $"{pctValue}%";
+                _pctSize = drawFont.MeasureString(_pctText, scale);
+            }
+            string pct = _pctText;
+            Vector2 pctSize = _pctSize;
             drawFont.DrawString(renderer, pct,
                 new Vector2(Size.X - pctSize.X - 10f, 6f + drawFont.Ascent * scale), scale, pctCol);
 

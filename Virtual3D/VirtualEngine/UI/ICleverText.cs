@@ -101,7 +101,7 @@ namespace Virtual3D.UI
             for (int i = 0; i < _wrapLines.Count; i++)
             {
                 string line = _wrapLines[i];
-                float lineW = drawFont.MeasureString(line, TextScale).X;
+                float lineW = _wrapWidths[i];
                 float x = PaddingLeft + HorizontalAlignment switch
                 {
                     UIAlignment.Center => Math.Max(0f, (innerW - lineW) * 0.5f),
@@ -157,7 +157,13 @@ namespace Virtual3D.UI
             _wrapWidthPx = widthPx;
             _wrapScale = TextScale;
             FillWrap(_wrapLines, _wrapStarts, font, Text ?? "", innerW, TextScale);
+            // Line widths depend only on the wrapped lines, font and scale, so measure them once per wrap.
+            _wrapWidths.Clear();
+            for (int i = 0; i < _wrapLines.Count; i++)
+                _wrapWidths.Add(font.MeasureString(_wrapLines[i], TextScale).X);
         }
+
+        private readonly List<float> _wrapWidths = new();
 
         public static List<string> WrapByWord(Font font, string text, float maxWidth, float scale)
         {

@@ -198,6 +198,21 @@ namespace Virtual3D.Core
                 guiPreview ? "gpu gui-preview" : "gpu", section);
         }
 
+        /// <summary>
+        /// Sum of live scene texture GPU bytes (VTU). Excludes GUI previews and rows already cleared.
+        /// Reads the live ledger only; cheap enough to call at a throttled overlay rate.
+        /// </summary>
+        public static long SumLiveSceneTextureGpuBytes()
+        {
+            long total = 0;
+            foreach (var row in _textures.Values)
+            {
+                if (!row.GuiPreview)
+                    total += Math.Max(0, row.GpuBytes);
+            }
+            return total;
+        }
+
         /// <summary>Zero GPU/CPU ledger bytes for a disposed texture (keeps history events).</summary>
         public static void ClearTextureLive(string? source, bool guiPreview = false)
         {
@@ -240,6 +255,25 @@ namespace Virtual3D.Core
             Enqueue(ResourceTraceKind.GpuResource, label, 0, 0, 0, bytes,
                 detail ?? (replaceLive ? "gpu-live" : "gpu-alloc"), section);
             return key;
+        }
+
+        /// <summary>
+        /// Record a raw VkDeviceMemory allocation by handle. Pair with <see cref="ReleaseDeviceMemory"/>
+        /// at the matching vkFreeMemory so the row is removed when the memory is freed.
+        /// </summary>
+        public static void NoteDeviceMemory(ulong memoryHandle, long bytes, string label)
+        {
+            if (memoryHandle == 0 || bytes <= 0)
+                return;
+            NoteGpuResource($"mem:0x{memoryHandle:x} {label}", bytes, "DeviceMemory");
+        }
+
+        /// <summary>Remove the row recorded by <see cref="NoteDeviceMemory"/> for this handle.</summary>
+        public static void ReleaseDeviceMemory(ulong memoryHandle)
+        {
+            if (memoryHandle == 0)
+                return;
+            ClearGpuResourcesByNamePrefix($"mem:0x{memoryHandle:x} ");
         }
 
         /// <summary>Upsert a named live GPU allocation (atlas grow, froxel upgrade, etc.).</summary>

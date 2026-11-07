@@ -53,11 +53,20 @@ namespace Virtual3D.Draw
             var order = new int[_buildScratch.Count];
             for (int i = 0; i < order.Length; i++)
                 order[i] = i;
+            // Split keys (box centre on the split axis) for the order array, filled per node. One buffer serves the build.
+            var keys = new float[order.Length];
 
-            _root = BuildRecursive(_buildScratch, order, 0, order.Length);
+            _root = BuildRecursive(_buildScratch, order, keys, 0, order.Length);
         }
 
-        private static Node BuildRecursive(List<(int Entity, BoundingBox Bounds)> items, int[] order, int start, int count)
+        private static float Component(Vector3 v, int axis) => axis switch
+        {
+            0 => v.X,
+            1 => v.Y,
+            _ => v.Z,
+        };
+
+        private static Node BuildRecursive(List<(int Entity, BoundingBox Bounds)> items, int[] order, float[] keys, int start, int count)
         {
             var node = new Node();
             node.Bounds = items[order[start]].Bounds;
@@ -82,18 +91,17 @@ namespace Virtual3D.Draw
             if (size.Y > size.X) axis = 1;
             if (size.Z > (axis == 0 ? size.X : size.Y)) axis = 2;
 
-            Array.Sort(order, start, count, Comparer<int>.Create((ia, ib) =>
+            // Centres computed once per item, then sorted together with the ids (no per-comparison work).
+            for (int i = 0; i < count; i++)
             {
-                var a = items[ia].Bounds;
-                var b = items[ib].Bounds;
-                float ca = (a.Min[axis] + a.Max[axis]) * 0.5f;
-                float cb = (b.Min[axis] + b.Max[axis]) * 0.5f;
-                return ca.CompareTo(cb);
-            }));
+                var b = items[order[start + i]].Bounds;
+                keys[start + i] = (Component(b.Min, axis) + Component(b.Max, axis)) * 0.5f;
+            }
+            Array.Sort(keys, order, start, count);
 
             int mid = Math.Max(1, count / 2);
-            node.Left = BuildRecursive(items, order, start, mid);
-            node.Right = BuildRecursive(items, order, start + mid, count - mid);
+            node.Left = BuildRecursive(items, order, keys, start, mid);
+            node.Right = BuildRecursive(items, order, keys, start + mid, count - mid);
             return node;
         }
 

@@ -584,7 +584,7 @@ namespace Virtual3D.Draw
         private static void MarkAnimationDirty(GraphNode meshRoot)
         {
             // Legacy GraphNode path only — direct FK does not touch scene-graph locals.
-            meshRoot.HasMoved = true;
+            meshRoot.NoteMoved();
         }
 
         private AnimationClip? FindAnimationClip(string animName)

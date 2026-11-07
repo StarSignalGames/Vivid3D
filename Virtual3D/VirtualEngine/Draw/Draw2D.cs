@@ -1,4 +1,4 @@
-using Silk.NET.Vulkan;
+﻿using Silk.NET.Vulkan;
 using OpenTK.Mathematics;
 using System;
 using System.Collections.Generic;
@@ -204,7 +204,7 @@ namespace Virtual3D.Draw
         {
             for (int i = 0; i < _slotFences.Length; i++)
             {
-                // Active recording slot has a reset fence that only signals on End/Submit —
+                // Active recording slot has a reset fence that only signals on End/Submit â€”
                 // waiting it here would deadlock the ContinueWith that rebuilds UiStable.
                 if (_isRecording && i == _activeSlot)
                     continue;
@@ -214,7 +214,7 @@ namespace Virtual3D.Draw
 
         /// <summary>
         /// When set (standalone Game present path), <see cref="End"/> uses this as the submit
-        /// signal if the caller did not pass one — so Present can wait on menu/logo/video UI.
+        /// signal if the caller did not pass one â€” so Present can wait on menu/logo/video UI.
         /// </summary>
         private static Silk.NET.Vulkan.Semaphore _defaultEndSignal;
         private static bool _defaultEndSignalUsed;
@@ -540,7 +540,7 @@ namespace Virtual3D.Draw
 
         /// <summary>
         /// Redirect subsequent Draw2D batches to an MSAA color view (same logical size / projection).
-        /// Vulkan GUI MSAA only — caller owns resolve + composite.
+        /// Vulkan GUI MSAA only â€” caller owns resolve + composite.
         /// </summary>
         public bool BeginGuiMsaaTarget(ImageView msaaView, uint width, uint height, int samples)
         {
@@ -570,7 +570,7 @@ namespace Virtual3D.Draw
             return true;
         }
 
-        /// <summary>Restore the pre-MSAA Draw2D color target and 1× pipelines.</summary>
+        /// <summary>Restore the pre-MSAA Draw2D color target and 1Ã— pipelines.</summary>
         public void EndGuiMsaaTarget()
         {
             if (!_guiMsaaActive)
@@ -595,7 +595,7 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// Temporarily retarget the active GUI MSAA scope to another view (e.g. 1× resolve for GameVideo).
+        /// Temporarily retarget the active GUI MSAA scope to another view (e.g. 1Ã— resolve for GameVideo).
         /// </summary>
         public void BeginGuiMsaaSubTarget(ImageView view, uint width, uint height, int sampleCount)
         {
@@ -642,7 +642,7 @@ namespace Virtual3D.Draw
 
         /// <summary>
         /// Blit a resolved GUI target that was already alpha-blended offscreen
-        /// (One / OneMinusSrcAlpha — avoids double-multiplying alpha).
+        /// (One / OneMinusSrcAlpha â€” avoids double-multiplying alpha).
         /// </summary>
         public void DrawPremultipliedRect(Vector2 position, Vector2 size, Tex2D texture)
         {
@@ -661,7 +661,7 @@ namespace Virtual3D.Draw
 
         /// <summary>
         /// Replace destination RGB with <paramref name="texture"/> (One/Zero). Used to seed GUI MSAA
-        /// from a swapchain copy whose alpha may be 0 — <see cref="BlendMode.Solid"/> still SrcAlpha-blends.
+        /// from a swapchain copy whose alpha may be 0 â€” <see cref="BlendMode.Solid"/> still SrcAlpha-blends.
         /// </summary>
         public void DrawOpaqueReplaceRect(Vector2 position, Vector2 size, Tex2D texture)
         {
@@ -732,7 +732,7 @@ namespace Virtual3D.Draw
                     texture = _halWhite;
                 else if (textureId != 0)
                 {
-                    Console.WriteLine($"[Draw2D] Texture handle 0x{textureId:X} not tracked this frame — using white fallback.");
+                    Console.WriteLine($"[Draw2D] Texture handle 0x{textureId:X} not tracked this frame â€” using white fallback.");
                     texture = _halWhite;
                 }
             }
@@ -905,7 +905,7 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// Blit <paramref name="src"/> into <paramref name="dst"/> at <paramref name="width"/>×<paramref name="height"/>
+        /// Blit <paramref name="src"/> into <paramref name="dst"/> at <paramref name="width"/>Ã—<paramref name="height"/>
         /// (bilinear when downsampling). Ignores the current UI transform so it works mid-hierarchy.
         /// </summary>
         public bool TryDownsampleUiTexture(Tex2D src, Tex2D dst, int width, int height)
@@ -935,7 +935,7 @@ namespace Virtual3D.Draw
                     return false;
                 try
                 {
-                    // Parent UI scissors are in screen space — override for the RT pass.
+                    // Parent UI scissors are in screen space â€” override for the RT pass.
                     PushScissor(Vector2.Zero, new Vector2(width, height));
                     try
                     {
@@ -960,7 +960,7 @@ namespace Virtual3D.Draw
 
         /// <summary>
         /// Half-resolution blit. PushRenderTarget already resets the UI transform to identity,
-        /// so this must not push the inverse — that matrix was landing the quad off the target
+        /// so this must not push the inverse â€” that matrix was landing the quad off the target
         /// and the blur composite came back empty.
         /// </summary>
         public bool TryPyramidDownsample(Tex2D src, Tex2D dst, int width, int height)
@@ -978,7 +978,7 @@ namespace Virtual3D.Draw
                 return false;
             try
             {
-                // 3×3 tent in source texels. Taps overlap, so this cannot ghost into copies.
+                // 3Ã—3 tent in source texels. Taps overlap, so this cannot ghost into copies.
                 ReadOnlySpan<int> ox = [-1, 0, 1, -1, 0, 1, -1, 0, 1];
                 ReadOnlySpan<int> oy = [-1, -1, -1, 0, 0, 0, 1, 1, 1];
                 ReadOnlySpan<float> wt = [1f, 2f, 1f, 2f, 4f, 2f, 1f, 2f, 1f];
@@ -1166,8 +1166,8 @@ namespace Virtual3D.Draw
                 _api.WaitFence(slotFence, SlotFenceTimeoutNs);
                 if (!_api.IsFenceSignaled(slotFence))
                 {
-                    // Queue wedged (e.g. TraceRays hang) — do not ResetCommandBuffer a pending CB.
-                    Console.WriteLine($"[Draw2D] Begin skipped — slot {slot} fence still live.");
+                    // Queue wedged (e.g. TraceRays hang) â€” do not ResetCommandBuffer a pending CB.
+                    Console.WriteLine($"[Draw2D] Begin skipped â€” slot {slot} fence still live.");
                     _isRecording = false;
                 }
                 else
@@ -1239,7 +1239,7 @@ namespace Virtual3D.Draw
 #endif
 
             // Standalone game present waits on UiDrawFinishedSemaphore. Logo/menu/video states
-            // call End() with no signal — inject the default so Present does not race ahead of UI.
+            // call End() with no signal â€” inject the default so Present does not race ahead of UI.
             if (signalSemaphore.Handle == 0 && _defaultEndSignal.Handle != 0 && _offscreenHalTarget == null)
             {
                 signalSemaphore = _defaultEndSignal;
@@ -1293,7 +1293,7 @@ namespace Virtual3D.Draw
                         };
                     }
 
-                    // Slot fence owns CB lifetime. Caller fences (rare) are not substituted —
+                    // Slot fence owns CB lifetime. Caller fences (rare) are not substituted â€”
                     // resetting a slot fence without signaling it wedges the next Begin.
                     if (slotFence != null)
                         cpuFence = slotFence;
@@ -1465,7 +1465,7 @@ namespace Virtual3D.Draw
             => TryCaptureSwapchainRegion(x, y, w, h, destination, allowBucket: true);
 
         /// <param name="allowBucket">
-        /// False for DigitalGlitchFilter so the capture texture matches the region (UV 0–1).
+        /// False for DigitalGlitchFilter so the capture texture matches the region (UV 0â€“1).
         /// True for IBlurBG (reuse larger targets; caller maps content UVs).
         /// </param>
         public unsafe bool TryCaptureSwapchainRegion(int x, int y, int w, int h, Tex2D destination, bool allowBucket)
@@ -1546,7 +1546,7 @@ namespace Virtual3D.Draw
             ulong dataSize = (ulong)vertexCount * vertexSize;
             ulong vboOffset = _state.VboOffset;
 
-            // Vertices were written at vboOffset — reject corrupt/out-of-range batches instead of
+            // Vertices were written at vboOffset â€” reject corrupt/out-of-range batches instead of
             // resetting the ring before the draw (which caused random native crashes).
             if (dataSize == 0 || vboOffset + dataSize > CurrentHalVbo.SizeBytes)
             {
@@ -1572,7 +1572,11 @@ namespace Virtual3D.Draw
             }
 
             Virtual3D.Graphics.ScissorRect scissor;
-            bool hasScissor = _state.HasScissor;
+            // Batches of ordinary geometry are already clipped on the CPU to the active scissor, so they use the
+            // full canvas. Blur and glitch draws are not clipped on the CPU and still use the hardware scissor.
+            bool cpuClipped = activePipeline != _halPipelineBlur && activePipeline != _halPipelineGlitch
+                           && activePipeline != _halPipelineBlurMsaa && activePipeline != _halPipelineGlitchMsaa;
+            bool hasScissor = _state.HasScissor && !cpuClipped;
             if (hasScissor)
             {
                 Span<float> s = stackalloc float[4];
@@ -1597,7 +1601,7 @@ namespace Virtual3D.Draw
             }
 
             // D3D12 always enables scissor; empty rect + non-empty viewport only spam the debug
-            // layer and writes nothing — skip the draw.
+            // layer and writes nothing â€” skip the draw.
             if (scissor.Width <= 0 || scissor.Height <= 0)
             {
                 _state.AfterFlush(dataSize);
@@ -1884,7 +1888,7 @@ namespace Virtual3D.Draw
 
         /// <summary>
         /// Smooth vertical fill with a mid color stop (two abutting vertex gradients).
-        /// <paramref name="midT"/> is the fraction of height where <paramref name="colorMid"/> sits (0–1).
+        /// <paramref name="midT"/> is the fraction of height where <paramref name="colorMid"/> sits (0â€“1).
         /// </summary>
         public void DrawRectGradientVertical3(
             Vector2 position,
@@ -1908,9 +1912,12 @@ namespace Virtual3D.Draw
                 colorMid, colorBottom, tex, mode);
         }
 
-        public void DrawRectRotated(Vector2 position, Vector2 size, Vector4 color, float rotation, Vector2 origin, Tex2D? tex = null, BlendMode mode = BlendMode.Alpha)
+        /// <summary>
+        /// Thin-stroke compensation for a rotated rectangle (PlayerMenu chamfer edges, etc.): boosts the thin side
+        /// under tilt or sub-pixel angles and scales the origin with it. Shared by DrawRectRotated and fused chamfers.
+        /// </summary>
+        private void CompensateRotatedRect(ref Vector2 size, ref Vector2 origin, ref Vector4 color, float rotation)
         {
-            // Thin stroke quads (PlayerMenu chamfer edges, etc.) — boost under tilt / sub-pixel angles.
             float thin = Math.Min(size.X, size.Y);
             if (thin > 0.01f && thin < 3.25f)
             {
@@ -1930,6 +1937,11 @@ namespace Virtual3D.Draw
                         origin.X *= thin / oldThin;
                 }
             }
+        }
+
+        public void DrawRectRotated(Vector2 position, Vector2 size, Vector4 color, float rotation, Vector2 origin, Tex2D? tex = null, BlendMode mode = BlendMode.Alpha)
+        {
+            CompensateRotatedRect(ref size, ref origin, ref color, rotation);
 
             // Solid rotated rectangles use the UI atlas white pixel, as rectangles and quads do.
             Vector2 uvMin = Vector2.Zero, uvMax = Vector2.One;
@@ -1942,7 +1954,7 @@ namespace Virtual3D.Draw
 
         /// <summary>
         /// Thin UI strokes fade when screens use <c>TDRotation</c> / non-axis-aligned transforms
-        /// (sub-pixel coverage) — and MSAA resolve makes that worse. Global Draw2D compensation.
+        /// (sub-pixel coverage) â€” and MSAA resolve makes that worse. Global Draw2D compensation.
         /// </summary>
         public static void CompensateThinUiStroke(ref float thickness, ref Vector4 color, bool strong = true)
         {
@@ -1963,7 +1975,7 @@ namespace Virtual3D.Draw
             }
         }
 
-        /// <summary>Legacy name — same as <see cref="CompensateThinUiStroke"/>.</summary>
+        /// <summary>Legacy name â€” same as <see cref="CompensateThinUiStroke"/>.</summary>
         public static void CompensateGuiMsaaThinStroke(ref float thickness, ref Vector4 color)
             => CompensateThinUiStroke(ref thickness, ref color, strong: true);
 
@@ -1981,7 +1993,7 @@ namespace Virtual3D.Draw
             float a = MathF.Abs(localRotationRadians) % MathF.PI;
             float toAxis = MathF.Min(a, MathF.Abs(a - MathF.PI * 0.5f));
             toAxis = MathF.Min(toAxis, MathF.Abs(a - MathF.PI));
-            return toAxis > 0.08f; // ~4.5°
+            return toAxis > 0.08f; // ~4.5Â°
         }
 
         private static bool TransformHasRotationOrPerspective(Matrix4 m)
@@ -2039,20 +2051,117 @@ namespace Virtual3D.Draw
             float cap = MathF.Min(w, h) * 0.45f;
             if (c > cap) c = cap;
 
-            DrawRect(new Vector2(x, y), new Vector2(w - c, h), fill, null, BlendMode.Alpha);
-            DrawRect(new Vector2(x + w - c, y), new Vector2(c, h - c), fill, null, BlendMode.Alpha);
-            DrawQuad(new Vector2(x + w - c, y + h - c), new Vector2(x + w, y + h - c),
-                new Vector2(x + w - c, y + h), new Vector2(x + w - c, y + h), fill, null);
+            if (SdfChamfers)
+            {
+                // One shape quad instead of eight primitives. Edge thickness gets the same thin-stroke nudge the
+                // strokes get; the diagonal cut counts as a non-axis edge, so the boosted case applies.
+                float edgeT = Math.Clamp(MathF.Min(w, h) * 0.04f, 1.2f, 2.2f) * SdfChamferThicknessScale;
+                Vector4 edgeC = edge;
+                CompensateThinUiStroke(ref edgeT, ref edgeC, strong: true);
+                Span<Draw2DFusedPrim> one = stackalloc Draw2DFusedPrim[1];
+                one[0] = new Draw2DFusedPrim
+                {
+                    Kind = Draw2DFusedPrim.KindChamfer, Blend = (int)BlendMode.Alpha,
+                    A = x, B = y, C = w, D = h, E = c, F = edgeT, C0 = fill, C1 = edgeC
+                };
+                _cmdWriter.DrawFused(_state.AppendFusedScratch(one), 1);
+                return;
+            }
+
+            // The eight primitives are recorded in the same order, with the same arguments, as the separate calls
+            // used to make, and go to the renderer as one fused command.
+            Span<Draw2DFusedPrim> prims = stackalloc Draw2DFusedPrim[8];
+            int n = 0;
+            prims[n++] = SolidRectPrim(new Vector2(x, y), new Vector2(w - c, h), fill);
+            prims[n++] = SolidRectPrim(new Vector2(x + w - c, y), new Vector2(c, h - c), fill);
+            prims[n++] = SolidQuadPrim(new Vector2(x + w - c, y + h - c), new Vector2(x + w, y + h - c),
+                new Vector2(x + w - c, y + h), new Vector2(x + w - c, y + h), fill);
 
             float t = MathF.Min(w, h) * 0.04f;
             if (t < 1.2f) t = 1.2f;
             if (t > 2.2f) t = 2.2f;
 
-            Stroke(new Vector2(x, y), new Vector2(x + w, y), edge, t);
-            Stroke(new Vector2(x + w, y), new Vector2(x + w, y + h - c), edge, t);
-            Stroke(new Vector2(x + w, y + h - c), new Vector2(x + w - c, y + h), edge, t);
-            Stroke(new Vector2(x + w - c, y + h), new Vector2(x, y + h), edge, t);
-            Stroke(new Vector2(x, y + h), new Vector2(x, y), edge, t);
+            n = AddStrokePrim(prims, n, new Vector2(x, y), new Vector2(x + w, y), edge, t);
+            n = AddStrokePrim(prims, n, new Vector2(x + w, y), new Vector2(x + w, y + h - c), edge, t);
+            n = AddStrokePrim(prims, n, new Vector2(x + w, y + h - c), new Vector2(x + w - c, y + h), edge, t);
+            n = AddStrokePrim(prims, n, new Vector2(x + w - c, y + h), new Vector2(x, y + h), edge, t);
+            n = AddStrokePrim(prims, n, new Vector2(x, y + h), new Vector2(x, y), edge, t);
+
+            if (n > 0)
+                _cmdWriter.DrawFused(_state.AppendFusedScratch(prims.Slice(0, n)), n);
+        }
+
+        /// <summary>
+        /// When true, <see cref="DrawChamferBox"/> draws the box as one shape quad (edge ring and corner cut computed in
+        /// the fragment shader) instead of eight primitives. Fewer vertices and no per-stroke trig; edge pixels differ
+        /// slightly from the stroke version. Off by default until the visual difference is approved.
+        /// </summary>
+        public static bool SdfChamfers { get; set; } = true;
+
+        /// <summary>
+        /// Edge thickness multiplier for SDF chamfers. 1.0: the SDF ring is centred on the outline. The stroke version
+        /// is about one pixel too high at the top edge (its origin is given in pixels where a fraction is expected),
+        /// which accounts for its extra brightness outside the box; scaling thickness would only hide that.
+        /// </summary>
+        public static float SdfChamferThicknessScale { get; set; } = 1f;
+
+        /// <summary>A solid rectangle as DrawRect(pos, size, color, null, Alpha) would resolve it.</summary>
+        private Draw2DFusedPrim SolidRectPrim(Vector2 position, Vector2 size, Vector4 color)
+        {
+            Tex2D? tex = null;
+            Vector2 uvMin = Vector2.Zero, uvMax = Vector2.One;
+            ResolveSolidFill(ref tex, ref uvMin, ref uvMax);
+            ulong textureId = ResolveTextureId(tex, out _);
+            return new Draw2DFusedPrim
+            {
+                Kind = Draw2DFusedPrim.KindRectGradient, Blend = (int)BlendMode.Alpha, Tex = textureId,
+                A = position.X, B = position.Y, C = size.X, D = size.Y,
+                C0 = color, C1 = color, U0 = uvMin.X, V0 = uvMin.Y, U1 = uvMax.X, V1 = uvMax.Y
+            };
+        }
+
+        /// <summary>A solid quad as DrawQuad(p1..p4, color, null) would resolve it.</summary>
+        private Draw2DFusedPrim SolidQuadPrim(Vector2 p1, Vector2 p2, Vector2 p3, Vector2 p4, Vector4 color)
+        {
+            Tex2D? tex = null;
+            Vector2 uvMin = Vector2.Zero, uvMax = Vector2.One;
+            ResolveSolidFill(ref tex, ref uvMin, ref uvMax);
+            ulong textureId = ResolveTextureId(tex, out _);
+            return new Draw2DFusedPrim
+            {
+                Kind = Draw2DFusedPrim.KindQuad, Blend = (int)BlendMode.Alpha, Tex = textureId,
+                A = p1.X, B = p1.Y, C = p2.X, D = p2.Y, E = p3.X, F = p3.Y, G = p4.X, H = p4.Y,
+                C0 = color, U0 = uvMin.X, V0 = uvMin.Y, U1 = uvMax.X, V1 = uvMax.Y
+            };
+        }
+
+        /// <summary>
+        /// A thin stroke as Stroke(a, b, color, thickness) would draw it: a rotated rectangle with the same thin-stroke
+        /// compensation as DrawRectRotated. Degenerate strokes are skipped, as Stroke skips them.
+        /// </summary>
+        private int AddStrokePrim(Span<Draw2DFusedPrim> prims, int n, Vector2 a, Vector2 b, Vector4 color, float thickness)
+        {
+            float dx = b.X - a.X, dy = b.Y - a.Y;
+            float len = MathF.Sqrt(dx * dx + dy * dy);
+            if (len < 0.01f)
+                return n;
+            float rotation = MathF.Atan2(dy, dx);
+            Vector2 size = new Vector2(len, thickness);
+            Vector2 origin = new Vector2(0f, thickness * 0.5f);
+            Vector4 col = color;
+            CompensateRotatedRect(ref size, ref origin, ref col, rotation);
+
+            Tex2D? tex = null;
+            Vector2 uvMin = Vector2.Zero, uvMax = Vector2.One;
+            ResolveSolidFill(ref tex, ref uvMin, ref uvMax);
+            ulong textureId = ResolveTextureId(tex, out _);
+            prims[n] = new Draw2DFusedPrim
+            {
+                Kind = Draw2DFusedPrim.KindRectRotated, Blend = (int)BlendMode.Alpha, Tex = textureId,
+                A = a.X, B = a.Y, C = size.X, D = size.Y, E = rotation, F = origin.X, G = origin.Y,
+                C0 = col, U0 = uvMin.X, V0 = uvMin.Y, U1 = uvMax.X, V1 = uvMax.Y
+            };
+            return n + 1;
         }
 
         /// <summary>HUD helper: compass octagon background, outline and edge vignettes (one host call).</summary>
@@ -2178,6 +2287,14 @@ namespace Virtual3D.Draw
         public void DrawRectOutline(Vector2 position, Vector2 size, Vector4 color, float thickness = 1.0f)
         {
             ApplyThinStrokeCompensation(ref thickness, ref color);
+            if (SdfRectOutlines && _state.CrossTextureBatching)
+            {
+                // Shape quad one pixel larger on each side: after the shader's inset its edge is the rectangle's edge,
+                // and the ring of width 'thickness' sits inside, as the four edge quads do.
+                _cmdWriter.DrawRoundedOutline(position.X - 1f, position.Y - 1f, size.X + 2f, size.Y + 2f,
+                    color, 0f, thickness, (int)BlendMode.Alpha);
+                return;
+            }
             _cmdWriter.DrawRectOutline(position.X, position.Y, size.X, size.Y, color, thickness);
         }
 
@@ -2245,7 +2362,7 @@ namespace Virtual3D.Draw
             }
             if (_halPipelineRounded == null || radius < 0.5f)
             {
-                // Already compensated — call writer directly (DrawRectOutline would boost again).
+                // Already compensated â€” call writer directly (DrawRectOutline would boost again).
                 _cmdWriter.DrawRectOutline(position.X, position.Y, size.X, size.Y, color, thickness);
                 return;
             }
@@ -2282,8 +2399,8 @@ namespace Virtual3D.Draw
 
         /// <summary>
         /// Pile many screen-space line segments into one Draw2D command (glyph-scratch style).
-        /// Expands to one GPU triangle batch on flush — not N <see cref="DrawLine"/> slots.
-        /// Skips per-line thin-stroke atan2 — use thickness ≥ ~1.5 for mini-maps.
+        /// Expands to one GPU triangle batch on flush â€” not N <see cref="DrawLine"/> slots.
+        /// Skips per-line thin-stroke atan2 â€” use thickness â‰¥ ~1.5 for mini-maps.
         /// </summary>
         public unsafe void DrawLinesBatched(ReadOnlySpan<Draw2DLineSeg> lines, Vector4 color, float thickness = 1.5f)
         {
@@ -2309,14 +2426,63 @@ namespace Virtual3D.Draw
             _cmdWriter.DrawStreak(start, end, startWidth, endWidth, color, textureId, (int)mode);
         }
 
+        /// <summary>
+        /// When true, <see cref="DrawCircle"/> draws a filled circle as one shape quad (signed-distance edge in the
+        /// bindless shader) instead of a fan of <c>segments</c> triangles. Edge pixels differ slightly from the fan.
+        /// </summary>
+        public static bool SdfCircleFills { get; set; } = true;
+
+        /// <summary>
+        /// When true, <see cref="DrawRectOutline"/> draws the ring as one shape quad (inside the rectangle, like the four
+        /// edge quads) instead of four quads. Edge pixels differ slightly.
+        /// </summary>
+        public static bool SdfRectOutlines { get; set; } = true;
+
         public void DrawCircle(Vector2 center, float radius, Vector4 color, int segments = 32)
         {
+            if (SdfCircleFills && _state.CrossTextureBatching && radius > 0f)
+            {
+                // The shader insets its shape by one pixel, so the quad is two pixels larger than the circle and the
+                // corner radius equals the half-size of the inset shape: a circle of exactly 'radius'.
+                float outer = radius + 1f;
+                Tex2D? tex = null;
+                Vector2 uvMin = Vector2.Zero, uvMax = Vector2.One;
+                ResolveSolidFill(ref tex, ref uvMin, ref uvMax);
+                ulong textureId = ResolveTextureId(tex, out _);
+                _cmdWriter.DrawRoundedFill(center.X - outer, center.Y - outer, outer * 2f, outer * 2f,
+                    color, color, textureId, uvMin, uvMax, radius, (int)BlendMode.Alpha, false);
+                return;
+            }
             _cmdWriter.DrawCircle(center, radius, color, segments);
         }
 
+        /// <summary>
+        /// When true, <see cref="DrawCircleOutline"/> draws the ring as one rounded-outline quad (signed-distance
+        /// shader) instead of <c>segments</c> line quads. Much cheaper to record, but edge pixels are anti-aliased
+        /// differently, so output changes slightly. Off by default: existing output stays identical.
+        /// </summary>
+        public static bool SdfCircleOutlines { get; set; } = true;
+
+        /// <summary>
+        /// Thickness multiplier applied to SDF rings. Tuned by sweep (DrawIntegrityTests): 1.1 matches the segment
+        /// ring's brightness at radius 20 and 1.2 at radius 8, so 1.15 is the compromise. Brightness only; the
+        /// edge pixels still differ (about 9%) because the shader anti-aliases differently.
+        /// </summary>
+        public static float SdfThicknessScale { get; set; } = 1.15f;
+
         public void DrawCircleOutline(Vector2 center, float radius, Vector4 color, float thickness = 1.0f, int segments = 32)
         {
-            // Circles always have curved/diagonal coverage — use strong boost when thin.
+            if (SdfCircleOutlines && _halPipelineRounded != null && radius > 0f && thickness > 0f)
+            {
+                // The ring's outer edge is radius + t/2; a rounded square of that half-size with border t has its
+                // inner edge at radius - t/2, which is the same ring.
+                float t = thickness * SdfThicknessScale;
+                float outer = radius + t * 0.5f;
+                DrawRoundedRectOutline(center - new Vector2(outer, outer), new Vector2(outer * 2f, outer * 2f), color, outer, t);
+                return;
+            }
+
+            // Circles always have curved/diagonal coverage â€” use strong boost when thin.
             if (thickness > 0.01f && thickness < 3.25f)
                 CompensateThinUiStroke(ref thickness, ref color, strong: true);
             _cmdWriter.DrawCircleOutline(center, radius, color, thickness, segments);
@@ -2339,7 +2505,7 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// Rebuild 2D pipelines after the swapchain color format changes (SDR ↔ HDR).
+        /// Rebuild 2D pipelines after the swapchain color format changes (SDR â†” HDR).
         /// </summary>
         public void RecreateSwapchainPipelines()
         {

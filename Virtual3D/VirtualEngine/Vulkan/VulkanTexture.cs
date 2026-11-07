@@ -9,6 +9,9 @@ namespace Virtual3D.Vulkan
         private VulkanRTContext _ctx;
         private Image _image;
         private DeviceMemory _memory;
+        // True when _memory came from VulkanImageMemoryPool, so Dispose returns it there instead of freeing it.
+        private bool _pooledMemory;
+        private uint _memoryTypeIndex;
         private ImageView _imageView;
         private uint _width;
         private uint _height;
@@ -21,6 +24,8 @@ namespace Virtual3D.Vulkan
 
         public Image Handle => _image;
         public ImageView ImageView => _imageView;
+        /// <summary>Underlying image handle (readback, tests and diagnostics).</summary>
+        internal Image Image => _image;
         public Sampler Sampler => _sampler;
         
         public void Use(OpenTK.Graphics.OpenGL4.TextureUnit unit) { } // Legacy GL shim
@@ -130,8 +135,8 @@ namespace Virtual3D.Vulkan
 
             ulong imageSize = (ulong)data.Length;
 
-            // 1. Create Staging Buffer
-            using var stagingBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, imageSize, BufferUsageFlags.TransferSrcBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+            // 1. Staging buffer (pooled)
+            var stagingBuffer = VulkanStagingPool.Rent(_ctx, imageSize);
             
             fixed (void* pData = data)
             {
@@ -162,23 +167,34 @@ namespace Virtual3D.Vulkan
             MemoryRequirements memReqs;
             _ctx.Vk.GetImageMemoryRequirements(_ctx.Device, _image, out memReqs);
 
-            var allocInfo = new MemoryAllocateInfo
+            // Reuse memory from a freed texture of the same size when possible; allocate otherwise.
+            uint memoryType = FindMemoryType(memReqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit);
+            if (!VulkanImageMemoryPool.TryRent(_ctx, memReqs.Size, memoryType, out _memory))
             {
-                SType = StructureType.MemoryAllocateInfo,
-                AllocationSize = memReqs.Size,
-                MemoryTypeIndex = FindMemoryType(memReqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit)
-            };
+                var allocInfo = new MemoryAllocateInfo
+                {
+                    SType = StructureType.MemoryAllocateInfo,
+                    AllocationSize = memReqs.Size,
+                    MemoryTypeIndex = memoryType
+                };
 
-            if (_ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out _memory) != Result.Success)
-            {
-                throw new Exception("Failed to allocate image memory.");
+                if (_ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out _memory) != Result.Success)
+                {
+                    throw new Exception("Failed to allocate image memory.");
+                }
             }
+            _pooledMemory = true;
+            _memoryTypeIndex = memoryType;
 
             DeviceMemoryBytes = memReqs.Size;
+            TraceImageGpu("Sampled", memReqs.Size);
             _ctx.Vk.BindImageMemory(_ctx.Device, _image, _memory, 0);
 
             // 3. Copy Data to Image
-            transfer.ExecuteOneTimeCommand(cmd =>
+            bool uploaded = false;
+            try
+            {
+            uploaded = transfer.ExecuteOneTimeCommand(cmd =>
             {
                 TransitionImageLayout(cmd, ImageLayout.Undefined, ImageLayout.TransferDstOptimal, _mipLevels);
                 CopyBufferToImage(cmd, stagingBuffer.Buffer, _image, width, height);
@@ -192,6 +208,12 @@ namespace Virtual3D.Vulkan
                     TransitionImageLayout(cmd, ImageLayout.TransferDstOptimal, ImageLayout.ShaderReadOnlyOptimal, _mipLevels);
                 }
             });
+            }
+            finally
+            {
+                // Only a finished copy may return its buffer; a timed-out one is still in use by the GPU.
+                if (uploaded) VulkanStagingPool.Return(_ctx, stagingBuffer); else stagingBuffer.Dispose();
+            }
 
             // 4. Create Image View
             var viewInfo = new ImageViewCreateInfo
@@ -564,17 +586,25 @@ namespace Virtual3D.Vulkan
             MemoryRequirements memReqs;
             ctx.Vk.GetImageMemoryRequirements(ctx.Device, tex._image, out memReqs);
 
-            var allocInfo = new MemoryAllocateInfo
+            // Reuse memory from a freed texture of the same size when possible; allocate otherwise.
+            uint memoryType = tex.FindMemoryType(memReqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit);
+            if (!VulkanImageMemoryPool.TryRent(ctx, memReqs.Size, memoryType, out tex._memory))
             {
-                SType = StructureType.MemoryAllocateInfo,
-                AllocationSize = memReqs.Size,
-                MemoryTypeIndex = tex.FindMemoryType(memReqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit)
-            };
+                var allocInfo = new MemoryAllocateInfo
+                {
+                    SType = StructureType.MemoryAllocateInfo,
+                    AllocationSize = memReqs.Size,
+                    MemoryTypeIndex = memoryType
+                };
 
-            if (ctx.Vk.AllocateMemory(ctx.Device, &allocInfo, null, out tex._memory) != Result.Success)
-                throw new Exception("Failed to allocate copy-target texture memory.");
+                if (ctx.Vk.AllocateMemory(ctx.Device, &allocInfo, null, out tex._memory) != Result.Success)
+                    throw new Exception("Failed to allocate copy-target texture memory.");
+            }
+            tex._pooledMemory = true;
+            tex._memoryTypeIndex = memoryType;
 
             tex.DeviceMemoryBytes = memReqs.Size;
+            tex.TraceImageGpu("CopyTarget", memReqs.Size);
             ctx.Vk.BindImageMemory(ctx.Device, tex._image, tex._memory, 0);
 
             var viewInfo = new ImageViewCreateInfo
@@ -649,17 +679,25 @@ namespace Virtual3D.Vulkan
             MemoryRequirements memReqs;
             ctx.Vk.GetImageMemoryRequirements(ctx.Device, tex._image, out memReqs);
 
-            var allocInfo = new MemoryAllocateInfo
+            // Reuse memory from a freed texture of the same size when possible; allocate otherwise.
+            uint memoryType = tex.FindMemoryType(memReqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit);
+            if (!VulkanImageMemoryPool.TryRent(ctx, memReqs.Size, memoryType, out tex._memory))
             {
-                SType = StructureType.MemoryAllocateInfo,
-                AllocationSize = memReqs.Size,
-                MemoryTypeIndex = tex.FindMemoryType(memReqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit)
-            };
+                var allocInfo = new MemoryAllocateInfo
+                {
+                    SType = StructureType.MemoryAllocateInfo,
+                    AllocationSize = memReqs.Size,
+                    MemoryTypeIndex = memoryType
+                };
 
-            if (ctx.Vk.AllocateMemory(ctx.Device, &allocInfo, null, out tex._memory) != Result.Success)
-                throw new Exception("Failed to allocate UI color-target texture memory.");
+                if (ctx.Vk.AllocateMemory(ctx.Device, &allocInfo, null, out tex._memory) != Result.Success)
+                    throw new Exception("Failed to allocate UI color-target texture memory.");
+            }
+            tex._pooledMemory = true;
+            tex._memoryTypeIndex = memoryType;
 
             tex.DeviceMemoryBytes = memReqs.Size;
+            tex.TraceImageGpu("ColorTarget", memReqs.Size);
             ctx.Vk.BindImageMemory(ctx.Device, tex._image, tex._memory, 0);
 
             var viewInfo = new ImageViewCreateInfo
@@ -701,9 +739,29 @@ namespace Virtual3D.Vulkan
             return tex;
         }
 
+        private string? _gpuTraceKey;
+
+        /// <summary>Records this image's device memory in the GPU ledger (unique row, cleared on Dispose).</summary>
+        private void TraceImageGpu(string kind, ulong bytes)
+        {
+            try
+            {
+                _gpuTraceKey = Virtual3D.Core.ResourceLoadTrace.NoteGpuResource($"img.{kind}", (long)bytes, "DeviceLocal");
+            }
+            catch { /* ignore */ }
+        }
+
         public void Dispose()
         {
             if (IsWrapper) return;
+
+            try
+            {
+                if (!string.IsNullOrEmpty(_gpuTraceKey))
+                    Virtual3D.Core.ResourceLoadTrace.ClearGpuResourceKey(_gpuTraceKey);
+            }
+            catch { /* ignore */ }
+            _gpuTraceKey = null;
 
             FreeCachedDescriptorSets();
 
@@ -724,7 +782,10 @@ namespace Virtual3D.Vulkan
             }
             if (_memory.Handle != 0)
             {
-                _ctx.Vk.FreeMemory(_ctx.Device, _memory, null);
+                if (_pooledMemory)
+                    VulkanImageMemoryPool.Return(_ctx, _memory, DeviceMemoryBytes, _memoryTypeIndex);
+                else
+                    _ctx.Vk.FreeMemory(_ctx.Device, _memory, null);
                 _memory = default;
             }
         }

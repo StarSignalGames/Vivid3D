@@ -1,4 +1,5 @@
 using System;
+using Virtual3D.Core;
 
 namespace Virtual3D.World
 {
@@ -79,7 +80,9 @@ namespace Virtual3D.World
             float persistence = Math.Clamp(s.Persistence, 0.001f, 1f);
             float lacunarity = Math.Clamp(s.Lacunarity, 1f, 8f);
 
-            for (int z = 0; z < height; z++)
+            // Each sample depends only on its own position, so rows are independent and run in parallel.
+            // The output is identical to the sequential loop.
+            EngineJobSystem.ParallelFor(height, z =>
             {
                 for (int x = 0; x < width; x++)
                 {
@@ -93,7 +96,7 @@ namespace Virtual3D.World
                     // Remap from approx [-1, 1] to [0, 1]
                     heightmap[z * width + x] = Math.Clamp((value + 1f) * 0.5f, 0f, 1f);
                 }
-            }
+            }, minCount: 1);
         }
 
         /// <summary>

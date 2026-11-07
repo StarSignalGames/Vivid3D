@@ -69,6 +69,12 @@ namespace Virtual3D.UI
             }
         }
 
+        private int _pctCachedValue = int.MinValue;
+        private Font? _pctCachedFont;
+        private float _pctCachedScale = float.NaN;
+        private string _pctCachedText = "";
+        private Vector2 _pctCachedSize;
+
         public override void OnRender(Draw2D renderer, Font? font)
         {
             base.OnRender(renderer, font);
@@ -114,9 +120,18 @@ namespace Virtual3D.UI
             if (ShowPercentage && drawFont != null)
             {
                 int percentage = (int)(display * 100f + 0.5f);
-                string text = $"{percentage}%";
                 float titleScale = TextScale * 0.8f;
-                Vector2 textSize = drawFont.MeasureString(text, titleScale);
+                // Label text and its measurement only change when the whole percentage or font/scale does.
+                if (percentage != _pctCachedValue || !ReferenceEquals(drawFont, _pctCachedFont) || titleScale != _pctCachedScale)
+                {
+                    _pctCachedValue = percentage;
+                    _pctCachedFont = drawFont;
+                    _pctCachedScale = titleScale;
+                    _pctCachedText = $"{percentage}%";
+                    _pctCachedSize = drawFont.MeasureString(_pctCachedText, titleScale);
+                }
+                string text = _pctCachedText;
+                Vector2 textSize = _pctCachedSize;
                 float textX = (Size.X - textSize.X) / 2;
                 float textY = (Size.Y - drawFont.Height * titleScale) * 0.5f + drawFont.Ascent * titleScale;
                 drawFont.DrawString(renderer, text, new Vector2(textX, textY), titleScale, Vector4.One);

@@ -59,7 +59,35 @@ void main()
 {
     vec4 c = texture(uTextures[nonuniformEXT(TexIndex)], TexCoord) * Color;
 
-    if (ShapeRadiusV >= 0.0)
+    if (ShapeRadiusV <= -2.0)
+    {
+        // Chamfer box: rectangle with its bottom-right corner cut by 'cut' pixels (encoded as -2 - cut in
+        // ShapeRadiusV). Convex, so the signed distance is the largest distance to the five half-planes.
+        // Border ring and inner fill use the same edges as rounded outlines.
+        float cut = -ShapeRadiusV - 2.0;
+        vec2 p = TexCoord * ShapeSizeV;                  // origin top-left, y down
+        float W = ShapeSizeV.x;
+        float H = ShapeSizeV.y;
+        float s2 = 0.70710678;
+        float d = max(max(-p.x, -p.y), max(p.x - W, p.y - H));
+        d = max(d, ((p.x + p.y) - (W + H - cut)) * s2);
+        if (BorderWidthV > 0.0)
+        {
+            // The edge ring is centred on the outline, as the stroke version draws it.
+            float t = BorderWidthV;
+            float borderAlpha = smoothstep(1.0, -1.0, abs(d) - t * 0.5);
+            float innerFillAlpha = smoothstep(1.0, -1.0, d + t * 0.5);
+            vec4 res = mix(vec4(BorderColorV.rgb, 0.0), BorderColorV, borderAlpha);
+            res = mix(res, c, innerFillAlpha * c.a);
+            c = res;
+        }
+        else
+        {
+            c = vec4(c.rgb, c.a * smoothstep(1.0, -1.0, d));
+        }
+        if (c.a < 0.001) discard;
+    }
+    else if (ShapeRadiusV >= 0.0)
     {
         vec2 p = (TexCoord - 0.5) * ShapeSizeV;
         vec2 b = ShapeSizeV * 0.5;

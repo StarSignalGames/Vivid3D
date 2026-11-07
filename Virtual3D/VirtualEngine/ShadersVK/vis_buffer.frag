@@ -36,13 +36,14 @@ struct MaterialData {
     int lightmapMapIdx; // 76
 };
 
-layout(std430, set = 0, binding = 3) readonly buffer InstanceDataBuffer { InstanceData instances[]; };
 layout(std430, set = 0, binding = 4) readonly buffer MaterialBuffer { MaterialData materials[]; };
 
 layout(set = 1, binding = 0) uniform sampler2D uTextures[1024];
 
 layout(location = 0) flat in uint vInstanceID;
 layout(location = 1) in vec2 vUV;
+layout(location = 2) flat in uint vMaterialIndex;
+layout(location = 3) flat in uint vSkeletal;
 layout(location = 8) in float vPlaneClip;
 
 void main() {
@@ -50,8 +51,7 @@ void main() {
         discard;
 
     uint instIdx = vInstanceID & 0xFFFFFu;
-    InstanceData instance = instances[instIdx];
-    MaterialData mat = materials[instance.materialIndex];
+    MaterialData mat = materials[vMaterialIndex];
 
     float alpha = mat.albedoColor.a;
     if (mat.albedoMapIdx >= 0) {
@@ -66,7 +66,7 @@ void main() {
 
     // Skip alpha cutout for skeletal meshes — skinned UVs/materials often fail the
     // visibility alpha test (e.g. placeholder 16x16 textures), which drops all geometry.
-    bool isSkeletal = (instance.flags & 1u) != 0u;
+    bool isSkeletal = vSkeletal != 0u;
     if (!isSkeletal && alpha < 0.5) discard;
 
     uint clusterTag = vInstanceID & 0x40000000u;

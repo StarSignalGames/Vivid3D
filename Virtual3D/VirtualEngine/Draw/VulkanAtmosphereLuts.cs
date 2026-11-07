@@ -242,6 +242,7 @@ namespace Virtual3D.Draw
                 MemoryTypeIndex = _ctx.FindMemoryType(reqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit)
             };
             _ctx.Vk.AllocateMemory(_ctx.Device, &alloc, null, out _shMemory);
+            Virtual3D.Core.ResourceLoadTrace.NoteDeviceMemory(_shMemory.Handle, (long)alloc.AllocationSize, "atmo.sh");
             _ctx.Vk.BindBufferMemory(_ctx.Device, _shBuffer, _shMemory, 0);
         }
 
@@ -880,6 +881,7 @@ namespace Virtual3D.Draw
             }
             if (_shMemory.Handle != 0)
             {
+                Virtual3D.Core.ResourceLoadTrace.ReleaseDeviceMemory(_shMemory.Handle);
                 _ctx.Vk.FreeMemory(_ctx.Device, _shMemory, null);
                 _shMemory = default;
             }

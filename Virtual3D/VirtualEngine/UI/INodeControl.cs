@@ -582,7 +582,7 @@ namespace Virtual3D.UI
                 else
                     renderer.DrawCircle(new Vector2(pinCenter, inputY + PinHeight * 0.5f), PinRadius, color, 32);
                 
-                bool hasEditor = Children.Any(c => c.Name == pin.Name);
+                bool hasEditor = HasChildNamed(pin.Name);
                 string label = $"{pin.Name} ({pin.Type})";
                 if (!hasEditor && pin.Links.Count == 0 && !string.IsNullOrEmpty(pin.VisualDefaultValue))
                     label += $" ({pin.VisualDefaultValue})";
@@ -605,10 +605,37 @@ namespace Virtual3D.UI
                     renderer.DrawCircle(new Vector2(pinCenter, outputY + PinHeight * 0.5f), PinRadius, color, 32);
 
                 string label = $"{pin.Name} ({pin.Type})";
-                float textWidth = font?.MeasureString(label, 0.7f).X ?? (label.Length * 7.0f);
+                float textWidth = font != null ? PinLabelWidth(font, label) : label.Length * 7.0f;
                 font?.DrawString(renderer, label, new Vector2(pinCenter - PinRadius - 7 - textWidth, outputY + 15), 0.7f, new Vector4(0.75f, 0.75f, 0.8f, 1.0f));
                 outputY += PinHeight;
             }
+        }
+
+        // Pin labels are re-measured every frame while the node is drawn; widths only change with font or text.
+        private Font? _pinLabelFont;
+        private readonly Dictionary<string, float> _pinLabelWidths = new(StringComparer.Ordinal);
+
+        private float PinLabelWidth(Font font, string label)
+        {
+            if (!ReferenceEquals(font, _pinLabelFont) || _pinLabelWidths.Count > 256)
+            {
+                _pinLabelWidths.Clear();
+                _pinLabelFont = font;
+            }
+            if (!_pinLabelWidths.TryGetValue(label, out float w))
+            {
+                w = font.MeasureString(label, 0.7f).X;
+                _pinLabelWidths[label] = w;
+            }
+            return w;
+        }
+
+        private bool HasChildNamed(string name)
+        {
+            foreach (var c in Children)
+                if (c.Name == name)
+                    return true;
+            return false;
         }
 
         private Vector4 GetPinColor(PinType type)

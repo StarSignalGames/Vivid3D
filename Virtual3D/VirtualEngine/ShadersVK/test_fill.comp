@@ -1,0 +1,11 @@
+#version 450
+// Test shader: out[i] = value + i for i < count. Binding 0 is the output buffer.
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) buffer Out { uint data[]; };
+layout(push_constant) uniform P { uint value; uint count; } pc;
+void main()
+{
+    uint i = gl_GlobalInvocationID.x;
+    if (i < pc.count)
+        data[i] = pc.value + i;
+}

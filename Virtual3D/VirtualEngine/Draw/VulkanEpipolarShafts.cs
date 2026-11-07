@@ -264,7 +264,7 @@ namespace Virtual3D.Draw
         {
             if (_shaftView.Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, _shaftView, null); _shaftView = default; }
             if (_shaftImage.Handle != 0) { _ctx.Vk.DestroyImage(_ctx.Device, _shaftImage, null); _shaftImage = default; }
-            if (_shaftMemory.Handle != 0) { _ctx.Vk.FreeMemory(_ctx.Device, _shaftMemory, null); _shaftMemory = default; }
+            if (_shaftMemory.Handle != 0) { Virtual3D.Core.ResourceLoadTrace.ReleaseDeviceMemory(_shaftMemory.Handle); _ctx.Vk.FreeMemory(_ctx.Device, _shaftMemory, null); _shaftMemory = default; }
             _shaftW = _shaftH = 0;
         }
 
@@ -301,6 +301,7 @@ namespace Virtual3D.Draw
                 MemoryTypeIndex = FindMemoryType(memReq.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit)
             };
             _ctx.Vk.AllocateMemory(_ctx.Device, &alloc, null, out _shaftMemory);
+            Virtual3D.Core.ResourceLoadTrace.NoteDeviceMemory(_shaftMemory.Handle, (long)alloc.AllocationSize, "epipolar.shafts");
             _ctx.Vk.BindImageMemory(_ctx.Device, _shaftImage, _shaftMemory, 0);
 
             var viewInfo = new ImageViewCreateInfo

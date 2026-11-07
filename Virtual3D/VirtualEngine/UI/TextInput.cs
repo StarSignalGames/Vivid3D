@@ -133,6 +133,9 @@ namespace Virtual3D.UI
             _blinkTimer = 0f;
         }
 
+        /// <summary>Corner radius of the field in flat chrome mode.</summary>
+        protected virtual float FieldCornerRadius => 6f;
+
         protected virtual float TextPaddingLeft => 5f;
         protected virtual float TextPaddingRight => 4f;
 
@@ -489,7 +492,7 @@ namespace Virtual3D.UI
             float fieldRadius = 0f;
             if (theme.FlatChrome)
             {
-                fieldRadius = Math.Min(6f, Size.Y * 0.5f);
+                fieldRadius = Math.Min(FieldCornerRadius, Size.Y * 0.5f);
                 Vector4 accent = theme.ButtonSelectedBorderColor;
                 if (_hoverT > 0.01f)
                     border = Vector4.Lerp(border, theme.ButtonHoverBorderColor, _hoverT * 0.7f);

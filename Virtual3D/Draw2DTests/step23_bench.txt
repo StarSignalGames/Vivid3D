@@ -1,0 +1,319 @@
+BENCH [Batch] Baseline: empty canvas
+[Vulkan] VK_EXT_mesh_shader enabled (mesh+task).
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.007  median    0.008  mean    0.008  p90    0.009  ms
+      flush (EndOffscreen)   min    0.004  median    0.005  mean    0.005  p90    0.006  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.069  median    0.070  mean    0.075  p90    0.088  ms (total - record)
+      total                  min    0.076  median    0.078  mean    0.084  p90    0.098  ms
+BENCH [Batch] Solid rects, Solid blend
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.506  median    0.520  mean    0.546  p90    0.581  ms
+      flush (EndOffscreen)   min    0.270  median    0.276  mean    0.288  p90    0.318  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.365  median    0.431  mean    0.433  p90    0.470  ms (total - record)
+      total                  min    0.872  median    0.948  mean    0.979  p90    1.077  ms
+BENCH [Batch] Solid rects, Alpha blend
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.502  median    0.520  mean    0.587  p90    0.793  ms
+      flush (EndOffscreen)   min    0.267  median    0.274  mean    0.304  p90    0.405  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.378  median    0.434  mean    0.430  p90    0.460  ms (total - record)
+      total                  min    0.896  median    0.954  mean    1.017  p90    1.179  ms
+BENCH [Batch] Textured rects (white texture)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.898  median    0.911  mean    0.944  p90    1.067  ms
+      flush (EndOffscreen)   min    0.268  median    0.271  mean    0.278  p90    0.296  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.301  median    0.449  mean    0.437  p90    0.476  ms (total - record)
+      total                  min    1.258  median    1.353  mean    1.381  p90    1.499  ms
+BENCH [Batch] Textured rects (grid texture, UV sub-rect)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.876  median    0.885  mean    0.919  p90    1.027  ms
+      flush (EndOffscreen)   min    0.268  median    0.272  mean    0.287  p90    0.305  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.395  median    0.449  mean    0.445  p90    0.486  ms (total - record)
+      total                  min    1.274  median    1.338  mean    1.363  p90    1.482  ms
+BENCH [Batch] Rect outlines
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.484  median    0.514  mean    0.533  p90    0.585  ms
+      flush (EndOffscreen)   min    0.323  median    0.332  mean    0.345  p90    0.377  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.316  median    0.460  mean    0.454  p90    0.491  ms (total - record)
+      total                  min    0.884  median    0.981  mean    0.987  p90    1.025  ms
+BENCH [Batch] Horizontal gradient rects
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.519  median    0.525  mean    0.558  p90    0.591  ms
+      flush (EndOffscreen)   min    0.267  median    0.269  mean    0.281  p90    0.287  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.355  median    0.437  mean    0.427  p90    0.464  ms (total - record)
+      total                  min    0.904  median    0.965  mean    0.985  p90    1.050  ms
+BENCH [Batch] Vertical gradient rects
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.536  median    0.570  mean    0.635  p90    0.889  ms
+      flush (EndOffscreen)   min    0.282  median    0.291  mean    0.327  p90    0.437  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.378  median    0.438  mean    0.434  p90    0.463  ms (total - record)
+      total                  min    0.933  median    1.017  mean    1.069  p90    1.278  ms
+BENCH [Batch] Three-stop vertical gradient rects
+      flushes in last frame: 1
+      record (CPU, minus GC) min    1.069  median    1.106  mean    1.182  p90    1.372  ms
+      flush (EndOffscreen)   min    0.558  median    0.577  mean    0.610  p90    0.667  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.526  median    0.627  mean    0.634  p90    0.709  ms (total - record)
+      total                  min    1.595  median    1.777  mean    1.816  p90    2.015  ms
+BENCH [Batch] Rotated rects
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.634  median    0.645  mean    0.664  p90    0.722  ms
+      flush (EndOffscreen)   min    0.386  median    0.389  mean    0.402  p90    0.404  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.377  median    0.429  mean    0.429  p90    0.464  ms (total - record)
+      total                  min    1.020  median    1.074  mean    1.093  p90    1.154  ms
+BENCH [Batch] Rotated rect outlines
+      flushes in last frame: 2
+      record (CPU, minus GC) min    2.219  median    2.399  mean    2.434  p90    2.521  ms
+      flush (EndOffscreen)   min    0.974  median    1.020  mean    1.079  p90    1.200  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.881  median    0.967  mean    0.960  p90    1.011  ms (total - record)
+      total                  min    3.099  median    3.368  mean    3.394  p90    3.489  ms
+BENCH [Batch] Quads
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.472  median    0.480  mean    0.511  p90    0.557  ms
+      flush (EndOffscreen)   min    0.241  median    0.246  mean    0.261  p90    0.279  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.369  median    0.435  mean    0.428  p90    0.471  ms (total - record)
+      total                  min    0.842  median    0.917  mean    0.939  p90    1.007  ms
+BENCH [Batch] Quad outlines
+      flushes in last frame: 2
+      record (CPU, minus GC) min    1.778  median    1.945  mean    2.014  p90    2.293  ms
+      flush (EndOffscreen)   min    0.966  median    1.019  mean    1.099  p90    1.411  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.859  median    0.962  mean    0.953  p90    1.002  ms (total - record)
+      total                  min    2.654  median    2.910  mean    2.967  p90    3.234  ms
+BENCH [Batch] Rounded fills
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.673  median    0.697  mean    0.769  p90    1.029  ms
+      flush (EndOffscreen)   min    0.313  median    0.322  mean    0.346  p90    0.439  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.065  p90    0.000  ms
+      submit+GPU             min    0.329  median    0.434  mean    0.440  p90    0.487  ms (total - record)
+      total                  min    1.069  median    1.144  mean    1.274  p90    1.518  ms
+BENCH [Batch] Rounded fills (textured)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    1.036  median    1.057  mean    1.094  p90    1.132  ms
+      flush (EndOffscreen)   min    0.314  median    0.319  mean    0.335  p90    0.345  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.007  p90    0.000  ms
+      submit+GPU             min    0.391  median    0.438  mean    0.441  p90    0.482  ms (total - record)
+      total                  min    1.432  median    1.515  mean    1.542  p90    1.650  ms
+BENCH [Batch] Rounded outlines
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.564  median    0.588  mean    0.611  p90    0.631  ms
+      flush (EndOffscreen)   min    0.325  median    0.328  mean    0.346  p90    0.375  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.007  p90    0.000  ms
+      submit+GPU             min    0.392  median    0.450  mean    0.447  p90    0.495  ms (total - record)
+      total                  min    0.956  median    1.054  mean    1.064  p90    1.151  ms
+BENCH [Batch] Rounded vertical gradient
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.638  median    0.654  mean    0.685  p90    0.742  ms
+      flush (EndOffscreen)   min    0.319  median    0.326  mean    0.341  p90    0.346  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.007  p90    0.000  ms
+      submit+GPU             min    0.363  median    0.414  mean    0.426  p90    0.476  ms (total - record)
+      total                  min    1.008  median    1.089  mean    1.118  p90    1.218  ms
+BENCH [Batch] Chamfer boxes (SDF, one quad each)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.758  median    0.812  mean    0.825  p90    0.862  ms
+      flush (EndOffscreen)   min    0.395  median    0.449  mean    0.449  p90    0.459  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.502  median    0.534  mean    0.552  p90    0.620  ms (total - record)
+      total                  min    1.290  median    1.362  mean    1.377  p90    1.455  ms
+BENCH [Batch] Chamfer boxes
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.707  median    0.790  mean    0.807  p90    0.834  ms
+      flush (EndOffscreen)   min    0.359  median    0.439  mean    0.440  p90    0.452  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.517  median    0.581  mean    0.576  p90    0.634  ms (total - record)
+      total                  min    1.268  median    1.365  mean    1.383  p90    1.480  ms
+BENCH [Batch] Lines
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.513  median    0.525  mean    0.541  p90    0.588  ms
+      flush (EndOffscreen)   min    0.239  median    0.249  mean    0.256  p90    0.272  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.352  median    0.398  mean    0.400  p90    0.440  ms (total - record)
+      total                  min    0.874  median    0.917  mean    0.941  p90    0.998  ms
+BENCH [Batch] Raw lines
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.355  median    0.363  mean    0.381  p90    0.420  ms
+      flush (EndOffscreen)   min    0.238  median    0.244  mean    0.258  p90    0.284  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.338  median    0.421  mean    0.414  p90    0.445  ms (total - record)
+      total                  min    0.721  median    0.787  mean    0.795  p90    0.843  ms
+BENCH [Batch] Streaks
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.443  median    0.459  mean    0.470  p90    0.514  ms
+      flush (EndOffscreen)   min    0.271  median    0.281  mean    0.285  p90    0.303  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.355  median    0.419  mean    0.417  p90    0.449  ms (total - record)
+      total                  min    0.802  median    0.879  mean    0.887  p90    0.956  ms
+BENCH [Batch] Filled circles (8 segments)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.556  median    0.569  mean    0.595  p90    0.690  ms
+      flush (EndOffscreen)   min    0.311  median    0.315  mean    0.323  p90    0.326  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.363  median    0.430  mean    0.428  p90    0.468  ms (total - record)
+      total                  min    0.921  median    1.003  mean    1.023  p90    1.129  ms
+BENCH [Batch] Filled circles (32 segments)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.557  median    0.577  mean    0.654  p90    0.839  ms
+      flush (EndOffscreen)   min    0.311  median    0.326  mean    0.371  p90    0.504  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.371  median    0.434  mean    0.430  p90    0.471  ms (total - record)
+      total                  min    0.931  median    1.008  mean    1.083  p90    1.293  ms
+BENCH [Batch] Circle outlines (SDF ring, one quad each)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.594  median    0.608  mean    0.646  p90    0.775  ms
+      flush (EndOffscreen)   min    0.326  median    0.331  mean    0.343  p90    0.354  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.047  p90    0.000  ms
+      submit+GPU             min    0.382  median    0.414  mean    0.421  p90    0.472  ms (total - record)
+      total                  min    0.976  median    1.039  mean    1.114  p90    1.247  ms
+BENCH [Batch] Circle outlines (32 segments)
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+[Draw2D] UI vertex budget exhausted (MaxQuads=32768). Later draws this frame were dropped — collapse property categories or raise MaxQuads.
+      flushes in last frame: 12
+      record (CPU, minus GC) min    5.671  median    5.867  mean    6.104  p90    6.570  ms
+      flush (EndOffscreen)   min    5.518  median    5.712  mean    5.930  p90    6.426  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    5.671  median    5.799  mean    5.832  p90    5.931  ms (total - record)
+      total                  min   11.453  median   11.753  mean   11.935  p90   12.583  ms
+BENCH [Batch] Scissor push/pop around each rect
+      flushes in last frame: 1
+      record (CPU, minus GC) min    1.533  median    1.571  mean    1.622  p90    1.744  ms
+      flush (EndOffscreen)   min    1.094  median    1.127  mean    1.160  p90    1.236  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.320  median    0.443  mean    0.432  p90    0.466  ms (total - record)
+      total                  min    1.936  median    2.006  mean    2.054  p90    2.175  ms
+BENCH [Batch] Alpha push/pop around each rect
+      flushes in last frame: 1
+      record (CPU, minus GC) min    1.185  median    1.220  mean    1.241  p90    1.286  ms
+      flush (EndOffscreen)   min    0.749  median    0.765  mean    0.783  p90    0.806  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.386  median    0.462  mean    0.448  p90    0.495  ms (total - record)
+      total                  min    1.595  median    1.664  mean    1.689  p90    1.763  ms
+BENCH [Batch] Transform push/pop around each rect
+      flushes in last frame: 1
+      record (CPU, minus GC) min    1.865  median    2.007  mean    2.046  p90    2.241  ms
+      flush (EndOffscreen)   min    1.152  median    1.217  mean    1.267  p90    1.375  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.363  median    0.464  mean    0.447  p90    0.498  ms (total - record)
+      total                  min    2.298  median    2.452  mean    2.493  p90    2.683  ms
+BENCH [Batch] Blurred rects (radius 4)
+      flushes in last frame: 10001
+      record (CPU, minus GC) min    3.462  median    3.732  mean    3.909  p90    4.082  ms
+      flush (EndOffscreen)   min    2.446  median    2.658  mean    2.815  p90    2.997  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.009  p90    0.000  ms
+      submit+GPU             min    4.932  median    5.030  mean    5.068  p90    5.232  ms (total - record)
+      total                  min    8.462  median    8.763  mean    8.986  p90    9.320  ms
+BENCH [Batch] Glitched textures
+      flushes in last frame: 10001
+      record (CPU, minus GC) min    5.879  median    6.199  mean    6.356  p90    6.566  ms
+      flush (EndOffscreen)   min    4.881  median    5.203  mean    5.333  p90    5.595  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.006  p90    0.000  ms
+      submit+GPU             min    1.479  median    1.638  mean    1.616  p90    1.686  ms (total - record)
+      total                  min    7.446  median    7.837  mean    7.978  p90    8.205  ms
+BENCH [Batch] Compass chrome
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.009  median    0.009  mean    0.009  p90    0.010  ms
+      flush (EndOffscreen)   min    0.005  median    0.005  mean    0.005  p90    0.006  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.069  median    0.070  mean    0.073  p90    0.077  ms (total - record)
+      total                  min    0.078  median    0.080  mean    0.083  p90    0.087  ms
+BENCH [Batch] Text: 1,000 strings of 19 glyphs
+[VulkanTransfer] nested ExecuteOneTimeCommand rejected: a one-time command is already being recorded on this thread. Upload textures (Tex2D.PrepareVulkanTexture) before recording.
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.475  median    0.514  mean    0.538  p90    0.597  ms
+      flush (EndOffscreen)   min    0.343  median    0.370  mean    0.390  p90    0.431  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.463  median    0.558  mean    0.558  p90    0.614  ms (total - record)
+      total                  min    0.980  median    1.089  mean    1.096  p90    1.212  ms
+BENCH [Batch] Text: same strings, 4 pt scale (sub-pixel)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.474  median    0.501  mean    0.545  p90    0.695  ms
+      flush (EndOffscreen)   min    0.346  median    0.361  mean    0.399  p90    0.500  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.494  median    0.567  mean    0.561  p90    0.597  ms (total - record)
+      total                  min    0.990  median    1.071  mean    1.106  p90    1.261  ms
+BENCH [Batch] Render target push/pop (100 rects per target)
+      flushes in last frame: 101
+      record (CPU, minus GC) min    0.696  median    0.845  mean    0.883  p90    1.129  ms
+      flush (EndOffscreen)   min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.918  median    1.008  mean    1.012  p90    1.097  ms (total - record)
+      total                  min    1.613  median    1.874  mean    1.895  p90    2.151  ms
+BENCH [Batch] Isolate: scissor push/pop only (no draws)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.886  median    0.920  mean    0.960  p90    1.073  ms
+      flush (EndOffscreen)   min    0.677  median    0.704  mean    0.743  p90    0.861  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.165  median    0.184  mean    0.190  p90    0.210  ms (total - record)
+      total                  min    1.051  median    1.109  mean    1.150  p90    1.276  ms
+BENCH [Batch] Isolate: N rects inside one scissor
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.656  median    0.668  mean    0.716  p90    0.833  ms
+      flush (EndOffscreen)   min    0.421  median    0.431  mean    0.454  p90    0.518  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.373  median    0.423  mean    0.423  p90    0.455  ms (total - record)
+      total                  min    1.043  median    1.105  mean    1.139  p90    1.293  ms
+BENCH [Batch] Isolate: N rotated strokes (DrawLine-free)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.594  median    0.621  mean    0.677  p90    0.774  ms
+      flush (EndOffscreen)   min    0.285  median    0.292  mean    0.325  p90    0.400  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.364  median    0.394  mean    0.403  p90    0.450  ms (total - record)
+      total                  min    0.967  median    1.021  mean    1.080  p90    1.223  ms
+BENCH [Batch] Isolate: N axis-aligned quads (same geometry as chamfer body)
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.516  median    0.553  mean    0.608  p90    0.747  ms
+      flush (EndOffscreen)   min    0.271  median    0.281  mean    0.309  p90    0.404  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.363  median    0.406  mean    0.415  p90    0.459  ms (total - record)
+      total                  min    0.884  median    0.953  mean    1.023  p90    1.244  ms
+BENCH [Batch] Mixed HUD-like frame
+      flushes in last frame: 1
+      record (CPU, minus GC) min    0.586  median    0.790  mean    0.826  p90    0.982  ms
+      flush (EndOffscreen)   min    0.305  median    0.369  mean    0.423  p90    0.506  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.027  p90    0.000  ms
+      submit+GPU             min    0.434  median    0.511  mean    0.526  p90    0.586  ms (total - record)
+      total                  min    1.054  median    1.286  mean    1.379  p90    1.651  ms
+
+40 passed, 0 failed, 0 skipped

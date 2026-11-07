@@ -1024,7 +1024,7 @@ namespace Virtual3D.World
             {
                 _localRotation = value;
                 _localMatrixDirty = true;
-                HasMoved = true;
+                NoteMoved();
                 if (!IsArmatureNode)
                 {
                     _eulerRotation = ExtractEulerAngles(value);
@@ -1313,7 +1313,7 @@ namespace Virtual3D.World
 
             if (matrixChanged)
             {
-                HasMoved = true;
+                NoteMoved();
                 if (_renderableCount > 0)
                 {
                     if (BvhLocalMotion && Graph != null) Graph.NoteBvhLocalMoved(this);
@@ -1398,8 +1398,22 @@ namespace Virtual3D.World
         /// </summary>
         protected virtual void OnWorldMatrixUpdated() { }
 
+        /// <summary>
+        /// Marks this node as moved and bubbles the mark to every ancestor. Invariant the bake relies on: a node whose
+        /// subtree has a moved node is itself marked, so <see cref="ClearMovedFlag"/> can skip clean subtrees.
+        /// </summary>
+        public void NoteMoved()
+        {
+            HasMoved = true;
+            for (GraphNode? p = Parent as GraphNode; p != null && !p.HasMoved; p = p.Parent as GraphNode)
+                p.HasMoved = true;
+        }
+
         public void ClearMovedFlag()
         {
+            // Clean here means no moved or BVH-dirty node below (see NoteMoved), so the subtree has nothing to clear.
+            if (!HasMoved && !BVHDirty)
+                return;
             HasMoved = false;
             BVHDirty = false;
             SceneGraphParallel.ForGraphChildren(Children, static n => n.ClearMovedFlag());
@@ -1511,6 +1525,8 @@ namespace Virtual3D.World
 
         public override void AddChild(GameObject child, bool preserveWorldTransform = true)
         {
+            // Components are children too, so this covers AddComponent. Lights are found through the registry.
+            Graph?.BumpLightStructure();
             if (child is GraphNode childNode)
             {
                 // Reparenting an existing scene node — keep world transform.
@@ -1543,6 +1559,7 @@ namespace Virtual3D.World
 
         public override void RemoveChild(GameObject child)
         {
+            Graph?.BumpLightStructure();
             if (child is GraphNode childNode)
             {
                 int childRenderables = childNode._renderableCount;

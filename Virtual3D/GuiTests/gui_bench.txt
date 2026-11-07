@@ -1,0 +1,39 @@
+BENCH [Widget] 500 TextLabels per frame
+[Vulkan] VK_EXT_mesh_shader enabled (mesh+task).
+      record (CPU, minus GC) min    0.443  median    0.458  mean    0.474  p90    0.516  ms
+      flush (EndOffscreen)   min    0.321  median    0.330  mean    0.339  p90    0.390  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.221  median    0.303  mean    0.308  p90    0.335  ms (total - record)
+      total                  min    0.700  median    0.770  mean    0.782  p90    0.890  ms
+BENCH [Widget] 500 TextButtons per frame
+      record (CPU, minus GC) min    0.310  median    0.325  mean    0.339  p90    0.375  ms
+      flush (EndOffscreen)   min    0.210  median    0.217  mean    0.227  p90    0.254  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.181  median    0.299  mean    0.294  p90    0.365  ms (total - record)
+      total                  min    0.501  median    0.632  mean    0.633  p90    0.707  ms
+BENCH [Widget] 500 IProgressBars per frame
+      record (CPU, minus GC) min    0.561  median    0.592  mean    0.621  p90    0.753  ms
+      flush (EndOffscreen)   min    0.466  median    0.493  mean    0.513  p90    0.634  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.140  median    0.211  mean    0.211  p90    0.244  ms (total - record)
+      total                  min    0.769  median    0.820  mean    0.832  p90    0.911  ms
+BENCH [Widget] 500 ILabels per frame
+      record (CPU, minus GC) min    0.455  median    0.484  mean    0.513  p90    0.666  ms
+      flush (EndOffscreen)   min    0.332  median    0.351  mean    0.368  p90    0.451  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.213  median    0.289  mean    0.307  p90    0.354  ms (total - record)
+      total                  min    0.682  median    0.797  mean    0.820  p90    0.954  ms
+BENCH [Widget] IListView with 200 rows per frame
+      record (CPU, minus GC) min    0.280  median    0.285  mean    0.316  p90    0.391  ms
+      flush (EndOffscreen)   min    0.001  median    0.001  mean    0.002  p90    0.003  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.099  median    0.109  mean    0.140  p90    0.233  ms (total - record)
+      total                  min    0.380  median    0.396  mean    0.456  p90    0.608  ms
+BENCH [Layout] IVBox layout of 500 children (CPU)
+      record (CPU, minus GC) min    0.007  median    0.010  mean    0.011  p90    0.015  ms
+      flush (EndOffscreen)   min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      GC pause in sample     min    0.000  median    0.000  mean    0.000  p90    0.000  ms
+      submit+GPU             min    0.000  median    0.000  mean    0.000  p90    0.000  ms (total - record)
+      total                  min    0.007  median    0.010  mean    0.011  p90    0.015  ms
+
+6 passed, 0 failed, 0 skipped

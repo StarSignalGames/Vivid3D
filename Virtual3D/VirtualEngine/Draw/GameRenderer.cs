@@ -49,6 +49,8 @@ namespace Virtual3D.Draw
         private Vector2 _currentJitterPixels = Vector2.Zero;
         private IUpscaler? _currentUpscaler;
         private System.Threading.Tasks.Task? _activeRenderTask = null;
+        /// <summary>Set at the start of Dispose so no new frame is kicked while teardown runs.</summary>
+        private volatile bool _disposing;
         // Overlaps GPU fence waits with CPU setup; must be awaited before RenderECS/DispatchPostProcessing reset those fences.
         private System.Threading.Tasks.Task? _framePreWaitTask;
         private readonly RenderFrameSnapshot?[] _cachedSnapshots = new RenderFrameSnapshot?[2];
@@ -2334,6 +2336,9 @@ namespace Virtual3D.Draw
             /// </summary>
             public bool TryRender(VulkanRTManager rt, CameraComponent camera, GameGraph graph)
             {
+                if (_disposing)
+                    return false;
+
                 // Editor SceneView: never join the GPU fence wait on this thread (60 Hz lock).
                 // Skip the kick if the previous record/submit is still running.
                 // Embedded tool previews (SkipRaytracePass) call Wait()/WaitForPresentationComplete
@@ -3466,8 +3471,13 @@ namespace Virtual3D.Draw
         public void Dispose()
         {
             global::Virtual3D.Core.EngineDiagnostics.LogVerbose("[GameRenderer] Dispose begin");
+            _disposing = true;
             try { _framePreWaitTask?.Wait(); } catch { }
             try { _activeRenderTask?.Wait(); } catch { }
+            // Fire-and-forget render tasks are tracked per frame slot; they must finish before
+            // the raster manager and its Vulkan device are destroyed below.
+            try { _frameSlotTasks[0]?.Wait(); } catch { }
+            try { _frameSlotTasks[1]?.Wait(); } catch { }
             try
             {
                 // Preview renderers must not wait on VulkanRTManager.Current's post-process fence

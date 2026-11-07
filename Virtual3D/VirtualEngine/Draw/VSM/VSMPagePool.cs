@@ -40,6 +40,7 @@ namespace Virtual3D.Draw.VSM
                 MemoryTypeIndex = ctx.FindMemoryType(reqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit)
             };
             vk.AllocateMemory(device, &alloc, null, out var memory);
+            Virtual3D.Core.ResourceLoadTrace.NoteDeviceMemory(memory.Handle, (long)alloc.AllocationSize, "vsm.pool");
             vk.BindImageMemory(device, Atlas, memory, 0);
             var viewInfo = new ImageViewCreateInfo
             {

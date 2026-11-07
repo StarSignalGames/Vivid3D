@@ -19,6 +19,23 @@ namespace Virtual3D.UI
         private string _rightText = "";
         private IEditorJobsWindow? _jobsWindow;
         /// <summary>Clickable jobs region (line + bar + %), local X.</summary>
+        // Text measurement cache: a measure is only redone when font, text or scale changes.
+        private struct MeasureEntry { public Font? Font; public string? Text; public float Scale; public Vector2 Size; public bool Valid; }
+        private MeasureEntry _jobsMeasure;
+        private MeasureEntry _rightMeasure;
+
+        private static Vector2 MeasureCached(Font font, string text, float scale, ref MeasureEntry e)
+        {
+            if (e.Valid && ReferenceEquals(e.Font, font) && e.Scale == scale && string.Equals(e.Text, text, StringComparison.Ordinal))
+                return e.Size;
+            e.Font = font;
+            e.Text = text;
+            e.Scale = scale;
+            e.Size = font.MeasureString(text, scale);
+            e.Valid = true;
+            return e.Size;
+        }
+
         private float _jobsHitMinX = 0f;
         private float _jobsHitMaxX = 200f;
 
@@ -145,7 +162,7 @@ namespace Virtual3D.UI
             const float scale = 0.72f;
             const float contentJobsGap = 64f;
             Vector4 textColor = theme.TextColor * new Vector4(1f, 1f, 1f, 0.92f);
-            Vector2 jobsSize = drawFont.MeasureString(_jobsLine, scale);
+            Vector2 jobsSize = MeasureCached(drawFont, _jobsLine, scale, ref _jobsMeasure);
             float y = (Size.Y - jobsSize.Y) * 0.5f + drawFont.Ascent * scale;
             float x = 10f;
 
@@ -232,7 +249,7 @@ namespace Virtual3D.UI
 
             if (!string.IsNullOrEmpty(_rightText))
             {
-                Vector2 rightSize = drawFont.MeasureString(_rightText, scale);
+                Vector2 rightSize = MeasureCached(drawFont, _rightText, scale, ref _rightMeasure);
                 float rx = Size.X - rightSize.X - 10f;
                 drawFont.DrawString(renderer, _rightText, new Vector2(rx, y), scale, textColor * new Vector4(1f, 1f, 1f, 0.75f));
             }

@@ -94,7 +94,6 @@ namespace Virtual3D.Vulkan
                     }
                 }
             }
-            
             var waitStage = (oldLayout == ImageLayout.Undefined)
                 ? PipelineStageFlags.AllCommandsBit
                 : PipelineStageFlags.ColorAttachmentOutputBit;
@@ -161,6 +160,13 @@ namespace Virtual3D.Vulkan
             Virtual3D.Core.EngineJobSystem.Shutdown();
             Swapchain?.Dispose();
             Transfer?.Dispose();
+            if (Context != null)
+            {
+                // Free memory and buffers kept for reuse. The device is idle, so nothing still reads them.
+                Context.SafeDeviceWaitIdle();
+                VulkanStagingPool.Clear(Context);
+                VulkanImageMemoryPool.Clear(Context);
+            }
             Context?.Dispose();
         }
     }
