@@ -24,6 +24,112 @@ namespace Virtual3D.UI
         [Category("Appearance")]
         public bool ShowBody { get; set; } = false;
 
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Hover Outline")]
+        [Description("Draw an outline around the button while hovered.")]
+        public bool HoverOutline { get; set; } = false;
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Hover Outline Color")]
+        [Description("Outline color while hovered (when Hover Outline is on).")]
+        public Vector4 HoverOutlineColor { get; set; } = new Vector4(0.4f, 0.7f, 1.0f, 1.0f);
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Hover Outline Width")]
+        [Description("Outline thickness in pixels while hovered.")]
+        public float HoverOutlineWidth { get; set; } = 2f;
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Hover Text Color")]
+        [Description("Label color while hovered. Leave unset to use the theme text color.")]
+        public Vector4? HoverTextColor { get; set; }
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Hover Glow")]
+        [Description("Soft glow around the button while hovered.")]
+        public bool HoverGlow { get; set; } = false;
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Hover Glow Color")]
+        [Description("Glow color (alpha = strength) while hovered.")]
+        public Vector4 HoverGlowColor { get; set; } = new Vector4(0.4f, 0.7f, 1.0f, 0.6f);
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Hover Glow Radius")]
+        [Description("How far the button glow spreads, in pixels.")]
+        public float HoverGlowRadius { get; set; } = 10f;
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Hover Text Glow")]
+        [Description("Soft glow around the label while hovered.")]
+        public bool HoverTextGlow { get; set; } = false;
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Hover Text Glow Color")]
+        [Description("Label glow color (alpha = strength) while hovered.")]
+        public Vector4 HoverTextGlowColor { get; set; } = new Vector4(0.55f, 0.85f, 1.0f, 0.9f);
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Hover Text Glow Radius")]
+        [Description("How far the label glow spreads, in pixels.")]
+        public float HoverTextGlowRadius { get; set; } = 3f;
+
+        /// <summary>
+        /// Button glow: layered rounded outlines that grow outward and fade. No shader needed.
+        /// </summary>
+        private void DrawHoverGlow(Draw2D renderer, float radius)
+        {
+            if (!HoverGlow || !_isHovered || HoverGlowRadius <= 0f)
+                return;
+
+            const int steps = 8;
+            float ringThickness = (HoverGlowRadius / steps) * 2f + 1f;
+            for (int i = steps; i >= 1; i--)
+            {
+                float t = i / (float)steps;          // 1 = outermost ring
+                float d = HoverGlowRadius * t;
+                float falloff = (1f - t) * (1f - t);  // strongest near the button
+                var c = new Vector4(HoverGlowColor.X, HoverGlowColor.Y, HoverGlowColor.Z, HoverGlowColor.W * falloff);
+                renderer.DrawRoundedRectOutline(
+                    new Vector2(-d, -d), Size + new Vector2(d * 2f, d * 2f), c,
+                    radius + d, ringThickness, BlendMode.Alpha);
+            }
+        }
+
+        /// <summary>
+        /// Label glow: the text is drawn offset around a ring, at low alpha, under the label.
+        /// Two rings (full and half radius) give a soft halo. No shader needed.
+        /// </summary>
+        private void DrawTextGlow(Draw2D renderer, Font font, Vector2 pos, float scale)
+        {
+            if (!HoverTextGlow || !_isHovered || HoverTextGlowRadius <= 0f || string.IsNullOrEmpty(Text))
+                return;
+
+            const int samples = 12;
+            float baseAlpha = HoverTextGlowColor.W * 0.35f / samples;
+            var c = new Vector4(HoverTextGlowColor.X, HoverTextGlowColor.Y, HoverTextGlowColor.Z, baseAlpha);
+            for (int ring = 0; ring < 2; ring++)
+            {
+                float r = HoverTextGlowRadius * (ring == 0 ? 1f : 0.5f);
+                for (int k = 0; k < samples; k++)
+                {
+                    float a = k * (MathF.PI * 2f / samples);
+                    var offset = new Vector2(MathF.Cos(a) * r, MathF.Sin(a) * r);
+                    font.DrawString(renderer, Text, pos + offset, scale, c);
+                }
+            }
+        }
+
         private string _backgroundPath = "";
 
         [ShowInEditor]
@@ -133,6 +239,9 @@ namespace Virtual3D.UI
                 ? (GameUI.GetActiveFont(OwnerUI) ?? theme?.Font ?? font ?? GameUI.NarrationFont)
                 : (font ?? GameUI.CurrentFont ?? theme?.Font ?? GameUI.NarrationFont);
 
+            // Button glow sits behind the body.
+            DrawHoverGlow(renderer, theme != null ? theme.ButtonCornerRadius : 0f);
+
             if (BackgroundImage != null)
             {
                 Vector4 tint = IsActive ? ActiveBackgroundTint : BackgroundTint;
@@ -183,6 +292,13 @@ namespace Virtual3D.UI
                 }
             }
 
+            // Hover outline (opt-in): drawn over the body, under the label.
+            if (HoverOutline && _isHovered && HoverOutlineWidth > 0f)
+            {
+                float outlineRadius = theme != null ? theme.ButtonCornerRadius : 0f;
+                renderer.DrawRoundedRectOutline(Vector2.Zero, Size, HoverOutlineColor, outlineRadius, HoverOutlineWidth, BlendMode.Alpha);
+            }
+
             base.OnRender(renderer, font);
 
             if (drawFont != null && !string.IsNullOrEmpty(Text))
@@ -214,6 +330,12 @@ namespace Virtual3D.UI
                 
                 float y = (Size.Y - drawFont.Height * TextScale) * 0.5f + drawFont.Ascent * TextScale;
                 
+                // Hover text highlight (opt-in): overrides the theme label color while hovered.
+                if (_isHovered && !IsActive && HoverTextColor.HasValue)
+                    color = HoverTextColor.Value;
+
+                // Label glow sits under the label.
+                DrawTextGlow(renderer, drawFont, new Vector2(x, y), TextScale);
                 drawFont.DrawString(renderer, Text, new Vector2(x, y), TextScale, color);
             }
         }

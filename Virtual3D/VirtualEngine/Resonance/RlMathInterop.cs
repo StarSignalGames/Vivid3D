@@ -40,6 +40,10 @@ public static class RlMathInterop
             case Vector2 v2:
                 value = MakeVecCore(rt, 2, v2.X, v2.Y, 0f, 0f);
                 return value.Kind == RlValueKind.Object;
+            // Window.ClientSize / screen sizes are integer pairs — expose as Vec2 so `.x` / `.y` work.
+            case Vector2i v2i:
+                value = MakeVecCore(rt, 2, v2i.X, v2i.Y, 0f, 0f);
+                return value.Kind == RlValueKind.Object;
             case Vector3 v3:
                 value = MakeVecCore(rt, 3, v3.X, v3.Y, v3.Z, 0f);
                 return value.Kind == RlValueKind.Object;

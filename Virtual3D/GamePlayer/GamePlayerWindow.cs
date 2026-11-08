@@ -156,14 +156,15 @@ namespace GamePlayer
                 return false;
             }
 
-            if (!result.Success || result.StateType == null)
+            if (!result.Success || (result.StateType == null && !result.IsResonance))
             {
                 ExitFatal(result.ErrorMessage ?? "[GamePlayer] ERROR: Compilation failed!");
                 return false;
             }
 
             _initialStateType = result.StateType;
-            ScriptManager.Instance.CurrentAssembly = result.Assembly;
+            if (result.Assembly != null)
+                ScriptManager.Instance.CurrentAssembly = result.Assembly;
             return true;
         }
 
@@ -193,8 +194,42 @@ namespace GamePlayer
             Environment.Exit(1);
         }
 
+        private bool IsResonanceInitialState =>
+            _initialStatePath.EndsWith(".rl", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Resonance (<c>.rl</c>) initial state: no Roslyn compile. Binds the project's Resonance
+        /// session and checks the class is a State; the instance is created in <see cref="PushInitialState"/>.
+        /// </summary>
+        private CompileBootResult CompileResonanceInitialState()
+        {
+            try
+            {
+                var session = VirtualEngine.Resonance.ResonanceSession.Current;
+                session.BindProject(_projectDir);
+                if (!session.TryLoadScript(_initialStatePath, out string loadError))
+                    return CompileBootResult.Fail("[GamePlayer] ERROR: " + loadError);
+
+                string className = Path.GetFileNameWithoutExtension(_initialStatePath);
+                if (!session.IsRlClassOfKind(className, "State") && !session.IsRlClassOfKind(className, "GameState"))
+                {
+                    return CompileBootResult.Fail(
+                        $"[GamePlayer] ERROR: Could not find State class '{className}' in {_initialStatePath}.");
+                }
+
+                return CompileBootResult.OkResonance();
+            }
+            catch (Exception ex)
+            {
+                return CompileBootResult.Fail("[GamePlayer] ERROR: Resonance load exception!\n\n" + ex);
+            }
+        }
+
         private CompileBootResult CompileGameScripts()
         {
+            if (IsResonanceInitialState)
+                return CompileResonanceInitialState();
+
             try
             {
                 var compileList = ScriptManager.CollectGameCompileFiles(
@@ -261,17 +296,30 @@ namespace GamePlayer
 
         private void PushInitialState()
         {
-            if (GetCurrentState() != null || _initialStateType == null)
+            if (GetCurrentState() != null || (_initialStateType == null && !IsResonanceInitialState))
                 return;
 
             try
             {
-                Console.WriteLine($"[GamePlayer] Instantiating initial state: {_initialStateType.Name}");
-                var stateInstance = (State?)Activator.CreateInstance(_initialStateType);
+                State? stateInstance;
+                if (IsResonanceInitialState)
+                {
+                    string rlClass = Path.GetFileNameWithoutExtension(_initialStatePath);
+                    Console.WriteLine($"[GamePlayer] Instantiating Resonance initial state: {rlClass}");
+                    stateInstance = ResourceManager.GetState(rlClass);
+                    if (stateInstance == null)
+                        Console.WriteLine($"[GamePlayer] ERROR: Failed to create Resonance state {rlClass}");
+                }
+                else
+                {
+                    Console.WriteLine($"[GamePlayer] Instantiating initial state: {_initialStateType!.Name}");
+                    stateInstance = (State?)Activator.CreateInstance(_initialStateType!);
+                    if (stateInstance == null)
+                        Console.WriteLine($"[GamePlayer] ERROR: Failed to instantiate initial state type {_initialStateType!.Name}");
+                }
+
                 if (stateInstance != null)
                     PushState(stateInstance);
-                else
-                    Console.WriteLine($"[GamePlayer] ERROR: Failed to instantiate initial state type {_initialStateType.Name}");
             }
             catch (Exception ex)
             {
@@ -338,6 +386,15 @@ namespace GamePlayer
             public Assembly? Assembly { get; init; }
             public Type? StateType { get; init; }
             public string? ErrorMessage { get; init; }
+
+            /// <summary>True for a Resonance (.rl) initial state: nothing compiled, class resolved at push time.</summary>
+            public bool IsResonance { get; init; }
+
+            public static CompileBootResult OkResonance() => new()
+            {
+                Success = true,
+                IsResonance = true
+            };
 
             public static CompileBootResult Ok(Assembly assembly, Type stateType) => new()
             {

@@ -156,7 +156,7 @@ namespace VirtualEditor.States
 
             _home = new ProjectManagerHome();
             _initialStateInput = _home.StartupInput;
-            _initialStateInput.AcceptExtension = ext => ext == ".cs";
+            _initialStateInput.AcceptExtension = ext => ext == ".cs" || ext == ".rl";
             _initialStateInput.OnFileDrop = filePath => HandleStateFileDrop(filePath, true);
             _home.OnBrowseStartup = () => BrowseForInitialState();
             _home.OnBrowseSplash = () => BrowseForBrandingImage(isSplash: true);
@@ -246,23 +246,32 @@ namespace VirtualEditor.States
 
             string projectDir = ProjectInfo.CurrentProjectPath;
             string normalizedInitial = initialState.Replace('\\', '/');
-            var compileList = ScriptManager.CollectGameCompileFiles(
-                projectDir, normalizedInitial, new[] { normalizedInitial });
-
-            // Add any VFS-only .cs scripts that aren't already on disk (include all States —
-            // GetState transitions need every state in the compiled assembly).
-            foreach (string vfsFile in ResourceManager.GetVfsFiles(""))
+            bool success;
+            if (normalizedInitial.EndsWith(".rl", StringComparison.OrdinalIgnoreCase))
             {
-                if (!vfsFile.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                string nf = vfsFile.Replace('\\', '/');
-                if (!ScriptManager.ShouldCompileGameScript(nf))
-                    continue;
-                if (!compileList.Contains(nf))
-                    compileList.Add(nf);
+                // Resonance state: no Roslyn compile, the runner hosts the .rl class directly.
+                success = runner.StartResonanceState(projectDir, normalizedInitial);
             }
+            else
+            {
+                var compileList = ScriptManager.CollectGameCompileFiles(
+                    projectDir, normalizedInitial, new[] { normalizedInitial });
 
-            bool success = runner.CompileAndStart(projectDir, normalizedInitial, compileList);
+                // Add any VFS-only .cs scripts that aren't already on disk (include all States —
+                // GetState transitions need every state in the compiled assembly).
+                foreach (string vfsFile in ResourceManager.GetVfsFiles(""))
+                {
+                    if (!vfsFile.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    string nf = vfsFile.Replace('\\', '/');
+                    if (!ScriptManager.ShouldCompileGameScript(nf))
+                        continue;
+                    if (!compileList.Contains(nf))
+                        compileList.Add(nf);
+                }
+
+                success = runner.CompileAndStart(projectDir, normalizedInitial, compileList);
+            }
 
             if (!success)
             {
@@ -1445,14 +1454,17 @@ namespace VirtualEditor.States
             if (string.IsNullOrWhiteSpace(projectDir) || !Directory.Exists(projectDir))
                 return found;
 
-            foreach (string file in Directory.GetFiles(projectDir, "*.cs", SearchOption.AllDirectories))
+            foreach (string pattern in new[] { "*.cs", "*.rl" })
             {
-                string lower = file.Replace('/', '\\').ToLowerInvariant();
-                if (lower.Contains("\\bin\\") || lower.Contains("\\obj\\") || lower.Contains("\\.git\\"))
-                    continue;
-                if (!ValidateStateFile(file))
-                    continue;
-                found.Add(GetRelativePath(file, projectDir).Replace('\\', '/'));
+                foreach (string file in Directory.GetFiles(projectDir, pattern, SearchOption.AllDirectories))
+                {
+                    string lower = file.Replace('/', '\\').ToLowerInvariant();
+                    if (lower.Contains("\\bin\\") || lower.Contains("\\obj\\") || lower.Contains("\\.git\\"))
+                        continue;
+                    if (!ValidateStateFile(file))
+                        continue;
+                    found.Add(GetRelativePath(file, projectDir).Replace('\\', '/'));
+                }
             }
 
             found.Sort(StringComparer.OrdinalIgnoreCase);
@@ -1787,11 +1799,11 @@ namespace VirtualEditor.States
             FileBrowser.Show(UI, new FileBrowserOptions
             {
                 MemoryKey = "SProjectManager.InitialState",
-                Title = Loc.T("Select an Initial State (.cs)"),
+                Title = Loc.T("Select an Initial State (.cs or .rl)"),
                 Mode = FileBrowserMode.Open,
                 InitialDirectory = Directory.Exists(ProjectInfo.CurrentProjectPath) ? ProjectInfo.CurrentProjectPath : null,
-                Filter = "*.cs",
-                FilterDisplayName = Loc.T("C# Files"),
+                Filter = "*.cs;*.rl",
+                FilterDisplayName = Loc.T("State Files (*.cs, *.rl)"),
                 SelectButtonText = Loc.T("Select")
             }, path =>
             {
@@ -1805,6 +1817,12 @@ namespace VirtualEditor.States
             try
             {
                 string content = File.ReadAllText(filePath);
+                if (filePath.EndsWith(".rl", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Resonance states: `class Name < C[State]` or `< C[GameState]` (also plain `< State`).
+                    return content.Contains("C[State]") || content.Contains("C[GameState]") ||
+                           content.Contains("< State") || content.Contains("< GameState");
+                }
                 if (content.Contains(": State") || content.Contains(":State") ||
                     content.Contains(": GameState") || content.Contains(":GameState"))
                 {

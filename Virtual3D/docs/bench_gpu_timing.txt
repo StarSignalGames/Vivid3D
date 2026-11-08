@@ -1,13 +1,13 @@
 === Bench GPU timing (EMA, low-rate) ===
-Time: 2026-11-07 17:33:53
-Scene: Hudson River, New York.
+Time: 2026-11-08 15:41:34
+Scene: IntroSequence1.scene
 Mode: Editor | Play=False
-FPS: 213.4
-Cull C: 33  NC: 27  BVH draws: 23  Pool: 60
-GPU Vis: 0.30 ms
-GPU Resolve: 0.29 ms
-GPU Deferred: 0.51 ms
+FPS: 349.0
+Cull C: 0  NC: 1  BVH draws: 1  Pool: 1
+GPU Vis: 0.01 ms
+GPU Resolve: 0.10 ms
+GPU Deferred: 0.05 ms
 GPU CSM: 0.00 ms
-Flux: meshlets=False cut=True ready=True jobs=0 orig=0 after=0 
+Flux: meshlets=True cut=True ready=True jobs=0 orig=0 after=0 below=1 fail=0 cook=0 installed=0 maxTris=2 th=2048
 
 Notes: Vis ≫ Resolve ⇒ triangle/draw bound. BVH draws ≪ NC ⇒ instanced merge OK.

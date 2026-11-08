@@ -1887,15 +1887,8 @@ namespace VirtualEditor.States
                 return;
             }
 
-            string? path = EditorGlobals.PendingSceneRestorePath;
-            EditorGlobals.PendingSceneRestorePath = null;
-            if (string.IsNullOrWhiteSpace(path))
-            {
-                // Fallback for installs that have MRU but no LastScenePath yet.
-                var recent = RecentScenes.GetPaths();
-                if (recent.Count > 0)
-                    path = recent[0];
-            }
+            // Per-project: only the scene remembered for the currently open project.
+            string? path = EditorGlobals.GetLastScenePathForCurrentProject();
             if (string.IsNullOrWhiteSpace(path))
                 return;
 

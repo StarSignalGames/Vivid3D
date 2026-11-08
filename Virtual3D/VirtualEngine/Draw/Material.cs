@@ -298,6 +298,14 @@ namespace Virtual3D.Draw
         [System.ComponentModel.Description("Used when Transparent is on. 1 is a solid tint, 0 is invisible. Multiplied by Albedo Color alpha and the albedo map alpha.")]
         public float Opacity { get; set; } = 0.5f;
 
+        /// <summary>
+        /// Used when <see cref="Transparent"/> is on. Adds the surface's light to what is behind it
+        /// (colour x alpha + background) instead of covering it. For glows, stars, fire and gas.
+        /// </summary>
+        [System.ComponentModel.DisplayName("Additive Blend")]
+        [System.ComponentModel.Description("Used when Transparent is on. Adds this surface's light to what is behind it instead of covering it, for glows, stars, fire and gas.")]
+        public bool AdditiveBlend { get; set; } = false;
+
         public Tex2D? AlbedoMap { get; set; }
         /// <summary>
         /// Original albedo/diffuse path from the source asset (Assimp), even when load failed.

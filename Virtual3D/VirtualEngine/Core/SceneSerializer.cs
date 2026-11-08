@@ -75,6 +75,7 @@ namespace Virtual3D.Core
             public string? HeightMap { get; set; }
             public bool Transparent { get; set; }
             public float Opacity { get; set; } = 0.5f;
+            public bool AdditiveBlend { get; set; }
         }
 
         public class CameraComponentData
@@ -3058,6 +3059,7 @@ namespace Virtual3D.Core
                 data.HeightMap = pbr.HeightMap?.Path;
                 data.Transparent = pbr.Transparent;
                 data.Opacity = pbr.Opacity;
+                data.AdditiveBlend = pbr.AdditiveBlend;
             }
             else if (mat is MaterialSimple simple)
             {
@@ -4721,6 +4723,7 @@ namespace Virtual3D.Core
                 if (!string.IsNullOrEmpty(data.HeightMap)) mat.HeightMap = ResourceManager.LoadMaterialTexture(data.HeightMap);
                 mat.Transparent = data.Transparent;
                 mat.Opacity = data.Opacity;
+                mat.AdditiveBlend = data.AdditiveBlend;
 
                 return MaterialRegistry.GetOrRegister(mat);
             }

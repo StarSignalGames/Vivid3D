@@ -508,20 +508,10 @@ namespace Virtual3D.Draw
                 return;
 
             int samples = Math.Max(1, sampleCount);
-            if (!_pbrForwardAlphaPipelines.TryGetValue(samples, out var pipeline))
-            {
-                try
-                {
-                    pipeline = CreatePbrForwardAlphaPipeline(samples);
-                    _pbrForwardAlphaPipelines[samples] = pipeline;
-                }
-                catch (Exception ex)
-                {
-                    _pbrForwardAlphaFailed = true;
-                    Console.WriteLine($"[VulkanRasterManager] PBR transparent pipeline failed: {ex.Message}");
-                    return;
-                }
-            }
+            var pipeline = GetPbrForwardAlphaPipeline(samples, additive: false);
+            if (pipeline == null)
+                return;
+            Virtual3D.Graphics.PipelineState? additivePipeline = null;
 
             Vector3 camPos = view.Inverted().ExtractTranslation();
             _transparentPbrEntities.Sort((a, b) =>
@@ -542,9 +532,18 @@ namespace Virtual3D.Draw
                 Tex2D? albedoTex = pbr.AlbedoMap ?? GameManager.BlankWhite;
                 int albedoIdx = albedoTex != null ? _rt.GetOrImportTexture(albedoTex) : -1;
 
-                Hal(cmd).BindPipeline(pipeline);
+                var drawPipeline = pipeline;
+                if (pbr.AdditiveBlend)
+                {
+                    additivePipeline ??= GetPbrForwardAlphaPipeline(samples, additive: true);
+                    if (additivePipeline == null)
+                        continue;
+                    drawPipeline = additivePipeline;
+                }
+
+                Hal(cmd).BindPipeline(drawPipeline);
                 DescriptorSet* dsArr = stackalloc DescriptorSet[1] { texSet };
-                BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, pipeline, 0, 1, dsArr);
+                BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, drawPipeline, 0, 1, dsArr);
                 SetGraphicsDepthCullState(
                     cmd,
                     true,
@@ -561,7 +560,7 @@ namespace Virtual3D.Draw
                     EmissiveAndMap = new Vector4(pbr.EmissiveColor, albedoIdx)
                 };
                 Hal(cmd).PushConstants(
-                    pipeline,
+                    drawPipeline,
                     Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment,
                     0,
                     (uint)sizeof(PbrForwardAlphaPush),
@@ -574,7 +573,45 @@ namespace Virtual3D.Draw
             }
         }
 
-        private unsafe Virtual3D.Graphics.PipelineState CreatePbrForwardAlphaPipeline(int sampleCount)
+        /// <summary>
+        /// Straight-alpha blend (normal) or additive (<see cref="MaterialPBR.AdditiveBlend"/>):
+        /// colour x alpha is added onto the target and the target's alpha is left as it was.
+        /// </summary>
+        private static Virtual3D.Graphics.BlendState PbrForwardAdditiveBlend => new Virtual3D.Graphics.BlendState
+        {
+            Enable = true,
+            WriteR = true, WriteG = true, WriteB = true, WriteA = true,
+            SrcColor = Virtual3D.Graphics.BlendFactor.SrcAlpha,
+            DstColor = Virtual3D.Graphics.BlendFactor.One,
+            ColorOp = Virtual3D.Graphics.BlendOp.Add,
+            SrcAlpha = Virtual3D.Graphics.BlendFactor.Zero,
+            DstAlpha = Virtual3D.Graphics.BlendFactor.One,
+            AlphaOp = Virtual3D.Graphics.BlendOp.Add
+        };
+
+        /// <summary>Returns the cached pipeline, creating it on first use; null when the shaders are unavailable.</summary>
+        private Virtual3D.Graphics.PipelineState? GetPbrForwardAlphaPipeline(int samples, bool additive)
+        {
+            if (_pbrForwardAlphaFailed)
+                return null;
+            int key = additive ? samples + 1000 : samples;
+            if (_pbrForwardAlphaPipelines.TryGetValue(key, out var pipeline))
+                return pipeline;
+            try
+            {
+                pipeline = CreatePbrForwardAlphaPipeline(samples, additive);
+                _pbrForwardAlphaPipelines[key] = pipeline;
+                return pipeline;
+            }
+            catch (Exception ex)
+            {
+                _pbrForwardAlphaFailed = true;
+                Console.WriteLine($"[VulkanRasterManager] PBR transparent pipeline failed: {ex.Message}");
+                return null;
+            }
+        }
+
+        private unsafe Virtual3D.Graphics.PipelineState CreatePbrForwardAlphaPipeline(int sampleCount, bool additive)
         {
             string fragSpv = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "pbr_forward_alpha.frag.spv");
             string vertSpv = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "pbr_forward_alpha.vert.spv");
@@ -603,7 +640,7 @@ namespace Virtual3D.Draw
                 additiveBlend: false,
                 vertexLayout: vertexLayout,
                 cull: Virtual3D.Graphics.CullMode.None,
-                colorBlends: [Virtual3D.Graphics.BlendState.Alpha],
+                colorBlends: [additive ? PbrForwardAdditiveBlend : Virtual3D.Graphics.BlendState.Alpha],
                 colorFormats: [Virtual3D.Graphics.GPUFormat.R16G16B16A16Sfloat],
                 depthCompare: Virtual3D.Graphics.CompareOp.LessOrEqual,
                 hasDepthAttachment: true,

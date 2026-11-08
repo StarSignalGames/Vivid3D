@@ -52,6 +52,9 @@ namespace VirtualEditor.Runtime
         public string Title { get => _window.Title; set => _window.Title = value; }
         public Virtual3D.Draw.Font? CurrentFont { get; set; }
         public Virtual3D.UI.UITheme? CurrentTheme { get; set; }
+
+        /// <summary>Game-chrome (play) theme for this runner's states. Swapped in during Render only.</summary>
+        public Virtual3D.UI.UITheme? GamePlayTheme { get; set; }
         public int FPS => _window.FPS;
         public bool UseCustomShellChrome => false;
 
@@ -187,6 +190,103 @@ namespace VirtualEditor.Runtime
 
                 StatusMessage = $"Running: {initialClassName}";
                 Console.WriteLine($"[GameRunner] Started state: {initialClassName}");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"Error starting state: {ex.Message}";
+                Console.WriteLine($"[GameRunner] Error: {ex}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Start a Resonance (<c>.rl</c>) initial state. No Roslyn compile: the class is loaded by
+        /// <see cref="VirtualEngine.Resonance.ResonanceSession"/> and hosted by <see cref="Virtual3D.World.RlState"/>
+        /// or <see cref="Virtual3D.World.RlGameState"/>.
+        /// </summary>
+        /// <param name="projectDir">The project root directory.</param>
+        /// <param name="rlStatePath">Relative path to the initial state .rl file.</param>
+        public bool StartResonanceState(string projectDir, string rlStatePath)
+        {
+            Stop();
+            _isFirstFrame = true;
+            _pendingInitialState = null;
+            _intro.Dispose();
+            Register.Clear();
+            ProjectInfo.CurrentRunMode = RunMode.Playing;
+            ProjectInfo.UseProjectGameCursor = true;
+            Virtual3D.Input.GameInput.SuppressHostCursorGrab = true;
+            Virtual3D.Input.GameInput.SetMouseMode(Virtual3D.Input.MouseMode.GUI, this);
+
+            try { ResourceManager.ReleaseRetainedTextureCpuPixels(); }
+            catch { /* ignore */ }
+
+            if (_renderer == null)
+            {
+                int w = ClientSize.X > 0 ? ClientSize.X : 800;
+                int h = ClientSize.Y > 0 ? ClientSize.Y : 600;
+                _renderer = new Draw2D(w, h);
+            }
+
+            string fullPath = Path.Combine(projectDir, rlStatePath);
+            if (!File.Exists(fullPath))
+            {
+                StatusMessage = $"Initial state file not found: {rlStatePath}";
+                return false;
+            }
+
+            string className = Path.GetFileNameWithoutExtension(rlStatePath);
+            var session = VirtualEngine.Resonance.ResonanceSession.Current;
+            session.BindProject(projectDir);
+            if (!session.TryLoadScript(fullPath, out string loadError))
+            {
+                StatusMessage = loadError;
+                return false;
+            }
+
+            State state;
+            if (session.IsRlClassOfKind(className, "GameState"))
+                state = new Virtual3D.World.RlGameState(fullPath, className);
+            else if (session.IsRlClassOfKind(className, "State"))
+                state = new Virtual3D.World.RlState(fullPath, className);
+            else
+            {
+                StatusMessage = $"Could not find a State class named '{className}' in {rlStatePath}.";
+                return false;
+            }
+
+            if (_renderer.ScreenWidth != ClientSize.X || _renderer.ScreenHeight != ClientSize.Y)
+            {
+                _renderer.Resize(ClientSize.X, ClientSize.Y);
+            }
+
+            try
+            {
+                GameManager.Renderer = _renderer;
+                Virtual3D.Core.GameManager.StateHost = this;
+
+                if (_intro.TryBegin(ProjectSettings.Current.IntroVideoPath, projectDir))
+                {
+                    _pendingInitialState = state;
+                    StatusMessage = "Playing company video (click to skip)";
+                    Console.WriteLine($"[GameRunner] Intro video before: {className}");
+                    return true;
+                }
+
+                // The state's InitState may set the game theme (Destiny). Keep the editor's theme untouched.
+                var editorTheme = Virtual3D.UI.GameUI.CurrentTheme;
+                var editorPlayTheme = Virtual3D.UI.GameUI.PlayTheme;
+                PushState(state);
+
+                this.CurrentFont = Virtual3D.UI.GameUI.CurrentFont;
+                this.CurrentTheme = Virtual3D.UI.GameUI.CurrentTheme;
+                this.GamePlayTheme = Virtual3D.UI.GameUI.PlayTheme;
+                Virtual3D.UI.GameUI.CurrentTheme = editorTheme;
+                Virtual3D.UI.GameUI.PlayTheme = editorPlayTheme;
+
+                StatusMessage = $"Running: {className}";
+                Console.WriteLine($"[GameRunner] Started Resonance state: {className}");
                 return true;
             }
             catch (Exception ex)
@@ -377,6 +477,26 @@ namespace VirtualEditor.Runtime
         }
 
         public void Render(Draw2D renderer)
+        {
+            // Game UI uses the game's theme for this draw only; the editor's theme is restored after.
+            var editorTheme = Virtual3D.UI.GameUI.CurrentTheme;
+            var editorPlayTheme = Virtual3D.UI.GameUI.PlayTheme;
+            if (CurrentTheme != null)
+                Virtual3D.UI.GameUI.CurrentTheme = CurrentTheme;
+            if (GamePlayTheme != null)
+                Virtual3D.UI.GameUI.PlayTheme = GamePlayTheme;
+            try
+            {
+                RenderCore(renderer);
+            }
+            finally
+            {
+                Virtual3D.UI.GameUI.CurrentTheme = editorTheme;
+                Virtual3D.UI.GameUI.PlayTheme = editorPlayTheme;
+            }
+        }
+
+        private void RenderCore(Draw2D renderer)
         {
             GameManager.Renderer = renderer;
 

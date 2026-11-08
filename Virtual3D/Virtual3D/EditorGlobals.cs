@@ -115,7 +115,13 @@ namespace VirtualEditor
         /// <summary>Play toolbar: Full vs Editor viewport chrome.</summary>
         public string PlayDisplayMode { get; set; } = "Editor";
 
-        /// <summary>Last .scene opened or saved in S3DEditor (absolute path). Restored on next editor open.</summary>
+        /// <summary>
+        /// Last .scene opened or saved in S3DEditor per project: project folder (full path) → absolute .scene path.
+        /// Restored when the editor opens that project.
+        /// </summary>
+        public Dictionary<string, string> LastScenePaths { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Legacy global value. Read once and migrated into <see cref="LastScenePaths"/>; no longer written.</summary>
         public string LastScenePath { get; set; } = "";
 
         /// <summary>Scene View tool strip edge: 0 left, 1 right, 2 top, 3 bottom.</summary>
@@ -204,22 +210,13 @@ namespace VirtualEditor
         public static bool ProjectPathFromCommandLine { get; set; }
 
         /// <summary>
-        /// Absolute .scene path to reopen when S3DEditor starts (from <see cref="EditorConfig.LastScenePath"/>).
-        /// Cleared after a restore attempt.
-        /// </summary>
-        public static string? PendingSceneRestorePath { get; set; }
-
-        /// <summary>
         /// Hub “Run With New Scene”: the next S3DEditor start skips last-scene restore and opens blank.
-        /// Does not erase <see cref="EditorConfig.LastScenePath"/>, so a later normal Run still reopens it.
+        /// Does not erase the remembered scene, so a later normal Run still reopens it.
         /// </summary>
         public static bool SkipNextSceneRestore { get; set; }
 
-        /// <summary>Last scene path kept across config saves while no scene is open.</summary>
-        private static string _keptLastScenePath = "";
-
-        /// <summary>File → New Scene clears the remembered scene. A blank hub launch does not.</summary>
-        private static bool _clearKeptLastScene;
+        /// <summary>Remembered last scene per project (normalized project folder → .scene path). Kept across config saves.</summary>
+        private static readonly Dictionary<string, string> _lastScenePaths = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Scene View tool strip edge: 0 left, 1 right, 2 top, 3 bottom.</summary>
         public static int SceneToolEdge { get; set; }
@@ -658,7 +655,7 @@ namespace VirtualEditor
                     HdrUiBrightness = Virtual3D.Draw.HdrDisplay.UiBrightness,
                     UiLanguage = Loc.Current.ToIsoCode(),
                     PlayDisplayMode = PreferredPlayDisplayMode.ToString(),
-                    LastScenePath = ResolveLastScenePathForSave(),
+                    LastScenePaths = GetLastScenePathsForSave(),
                     SceneToolEdge = SceneToolEdge,
                     SceneToolCollapsed = SceneToolCollapsed,
                     ToolBarDock = ToolBarDock
@@ -731,20 +728,22 @@ namespace VirtualEditor
                             && Enum.TryParse(config.PlayDisplayMode, ignoreCase: true, out PlayDisplayMode playMode))
                             PreferredPlayDisplayMode = playMode;
 
-                        _keptLastScenePath = config.LastScenePath?.Trim() ?? "";
-                        _clearKeptLastScene = false;
-                        if (!string.IsNullOrWhiteSpace(config.LastScenePath))
+                        _lastScenePaths.Clear();
+                        if (config.LastScenePaths != null)
                         {
-                            try
+                            foreach (var kv in config.LastScenePaths)
                             {
-                                string full = Path.GetFullPath(config.LastScenePath.Trim());
-                                if (File.Exists(full))
-                                    PendingSceneRestorePath = full;
+                                string key = NormalizeProjectKey(kv.Key);
+                                if (key.Length > 0 && !string.IsNullOrWhiteSpace(kv.Value))
+                                    _lastScenePaths[key] = kv.Value.Trim();
                             }
-                            catch
-                            {
-                                // ignore bad last-scene path
-                            }
+                        }
+                        // Migrate the old global LastScenePath to the project it was saved with.
+                        if (!string.IsNullOrWhiteSpace(config.LastScenePath) && !string.IsNullOrWhiteSpace(config.ProjectPath))
+                        {
+                            string legacyKey = NormalizeProjectKey(config.ProjectPath);
+                            if (legacyKey.Length > 0 && !_lastScenePaths.ContainsKey(legacyKey))
+                                _lastScenePaths[legacyKey] = config.LastScenePath.Trim();
                         }
                     }
                 }
@@ -760,23 +759,87 @@ namespace VirtualEditor
                 ResourceManager.InitVFS(ProjectInfo.CurrentProjectPath);
         }
 
-        /// <summary>
-        /// Path written to editor_config. A blank scene keeps the previous file so the next normal
-        /// Run still restores it. File → New Scene sets <see cref="_clearKeptLastScene"/>.
-        /// </summary>
-        private static string ResolveLastScenePathForSave()
+        /// <summary>Normalized project folder key used for per-project last-scene lookup. Empty when no project.</summary>
+        private static string NormalizeProjectKey(string? projectPath)
         {
-            if (!string.IsNullOrWhiteSpace(CurrentScenePath))
+            if (string.IsNullOrWhiteSpace(projectPath))
+                return "";
+            try
             {
-                _clearKeptLastScene = false;
-                _keptLastScenePath = CurrentScenePath;
+                string full = Path.GetFullPath(projectPath.Trim());
+                return full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             }
-            else if (_clearKeptLastScene)
+            catch
             {
-                _keptLastScenePath = "";
+                return "";
+            }
+        }
+
+        private static string CurrentProjectKey() => NormalizeProjectKey(ProjectInfo.CurrentProjectPath);
+
+        /// <summary>Last .scene for the currently open project, or null if none is remembered.</summary>
+        public static string? GetLastScenePathForCurrentProject()
+        {
+            string key = CurrentProjectKey();
+            if (key.Length == 0)
+                return null;
+            if (!_lastScenePaths.TryGetValue(key, out var path) || string.IsNullOrWhiteSpace(path))
+                return null;
+            return ResolveScenePathAgainstProject(path, key);
+        }
+
+        /// <summary>
+        /// Map written to editor_config. The current project's entry follows the open scene; a blank scene
+        /// keeps the previous entry so the next normal Run still restores it. File → New Scene removes it.
+        /// </summary>
+        private static Dictionary<string, string> GetLastScenePathsForSave()
+        {
+            string key = CurrentProjectKey();
+            if (key.Length > 0 && !string.IsNullOrWhiteSpace(CurrentScenePath))
+            {
+                string? absolute = ResolveScenePathAgainstProject(CurrentScenePath, key);
+                // Only remember scenes that belong to this project folder.
+                if (!string.IsNullOrWhiteSpace(absolute)
+                    && (absolute.StartsWith(key + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                        || absolute.StartsWith(key + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+                {
+                    _lastScenePaths[key] = absolute;
+                }
             }
 
-            return _keptLastScenePath;
+            return new Dictionary<string, string>(_lastScenePaths, StringComparer.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Turn a project-relative or absolute scene path into an absolute disk path under
+        /// <paramref name="projectKey"/>. Returns null when the path cannot be resolved.
+        /// </summary>
+        private static string? ResolveScenePathAgainstProject(string path, string projectKey)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return null;
+
+            try
+            {
+                string trimmed = path.Trim();
+                string full;
+                if (Path.IsPathRooted(trimmed))
+                {
+                    full = Path.GetFullPath(trimmed);
+                }
+                else
+                {
+                    if (string.IsNullOrWhiteSpace(projectKey))
+                        return null;
+                    full = Path.GetFullPath(Path.Combine(projectKey, trimmed));
+                }
+
+                return full;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         /// <summary>Remember the last opened/saved scene and flush editor_config.json.</summary>
@@ -785,15 +848,34 @@ namespace VirtualEditor
             if (string.IsNullOrWhiteSpace(path))
             {
                 CurrentScenePath = null;
-                _clearKeptLastScene = true;
+                string key = CurrentProjectKey();
+                if (key.Length > 0)
+                    _lastScenePaths.Remove(key);
                 SaveEditorConfig();
                 return;
             }
 
             try
             {
-                string full = Path.GetFullPath(path.Trim());
-                CurrentScenePath = ResourceManager.NormalizePath(full);
+                string key = CurrentProjectKey();
+                string? absolute = ResolveScenePathAgainstProject(path, key);
+                if (string.IsNullOrWhiteSpace(absolute))
+                {
+                    Console.WriteLine($"[EditorConfig] RememberOpenScene: could not resolve '{path}'.");
+                    return;
+                }
+
+                // Editor title / Save use the project-relative form.
+                CurrentScenePath = ResourceManager.NormalizePath(absolute);
+
+                // Persist the absolute path so restore survives NormalizePath + restart.
+                if (key.Length > 0
+                    && (absolute.StartsWith(key + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                        || absolute.StartsWith(key + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+                {
+                    _lastScenePaths[key] = absolute;
+                }
+
                 SaveEditorConfig();
             }
             catch (Exception ex)

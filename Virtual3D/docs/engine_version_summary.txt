@@ -1,0 +1,54 @@
+Virtual3D 1.0.970
+Written 8 November 2026. Covers the last two weeks of work, roughly 24 Oct to 8 Nov.
+
+There is no git history in this folder, so this is pieced together from docs\newfeatures.txt, editedfeatures.txt, bugfixes.txt, engineNotes.txt, the test project folders and the source files.
+
+
+Test suites
+
+EngineTests runs the engine-wide compliance and integrity checks, with benchmarks behind --bench. The checks are split into one file per area: AI, animation, asset import, audio, core, culling, ECS, game graph, graphics, graphs, input, IO, lighting, meshes and materials, navigation, post processing, render output, scripting, sky, states, terrain, video, weather and particles, and world. Benchmark output lives in bench_baseline.txt and bench_after.txt.
+
+VulkanTests covers the Vulkan wrapper: device, descriptors, pools and settings, sync, textures and windows. It also has a stress group and texture and window benchmarks.
+
+Draw2DTests checks Draw2D in two ways. Compliance tests make sure every method runs without throwing, leaves the stack balanced and gives the same result twice. Integrity tests compare the pixels and a screenshot for each method. The batch benchmarks run 30 samples of 10,000 items per output type and split the time into record, flush, GPU submit and total. As of 7 November, 100 tests pass and 41 golden screenshots match.
+
+GuiTests covers widget compliance (construction, default and zero size, state, box layout), pixel integrity for the common widgets, and a benchmark per widget type. type_bench.txt has the per-type numbers. The first group reports 53 passing tests and the second group 92.
+
+The render baseline from before 7 November is no longer valid for large windows. Those were placed off the 1280x720 canvas. The old file is kept as render_baseline_OLD_invalid.txt.
+
+Draw2DTests and GuiTests now turn off tiered JIT. Without that, the first benchmark in a run measured unoptimised code, so earlier before-and-after numbers can't be compared with newer ones.
+
+
+State machine
+
+The runtime is a hierarchical state machine in VirtualEngine\AI. StateMachineAsset holds the data, StateMachineInstance runs it, and GameSubState is the base class for a leaf state.
+
+Nodes can be a leaf, a composite, a parallel group, an entry, an exit, an any-state wildcard, a conduit, an alias, a history node or a final state. Transitions fire on completion, on a named event, after a delay, automatically, or when a blackboard bool is true. History works in shallow and deep modes.
+
+A few recent fixes. History now records the chain that was active before the interrupt, so Alert followed by History goes back to the duty state. An exit into a parent completes it in the same tick. The LookAround state had a hang with parallel leaves and now has a settle check and a 10-second failsafe. The state editor uses the shared graph editor, with wires coloured by trigger type.
+
+
+Other work since 24 October
+
+Draw2D got a batch of speed changes. Most are pixel-identical. Scissor handling was the biggest win: scissor push and pop went from 5.5 ms to 0.5 ms per 10,000 pairs. Filled circles, rect outlines, chamfers and circle rings now draw as single signed-distance quads. Those four change the edge pixels slightly, about 8 to 9 percent of them, and the output is about 10 percent dimmer on rings. They are on by default and still need a visual check. Blur sampling changed for radius 3 and up, which was approved.
+
+Two bugs from 7 November are fixed. Textured Draw2D calls were sampling black because the first upload ran inside a command that was still being recorded. VulkanTransfer now refuses nested one-time commands and logs it. GUI text was also missing offscreen because the font atlas was uploaded too late. GuiTests now uploads it first.
+
+Resonance got a lot of work: foreach, List and Array, `this`, unqualified calls, a host bridge that wraps any C# enumerable, and ahead-of-time compilation of .rl methods to CLR delegates. There is also a language server and a VS Code and Cursor extension.
+
+The rendering work from late October is still in progress. Flux meshlets, the GPU BVH cull, clipmap shadows and point and spot soft shadows have all been through several rounds of hitch and flicker fixes. The thin-cable and bridge-deck shading issues are mostly resolved.
+
+
+Still open
+
+- Confirm the SDF shape defaults look right.
+- Draw2D.Stroke sits about 1 px off its edge. Not fixed, because changing it would change existing output.
+- Some Draw2DTests record times still include GPU stalls. A split is planned.
+- Scissor clip timing was too noisy to confirm a gain.
+- Re-baseline GuiTests render numbers if they are needed.
+- The public feature log in Docs\_feature_log.json stops at 21 October. The items above have not been added to it.
+
+
+Full list of 24 Oct to 8 Nov entries
+
+The notes hold 10 new feature entries, 93 edited features and 155 bug fixes for this window. The full list is in the source notes, not repeated here.

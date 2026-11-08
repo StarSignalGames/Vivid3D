@@ -881,6 +881,8 @@ public sealed class CsReflectBridge : IRlHostBridge
         if (typeof(GameObject).IsAssignableFrom(type)) return true;
         // Any C# list / array / enumerable for foreach + HostBridge get
         if (typeof(IEnumerable).IsAssignableFrom(type) && type != typeof(string)) return true;
+        // Interface-typed members (e.g. State.Window : IStateHost) — exposed as opaque host references.
+        if (type.IsInterface) return true;
         // System.Object — params object[] / boxed host args.
         if (type == typeof(object)) return true;
         // Opaque CLR option/DTO classes (e.g. SecurityKeypadBindOptions); not delegates.
@@ -1129,6 +1131,18 @@ public sealed class CsReflectBridge : IRlHostBridge
             {
                 clr = value.AsObject();
                 return true;
+            }
+
+            // Interface target (e.g. IStateHost): hand back the live host when it implements the interface.
+            if (targetType.IsInterface && value.Kind == RlValueKind.Object)
+            {
+                var ifaceHost = value.AsObject().Host;
+                if (ifaceHost != null && targetType.IsInstanceOfType(ifaceHost))
+                {
+                    clr = ifaceHost;
+                    return true;
+                }
+                return false;
             }
 
             if (typeof(GameObject).IsAssignableFrom(targetType) && value.Kind == RlValueKind.Object)

@@ -83,6 +83,9 @@ namespace Virtual3D.Audio
 
         private volatile bool _pauseRequested = false;
 
+        /// <summary>Playback position (seconds) when Pause was last called; Resume restarts from here if the stream ran dry.</summary>
+        private float _pausedAt = 0f;
+
         public float Volume 
         { 
             get => _volume;
@@ -274,7 +277,9 @@ namespace Virtual3D.Audio
 
             seconds = Math.Max(0f, seconds);
             string key = _currentPath;
-            float vol = _volume;
+            // Use the playing channel's real volume: fades change the channel volume but not _volume, so a clip
+            // started at 0 and faded up would otherwise restart silent here.
+            float vol = _activeChannel != null ? _activeChannel.Volume : _volume;
 
             if (!TryGetCached(key, out var data))
             {
@@ -475,6 +480,7 @@ namespace Virtual3D.Audio
 
         public void Pause() 
         { 
+            _pausedAt = PlaybackPosition;
             _pauseRequested = true;
             _activeChannel?.Pause();
         }
@@ -482,7 +488,15 @@ namespace Virtual3D.Audio
         public void Resume() 
         { 
             _pauseRequested = false;
-            _activeChannel?.Play();
+            if (_activeChannel == null)
+                return;
+
+            _activeChannel.Play();
+            if (!_activeChannel.IsPlaying)
+            {
+                // The paused stream ran dry (nothing left queued to play). Restart it at the paused point.
+                Seek(_pausedAt);
+            }
         }
 
         public void SetVolume(float volume)
