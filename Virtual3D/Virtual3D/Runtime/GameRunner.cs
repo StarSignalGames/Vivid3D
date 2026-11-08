@@ -222,6 +222,20 @@ namespace VirtualEditor.Runtime
             try { ResourceManager.ReleaseRetainedTextureCpuPixels(); }
             catch { /* ignore */ }
 
+            // Project C# (ThemeDestiny and the rest) must be loaded before the RL state runs.
+            // The editor scanner skips this while a play session is active, so Test Project
+            // would otherwise boot a state that calls a type that was never compiled.
+            try
+            {
+                ScriptManager.Instance.Init(projectDir);
+                if (!string.IsNullOrEmpty(ScriptManager.Instance.LastCompilationError))
+                    Console.WriteLine("[GameRunner] Game script compile: " + ScriptManager.Instance.LastCompilationError);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GameRunner] Game script compile failed: {ex.Message}");
+            }
+
             if (_renderer == null)
             {
                 int w = ClientSize.X > 0 ? ClientSize.X : 800;

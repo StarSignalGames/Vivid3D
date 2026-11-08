@@ -947,7 +947,8 @@ namespace Virtual3D.UI
                 else
                 {
                     float titleX = 10f;
-                    Tex2D? icon = Icon;
+                    // Play/game chrome has no editor app icon. A window can still set Icon explicitly.
+                    Tex2D? icon = OwnerUI != null && OwnerUI.UseGameChrome ? _icon : Icon;
                     if (icon != null)
                     {
                         float iconY = (TitleBarHeight - FloatingTitleIconSize) * 0.5f;

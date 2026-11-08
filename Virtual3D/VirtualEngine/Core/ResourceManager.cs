@@ -1083,11 +1083,13 @@ namespace Virtual3D.Core
 
             // GUI TitleScreen / HUD: decode on the calling thread so IImage can draw immediately.
             // Async Task.Run left menus on a stuck IsLoading / 1×1 placeholder in Test Project.
+            long guiT0 = System.Diagnostics.Stopwatch.GetTimestamp();
             if (forGuiPreview
                 && TryLoadTexturePixelsFromDisk(normalizedPath, applyQuality: false,
                     TextureQuality.Ultra, diskRequiredQuality,
                     out int guiW, out int guiH, out byte[] guiRgba, out string guiSrc))
             {
+                double guiReadMs = System.Diagnostics.Stopwatch.GetElapsedTime(guiT0).TotalMilliseconds;
                 loadingTex.SetLoadingData(guiW, guiH, guiRgba);
                 _texCache[cacheKey] = loadingTex;
                 // Upload + drop CPU mirror immediately so menus do not keep 1536² RGBA twice.
@@ -1097,6 +1099,7 @@ namespace Virtual3D.Core
                     loadingTex.ReleaseRetainedCpuPixels();
                 }
                 catch { /* GPU may not be ready yet — IImage.EnsureGpuUpload retries */ }
+                Console.WriteLine($"[LoadTiming] GUI texture {normalizedPath} {guiW}x{guiH} via {guiSrc}: read {guiReadMs:F0} ms, upload {System.Diagnostics.Stopwatch.GetElapsedTime(guiT0).TotalMilliseconds - guiReadMs:F0} ms");
                 global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[ResourceManager] Sync GUI texture: {normalizedPath} ({guiW}x{guiH}) via {guiSrc}");
                 return loadingTex;
             }
@@ -2259,7 +2262,10 @@ namespace Virtual3D.Core
 
             if (!string.IsNullOrEmpty(json))
             {
-                return UISerializer.LoadFromJson(json, targetResolution);
+                long uiT0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                var uiResult = UISerializer.LoadFromJson(json, targetResolution);
+                Console.WriteLine($"[LoadTiming] LoadUI {path}: {System.Diagnostics.Stopwatch.GetElapsedTime(uiT0).TotalMilliseconds:F0} ms");
+                return uiResult;
             }
 
             Console.WriteLine($"[ResourceManager] Warning: UI file not found: {path}");

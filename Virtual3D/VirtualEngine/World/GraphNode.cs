@@ -2006,6 +2006,35 @@ namespace Virtual3D.World
                 child.Play();
         }
 
+        /// <summary>
+        /// Stops this subtree for good (the scene is being thrown away): dispatches logic OnStop and clears
+        /// the play flag, but skips <see cref="RestoreState"/> and ignores runtime-generated
+        /// (<see cref="GameObject.IsEditorTransient"/>) subtrees. Used by <c>GameGraph.ExitScene</c>.
+        /// </summary>
+        internal void StopForExit()
+        {
+            if (IsPlaying)
+            {
+                for (int i = 0; i < _logics.Count; i++)
+                {
+                    var logic = _logics[i];
+                    if (logic == null) continue;
+                    logic.DispatchStop();
+                }
+            }
+
+            IsPlaying = false;
+            _logicContext = null;
+            _collisionFxCooldownRemaining = 0f;
+
+            var kids = Children;
+            for (int i = 0; i < kids.Count; i++)
+            {
+                if (kids[i] is GraphNode child && !child.IsEditorTransient)
+                    child.StopForExit();
+            }
+        }
+
         public virtual void Stop()
         {
             if (IsPlaying)

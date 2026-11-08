@@ -68,16 +68,30 @@ namespace Virtual3D.UI
         protected bool _wrapCacheDirty = true;
         protected float _lastWrapWidth = 0;
 
+        /// <summary>
+        /// When true, replacing <see cref="FullText"/> leaves the scroll position where it was (clamped
+        /// to the new length) instead of jumping back to the cursor. For read-only views whose text
+        /// is rewritten while the player is reading it. Off by default, so editors are unchanged.
+        /// </summary>
+        [ShowInEditor]
+        [System.ComponentModel.Category("Behavior")]
+        [System.ComponentModel.DisplayName("Keep Scroll On Text Change")]
+        public bool KeepScrollOnTextChange { get; set; } = false;
+
         public String FullText
         {
             get => string.Join("\n", Lines);
             set
             {
+                Vector2 keptScroll = _scroll;
                 Lines = value.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None).ToList();
                 if (Lines.Count == 0) Lines.Add("");
                 ClampCursor();
                 _wrapCacheDirty = true;
-                EnsureCursorVisible();
+                if (KeepScrollOnTextChange)
+                    _scroll = keptScroll;
+                else
+                    EnsureCursorVisible();
             }
         }
 

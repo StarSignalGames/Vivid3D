@@ -190,7 +190,7 @@ namespace Virtual3D.World
         public virtual void OnStop() { }
         public virtual void OnDestroy() { }
 
-        private bool IsMathType(Type type)
+        private static bool IsMathType(Type type)
         {
             if (type.IsPrimitive || type.IsEnum) return true;
             if (type == typeof(string)) return true; // Keep strings as they are used for PFX paths etc.
@@ -206,19 +206,36 @@ namespace Virtual3D.World
             return false;
         }
 
+        // Reflection over every property of every node was the cost of stopping a scene with
+        // tens of thousands of nodes (8+ s). The eligible property lists depend only on the type, so
+        // they are computed once per type.
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, PropertyInfo[]> _saveProps = new();
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, PropertyInfo[]> _restoreProps = new();
+
+        private static PropertyInfo[] GetSaveProps(Type type) => _saveProps.GetOrAdd(type, t =>
+            t.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .Where(p => p.CanRead && p.CanWrite && p.GetIndexParameters().Length == 0
+                            && p.GetCustomAttribute<BrowsableAttribute>()?.Browsable != false
+                            && IsMathType(p.PropertyType)
+                            // Runtime play flag — must not be snapshotted or Stop() can restore a stale value.
+                            && p.Name != "IsPlaying"
+                            && p.GetCustomAttribute<AuthoringPropertyAttribute>() == null)
+                .ToArray());
+
+        private static PropertyInfo[] GetRestoreProps(Type type) => _restoreProps.GetOrAdd(type, t =>
+            t.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .Where(p => p.CanRead && p.CanWrite && p.GetIndexParameters().Length == 0
+                            && IsMathType(p.PropertyType)
+                            && p.Name != "IsPlaying"
+                            && p.GetCustomAttribute<AuthoringPropertyAttribute>() == null)
+                .ToArray());
+
         public virtual void SaveState()
         {
             _savedState.Clear();
-            var props = this.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
-                .Where(p => p.CanRead && p.CanWrite && p.GetIndexParameters().Length == 0 && p.GetCustomAttribute<BrowsableAttribute>()?.Browsable != false);
-            
-            foreach (var prop in props)
-            {
-                if (!IsMathType(prop.PropertyType)) continue;
-                // Runtime play flag — must not be snapshotted or Stop() can restore a stale value.
-                if (prop.Name == "IsPlaying") continue;
-                if (prop.GetCustomAttribute<AuthoringPropertyAttribute>() != null) continue;
 
+            foreach (var prop in GetSaveProps(this.GetType()))
+            {
                 try
                 {
                     _savedState[prop.Name] = prop.GetValue(this);
@@ -234,22 +251,23 @@ namespace Virtual3D.World
 
         public virtual void RestoreState()
         {
-            var props = this.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
-                .Where(p => p.CanRead && p.CanWrite && p.GetIndexParameters().Length == 0);
-
-            foreach (var prop in props)
+            if (_savedState.Count > 0)
             {
-                if (!IsMathType(prop.PropertyType)) continue;
-                if (prop.Name == "IsPlaying") continue;
-                if (prop.GetCustomAttribute<AuthoringPropertyAttribute>() != null) continue;
-
-                if (_savedState.TryGetValue(prop.Name, out object? val))
+                foreach (var prop in GetRestoreProps(this.GetType()))
                 {
-                    try
+                    if (_savedState.TryGetValue(prop.Name, out object? val))
                     {
-                        prop.SetValue(this, val);
+                        try
+                        {
+                            // Setters such as Position / Scale mark transforms and BVHs dirty even when the
+                            // value is unchanged, which is very expensive across tens of thousands of nodes.
+                            // Only write back values that actually differ from the snapshot.
+                            if (Equals(prop.GetValue(this), val))
+                                continue;
+                            prop.SetValue(this, val);
+                        }
+                        catch { }
                     }
-                    catch { }
                 }
             }
 

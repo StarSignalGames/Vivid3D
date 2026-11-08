@@ -24,6 +24,22 @@ namespace Virtual3D.UI
         public Vector2 TextOffset { get; set; } = Vector2.Zero;
 
         /// <summary>
+        /// Wrap text by word to the label width (minus <see cref="TextOffset"/>.X on both sides).
+        /// Off by default so existing single-line labels are unchanged.
+        /// </summary>
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Word Wrap")]
+        public bool WordWrap { get; set; }
+
+        /// <summary>Line height multiplier used when <see cref="WordWrap"/> is on.</summary>
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Line Spacing")]
+        [Range(0.8f, 3f)]
+        public float LineSpacing { get; set; } = 1.35f;
+
+        /// <summary>
         /// Baked font pixel height. 0 = use the shared UI/game font with <see cref="UIControl.TextScale"/>
         /// (can look soft when scaled up). Prefer a non-zero size for crisp large text.
         /// </summary>
@@ -85,6 +101,26 @@ namespace Virtual3D.UI
             Vector4 color = TextColor;
             if (Muted)
                 color = new Vector4(color.X, color.Y, color.Z, color.W * 0.55f);
+
+            if (WordWrap)
+            {
+                float maxW = Size.X - TextOffset.X * 2f;
+                var lines = ISmartText.WrapText(drawFont, Text, maxW, scale);
+                float lineH = drawFont.MeasureString("Ag", scale).Y * Math.Max(0.5f, LineSpacing);
+                float ly = TextOffset.Y;
+                if (VerticalCenter)
+                {
+                    float blockH = lineH * (lines.Count - 1) + drawFont.MeasureString("Ag", scale).Y;
+                    ly = (Size.Y - blockH) * 0.5f + drawFont.Ascent * scale;
+                }
+                foreach (string line in lines)
+                {
+                    drawFont.DrawString(renderer, line, new Vector2(TextOffset.X, ly), scale, color);
+                    ly += lineH;
+                }
+                base.OnRender(renderer, font);
+                return;
+            }
 
             float y = TextOffset.Y;
             if (VerticalCenter)

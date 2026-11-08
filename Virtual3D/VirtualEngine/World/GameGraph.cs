@@ -1807,14 +1807,29 @@ namespace Virtual3D.World
         TearDownPlaySession(restoreSavedState: false);
     }
 
-    private void TearDownPlaySession(bool restoreSavedState)
+    /// <summary>
+    /// Fast exit for a scene that will not be shown again (end of an intro, leaving a level for good).
+    /// Stops audio / cinematics / physics and each node's logic, then drops the scene: no state restore,
+    /// no world-transform pass, and runtime-generated nodes (e.g. thousands of background quads) are
+    /// never walked. Do NOT use in the editor: it leaves the scene empty instead of back at its authored state.
+    /// </summary>
+    public void ExitScene()
     {
+        TearDownPlaySession(restoreSavedState: false, fast: true);
+        Roots.Clear();
+        GizmoRoots.Clear();
+    }
+
+    private void TearDownPlaySession(bool restoreSavedState, bool fast = false)
+    {
+        long tdT0 = System.Diagnostics.Stopwatch.GetTimestamp();
         State = GraphState.Stopped;
         LastPhysicsStepMs = 0f;
         FPSController.InvalidateFindPlayerCache();
         CurrentScene.InvalidateTagQueryCache();
         InvalidateStableIdIndex();
         ResetNavigation();
+        Console.WriteLine($"[LoadTiming] TearDown: navigation reset {System.Diagnostics.Stopwatch.GetElapsedTime(tdT0).TotalMilliseconds:F0} ms");
         SceneGuiSettings.Clear();
         GameManager.StateHost?.ThemeMusic.Stop();
         ConversationRuntime.Stop(invokeFinished: false);
@@ -1840,20 +1855,27 @@ namespace Virtual3D.World
             gameTimeObject.OnStop();
         }
         GameTimeObjects.Clear();
+        long tdPhys = System.Diagnostics.Stopwatch.GetTimestamp();
         CleanupPhysics();
+        Console.WriteLine($"[LoadTiming] TearDown: physics cleanup {System.Diagnostics.Stopwatch.GetElapsedTime(tdPhys).TotalMilliseconds:F0} ms");
         if (restoreSavedState)
         {
+            long tdRestore = System.Diagnostics.Stopwatch.GetTimestamp();
             foreach (GraphNode root in Roots)
             {
                 root.RestoreState();
                 root.UpdateWorldTransform(Matrix4.Identity);
                 root.ClearMovedFlag();
             }
+            Console.WriteLine($"[LoadTiming] TearDown: restore state/transforms {System.Diagnostics.Stopwatch.GetElapsedTime(tdRestore).TotalMilliseconds:F0} ms");
         }
+        long tdStop = System.Diagnostics.Stopwatch.GetTimestamp();
         foreach (GraphNode root2 in Roots)
         {
-            root2.Stop();
+            if (fast) root2.StopForExit();
+            else root2.Stop();
         }
+        Console.WriteLine($"[LoadTiming] TearDown: node Stop {System.Diagnostics.Stopwatch.GetElapsedTime(tdStop).TotalMilliseconds:F0} ms (total {System.Diagnostics.Stopwatch.GetElapsedTime(tdT0).TotalMilliseconds:F0} ms)");
         IsDirty = true;
         StructureDirty = true;
     }

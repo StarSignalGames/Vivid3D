@@ -44,6 +44,18 @@ namespace Virtual3D.UI
 
         [ShowInEditor]
         [Category("Appearance")]
+        [DisplayName("Active Outline Color")]
+        [Description("Outline drawn while Is Active is on. Alpha 0 = use only the theme's selected border.")]
+        public Vector4 ActiveOutlineColor { get; set; } = Vector4.Zero;
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Active Outline Width")]
+        [Description("Outline thickness in pixels while Is Active is on.")]
+        public float ActiveOutlineWidth { get; set; } = 2f;
+
+        [ShowInEditor]
+        [Category("Appearance")]
         [DisplayName("Hover Text Color")]
         [Description("Label color while hovered. Leave unset to use the theme text color.")]
         public Vector4? HoverTextColor { get; set; }
@@ -297,6 +309,13 @@ namespace Virtual3D.UI
             {
                 float outlineRadius = theme != null ? theme.ButtonCornerRadius : 0f;
                 renderer.DrawRoundedRectOutline(Vector2.Zero, Size, HoverOutlineColor, outlineRadius, HoverOutlineWidth, BlendMode.Alpha);
+            }
+
+            // Selected-state outline (opt-in: alpha 0 keeps the theme's selected border only).
+            if (IsActive && ActiveOutlineColor.W > 0.001f && ActiveOutlineWidth > 0f)
+            {
+                float activeRadius = theme != null ? theme.ButtonCornerRadius : 0f;
+                renderer.DrawRoundedRectOutline(Vector2.Zero, Size, ActiveOutlineColor, activeRadius, ActiveOutlineWidth, BlendMode.Alpha);
             }
 
             base.OnRender(renderer, font);

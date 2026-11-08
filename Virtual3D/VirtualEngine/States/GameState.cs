@@ -841,6 +841,16 @@ namespace Virtual3D.States
                 DxRenderContext = Renderer.EnsureDx12Context((uint)Window.FramebufferSize.X, (uint)Window.FramebufferSize.Y);
         }
 
+        /// <summary>
+        /// Quick teardown of the current scene for scripts that are leaving it for good (e.g. end of an
+        /// intro). Call right before popping / replacing this state; DestroyState then has nothing left to walk.
+        /// </summary>
+        public void ExitScene()
+        {
+            try { SceneGraph?.ExitScene(); }
+            catch (Exception ex) { Console.WriteLine($"[GameState] ExitScene failed: {ex.Message}"); }
+        }
+
         public override void DestroyState()
         {
             // Finish or abandon an in-flight SetScene before tearing down GPU.
@@ -879,6 +889,7 @@ namespace Virtual3D.States
             GameGlobalRuntime.Stop();
             Virtual3D.Input.GameInput.MouseMode = Virtual3D.Input.MouseMode.GUI;
             Virtual3D.Input.GameInput.SyncHostCursor(Window);
+            long dsT0 = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
                 SceneGraph.Stop();
@@ -887,7 +898,11 @@ namespace Virtual3D.States
             {
                 Console.WriteLine($"[GameState] SceneGraph.Stop failed: {ex.Message}");
             }
+            Console.WriteLine($"[LoadTiming] DestroyState: SceneGraph.Stop {System.Diagnostics.Stopwatch.GetElapsedTime(dsT0).TotalMilliseconds:F0} ms");
+            long dsBase = System.Diagnostics.Stopwatch.GetTimestamp();
             base.DestroyState();
+            Console.WriteLine($"[LoadTiming] DestroyState: base {System.Diagnostics.Stopwatch.GetElapsedTime(dsBase).TotalMilliseconds:F0} ms");
+            long dsIdle = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
                 if (!IsDx12)
@@ -899,10 +914,13 @@ namespace Virtual3D.States
             {
                 Console.WriteLine($"[GameState] GPU wait before dispose failed: {ex.Message}");
             }
+            Console.WriteLine($"[LoadTiming] DestroyState: GPU idle {System.Diagnostics.Stopwatch.GetElapsedTime(dsIdle).TotalMilliseconds:F0} ms");
+            long dsDispose = System.Diagnostics.Stopwatch.GetTimestamp();
             Renderer?.Dispose();
             RTManager?.Dispose();
             DxRenderContext = null;
             UIRenderer?.Dispose();
+            Console.WriteLine($"[LoadTiming] DestroyState: renderer dispose {System.Diagnostics.Stopwatch.GetElapsedTime(dsDispose).TotalMilliseconds:F0} ms (total {System.Diagnostics.Stopwatch.GetElapsedTime(dsT0).TotalMilliseconds:F0} ms)");
         }
 
         /// <summary>
