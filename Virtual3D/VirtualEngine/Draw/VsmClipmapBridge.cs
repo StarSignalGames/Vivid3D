@@ -209,8 +209,11 @@ namespace Virtual3D.Draw
             for (int i = 0; i < _shadowCasterEntitiesScratch.Count && _vsmObjects.Count < VSMLimits.MaxInstances; i++)
             {
                 int entity = _shadowCasterEntitiesScratch[i];
+                if (IsStaticallyMergedShadow(entity))
+                    continue;
                 AppendVsmObjects(registry, entity);
             }
+            AppendStaticMergeShadowObjects();
             _vsmCachedEpoch = _shadowGeometryEpoch;
         }
 

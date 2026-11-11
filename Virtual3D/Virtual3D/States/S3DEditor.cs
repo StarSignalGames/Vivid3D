@@ -299,7 +299,9 @@ namespace VirtualEditor.States
             ConfigureBottomAutoHide();
 
             EditorConsole.WriteLine("Editor ready.", 0.45f, 0.95f, 0.55f);
-            VulkanRTManager.EnableSkeletalPickGpuReadback = true;
+            // Keep off: per-frame skinned SSBO→CPU readback tanks FPS on dense viewmodels
+            // (fpsPistol). EditorPick uses CPU bone matrices on click instead.
+            VulkanRTManager.EnableSkeletalPickGpuReadback = false;
 
             // After dock/chrome exist — Init compile failures must MessageBox here, not mid-setup.
             Virtual3D.Scripting.ScriptManager.Instance.EnsureCompileErrorVisible();
@@ -2618,6 +2620,7 @@ namespace VirtualEditor.States
                 return;
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
+            var step = System.Diagnostics.Stopwatch.StartNew();
             ProjectInfo.CurrentRunMode = RunMode.Stopped;
 
             // Suspend TraceRays + cancel FSR; light fence drain only (no DeviceWaitIdle —
@@ -2626,22 +2629,26 @@ namespace VirtualEditor.States
             catch { /* ignore */ }
             RemovePlaySpawnedProjectiles();
             DrainGpuBeforePlayRestore(forceDeviceIdle: false);
+            global::Virtual3D.Core.EngineDiagnostics.PrintEditor($"[StopPlayTiming] GPU drain: {step.ElapsedMilliseconds} ms"); step.Restart();
 
             EditorGlobals.CinematicPreviewCameraActive = false;
             GameManager.AudioListenerCameraOverride = null;
-            EditorGlobals.CurrentGraph?.Stop();
+            // The reload below discards these nodes, so skip the full RestoreState/transform walk.
+            EditorGlobals.CurrentGraph?.StopForSceneReload();
 
             // Soft restore: reload graph from snapshot but keep mesh/BLAS/texture GPU caches.
             // Full ReleaseSceneGpuResources on NYBridge was the multi-second pause + TDR.
             ApplyPlayRestorePoint();
+            global::Virtual3D.Core.EngineDiagnostics.PrintEditor($"[StopPlayTiming] scene reload: {step.ElapsedMilliseconds} ms"); step.Restart();
 
             try { VulkanRTManager.Current?.BeginPostReloadRtHold(); }
             catch { /* ignore */ }
 
             _sceneViewWindow?.OnEditorPlayStopped();
+            global::Virtual3D.Core.EngineDiagnostics.PrintEditor($"[StopPlayTiming] OnEditorPlayStopped (bake): {step.ElapsedMilliseconds} ms"); step.Restart();
             GlobalWindows.Properties?.ForceRefresh();
             UpdateToolbarHighlights();
-            global::Virtual3D.Core.EngineDiagnostics.LogVerbose($"[S3DEditor] StopPlay done in {sw.ElapsedMilliseconds} ms");
+            global::Virtual3D.Core.EngineDiagnostics.PrintEditor($"[StopPlayTiming] total StopPlay: {sw.ElapsedMilliseconds} ms");
         }
 
         private void DrainGpuBeforePlayRestore(bool forceDeviceIdle = true)

@@ -71,15 +71,22 @@ namespace Virtual3D.Draw
             out string? boneName)
         {
             string norm = ModelImporter.NormalizeBoneName(channelName);
-            if (boneNodes.TryGetValue(norm, out node!))
+            if (!string.IsNullOrEmpty(norm) && boneNodes.TryGetValue(norm, out node!))
             {
                 boneName = norm;
                 return true;
             }
 
+            if (!string.IsNullOrEmpty(channelName) && boneNodes.TryGetValue(channelName, out node!))
+            {
+                boneName = channelName;
+                return true;
+            }
+
             foreach (var kvp in boneNodes)
             {
-                if (string.Equals(kvp.Key, norm, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(kvp.Key, norm, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(ModelImporter.NormalizeBoneName(kvp.Key), norm, StringComparison.OrdinalIgnoreCase))
                 {
                     node = kvp.Value;
                     boneName = kvp.Key;

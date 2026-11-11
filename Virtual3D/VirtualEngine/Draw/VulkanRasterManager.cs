@@ -3731,6 +3731,8 @@ namespace Virtual3D.Draw
         /// <summary>GraphNode.IsStatic — eligible for permanent DEVICE_LOCAL BVH forest.</summary>
         public const ulong InstanceFlagStatic = 8uL;
         public const ulong InstanceFlagShadowCaster = 16uL;
+        /// <summary>World-baked static merge group. The model stays identity; do not patch it from an entity.</summary>
+        public const ulong InstanceFlagMergedBatch = 32uL;
 
         public static ulong PackInstanceFlags(in ERenderable renderable)
         {
@@ -7378,6 +7380,9 @@ namespace Virtual3D.Draw
         {
             for (int i = 0; i < _instanceEntityIds.Count; i++)
             {
+                if ((uint)i < (uint)_instanceDataList.Count
+                    && (_instanceDataList[i].Flags & InstanceFlagMergedBatch) != 0)
+                    continue;
                 int entityIdx = _instanceEntityIds[i];
                 ref var renderable = ref registry.Renderables[entityIdx];
                 if (renderable.Mesh == null)
@@ -7747,6 +7752,21 @@ namespace Virtual3D.Draw
             // when MT Render is on (Unity-style CombineDependencies).
             void PatchClassic(int i)
             {
+                var merged = _instanceDataList[i];
+                if ((merged.Flags & InstanceFlagMergedBatch) != 0)
+                {
+                    if (i < culledCount)
+                    {
+                        _instanceVertexList[i] = new InstanceVertexData
+                        {
+                            ModelView = merged.Model * view,
+                            PrevModel = merged.PrevModel,
+                            InstanceID = _instanceVertexList[i].InstanceID
+                        };
+                    }
+                    return;
+                }
+
                 int entityIdx = _instanceEntityIds[i];
                 ref var renderable = ref registry.Renderables[entityIdx];
                 int gpuCount = Math.Max(1, renderable.GpuInstanceGridCount);
@@ -8282,6 +8302,11 @@ namespace Virtual3D.Draw
 
             bool sceneUnchanged = TrySceneCacheMatches(registry, visibleEntities);
             bool structureUnchanged = sceneUnchanged || TrySceneStructureMatches(registry, visibleEntities);
+            if (SyncStaticMergeGroups(registry))
+            {
+                sceneUnchanged = false;
+                structureUnchanged = false;
+            }
             bool odoOrPoolStale = InstancePoolOrOdoStaleForRenderKinds(registry);
             if (odoOrPoolStale)
             {
@@ -8459,8 +8484,12 @@ namespace Virtual3D.Draw
             int noCullGrpStart = 0;
             int noCullInstCount = 0;
 
+            AppendStaticMergeGroupInstances(registry, view);
+
             foreach (var (entityIdx, renderable, isNoCull) in _sortedRenderablesScratch)
             {
+                if (IsStaticallyMergedEntity(entityIdx))
+                    continue;
                 if (renderable.Material is MaterialTerrain)
                     continue;
 
@@ -9888,9 +9917,9 @@ namespace Virtual3D.Draw
             // When early shadow CB already skinned, skip — same-queue FIFO makes writes visible.
             if (!_earlySkinDoneThisFrame && RegistryHasSkeletalRenderables(registry))
             {
-                // Pick readback only on the main skin pass when explicitly enabled — never on
-                // every caller blindly (shadow path below must stay copyPickReadback: false).
-                _rt.RecordRasterSkeletalSkinning(cmd, registry, _frameIndex, copyPickReadback: VulkanRTManager.EnableSkeletalPickGpuReadback);
+                // Never copy skinned verts to CPU here — that is a multi‑MB stall every frame
+                // on dense FPS arms. On-demand pick uses RefreshSkeletalPickCacheForPick.
+                _rt.RecordRasterSkeletalSkinning(cmd, registry, _frameIndex, copyPickReadback: false);
 
                 RefreshSkeletalInstanceVertexAddresses(registry);
                 UploadResolveTransformPatchesForRecording();

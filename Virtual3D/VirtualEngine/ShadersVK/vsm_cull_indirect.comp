@@ -47,6 +47,8 @@ layout(std430, set = 0, binding = 3) buffer Counters {
     uint drawnCount[256];
     uint lodStaticCmdCount;
     uint lodDynamicCmdCount;
+    uint staticPageIdCount;
+    uint dynamicPageIdCount;
 };
 layout(std430, set = 0, binding = 4) buffer Commands { VSMDrawCmd commands[]; };
 layout(std430, set = 0, binding = 5) buffer Refs { VSMDrawRef refs[]; };
@@ -66,14 +68,11 @@ layout(push_constant) uniform Push {
 
 layout(local_size_x = 64) in;
 
-bool Overlaps(VSMInstance inst, VSMRequest req) {
-    vec3 bmin = inst.boundsMin.xyz;
-    vec3 bmax = inst.boundsMax.xyz;
+void LightBounds(vec3 bmin, vec3 bmax, out float rMin, out float rMax, out float uMin, out float uMax) {
     vec3 right = push.right.xyz;
     vec3 upv = push.up.xyz;
-    // Light-plane AABB from the 8 corners (Unreal-style bounds overlap). Center+extent
-    // under-estimated thin shells and missed pages that still needed the occluder.
-    float rMin = 1e20, rMax = -1e20, uMin = 1e20, uMax = -1e20;
+    // 8-corner light-plane AABB. A center+extent test missed thin shells.
+    rMin = 1e20; rMax = -1e20; uMin = 1e20; uMax = -1e20;
     for (int i = 0; i < 8; i++) {
         vec3 p = vec3(
             (i & 1) != 0 ? bmax.x : bmin.x,
@@ -84,7 +83,15 @@ bool Overlaps(VSMInstance inst, VSMRequest req) {
         rMin = min(rMin, pr); rMax = max(rMax, pr);
         uMin = min(uMin, pu); uMax = max(uMax, pu);
     }
-    float margin = req.pageWorld;
+}
+
+// Soft PCF offsets by a few finest-level texels. A whole page of margin (256 m
+// on the coarsest level) pulled every prop into the entire coarse window.
+float PageMargin() {
+    return max(requests[0].pageWorld, 1e-4) * (4.0 / 128.0);
+}
+
+bool OverlapsRect(float rMin, float rMax, float uMin, float uMax, VSMRequest req, float margin) {
     float loR = req.centerR - req.halfExtent - margin;
     float hiR = req.centerR + req.halfExtent + margin;
     float loU = req.centerU - req.halfExtent - margin;
@@ -92,39 +99,98 @@ bool Overlaps(VSMInstance inst, VSMRequest req) {
     return rMax >= loR && rMin <= hiR && uMax >= loU && uMin <= hiU;
 }
 
+// True when every texel of this caster inside the page is already owned by a
+// finer clipmap level. Sampling reads the finest window that contains the
+// receiver, so those coarser draws never contribute.
+bool FinerLevelOwns(VSMRequest req, float rMin, float rMax, float uMin, float uMax, float margin) {
+    if (req.level == 0u)
+        return false;
+    float pw = req.pageWorld;
+    float ir0 = max(rMin - margin, float(req.worldX) * pw);
+    float ir1 = min(rMax + margin, float(req.worldX) * pw + pw);
+    float iu0 = max(uMin - margin, float(req.worldY) * pw);
+    float iu1 = min(uMax + margin, float(req.worldY) * pw + pw);
+    if (ir0 > ir1 || iu0 > iu1)
+        return false;
+    for (uint level = 0u; level < req.level; ++level) {
+        VSMRequest origin = requests[level * 64u];
+        float fw = origin.pageWorld;
+        if (fw <= 0.0)
+            continue;
+        float fr0 = float(origin.worldX) * fw;
+        float fu0 = float(origin.worldY) * fw;
+        float fr1 = fr0 + 8.0 * fw;
+        float fu1 = fu0 + 8.0 * fw;
+        // A point on the far edge samples the next window, so keep that sliver
+        // on this coarser page.
+        if (ir0 >= fr0 && ir1 <= fr1 - 1e-3 && iu0 >= fu0 && iu1 <= fu1 - 1e-3)
+            return true;
+    }
+    return false;
+}
+
+// Draw refs live below this. Page ids for gl_InstanceIndex live at and above it.
+// Must match VSMLimits.PageIdBase.
+const uint PageIdBase = 65536u;
+
+void EmitBatch(uint inst, uint indexCount, uint firstIndex, uint n, uint hitPages[64]) {
+    uint baseId = push.dynamicPass == 0u
+        ? atomicAdd(staticPageIdCount, n)
+        : atomicAdd(dynamicPageIdCount, n);
+    if (PageIdBase + baseId + n > push.maxCommands)
+        return;
+    uint slot = push.dynamicPass == 0u
+        ? atomicAdd(staticCmdCount, 1u)
+        : atomicAdd(dynamicCmdCount, 1u);
+    if (slot >= PageIdBase)
+        return;
+    commands[slot].indexCount = indexCount;
+    commands[slot].instanceCount = n;
+    commands[slot].firstIndex = firstIndex;
+    commands[slot].vertexOffset = 0;
+    commands[slot].firstInstance = PageIdBase + baseId;
+    refs[slot].pageIndex = 0u;
+    refs[slot].instanceSlot = inst;
+    for (uint i = 0u; i < n; i++) {
+        refs[PageIdBase + baseId + i].pageIndex = hitPages[i];
+        refs[PageIdBase + baseId + i].instanceSlot = inst;
+    }
+}
+
 void main() {
     uint inst = gl_GlobalInvocationID.x;
     if (inst >= push.instanceCount) return;
     uint pageCount = min(push.dynamicPass == 0u ? staticPageCount : dynamicPageCount, 256u);
     VSMInstance src = instances[inst];
-    // Like Unreal VSM: record the caster into every updating page its light-space
-    // bounds overlap. No "finest center" gate — that dropped warehouse walls whose
-    // center sat outside the near ring while their shell still occluded the room.
+    float rMin, rMax, uMin, uMax;
+    LightBounds(src.boundsMin.xyz, src.boundsMax.xyz, rMin, rMax, uMin, uMax);
+    float margin = PageMargin();
+    uint indexCount = src.indexCount;
+    uint firstIndex = src.firstIndex;
+    // The page stays on the full mesh. A texel-sized cut filled some pages solid
+    // (one triangle covered the page) and left Ultra spheres with no shadow.
+    if (push.useRanges != 0u && src.pad0 != 0u && fluxWords[10] != 0u)
+        indexCount = 0u;
+    // One instanced draw per caster. Each instance is one dirty page, so a prop
+    // that overlaps eight pages is one draw instead of eight.
+    uint hitPages[64];
+    uint nHit = 0u;
     for (uint p = 0u; p < pageCount; p++) {
         uint pageIndex = pageList[p];
         VSMRequest req = requests[pageIndex];
         if (req.level < push.levelMin || req.level > push.levelMax) continue;
-        if (!Overlaps(src, req)) continue;
-        if (push.dynamicPass == 0u)
+        if (!OverlapsRect(rMin, rMax, uMin, uMax, req, margin)) continue;
+        if (FinerLevelOwns(req, rMin, rMax, uMin, uMax, margin)) continue;
+        if (push.dynamicPass == 0u) {
             atomicAdd(overlapCount[pageIndex], 1u);
-        uint indexCount = src.indexCount;
-        uint firstIndex = src.firstIndex;
-        // The page stays on the full mesh. A texel-sized cut filled some pages solid
-        // (one triangle covered the page) and left Ultra spheres with no shadow.
-        if (push.useRanges != 0u && src.pad0 != 0u && fluxWords[10] != 0u)
-            indexCount = 0u;
-        uint slot = push.dynamicPass == 0u
-            ? atomicAdd(staticCmdCount, 1u)
-            : atomicAdd(dynamicCmdCount, 1u);
-        if (slot >= push.maxCommands) continue;
-        if (push.dynamicPass == 0u)
             atomicAdd(drawnCount[pageIndex], 1u);
-        commands[slot].indexCount = indexCount;
-        commands[slot].instanceCount = 1u;
-        commands[slot].firstIndex = firstIndex;
-        commands[slot].vertexOffset = 0;
-        commands[slot].firstInstance = 0u;
-        refs[slot].pageIndex = pageIndex;
-        refs[slot].instanceSlot = inst;
+        }
+        if (nHit == 64u) {
+            EmitBatch(inst, indexCount, firstIndex, nHit, hitPages);
+            nHit = 0u;
+        }
+        hitPages[nHit++] = pageIndex;
     }
+    if (nHit > 0u)
+        EmitBatch(inst, indexCount, firstIndex, nHit, hitPages);
 }

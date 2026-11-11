@@ -1972,23 +1972,34 @@ namespace Virtual3D.Core
             {
                 var boneNodes = new Dictionary<int, GraphNode>();
                 ModelImporter.LinkBoneNodes(instance.RootNode, prototype.Skeleton, boneNodes);
-                ApplyBoneNodesRecursive(instance.RootNode, boneNodes);
+                // Same as PostLoadSetup: one BoneMatrices array for every skinned mesh on this
+                // instance. Without this, fpsPistol's 35 meshes each upload 100 slots and the
+                // strip-era skin path treated them as independent (and blew CPU/GPU bone work).
+                var sharedMatrices = new Matrix4[100];
+                for (int i = 0; i < 100; i++) sharedMatrices[i] = Matrix4.Identity;
+                ApplyBoneNodesRecursive(instance.RootNode, boneNodes, sharedMatrices);
                 FixSkeletalModelRoots(instance.RootNode, instance.RootNode);
             }
             instance.Meshes.AddRange(prototype.Meshes);
             instance.Materials.AddRange(prototype.Materials);
             instance.LoadedTextures.AddRange(prototype.LoadedTextures);
             instance.Animations.AddRange(prototype.Animations);
+            instance.RestBindPoses = prototype.RestBindPoses;
             return instance;
         }
 
         private static GraphNode CloneGraphNodeHierarchy(GraphNode source)
         {
+            // Armature LocalRotation getter multiplies Offset — copy the raw animation local
+            // into a non-armature clone so rest pose survives LinkBoneNodes.
+            Matrix4 srcRot = source.IsArmatureNode
+                ? source.GetAnimationLocalRotation()
+                : source.LocalRotation;
+
             var node = new GraphNode
             {
                 Name = source.Name,
                 LocalPosition = source.LocalPosition,
-                LocalRotation = source.LocalRotation,
                 LocalScale = source.LocalScale,
                 RenderKind = source.RenderKind,
                 UseODO = source.UseODO,
@@ -2006,6 +2017,7 @@ namespace Virtual3D.Core
                 Friction = source.Friction,
                 Restitution = source.Restitution
             };
+            node.SetLocalRotationFromAnimation(srcRot);
 
             foreach (var comp in source.Components)
             {
@@ -2036,6 +2048,19 @@ namespace Virtual3D.Core
                         clone.Queue = sk.Queue;
                         break;
                     }
+                    case AnimatorComponent anim:
+                    {
+                        var clone = node.AddComponent<AnimatorComponent>();
+                        clone.Animations.AddRange(anim.Animations);
+                        clone.CurrentAnimation = anim.CurrentAnimation;
+                        clone.CurrentTime = 0f;
+                        // Never let a placement clone auto-play absolute FBX keys — that
+                        // corrupts Assimp rest before ViewModelIdlePlayer captures bind.
+                        clone.IsPlaying = false;
+                        clone.ManualAdvance = true;
+                        clone.PlaybackMode = anim.PlaybackMode;
+                        break;
+                    }
                 }
             }
 
@@ -2045,16 +2070,22 @@ namespace Virtual3D.Core
             return node;
         }
 
-        private static void ApplyBoneNodesRecursive(GraphNode node, Dictionary<int, GraphNode> boneNodes)
+        private static void ApplyBoneNodesRecursive(
+            GraphNode node,
+            Dictionary<int, GraphNode> boneNodes,
+            Matrix4[] sharedMatrices)
         {
             foreach (var comp in node.Components)
             {
                 if (comp is SkeletalMeshComponent sk)
+                {
                     sk.BoneNodes = boneNodes;
+                    sk.BoneMatrices = sharedMatrices;
+                }
             }
 
             foreach (var child in node.Children.OfType<GraphNode>())
-                ApplyBoneNodesRecursive(child, boneNodes);
+                ApplyBoneNodesRecursive(child, boneNodes, sharedMatrices);
         }
 
         private static void FixSkeletalModelRoots(GraphNode node, GraphNode modelRoot)

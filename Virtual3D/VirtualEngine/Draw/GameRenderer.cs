@@ -758,13 +758,13 @@ namespace Virtual3D.Draw
         /// <summary>When false, traditional shadow maps are rebuilt every frame for moving lights/casters.</summary>
         public static bool EnableShadowMapCache { get; set; } = true;
 
-        private static bool _debugBindPoseNoSkinning = true;
+        private static bool _debugBindPoseNoSkinning = false;
 
         /// <summary>
         /// Debug: freeze blend-space and run GPU skin once into rest pose, then reuse that SSBO
         /// (no per-frame skin). Isolates ongoing skin cost. Raw atlas bind verts are NOT used —
         /// Tripo/Assimp rest mesh is crumpled until skinned with bind bone matrices.
-        /// Currently ON for skin-cost verification — set false to restore live animation.
+        /// Leave off so skeletal clips deform the mesh every frame.
         /// </summary>
         public static bool DebugBindPoseNoSkinning
         {
@@ -2398,27 +2398,10 @@ namespace Virtual3D.Draw
                     Profiler.BeginSampleIfCapturing("CPU: WaitGpuSlot");
                     try
                     {
-                        // Wait the slot we reuse. While FSR is live, also wait the *other*
-                        // slot's FSR fence: MainSdr/velocity/depth are single-buffered and FSR
-                        // samples them — RMB / settings UI churn used to let slot N+1 rewrite
-                        // those images while slot N's FSR was still reading (AMD queue hang).
-                        if (EngineSettings.RenderJobsEnabled
-                            && UseOverlappedGameRendering
-                            && !HasSkeletalNodes)
-                        {
-                            int upcoming = UseRustFrameLifecycle
-                                ? FrameIndex
-                                : (int)((_frameCount + 1) % 2);
-                            Rm?.WaitForFrameGpuComplete(upcoming);
-                            rt?.WaitForPostProcessGpuComplete(upcoming);
-                            WaitForFsrSlotIfNeeded(upcoming);
-                            if (FsrFrameGraph.MayTouchFsrGpu(_fsrLifecycle))
-                                WaitForFsrSlotIfNeeded(1 - upcoming);
-                        }
-                        else
-                        {
-                            WaitForAllGpuSlotsComplete();
-                        }
+                        // One scene frame. The color target is the backbuffer; the viewport
+                        // blits a finished copy. Waiting both slots keeps a second in-flight
+                        // cull from being presented on the next blit.
+                        WaitForAllGpuSlotsComplete();
                     }
                     catch (Exception ex)
                     {
@@ -2427,11 +2410,8 @@ namespace Virtual3D.Draw
                     Profiler.EndSampleIfCapturing("CPU: WaitGpuSlot");
                 }
 
-            // Kick the GPU-fence wait for the upcoming frame index in parallel with CPU setup below.
-            // vkWaitForFences is thread-safe, but vkResetFences is not — RenderECS resets the same
-            // fences, so ExecuteRenderPipeline must await this task before recording starts.
-            // For C# frame lifecycle, next FrameIndex = (_frameCount+1) % 2.
-            // With UseRustFrameLifecycle, FrameIndex is already set by Rust before HostRender runs.
+            // GPU fences were waited above. RenderECS resets the same fences, so this
+            // pre-wait stays on the single scene slot.
             if (Rm != null)
                 Rm.SignalRasterFinishedSemaphore = !SkipRaytracePass && !GameManager.CineExportInProgress;
             bool waitPostProcessFence = !SkipRaytracePass;
@@ -2439,9 +2419,7 @@ namespace Virtual3D.Draw
             // fences stuck behind SceneView FrameSync, and RenderIsolated.Wait() joined it.
             if (!UseOverlappedGameRendering && !SkipRaytracePass && !GameManager.CineExportInProgress)
             {
-                int preWaitIdx = UseRustFrameLifecycle
-                    ? FrameIndex
-                    : (int)((_frameCount + 1) % 2);
+                int preWaitIdx = 0;
                 var rm  = Rm;
                 var rtm = rt;
                 var fsrWait = Upscaling == UpScalingType.FSR3 ? _currentUpscaler as FSR3Upscaler : null;
@@ -2504,11 +2482,13 @@ namespace Virtual3D.Draw
             if (!UseRustFrameLifecycle)
             {
                 _frameCount++;
-                // Embedded previews must not flip the shared static FrameIndex — SceneView's
-                // FrameSync slots / PP waits / temporal god-ray history all key off it.
+                // One scene slot. Previews leave FrameIndex alone so they do not steal it.
+                // The finished image is blitted for the viewport; there is no second frame.
                 if (!SkipRaytracePass)
-                    FrameIndex = (int)(_frameCount % 2);
+                    FrameIndex = 0;
             }
+            else if (!SkipRaytracePass)
+                FrameIndex = 0;
 
             Current = this;
             VulkanRTManager.Current = rt;

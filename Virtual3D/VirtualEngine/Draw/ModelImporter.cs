@@ -70,6 +70,13 @@ namespace Virtual3D.Draw
         public List<AnimationClip> Animations { get; } = new List<AnimationClip>();
         public Skeleton? Skeleton { get; set; }
 
+        /// <summary>
+        /// Assimp rest locals captured in <see cref="PostLoadSetup"/> before armature marking.
+        /// Used by viewmodel idle-delta so bind is never taken from a live animated instance.
+        /// </summary>
+        public Dictionary<string, BonePose> RestBindPoses { get; set; } =
+            new Dictionary<string, BonePose>(StringComparer.OrdinalIgnoreCase);
+
         /// <summary>Per-slot texture resolve results for the post-import report.</summary>
         public List<TextureImportRecord> TextureImportLog { get; } = new List<TextureImportRecord>();
 
@@ -140,7 +147,12 @@ namespace Virtual3D.Draw
 
         private static void ConfigureAssimpForFastImport(AssimpContext context)
         {
-            // Speed: skip FBX pivot channel explosion, unused camera/light nodes, unreferenced mats.
+            // Collapse FBX pivot chains into one node per bone (Blender / Maya exports).
+            // AssimpNet 5.0-beta1 (assimp issue #6114): with PreservePivots=false the node
+            // hierarchy collapses, but animation channels can stay in pivot-local space.
+            // ConvertAnimation merges *_$AssimpFbx$_* tracks by NormalizeBoneName, and
+            // PostLoadSetup retargets FPS_Arms_Rig clips so frame 0 matches the imported
+            // node bind (the hold pose from Blender's Pose_PistolReady / rest export).
             context.SetConfig(new Assimp.Configs.FBXPreservePivotsConfig(false));
             context.SetConfig(new Assimp.Configs.FBXImportCamerasConfig(false));
             context.SetConfig(new Assimp.Configs.FBXImportLightsConfig(false));
@@ -713,10 +725,16 @@ namespace Virtual3D.Draw
             if (model.RootNode == null) return;
 
             // Collapse Assimp FBX pivot channel names onto skeleton bones (also fixes older .lfm caches).
+            // Read graph binds BEFORE LinkBoneNodes marks armatures: LocalRotation then returns
+            // OffsetRotationMatrix, which is still identity, not the imported bone rotation.
             if (model.Skeleton != null && model.Animations.Count > 0)
             {
                 for (int i = 0; i < model.Animations.Count; i++)
                     model.Animations[i] = AnimationBlender.RemapClipToSkeleton(model.Animations[i], model.Skeleton);
+
+                // FPS_Arms_Rig: Blender action keys (Pose_PistolReady space) do not match the
+                // imported node locals. RlFpsController plays those clips as deltas on the
+                // captured hold — do not bake a retarget into the shared clip cache here.
             }
 
             // 1. Add Animator if we have animations
@@ -732,6 +750,11 @@ namespace Virtual3D.Draw
             // 2. Shared Bone Nodes and Matrices for the whole model
             if (model.Skeleton != null)
             {
+                // Capture Assimp rest BEFORE LinkBoneNodes marks IsArmatureNode — after that,
+                // LocalRotation multiplies Offset and bind capture for idle-delta can be wrong.
+                if (model.RestBindPoses.Count == 0)
+                    CaptureRestBindPoses(model);
+
                 var sharedBoneNodes = new Dictionary<int, GraphNode>();
                 var sharedMatrices = new Matrix4[100];
                 for (int i = 0; i < 100; i++) sharedMatrices[i] = Matrix4.Identity;
@@ -753,6 +776,26 @@ namespace Virtual3D.Draw
                     }
                 }
             }
+        }
+
+        static void CaptureRestBindPoses(ImportedModel model)
+        {
+            if (model.RootNode == null || model.Skeleton == null)
+                return;
+
+            var allNodes = GetAllNodes(model.RootNode);
+            var poses = new Dictionary<string, BonePose>(StringComparer.OrdinalIgnoreCase);
+            foreach (var bone in model.Skeleton.Bones)
+            {
+                string key = NormalizeBoneName(bone.Name);
+                if (string.IsNullOrEmpty(key) || poses.ContainsKey(key))
+                    continue;
+                var node = FindNodeFuzzy(allNodes, bone.Name);
+                if (node == null)
+                    continue;
+                poses[key] = BonePose.FromNode(node);
+            }
+            model.RestBindPoses = poses;
         }
 
         private static AnimationClip ConvertAnimation(Animation aiAnim)
@@ -1421,6 +1464,18 @@ namespace Virtual3D.Draw
             }
 
             return null;
+        }
+
+        static bool HierarchyContains(GraphNode node, string name)
+        {
+            if (string.Equals(node.Name, name, StringComparison.OrdinalIgnoreCase))
+                return true;
+            foreach (var child in node.Children)
+            {
+                if (child is GraphNode graph && HierarchyContains(graph, name))
+                    return true;
+            }
+            return false;
         }
 
         public static List<GraphNode> GetAllNodes(GraphNode root)

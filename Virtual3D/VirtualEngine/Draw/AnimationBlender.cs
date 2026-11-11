@@ -141,6 +141,60 @@ namespace Virtual3D.Draw
             return clip;
         }
 
+        /// <summary>
+        /// Rest pose stored in a clip: the first key of each channel.
+        /// Bones with no key of a given channel keep <paramref name="meshGraphBind"/>.
+        /// </summary>
+        public static Dictionary<string, BonePose> BindPoseFromFirstKeys(
+            AnimationClip clip,
+            IReadOnlyDictionary<string, BonePose> meshGraphBind)
+        {
+            var source = new Dictionary<string, BonePose>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kvp in clip.Channels)
+            {
+                if (!meshGraphBind.TryGetValue(kvp.Key, out var mesh))
+                    continue;
+                var channel = kvp.Value;
+                source[kvp.Key] = new BonePose
+                {
+                    Position = channel.PositionKeys.Count > 0 ? channel.PositionKeys[0].Value : mesh.Position,
+                    Rotation = channel.RotationKeys.Count > 0 ? channel.RotationKeys[0].Value : mesh.Rotation,
+                    Scale = channel.ScalingKeys.Count > 0 ? channel.ScalingKeys[0].Value : mesh.Scale
+                };
+            }
+            return source;
+        }
+
+        /// <summary>
+        /// Shift translation keys so the clip's first frame matches the imported node position.
+        /// Later keys keep their delta from that first frame.
+        /// </summary>
+        public static void RetargetClipTranslationsToMesh(
+            AnimationClip clip,
+            IReadOnlyDictionary<string, BonePose> meshGraphBind,
+            IReadOnlyDictionary<string, BonePose> sourceBind)
+        {
+            foreach (var kvp in clip.Channels)
+            {
+                if (!meshGraphBind.TryGetValue(kvp.Key, out var meshPose))
+                    continue;
+                if (!sourceBind.TryGetValue(kvp.Key, out var sourcePose))
+                    continue;
+
+                Vector3 delta = sourcePose.Position - meshPose.Position;
+                if (delta.LengthSquared < 1e-8f)
+                    continue;
+
+                var keys = kvp.Value.PositionKeys;
+                for (int i = 0; i < keys.Count; i++)
+                {
+                    var key = keys[i];
+                    key.Value -= delta;
+                    keys[i] = key;
+                }
+            }
+        }
+
         private static bool RotationsNearEqual(Quaternion a, Quaternion b)
         {
             float dot = Math.Abs(a.X * b.X + a.Y * b.Y + a.Z * b.Z + a.W * b.W);

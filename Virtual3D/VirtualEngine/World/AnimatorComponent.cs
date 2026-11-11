@@ -37,6 +37,12 @@ namespace Virtual3D.World
         [Category("Animation")]
         public AnimationPlaybackMode PlaybackMode { get; set; } = AnimationPlaybackMode.Loop;
 
+        /// <summary>
+        /// When set, <see cref="OnUpdate"/> does not advance time. The owner samples via <see cref="Advance"/>.
+        /// </summary>
+        [Browsable(false)]
+        public bool ManualAdvance { get; set; }
+
         private Dictionary<string, GraphNode> _nodeCache = new Dictionary<string, GraphNode>();
 
         public void PlayAnimation(string name)
@@ -93,6 +99,13 @@ namespace Virtual3D.World
 
         public override void OnUpdate(float dt)
         {
+            if (ManualAdvance) return;
+            Advance(dt);
+        }
+
+        /// <summary>Advance and sample the current clip. Used by <see cref="OnUpdate"/> and by owners that clock the clip themselves.</summary>
+        public void Advance(float dt)
+        {
             if (!IsPlaying || string.IsNullOrEmpty(CurrentAnimation)) return;
 
             var clip = FindClip(CurrentAnimation);
@@ -118,8 +131,22 @@ namespace Virtual3D.World
 
         public AnimationClip? FindClip(string? name)
         {
-            if (string.IsNullOrEmpty(name)) return null;
-            return Animations.Find(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (string.IsNullOrEmpty(name) || Animations.Count == 0) return null;
+
+            var exact = Animations.Find(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (exact != null) return exact;
+
+            string tail = name;
+            int bar = name.LastIndexOf('|');
+            int colon = name.LastIndexOf(':');
+            int cut = Math.Max(bar, colon);
+            if (cut >= 0 && cut + 1 < name.Length)
+                tail = name[(cut + 1)..];
+
+            return Animations.Find(a =>
+                string.Equals(a.Name, tail, StringComparison.OrdinalIgnoreCase)
+                || a.Name.EndsWith("|" + tail, StringComparison.OrdinalIgnoreCase)
+                || a.Name.EndsWith(":" + tail, StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>Add or replace a clip by name.</summary>

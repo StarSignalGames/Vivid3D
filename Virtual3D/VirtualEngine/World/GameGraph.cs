@@ -579,6 +579,9 @@ namespace Virtual3D.World
                 if (value)
                 {
                     StructureVersion++;
+                    // Roots.Add / Roots.Clear + AddRoot skip AddChild, so the light registry would otherwise
+                    // keep pointing at the previous load's GameLight3D instances (e.g. after Play→Stop restore).
+                    BumpLightStructure();
                     // Reparent / add-remove / visibility structure — drop cached IsEffectivelyVisible.
                     InvalidateEffectiveVisibilityCache();
                 }
@@ -1805,6 +1808,16 @@ namespace Virtual3D.World
     public void StopForSceneChange()
     {
         TearDownPlaySession(restoreSavedState: false);
+    }
+
+    /// <summary>
+    /// Stop before the editor reloads this graph from its play-start snapshot. Skips RestoreState and the
+    /// world-transform pass over every root (seconds on scenes with thousands of runtime quads), because
+    /// the reload discards these nodes anyway.
+    /// </summary>
+    public void StopForSceneReload()
+    {
+        TearDownPlaySession(restoreSavedState: false, fast: true);
     }
 
     /// <summary>

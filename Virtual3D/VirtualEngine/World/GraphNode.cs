@@ -916,14 +916,20 @@ namespace Virtual3D.World
         [Browsable(false)]
         public Matrix4 LocalRotation 
         { 
-            get => IsArmatureNode ? OffsetRotationMatrix : _localRotation; 
+            // Armature LocalMatrix is _localRotation * Offset. Animation writes _localRotation
+            // (Offset stays identity after import). Serializing Offset alone saved Identity and
+            // play-stop left the animated locals in place — gun out of the hand.
+            get => IsArmatureNode ? (_localRotation * OffsetRotationMatrix) : _localRotation; 
             set 
             { 
                 if (IsArmatureNode)
                 {
-                    if (OffsetRotationMatrix != value)
+                    // Keep the product in _localRotation and clear Offset so restore / property
+                    // edits match what LocalMatrix and SetLocalRotationFromAnimation use.
+                    if (_localRotation != value || OffsetRotationMatrix != Matrix4.Identity)
                     {
-                        OffsetRotationMatrix = value;
+                        _localRotation = value;
+                        OffsetRotationMatrix = Matrix4.Identity;
                         MarkTransformDirty();
                         _eulerRotation = ExtractEulerAngles(value);
                     }
@@ -957,7 +963,8 @@ namespace Virtual3D.World
                     Matrix4 newRot = Matrix4.CreateRotationX(pitch) * Matrix4.CreateRotationY(yaw) * Matrix4.CreateRotationZ(roll);
                     if (IsArmatureNode)
                     {
-                        OffsetRotationMatrix = newRot;
+                        _localRotation = newRot;
+                        OffsetRotationMatrix = Matrix4.Identity;
                     }
                     else
                     {
@@ -1031,6 +1038,9 @@ namespace Virtual3D.World
                 }
             }
         }
+
+        /// <summary>Raw <c>_localRotation</c> without multiplying <see cref="OffsetRotationMatrix"/>.</summary>
+        public Matrix4 GetAnimationLocalRotation() => _localRotation;
 
         private string _logicGraphPath = "";
 

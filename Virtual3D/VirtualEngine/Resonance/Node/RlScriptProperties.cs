@@ -429,6 +429,32 @@ public sealed class RlScriptProperties
         return false;
     }
 
+    /// <summary>
+    /// A saved "" is the schema default, not an authored clear, when the script
+    /// field was declared with a string. Put that initializer back so the next save keeps it.
+    /// </summary>
+    public bool RestoreBlankStringsFromInstance(RlObject? instance)
+    {
+        if (instance == null) return false;
+        bool restored = false;
+        foreach (var field in _schema)
+        {
+            if (field.Kind != RlExposedKind.String)
+                continue;
+            var saved = _values.TryGetValue(field.Name, out var val) ? val?.ToString() ?? "" : "";
+            if (!string.IsNullOrEmpty(saved))
+                continue;
+            if (!instance.Fields.TryGetValue(field.Name, out var rv) || rv.Kind != RlValueKind.String)
+                continue;
+            var live = rv.AsString();
+            if (string.IsNullOrEmpty(live))
+                continue;
+            _values[field.Name] = live;
+            restored = true;
+        }
+        return restored;
+    }
+
     /// <summary>Push mirrored editor values into the live RL instance (and wire node-ref proxies).</summary>
     public void PushToInstance(RlObject? instance, GameGraph? graph)
     {

@@ -124,9 +124,13 @@ namespace Virtual3D.Draw.VSM
             // A new mesh or a removed caster rebuilds the window. A static door
             // slide only moves the model, so it takes the same dirty pages as a
             // dynamic caster. Folding that into staticChanged wiped every page.
+            // The quantized hash flips when a still matrix sits on a 1 mm bucket
+            // edge, and that rebuilt all 256 pages every frame with the camera
+            // held still. A pose counts only when it has left the last accepted
+            // pose by a real amount.
             bool staticChanged = staticGeom != _staticGeomHash;
-            bool staticPoseMoved = !staticChanged && staticHash != _staticHash;
-            bool dynamicMoved = dynamicHash != _dynamicHash;
+            bool staticPoseMoved = !staticChanged && PoseDrifted(sceneObjects, dynamic: false);
+            bool dynamicMoved = PoseDrifted(sceneObjects, dynamic: true);
             EnsureGpu();
             _activeScratch.Clear();
             var active = _activeScratch;
@@ -497,6 +501,56 @@ namespace Virtual3D.Draw.VSM
                     return true;
             }
             return false;
+        }
+
+        /// <summary>
+        /// True when a caster of this class has left the pose stored at the last
+        /// page draw. Still-scene float noise stays under the threshold, so a
+        /// held camera does not redraw the atlas.
+        /// </summary>
+        private bool PoseDrifted(IReadOnlyList<VSMSceneObject> objects, bool dynamic)
+        {
+            List<VSMInstanceGpu> prev = dynamic ? _prevDynamic : _prevStatic;
+            int n = 0;
+            for (int i = 0; i < objects.Count; i++)
+            {
+                if (objects[i].IsDynamic == dynamic)
+                    n++;
+            }
+            if (n != prev.Count)
+                return true;
+            int p = 0;
+            for (int i = 0; i < objects.Count; i++)
+            {
+                if (objects[i].IsDynamic != dynamic)
+                    continue;
+                if (PoseLeft(objects[i], prev[p]))
+                    return true;
+                p++;
+            }
+            return false;
+        }
+
+        private static bool PoseLeft(in VSMSceneObject now, in VSMInstanceGpu prev)
+        {
+            const float translation = 0.02f;
+            const float basis = 0.02f;
+            if (MathF.Abs(now.BoundsMin.X - prev.BoundsMin.X) > translation
+                || MathF.Abs(now.BoundsMin.Y - prev.BoundsMin.Y) > translation
+                || MathF.Abs(now.BoundsMin.Z - prev.BoundsMin.Z) > translation
+                || MathF.Abs(now.BoundsMax.X - prev.BoundsMax.X) > translation
+                || MathF.Abs(now.BoundsMax.Y - prev.BoundsMax.Y) > translation
+                || MathF.Abs(now.BoundsMax.Z - prev.BoundsMax.Z) > translation)
+                return true;
+            Matrix4 m = now.Model;
+            Matrix4 b = prev.Model;
+            if (MathF.Abs(m.M41 - b.M41) > translation
+                || MathF.Abs(m.M42 - b.M42) > translation
+                || MathF.Abs(m.M43 - b.M43) > translation)
+                return true;
+            return MathF.Abs(m.M11 - b.M11) > basis || MathF.Abs(m.M12 - b.M12) > basis || MathF.Abs(m.M13 - b.M13) > basis
+                || MathF.Abs(m.M21 - b.M21) > basis || MathF.Abs(m.M22 - b.M22) > basis || MathF.Abs(m.M23 - b.M23) > basis
+                || MathF.Abs(m.M31 - b.M31) > basis || MathF.Abs(m.M32 - b.M32) > basis || MathF.Abs(m.M33 - b.M33) > basis;
         }
 
         private static bool SameCaster(in VSMInstanceGpu a, in VSMInstanceGpu b)

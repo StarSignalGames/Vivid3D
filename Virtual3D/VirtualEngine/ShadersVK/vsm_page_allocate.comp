@@ -76,10 +76,10 @@ shared uint sNeedAlloc[256];
 shared uint sNeedStatic[256];
 shared uint sNeedDynamic[256];
 
-bool OverlapsLightPlane(vec3 bmin, vec3 bmax, VSMRequest req) {
+void LightBounds(vec3 bmin, vec3 bmax, out float rMin, out float rMax, out float uMin, out float uMax) {
     vec3 right = push.right.xyz;
     vec3 upv = push.up.xyz;
-    float rMin = 1e20, rMax = -1e20, uMin = 1e20, uMax = -1e20;
+    rMin = 1e20; rMax = -1e20; uMin = 1e20; uMax = -1e20;
     for (int i = 0; i < 8; i++) {
         vec3 p = vec3(
             (i & 1) != 0 ? bmax.x : bmin.x,
@@ -90,12 +90,54 @@ bool OverlapsLightPlane(vec3 bmin, vec3 bmax, VSMRequest req) {
         rMin = min(rMin, pr); rMax = max(rMax, pr);
         uMin = min(uMin, pu); uMax = max(uMax, pu);
     }
-    float margin = req.pageWorld;
+}
+
+float PageMargin() {
+    return max(requests[0].pageWorld, 1e-4) * (4.0 / 128.0);
+}
+
+bool OverlapsRect(float rMin, float rMax, float uMin, float uMax, VSMRequest req, float margin) {
     float loR = req.centerR - req.halfExtent - margin;
     float hiR = req.centerR + req.halfExtent + margin;
     float loU = req.centerU - req.halfExtent - margin;
     float hiU = req.centerU + req.halfExtent + margin;
     return rMax >= loR && rMin <= hiR && uMax >= loU && uMin <= hiU;
+}
+
+bool FinerLevelOwns(VSMRequest req, float rMin, float rMax, float uMin, float uMax, float margin) {
+    if (req.level == 0u)
+        return false;
+    float pw = req.pageWorld;
+    float ir0 = max(rMin - margin, float(req.worldX) * pw);
+    float ir1 = min(rMax + margin, float(req.worldX) * pw + pw);
+    float iu0 = max(uMin - margin, float(req.worldY) * pw);
+    float iu1 = min(uMax + margin, float(req.worldY) * pw + pw);
+    if (ir0 > ir1 || iu0 > iu1)
+        return false;
+    for (uint level = 0u; level < req.level; ++level) {
+        VSMRequest origin = requests[level * 64u];
+        float fw = origin.pageWorld;
+        if (fw <= 0.0)
+            continue;
+        float fr0 = float(origin.worldX) * fw;
+        float fu0 = float(origin.worldY) * fw;
+        float fr1 = fr0 + 8.0 * fw;
+        float fu1 = fu0 + 8.0 * fw;
+        if (ir0 >= fr0 && ir1 <= fr1 - 1e-3 && iu0 >= fu0 && iu1 <= fu1 - 1e-3)
+            return true;
+    }
+    return false;
+}
+
+bool OverlapsLightPlane(vec3 bmin, vec3 bmax, VSMRequest req) {
+    float rMin, rMax, uMin, uMax;
+    LightBounds(bmin, bmax, rMin, rMax, uMin, uMax);
+    float margin = PageMargin();
+    if (!OverlapsRect(rMin, rMax, uMin, uMax, req, margin))
+        return false;
+    // Same rule as the draw cull: a volume already inside a finer window does
+    // not dirty the coarser page. Sampling never reads that page there.
+    return !FinerLevelOwns(req, rMin, rMax, uMin, uMax, margin);
 }
 
 bool Overlaps(VSMInstance inst, VSMRequest req) {

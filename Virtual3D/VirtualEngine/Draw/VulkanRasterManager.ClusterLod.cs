@@ -1478,33 +1478,9 @@ namespace Virtual3D.Draw
                 return;
             if (_clusterLodSets[frame].Handle == default)
                 return;
+            // Unarmed claim still dispatched over the BVH list and merged it again.
             if (!_clusterClaimArmed)
-            {
-                WriteFluxWins(frame, 0);
-                var b9 = new DescriptorBufferInfo { Buffer = ((GPUBufferVK)_clusterHwIndirectBuffers[frame]!).Inner.Buffer, Offset = 0, Range = ClusterHwIndirectBytes };
-                var b10 = new DescriptorBufferInfo { Buffer = ((GPUBufferVK)_bvhIndirectBuffers[frame]!).Inner.Buffer, Offset = 0, Range = Vk.WholeSize };
-                var infos = stackalloc DescriptorBufferInfo[2] { b9, b10 };
-                var writes = stackalloc WriteDescriptorSet[2];
-                writes[0] = new WriteDescriptorSet
-                {
-                    SType = StructureType.WriteDescriptorSet,
-                    DstSet = _clusterLodSets[frame],
-                    DstBinding = 9,
-                    DescriptorCount = 1,
-                    DescriptorType = DescriptorType.StorageBuffer,
-                    PBufferInfo = &infos[0]
-                };
-                writes[1] = new WriteDescriptorSet
-                {
-                    SType = StructureType.WriteDescriptorSet,
-                    DstSet = _clusterLodSets[frame],
-                    DstBinding = 10,
-                    DescriptorCount = 1,
-                    DescriptorType = DescriptorType.StorageBuffer,
-                    PBufferInfo = &infos[1]
-                };
-                UpdateDeferredDescriptorSet(_clusterLodSets[frame], new ReadOnlySpan<WriteDescriptorSet>(writes, 2));
-            }
+                return;
 
             var seeWins = stackalloc BufferMemoryBarrier[2];
             seeWins[0] = new BufferMemoryBarrier

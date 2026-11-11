@@ -271,12 +271,11 @@ namespace Virtual3D.Draw
         public VulkanBuffer ScratchBuffer;
         public int CurrentBufferIndex = 0;
         /// <summary>
-        /// Frame index on which the raster graphics CB recorded GPU skinning into
-        /// <see cref="CurrentBuffer"/>. RT must not ping-pong again that frame — vis and
-        /// rain height already captured this address, and rewriting the skinning
-        /// descriptor set would make the recorded raster dispatch write the other slot.
+        /// <see cref="GameRenderer.FrameCount"/> when raster GPU skinning last wrote
+        /// <see cref="CurrentBuffer"/>. Do not use <see cref="GameRenderer.FrameIndex"/> —
+        /// single-buffer rendering keeps that at 0, which froze skin after the first pass.
         /// </summary>
-        public int LastRasterSkinFrame = -1;
+        public long LastRasterSkinFrame = -1;
         /// <summary>
         /// When <see cref="GameRenderer.DebugBindPoseNoSkinning"/> is on, skin once into
         /// <see cref="CurrentBuffer"/> then skip further dispatches until invalidated.

@@ -218,7 +218,7 @@ namespace VirtualEditor.UI
                 {
                     OnOpenStateMachine?.Invoke(item.Path);
                 }
-                else if (ext == ".cs")
+                else if (IsScriptExtension(ext))
                 {
                     ICodeEditorWindow.OpenFile(item.Path, OwnerUI);
                 }
@@ -954,7 +954,7 @@ namespace VirtualEditor.UI
                                     bool isImage = ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga";
                                     if (isImage && !_showImages) continue;
                                     if ((ext == ".fbx" || ext == ".obj" || ext == ".v3d") && !_showModels) continue;
-                                    if (ext == ".cs" && !_showScripts) continue;
+                                    if (IsScriptExtension(ext) && !_showScripts) continue;
 
                                     var item = new ContentItem { Name = fileName, Path = file, IsFolder = false };
                                     if (isImage) item.Thumbnail = GetOrCreateThumbnail(file);
@@ -986,7 +986,7 @@ namespace VirtualEditor.UI
                                     bool isImage = ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga";
                                     if (isImage && !_showImages) continue;
                                     if ((ext == ".fbx" || ext == ".obj" || ext == ".v3d") && !_showModels) continue;
-                                    if (ext == ".cs" && !_showScripts) continue;
+                                    if (IsScriptExtension(ext) && !_showScripts) continue;
 
                                 var item = new ContentItem { Name = fileName, Path = file, IsFolder = false };
                                 if (isImage) item.Thumbnail = GetOrCreateThumbnail(file);
@@ -1188,9 +1188,13 @@ namespace VirtualEditor.UI
             }
         }
 
+        private static bool IsScriptExtension(string ext) =>
+            ext is ".cs" or ".rl" or ".mod" or ".editormod";
+
         private static bool IsBrowserListedFile(string filePath, string ext) =>
             ContentBrowserFileTypes.IsListed(filePath)
-            || ext == ".cs" || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga"
+            || IsScriptExtension(ext)
+            || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga"
             || ext == ".mp3" || ext == ".wav" || ext == ".pfx" || ext == ".event" || ext == ".conv"
             || ext == ".ui" || ext == ".obj" || ext == ".cine" || ext == ".fbx" || ext == ".v3d" || ext == ".scene"
             || ext == ".node" || ext == ".pk3" || ext == ".ttf" || ext == ".otf" || ext == ".hdr"
@@ -1211,6 +1215,8 @@ namespace VirtualEditor.UI
             if (ParticleFXNode.IsParticleFxPath(path))
                 item.IconColor = new Vector4(0.35f, 0.85f, 0.95f, 1.0f); // Cyan for 3D particle FX
             else if (ext == ".cs") item.IconColor = new Vector4(0.2f, 0.6f, 0.2f, 1.0f); // Green for scripts
+            else if (ext == ".rl" || ext == ".mod" || ext == ".editormod")
+                item.IconColor = new Vector4(0.45f, 0.55f, 0.95f, 1.0f); // Blue for Resonance scripts
             else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga") item.IconColor = new Vector4(0.6f, 0.2f, 0.6f, 1.0f); // Purple for images
             else if (ext == ".mp3" || ext == ".wav") item.IconColor = new Vector4(0.2f, 0.4f, 0.8f, 1.0f); // Blue for audio
             else if (ext == ".mp4" || ext == ".mov" || ext == ".webm" || ext == ".mkv" || ext == ".avi" || ext == ".m4v" || ext == ".wmv")
@@ -1254,7 +1260,7 @@ namespace VirtualEditor.UI
 
             dropdown.Items.Add((_showImages ? "[x] " : "[ ] ") + Loc.T("Images"));
             dropdown.Items.Add((_showModels ? "[x] " : "[ ] ") + Loc.T("3D Models"));
-            dropdown.Items.Add((_showScripts ? "[x] " : "[ ] ") + Loc.T("CS Scripts"));
+            dropdown.Items.Add((_showScripts ? "[x] " : "[ ] ") + Loc.T("Scripts"));
 
             dropdown.OnItemSelected = (idx) =>
             {

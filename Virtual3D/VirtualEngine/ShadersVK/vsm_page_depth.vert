@@ -79,10 +79,13 @@ void main() {
         return;
     }
 
+    // One instanced draw per caster. gl_InstanceIndex is the page-id slot
+    // (firstInstance + instance), not the page itself.
     VSMDrawRef r = refs[gl_DrawIDARB];
+    uint pageIndex = refs[gl_InstanceIndex].pageIndex;
     VSMInstance inst = instances[r.instanceSlot];
-    VSMPage page = pages[r.pageIndex];
-    VSMRequest req = requests[r.pageIndex];
+    VSMPage page = pages[pageIndex];
+    VSMRequest req = requests[pageIndex];
     VertexBuffer verts = VertexBuffer(inst.vertexAddress);
     vec3 world = (inst.model * vec4(verts[gl_VertexIndex].pos, 1.0)).xyz;
 

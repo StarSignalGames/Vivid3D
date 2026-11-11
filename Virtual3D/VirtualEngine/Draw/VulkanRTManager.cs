@@ -569,6 +569,7 @@ namespace Virtual3D.Draw
         private bool _rtPostReloadSawBlasWork;
         private const int PostReloadHoldMinAgeFrames = 20;
         private const int PostReloadHoldIdleStreakRequired = 10;
+        private System.Diagnostics.Stopwatch? _postReloadHoldClock;
         public const int DefaultRtQualitySettleFrames = 16;
         private readonly Frustum _rtTlasFrustum = new();
 
@@ -5797,7 +5798,7 @@ namespace Virtual3D.Draw
                     // height baked that address). A second ping-pong here clobbers the skinning
                     // descriptor set so the raster dispatch writes the other slot, and rain reads
                     // the bind-pose seed.
-                    if (inst.LastRasterSkinFrame == frameIdx)
+                    if (inst.LastRasterSkinFrame == GameRenderer.FrameCount)
                         continue;
                     
                     // Toggle Buffer (Only once per component)
@@ -5850,7 +5851,7 @@ namespace Virtual3D.Draw
                         if (!processed.Add(sk)) continue;
                         if (!_skeletalInstanceCache.TryGetValue(sk, out var inst) || inst.PickReadbackBuffer == null)
                             continue;
-                        if (inst.LastRasterSkinFrame == frameIdx)
+                        if (inst.LastRasterSkinFrame == GameRenderer.FrameCount)
                             continue;
 
                         var mesh = sk.Mesh!;
@@ -6021,7 +6022,8 @@ namespace Virtual3D.Draw
         public int LastRasterSkinInstanceCount { get; private set; }
         /// <summary>How many times raster skinning was entered this frame (must stay ≤1).</summary>
         public int LastRasterSkinPassCount { get; private set; }
-        private int _rasterSkinPassFrame = -1;
+        /// <summary>Last <see cref="GameRenderer.FrameCount"/> that ran a raster skin pass (not FrameIndex).</summary>
+        private long _rasterSkinPassFrame = -1;
 
         /// <summary>
         /// GPU skinning for raster-only skeletal meshes. Recorded on the async compute queue so the
@@ -6044,9 +6046,12 @@ namespace Virtual3D.Draw
             if (_skinningPipeline.Handle == 0) { EngineDiagnostics.PrintEditor("[VulkanRT] _skinningPipeline.Handle == 0"); return; }
             if (_boneBuffer == null) { EngineDiagnostics.PrintEditor("[VulkanRT] _boneBuffer == null"); return; }
 
-            if (_rasterSkinPassFrame != frameIdx)
+            // FrameIndex stays 0 with the single scene slot — use FrameCount or skin
+            // never runs again after the first pass (constant "already skinned" spam).
+            long skinFrame = GameRenderer.FrameCount;
+            if (_rasterSkinPassFrame != skinFrame)
             {
-                _rasterSkinPassFrame = frameIdx;
+                _rasterSkinPassFrame = skinFrame;
                 LastRasterSkinPassCount = 0;
                 LastRasterSkinVertexCount = 0;
                 LastRasterSkinInstanceCount = 0;
@@ -6054,10 +6059,7 @@ namespace Virtual3D.Draw
             LastRasterSkinPassCount++;
             // Early-shadow CB + main CB must not both ping-pong/skin the same frame.
             if (LastRasterSkinPassCount > 1)
-            {
-                EngineDiagnostics.PrintEditor("[VulkanRT] Raster skeletal skin skipped (already skinned this frame).");
                 return;
-            }
 
             _skinningSetIndex = 0;
             var processed = new HashSet<SkeletalMeshComponent>();
@@ -6065,6 +6067,7 @@ namespace Virtual3D.Draw
             int vertTotal = 0;
             int instTotal = 0;
             bool freezeBind = GameRenderer.DebugBindPoseNoSkinning;
+            int descFrame = Math.Max(0, frameIdx);
 
             for (int i = 0; i < registry.EntityCount; i++)
             {
@@ -6080,28 +6083,21 @@ namespace Virtual3D.Draw
                 // without a second animation evaluate — BoneMatrices are already filled.
 
                 var sk = renderable.SkeletalComp;
+                if (!sk.IsEnabled)
+                    continue;
                 if (!processed.Add(sk))
-                {
-                    EngineDiagnostics.PrintEditor("[VulkanRT] Already processed sk");
                     continue;
-                }
                 if (sk.BoneOffset < 0)
-                {
-                    EngineDiagnostics.PrintEditor($"[VulkanRT] BoneOffset < 0: {sk.BoneOffset}");
                     continue;
-                }
                 if (!_skeletalInstanceCache.TryGetValue(sk, out var inst))
-                {
-                    EngineDiagnostics.PrintEditor("[VulkanRT] sk not in _skeletalInstanceCache!");
                     continue;
-                }
 
                 // Debug: after one rest-pose skin, reuse CurrentBuffer (no per-frame dispatch).
                 if (freezeBind && inst.FrozenBindPoseSkinValid)
                     continue;
 
-                // Same frame already skinned (shadow early CB) — do not flip again.
-                if (inst.LastRasterSkinFrame == frameIdx)
+                // Same FrameCount already skinned (shadow early CB) — do not flip again.
+                if (inst.LastRasterSkinFrame == skinFrame)
                     continue;
 
                 inst.CurrentBufferIndex = (inst.CurrentBufferIndex + 1) % 2;
@@ -6115,7 +6111,7 @@ namespace Virtual3D.Draw
                     continue;
                 }
 
-                var ds = _skinningDescriptorSets[frameIdx * SkinningSetsPerFrame + _skinningSetIndex];
+                var ds = _skinningDescriptorSets[descFrame * SkinningSetsPerFrame + _skinningSetIndex];
                 _skinningSetIndex++;
 
                 var bInfoIn = new DescriptorBufferInfo { Buffer = vIn.Buffer, Offset = 0, Range = vIn.Size };
@@ -6134,7 +6130,7 @@ namespace Virtual3D.Draw
                 var push = new SkinningPushConstants { VertexCount = (uint)mesh.Vertices.Length, BoneOffset = (uint)sk.BoneOffset };
                 _ctx.Vk.CmdPushConstants(cmd, _skinningPipelineLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(SkinningPushConstants), &push);
                 _ctx.Vk.CmdDispatch(cmd, (push.VertexCount + 255) / 256, 1, 1);
-                inst.LastRasterSkinFrame = frameIdx;
+                inst.LastRasterSkinFrame = skinFrame;
                 if (freezeBind)
                     inst.FrozenBindPoseSkinValid = true;
                 anySkinned = true;
@@ -6259,8 +6255,8 @@ namespace Virtual3D.Draw
                 }
             }
 
-            if (EnableSkeletalPickGpuReadback)
-                ReadSkeletalPickCacheFromMappedBuffers();
+            // Do not ReadSkeletalPickCacheFromMappedBuffers every RT frame — that walks every
+            // skinned vertex on the CPU. RefreshSkeletalPickCacheForPick is on-demand only.
 
             // Twice: take a completed Full-RT BLAS then immediately submit the next priority build.
             PumpPendingBlas();
@@ -6425,7 +6421,7 @@ namespace Virtual3D.Draw
 
                     // Raster already skinned into CurrentBuffer this frame. Do not ping-pong
                     // again or rewrite the shared skinning descriptor set.
-                    if (inst.LastRasterSkinFrame == frameIdx)
+                    if (inst.LastRasterSkinFrame == GameRenderer.FrameCount)
                         continue;
                     
                     // Toggle Buffer (Only once per component)
@@ -6479,7 +6475,7 @@ namespace Virtual3D.Draw
                         if (!processed.Add(sk)) continue;
                         if (!_skeletalInstanceCache.TryGetValue(sk, out var inst) || inst.PickReadbackBuffer == null)
                             continue;
-                        if (inst.LastRasterSkinFrame == frameIdx)
+                        if (inst.LastRasterSkinFrame == GameRenderer.FrameCount)
                             continue;
 
                         var mesh = sk.Mesh!;
@@ -8492,6 +8488,7 @@ namespace Virtual3D.Draw
 
         private void ArmPostReloadRtHold()
         {
+            _postReloadHoldClock = System.Diagnostics.Stopwatch.StartNew();
             _rtPostReloadHold = true;
             _rtTraceSuspended = true;
             _rtSuspendedByFenceTimeout = false;
@@ -8590,6 +8587,7 @@ namespace Virtual3D.Draw
             RtFailureIsBuilding = false;
             _rtFailureLogged = null;
             RequestRtQualitySettle(8);
+            EngineDiagnostics.PrintEditor($"[StopPlayTiming] RT post-reload hold released after {_postReloadHoldClock?.ElapsedMilliseconds ?? -1} ms (frames={_rtPostReloadHoldAge}, sawBlasWork={_rtPostReloadSawBlasWork})");
             EngineDiagnostics.PrintEditor("[VulkanRT] Post-reload RT hold released (BLAS idle streak).");
             // Console trims early lines (~10–20k chars); restate SER here so it isn't lost under texture spam.
             bool useSer = TryDescribeSerRaygen(out string serReason);

@@ -1041,8 +1041,8 @@ namespace Virtual3D.Draw
             BindHalDescriptorSets(cmd, PipelineBindPoint.Compute, _halBvhCullPipeline, 0, 1, &ds);
             Hal(cmd).PushConstants(_halBvhCullPipeline, Virtual3D.Graphics.ShaderStage.Compute, 0, (uint)sizeof(GpuBvhCullPushConstants), &push);
 
-            uint groups = ((uint)_bvhSeedCount + (uint)BvhWaveSize - 1u) / (uint)BvhWaveSize;
-            Hal(cmd).Dispatch(groups, 1, 1);
+            // One thread, one list. Wave seeds raced and the surviving set changed with the camera.
+            Hal(cmd).Dispatch(1, 1, 1);
 
             // Barrier before optional sort/merge (compute→compute). Final draw barrier after merge.
             Span<BufferMemoryBarrier> mid = stackalloc BufferMemoryBarrier[3];
@@ -1146,8 +1146,8 @@ namespace Virtual3D.Draw
             uint flags = 0;
             if (GameRenderer.EnableGpuBvhSubpixelReject)
                 flags |= 1u;
-            if (GameRenderer.EnableOcclusionCulling)
-                flags |= 2u;
+            // Bit 1 is the Hi-Z occlusion flag. Left clear: the pyramid test hides small
+            // props from some angles and the vis cache replays that, which flickers.
             if (GameRenderer.MeshletsEnabled && _clusterLodReady)
                 flags |= 4u;
             var parms = new GpuBvhCullParams
@@ -1159,7 +1159,7 @@ namespace Virtual3D.Draw
                 FocalPx = focal,
                 ScreenH = screenH,
                 Flags = flags,
-                BypassHzb = (_bypassHiZFrames > 0 || _minimalToolPreview || !GameRenderer.EnableOcclusionCulling) ? 1u : 0u
+                BypassHzb = 1u
             };
             unsafe
             {
@@ -1173,10 +1173,8 @@ namespace Virtual3D.Draw
             if (!_bvhCullReady || !_bvhUploadedThisFrame || _bvhLeafCount <= 0 || _bvhNodeCount <= 0 || _bvhSeedCount <= 0)
                 return;
 
-            // Settled view: the merged list from the confirming cull is still the draw.
-            ulong visKey = ComputeBvhVisCacheKey(viewProj);
-            bool reused = TryRestoreBvhVisCache(cmd, frameIdx, visKey);
-            if (!reused)
+            // No per-slot replay. Slot 0 and slot 1 were confirming different lists and
+            // the viewport blitted them in turn, so small props flickered with the camera.
             {
                 EnsureCullVisibilityHistoryCapacity(Math.Max(_instanceVertexList.Count, 1024));
                 FlushCullVisibilityHistoryClear(cmd);
@@ -1191,16 +1189,8 @@ namespace Virtual3D.Draw
                     _culledInstanceBuffers[frameIdx]!,
                     recordReadback: true);
 
-                if (GameRenderer.EnableGpuBvhMaterialSort && _bvhSortReady)
-                    DispatchGpuBvhMaterialSort(cmd, frameIdx);
-
-                // Same-mesh leaves → one DrawIndexedIndirect with InstanceCount=K (Bench grids).
-                if (_bvhMergeReady)
-                    DispatchGpuBvhMergeInstanced(cmd, frameIdx);
-
-                // Snapshot before Flux claim clears the instance tag and zeroes winning draws.
-                RememberBvhVisCache(cmd, frameIdx, visKey);
-
+                // The serial list is already in draw order. The parallel sort and merge
+                // rewrote it from many threads and dropped a camera-dependent subset.
                 BarrierBvhCullOutputsForDraw(
                     cmd,
                     _bvhIndirectBuffers[frameIdx]!,
@@ -1808,8 +1798,29 @@ namespace Virtual3D.Draw
                 var ds = aToB ? _bvhSortSetsAtoB[frameIdx] : _bvhSortSetsBtoA[frameIdx];
                 BindHalDescriptorSets(cmd, PipelineBindPoint.Compute, _halBvhSortPipeline, 0, 1, &ds);
 
-                // Histogram must start at zero. Prefix then turns it into per-bin bases.
-                Hal(cmd).FillBuffer(histBuf, 0, 256ul * 4ul, 0);
+                // FillBuffer is transfer. The previous digit's histogram/prefix is still
+                // compute. Without this, the clear overlaps that compute, bins collide,
+                // and a different subset of draws is dropped every frame.
+                if (digit > 0)
+                {
+                    var histBusy = new BufferMemoryBarrier
+                    {
+                        SType = StructureType.BufferMemoryBarrier,
+                        SrcAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit,
+                        DstAccessMask = AccessFlags.TransferWriteBit,
+                        SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                        DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                        Buffer = ((GPUBufferVK)histBuf).Inner.Buffer,
+                        Offset = 0,
+                        Size = Vk.WholeSize
+                    };
+                    VulkanSync.BufferBarriers(_vk, cmd, new ReadOnlySpan<BufferMemoryBarrier>(&histBusy, 1),
+                        srcStageOverride: PipelineStageFlags2.ComputeShaderBit,
+                        dstStageOverride: PipelineStageFlags2.TransferBit);
+                }
+
+                // Histogram and prefix bases both start at zero.
+                Hal(cmd).FillBuffer(histBuf, 0, 256ul * 2ul * 4ul, 0);
                 Span<BufferMemoryBarrier> fillBar = stackalloc BufferMemoryBarrier[1];
                 fillBar[0] = new BufferMemoryBarrier
                 {

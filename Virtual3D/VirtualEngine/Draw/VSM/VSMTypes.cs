@@ -21,10 +21,13 @@ namespace Virtual3D.Draw.VSM
         /// <summary>Caster list. Bench6 is 10k; headroom is for denser scenes than one fixed grid.</summary>
         public const int MaxInstances = 65536;
         /// <summary>
-        /// One draw is one caster in one page. A caster is recorded in the finest
-        /// clipmap level that covers it and every coarser page it overlaps.
+        /// Indirect-buffer capacity. Draw records occupy the low half (one instanced
+        /// draw per caster). Page ids for those instances occupy the high half.
+        /// <see cref="PageIdBase"/> is also hardcoded in vsm_cull_indirect.comp and
+        /// vsm_page_depth.vert.
         /// </summary>
         public const int MaxCommands = 262144;
+        public const int PageIdBase = 65536;
         public const int Frames = 3;
         /// <summary>Legacy trickle budget. Full rebuilds use <see cref="PagesPerLight"/>; scroll remaps trickle.</summary>
         public const int PageBudget = 2;

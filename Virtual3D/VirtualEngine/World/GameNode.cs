@@ -697,7 +697,7 @@ namespace Virtual3D.World
         /// <summary>
         /// Reconnects runtime mesh and blend space after scene load (editor + play).
         /// </summary>
-        internal void RestoreAfterSceneLoad()
+        internal virtual void RestoreAfterSceneLoad()
         {
             TryAdoptExistingMeshRoot();
             EnsureRuntimeMeshLoaded();

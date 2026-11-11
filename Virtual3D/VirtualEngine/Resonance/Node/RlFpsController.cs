@@ -1,6 +1,8 @@
 using System.ComponentModel;
+using OpenTK.Mathematics;
 using ResonanceLang.Runtime;
 using Virtual3D.Core;
+using Virtual3D.Draw;
 using Virtual3D.UI;
 using VirtualEngine.Resonance;
 
@@ -126,8 +128,16 @@ public class RlFpsController : FPSController, IRlClrBaseHost
         _bindGeneration = session.RuntimeGeneration;
         CacheMethodFlags(instance.Type);
         _props.RebuildSchemaFrom(instance.Type);
+        // RL field initializers (ViewModelPath, AimSpeed, …) live on the new instance.
+        // Schema defaults are 0 / "" — pushing those first wiped the path, so the arms never spawned.
+        _props.PullFromInstance(instance);
         _props.LoadJson(_scriptPropsJson);
+        // Saved ScriptPropsJson used to be "" because schema defaults were pushed
+        // over the script initializer. Fill those blanks back from the script.
+        bool restoredPaths = _props.RestoreBlankStringsFromInstance(instance);
         _schemaReady = true;
+        if (restoredPaths)
+            PersistPropsToJson();
         _props.ResolveNodeRefs(Graph);
         _props.PushToInstance(instance, Graph);
         return true;
@@ -198,6 +208,117 @@ public class RlFpsController : FPSController, IRlClrBaseHost
         else
             base.OnInit();
         EnsurePlayUiComponent();
+        EnsureFpsViewModel();
+    }
+
+    /// <summary>
+    /// Scene load does not run RL OnInit. Spawn the pistol arms once the camera child exists.
+    /// </summary>
+    internal override void RestoreAfterSceneLoad()
+    {
+        base.RestoreAfterSceneLoad();
+        try
+        {
+            EnsureFpsViewModel();
+        }
+        catch (Exception ex)
+        {
+            EngineDiagnostics.PrintError($"[RlFpsController] Viewmodel: {ex.Message}");
+        }
+    }
+
+    void EnsureFpsViewModel()
+    {
+        var existing = FindChildByName("FPS View");
+        if (existing != null)
+        {
+            EnsureViewModelIdlePlayer(existing);
+            return;
+        }
+        if (HasRlMethod("EnsureViewModel"))
+            CallRl("EnsureViewModel", syncProps: true);
+        var view = FindChildByName("FPS View");
+        if (view != null)
+            EnsureViewModelIdlePlayer(view);
+    }
+
+    /// <summary>
+    /// Drop every FPS View under this controller so play snapshots never store mid-idle bones.
+    /// </summary>
+    public void DestroyFpsViewModelForPlaySnapshot()
+    {
+        DestroyFpsViewModel();
+    }
+
+    public static void DestroyAllViewModelsInGraph(GameGraph? graph)
+    {
+        if (graph == null)
+            return;
+        // SpawnModel/RemoveRoot mutates Roots — never foreach the live list.
+        var controllers = new List<RlFpsController>();
+        CollectFpsControllers(graph, controllers);
+        for (int i = 0; i < controllers.Count; i++)
+            controllers[i].DestroyFpsViewModel();
+    }
+
+    public static void EnsureAllViewModelsInGraph(GameGraph? graph)
+    {
+        if (graph == null)
+            return;
+        var controllers = new List<RlFpsController>();
+        CollectFpsControllers(graph, controllers);
+        for (int i = 0; i < controllers.Count; i++)
+        {
+            try { controllers[i].EnsureFpsViewModel(); }
+            catch (Exception ex)
+            {
+                EngineDiagnostics.PrintError($"[RlFpsController] Ensure viewmodel: {ex.Message}");
+            }
+        }
+    }
+
+    static void CollectFpsControllers(GameGraph graph, List<RlFpsController> into)
+    {
+        var roots = graph.Roots;
+        for (int i = 0; i < roots.Count; i++)
+        {
+            var root = roots[i];
+            if (root != null)
+                CollectFpsControllersUnder(root, into);
+        }
+    }
+
+    static void CollectFpsControllersUnder(GraphNode node, List<RlFpsController> into)
+    {
+        if (node is RlFpsController fps)
+            into.Add(fps);
+        var children = node.Children;
+        for (int i = 0; i < children.Count; i++)
+        {
+            if (children[i] is GraphNode child)
+                CollectFpsControllersUnder(child, into);
+        }
+    }
+
+    void EnsureViewModelIdlePlayer(GraphNode view)
+    {
+        // Viewmodel should not cast traditional/VSM shadows — that forces an early skin
+        // CB and doubles GPU skin work for a first-person mesh the player never sees lit.
+        if (view.CastShadows)
+            view.CastShadows = false;
+        foreach (var n in ModelImporter.GetAllNodes(view))
+        {
+            if (n.CastShadows)
+                n.CastShadows = false;
+        }
+
+        var player = view.GetComponent<ViewModelIdlePlayer>();
+        if (player == null)
+        {
+            player = view.AddComponent<ViewModelIdlePlayer>();
+            player.ClipName = IdleClipFromScript();
+        }
+        player.ExternallyDriven = true;
     }
 
     /// <summary>
@@ -206,29 +327,39 @@ public class RlFpsController : FPSController, IRlClrBaseHost
     /// </summary>
     void EnsurePlayUiComponent()
     {
+        var session = ResonanceSession.Current;
+        bool hasScript = session.TryFindScriptForClass("UIComponent", out var scriptPath, out _)
+            && !string.IsNullOrWhiteSpace(scriptPath);
+
+        // Drop a stale serialized UIComponent that points at NegativePlus's path
+        // (SpyGame has no Code/GameUI/PlayerMenu/UIComponent.rl).
         var children = Children;
+        for (int i = children.Count - 1; i >= 0; i--)
+        {
+            if (children[i] is not RlGameComponent rl
+                || !string.Equals(rl.ClassName, "UIComponent", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (hasScript)
+                return;
+            RemoveComponent(rl);
+        }
+
         for (int i = 0; i < children.Count; i++)
         {
-            if (children[i] is RlGameComponent rl &&
-                string.Equals(rl.ClassName, "UIComponent", StringComparison.OrdinalIgnoreCase))
-                return;
             if (children[i] is GameComponent gc &&
                 string.Equals(gc.GetType().Name, "UIComponent", StringComparison.OrdinalIgnoreCase))
                 return;
         }
 
-        const string relative = "Code/GameUI/PlayerMenu/UIComponent.rl";
-        var session = ResonanceSession.Current;
-        string scriptPath = relative;
-        if (session.TryFindScriptForClass("UIComponent", out var found, out _))
-            scriptPath = found;
+        if (!hasScript)
+            return;
 
         try
         {
             AddComponent(new RlGameComponent
             {
                 Name = "UIComponent",
-                ScriptPath = scriptPath,
+                ScriptPath = scriptPath!,
                 ClassName = "UIComponent",
                 Category = "Gameplay"
             });
@@ -286,6 +417,28 @@ public class RlFpsController : FPSController, IRlClrBaseHost
             CallRl("OnStop", syncProps: true);
         else
             base.Stop();
+
+        // Play restore can leave bone locals from a mid-clip / pre-retarget sample.
+        // Drop the runtime viewmodel and spawn a fresh clone from the cooked FBX.
+        DestroyFpsViewModel();
+        try { EnsureFpsViewModel(); }
+        catch (Exception ex)
+        {
+            EngineDiagnostics.PrintError($"[RlFpsController] Viewmodel after stop: {ex.Message}");
+        }
+    }
+
+    void DestroyFpsViewModel()
+    {
+        var view = FindChildByName("FPS View");
+        if (view == null)
+            return;
+        if (view.Parent is GraphNode parent)
+            parent.RemoveChild(view);
+        else
+            view.Graph?.RemoveRoot(view);
+        if (_instance != null && _instance.Fields.ContainsKey("_viewReady"))
+            _instance.Fields["_viewReady"] = RlValue.FromBool(false);
     }
 
     public override void Update(float dt)
@@ -295,6 +448,9 @@ public class RlFpsController : FPSController, IRlClrBaseHost
             base.Update(dt);
             return;
         }
+        // Clock the viewmodel here so a one-shot PlayAnimation cannot leave the clip stuck,
+        // and so the graph child walk does not advance the same clip a second time.
+        PrepareViewModelClock();
         // Fast path: AST→CLR compiled Update (no interpreter / no Push-Pull).
         if (IsPlaying && _bound && _hasUpdate && _instance != null &&
             _bindGeneration == ResonanceSession.Current.RuntimeGeneration)
@@ -304,15 +460,88 @@ public class RlFpsController : FPSController, IRlClrBaseHost
             {
                 _instance.Host = this;
                 fast(_instance, dt);
+                AdvanceViewModel(dt);
                 return;
             }
             CallRl("Update", syncProps: false, dt);
+            AdvanceViewModel(dt);
             return;
         }
         if (IsPlaying && HasRlMethod("Update"))
+        {
             CallRl("Update", syncProps: false, dt);
-        else
-            base.Update(dt);
+            AdvanceViewModel(dt);
+            return;
+        }
+
+        base.Update(dt);
+        // Editor does not run the RL Update, so a controller already in the scene
+        // never reached EnsureViewModel until play. Spawn the arms as soon as the head exists.
+        EnsureFpsViewModel();
+        AdvanceViewModel(dt);
+    }
+
+    const string DefaultIdleClip = "FPS_Arms_Rig|Pistol_Idle";
+
+    void PrepareViewModelClock()
+    {
+        var anim = FindViewModelAnimator();
+        if (anim != null)
+            anim.ManualAdvance = true;
+    }
+
+    /// <summary>
+    /// Keep the viewmodel placed and ensure <see cref="ViewModelIdlePlayer"/> is attached.
+    /// Idle sampling lives on that component so the graph child walk always clocks it.
+    /// </summary>
+    void AdvanceViewModel(float dt)
+    {
+        var view = FindChildByName("FPS View");
+        if (view == null)
+            return;
+
+        // Sight-on-crosshair placement put the root ~0.57 m below the lens.
+        if (view.LocalPosition.Y < -0.35f)
+            view.LocalPosition = new Vector3(0f, -0.08f, -0.15f);
+
+        EnsureViewModelIdlePlayer(view);
+        view.GetComponent<ViewModelIdlePlayer>()?.Tick(dt);
+    }
+
+    string IdleClipFromScript()
+    {
+        if (_instance != null && _instance.Fields.TryGetValue("IdleClip", out var v))
+        {
+            try
+            {
+                string s = v.AsString();
+                if (!string.IsNullOrWhiteSpace(s))
+                    return s;
+            }
+            catch { /* use the authored idle name */ }
+        }
+        return DefaultIdleClip;
+    }
+
+    AnimatorComponent? FindViewModelAnimator()
+    {
+        var view = FindChildByName("FPS View");
+        return view == null ? null : FindAnimator(view);
+    }
+
+    static AnimatorComponent? FindAnimator(GraphNode node)
+    {
+        var direct = node.GetComponent<AnimatorComponent>();
+        if (direct != null && direct.Animations.Count > 0)
+            return direct;
+
+        foreach (var n in ModelImporter.GetAllNodes(node))
+        {
+            var anim = n.GetComponent<AnimatorComponent>();
+            if (anim != null && anim.Animations.Count > 0)
+                return anim;
+        }
+        return direct;
     }
 
     /// <inheritdoc />
