@@ -1,0 +1,235 @@
+using System.ComponentModel;
+using ResonanceLang.Runtime;
+using Vivid3D.Core;
+using Vivid3D.UI;
+using VirtualEngine.Resonance;
+
+namespace Vivid3D.World;
+
+/// <summary>
+/// GameNode hosted by a Resonance <c>class … &lt; GameNode</c> script — same lifecycle as a C# GameNode.
+/// </summary>
+public class RlGameNode : GameNode
+{
+    RlObject? _instance;
+    bool _bound;
+    int _bindGeneration = -1;
+    string _scriptPath = "";
+    string _className = "";
+    string _scriptPropsJson = "{}";
+    readonly RlScriptProperties _props = new();
+
+    public RlGameNode()
+    {
+        Name = "RlGameNode";
+    }
+
+    public RlScriptProperties ScriptProperties => _props;
+
+    [ShowInEditor]
+    [Category("Resonance")]
+    [Description("Project-relative or absolute path to the .rl script.")]
+    public string ScriptPath
+    {
+        get => _scriptPath;
+        set
+        {
+            _scriptPath = value ?? "";
+            InvalidateBind();
+        }
+    }
+
+    [ShowInEditor]
+    [Category("Resonance")]
+    [Description("RL class name (defaults to file name without extension).")]
+    public string ClassName
+    {
+        get => _className;
+        set
+        {
+            _className = value ?? "";
+            InvalidateBind();
+        }
+    }
+
+    /// <summary>Serialized mirror of RL fields (floats, Vec*, node refs).</summary>
+    [Browsable(false)]
+    public string ScriptPropsJson
+    {
+        get
+        {
+            PersistPropsToJson();
+            return _scriptPropsJson;
+        }
+        set
+        {
+            _scriptPropsJson = string.IsNullOrWhiteSpace(value) ? "{}" : value;
+            _props.LoadJson(_scriptPropsJson);
+        }
+    }
+
+    public bool TryGetInstance(out RlObject instance)
+    {
+        instance = null!;
+        if (!EnsureBound() || _instance == null)
+            return false;
+        instance = _instance;
+        return true;
+    }
+
+    void InvalidateBind()
+    {
+        _bound = false;
+        _instance = null;
+    }
+
+    void PersistPropsToJson()
+    {
+        if (_schemaReady)
+            _scriptPropsJson = _props.ToJson();
+    }
+
+    bool _schemaReady;
+
+    public bool EnsureBound()
+    {
+        var session = ResonanceSession.Current;
+        if (_bound && _instance != null && _bindGeneration == session.RuntimeGeneration)
+            return true;
+        if (string.IsNullOrWhiteSpace(ScriptPath))
+            return false;
+
+        var cls = string.IsNullOrWhiteSpace(ClassName)
+            ? Path.GetFileNameWithoutExtension(ScriptPath)
+            : ClassName;
+        if (!session.TryCreateInstance(ScriptPath, cls, out var instance, out var error))
+        {
+            EngineDiagnostics.PrintError($"[RlGameNode] {Name}: {error}");
+            _bound = false;
+            // Keep any prior _instance — Stop/Update may still be mid CallRl.
+            return false;
+        }
+
+        _instance = instance;
+        _instance.Host = this;
+        _className = cls;
+        _bound = true;
+        _bindGeneration = session.RuntimeGeneration;
+        _props.RebuildSchemaFrom(instance.Type);
+        _props.LoadJson(_scriptPropsJson);
+        _schemaReady = true;
+        _props.ResolveNodeRefs(Graph);
+        _props.PushToInstance(instance, Graph);
+        return true;
+    }
+
+    void CallRl(string method, bool syncProps, params object[] args)
+    {
+        if (!EnsureBound() || _instance == null) return;
+        var inst = _instance;
+        inst.Host = this;
+        try
+        {
+            if (syncProps)
+            {
+                _props.ResolveNodeRefs(Graph);
+                _props.PushToInstance(inst, Graph);
+            }
+            ResonanceSession.Current.Call(this, null, inst, method, args);
+        }
+        finally
+        {
+            if (syncProps)
+            {
+                var live = _instance ?? inst;
+                _props.PullFromInstance(live);
+                _props.PullLinkedNodeRefs();
+                PersistPropsToJson();
+            }
+        }
+    }
+
+    public override void OnInit()
+    {
+        base.OnInit();
+        CallRl("OnInit", syncProps: true);
+    }
+
+    public override void OnPlacedInEditor()
+    {
+        base.OnPlacedInEditor();
+        CallRl("OnPlacedInEditor", syncProps: true);
+    }
+
+    public override void Play()
+    {
+        bool wasPlaying = IsPlaying;
+        base.Play();
+        if (!wasPlaying)
+            CallRl("OnPlay", syncProps: true);
+    }
+
+    public override void Stop()
+    {
+        bool wasPlaying = IsPlaying;
+        if (wasPlaying)
+            CallRl("OnStop", syncProps: true);
+        base.Stop();
+    }
+
+    public override void Update(float dt)
+    {
+        base.Update(dt);
+        // Same gate as GraphNode.Update: a hidden or deactivated node must not keep running its script.
+        if (IsPlaying && GraphNode.IsEffectivelyVisible(this) && GraphNode.IsEffectivelyUpdateEnabled(this))
+            CallRl("OnUpdate", syncProps: false, dt);
+        if (RlProfiling.Enabled) ExceptionWatch.Tick();
+    }
+}
+
+// Temporary diagnostics: counts first-chance exceptions and prints the top types about every 2 seconds of play.
+internal static class ExceptionWatch
+{
+    static readonly object Gate = new();
+    static readonly Dictionary<string, int> Counts = new();
+    static int _total;
+    static long _lastPrintTicks;
+    static bool _installed;
+
+    static void Install()
+    {
+        _installed = true;
+        _lastPrintTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+        AppDomain.CurrentDomain.FirstChanceException += (_, e) =>
+        {
+            lock (Gate)
+            {
+                _total++;
+                string msg = e.Exception.Message;
+                if (msg.Length > 90) msg = msg[..90];
+                string key = e.Exception.GetType().Name + ": " + msg;
+                Counts.TryGetValue(key, out int n);
+                Counts[key] = n + 1;
+            }
+        };
+    }
+
+    public static void Tick()
+    {
+        if (!_installed) Install();
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if ((now - _lastPrintTicks) < 2 * System.Diagnostics.Stopwatch.Frequency)
+            return;
+        lock (Gate)
+        {
+            _lastPrintTicks = now;
+            var sb = new System.Text.StringBuilder($"[Exceptions] last 2s: {_total} first-chance");
+            foreach (var kv in Counts.OrderByDescending(k => k.Value).Take(4))
+                sb.Append($" | {kv.Value}x {kv.Key}");
+            EngineDiagnostics.Print(sb.ToString());
+            _total = 0;
+            Counts.Clear();
+        }
+    }
+}
+

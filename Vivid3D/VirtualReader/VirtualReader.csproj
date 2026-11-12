@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Platforms>AnyCPU;x64</Platforms>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>VirtualReader</RootNamespace>
+    <AssemblyName>VirtualReader</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\VividEngine\VividEngine.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\Assets\editor\**" Condition="Exists('..\..\Assets\editor')">
+      <Link>editor\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="..\..\Assets\game\**" Condition="Exists('..\..\Assets\game')">
+      <Link>game\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <Content Include="..\Vivid3D\game\UI\IBMPlexSans-Regular.ttf" Condition="Exists('..\Vivid3D\game\UI\IBMPlexSans-Regular.ttf')">
+      <Link>game\UI\IBMPlexSans-Regular.ttf</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\Vivid3D\game\UI\Inter-Regular.ttf" Condition="Exists('..\Vivid3D\game\UI\Inter-Regular.ttf')">
+      <Link>game\UI\Inter-Regular.ttf</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\Vivid3D\game\UI\NotoSansJP-Regular.otf" Condition="Exists('..\Vivid3D\game\UI\NotoSansJP-Regular.otf')">
+      <Link>game\UI\NotoSansJP-Regular.otf</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+</Project>

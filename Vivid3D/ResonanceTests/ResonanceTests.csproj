@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>ResonanceTests</RootNamespace>
+    <AssemblyName>ResonanceTests</AssemblyName>
+    <Platforms>AnyCPU;x64</Platforms>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ResonanceLang\ResonanceLang.csproj" />
+    <ProjectReference Include="..\VividEngine\VividEngine.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Scripts\**\*.rl">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="mods\**\*.mod">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <!-- Engine Resonance packs also available beside the test host -->
+    <None Include="..\VividEngine\mods\**\*.mod">
+      <Link>mods\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+</Project>

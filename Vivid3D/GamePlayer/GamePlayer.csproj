@@ -1,0 +1,64 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Platforms>AnyCPU;x64</Platforms>
+    <!-- Output the executable directly to game/bin/ relative to project path if needed, 
+         or we can let standard output go to bin/Debug/net10.0-windows10.0.19041.0/ and copy it,
+         but let's define the OutputPath to be game/bin/ relative to project path during build!
+         Wait, let's configure standard output path first. -->
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+    <OutputPath>..\Vivid3D\bin\x64\Debug\net11.0-windows10.0.19041.0\templates\GamePlayer\</OutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <OutputPath>..\Vivid3D\bin\x64\Release\net11.0-windows10.0.19041.0\templates\GamePlayer\</OutputPath>
+  </PropertyGroup>
+  <PropertyGroup>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\VividEngine\VividEngine.csproj" />
+    <Content Include="..\version.json" Link="version.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <Target Name="RemoveShaderFoldersFromOutput" AfterTargets="Build">
+    <RemoveDir Directories="$(OutputPath)ShadersVK" Condition="Exists('$(OutputPath)ShadersVK')" />
+    <RemoveDir Directories="$(OutputPath)Shaders" Condition="Exists('$(OutputPath)Shaders')" />
+  </Target>
+
+  <Target Name="RemoveLegacyEngineAssembliesFromOutput" AfterTargets="Build">
+    <Delete Files="$(OutputPath)VirtualEngine.dll" Condition="Exists('$(OutputPath)VividEngine.dll') And Exists('$(OutputPath)VirtualEngine.dll')" />
+    <Delete Files="$(OutputPath)Virtual3D.dll" Condition="Exists('$(OutputPath)VividEngine.dll') And Exists('$(OutputPath)Virtual3D.dll')" />
+    <Delete Files="$(OutputPath)LightFolds.dll" Condition="Exists('$(OutputPath)VividEngine.dll') And Exists('$(OutputPath)LightFolds.dll')" />
+  </Target>
+
+  <Target Name="CopyNativeRuntimeDlls" AfterTargets="Build">
+    <PropertyGroup>
+      <_EditorBinDir>$([System.IO.Path]::GetFullPath('$(OutputPath)..\..'))</_EditorBinDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\LFCAccelerator.dll" Condition="Exists('$(_EditorBinDir)\LFCAccelerator.dll')" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\VirtualRender.dll" Condition="Exists('$(_EditorBinDir)\VirtualRender.dll')" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\amd_fidelityfx_vk.dll" Condition="Exists('$(_EditorBinDir)\amd_fidelityfx_vk.dll')" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\avcodec-*.dll" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\avformat-*.dll" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\avutil-*.dll" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\avdevice-*.dll" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\avfilter-*.dll" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\swscale-*.dll" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\swresample-*.dll" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\postproc-*.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_NativeRuntimeDll)" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="false" Condition="'@(_NativeRuntimeDll)' != ''" />
+  </Target>
+
+  <!-- engine.content for templates/GamePlayer/data is rebuilt by EngineContentBuild.targets
+       after Vivid3D editor builds (PackEngineContent tool). -->
+</Project>

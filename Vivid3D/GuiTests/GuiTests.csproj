@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    GUI tests: UIControl widgets and layout containers from VirtualEngine.
+    Compliance (no errors, state, layout invariants), integrity (pixels and screenshots of widgets),
+    and benchmarks (widget and layout costs). Draw2D primitives are tested in Draw2DTests.
+    Run all tests. Pass the bench switch for benchmarks, and the filter and output switches shown in Program.cs.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>GuiTests</RootNamespace>
+    <AssemblyName>GuiTests</AssemblyName>
+    <Platforms>AnyCPU;x64</Platforms>
+    <!-- Benchmarks must measure optimized code from the first sample (see Draw2DTests). -->
+    <TieredCompilation>false</TieredCompilation>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\VividEngine\VividEngine.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Assets\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

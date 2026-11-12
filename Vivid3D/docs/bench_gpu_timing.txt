@@ -1,0 +1,13 @@
+=== Bench GPU timing (EMA, low-rate) ===
+Time: 2026-11-12 11:30:01
+Scene: TrainingArenaMERGED.scene
+Mode: Editor | Play=False
+FPS: 336.0
+Cull C: 84  NC: 0  BVH draws: 0  Pool: 84
+GPU Vis: 0.25 ms
+GPU Resolve: 0.22 ms
+GPU Deferred: 0.40 ms
+GPU CSM: 0.00 ms
+Flux: meshlets=False cut=True ready=True jobs=0 orig=0 after=0 running
+
+Notes: Vis ≫ Resolve ⇒ triangle/draw bound. BVH draws ≪ NC ⇒ instanced merge OK.

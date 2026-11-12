@@ -1,8 +1,0 @@
-// strings_us/c4d_strings.str
-// Required by GeResource for the plugin to load.
-
-STRINGTABLE
-{
-  IDC_OK "OK";
-  IDC_CANCEL "Cancel";
-}
