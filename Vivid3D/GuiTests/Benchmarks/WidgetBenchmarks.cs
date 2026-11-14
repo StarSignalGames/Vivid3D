@@ -1,6 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Reflection;
-using Virtual3D.Testing;
+using Vivid3D.Testing;
 
 namespace GuiTests;
 
@@ -38,6 +38,7 @@ public static class WidgetBenchmarks
 
     /// <summary>Timing of the most recent benchmark sample. Read by the runner after each <c>Run</c>.</summary>
     public static OffscreenCanvas.DrawTiming LastTiming { get; private set; }
+    public static void SetTiming(OffscreenCanvas.DrawTiming t, int items) { LastTiming = t; LastItems = items; LastSkipped = false; }
 
     /// <summary>
     /// One series iteration longer than this marks the type heavy: it is skipped from the series run and should be
@@ -51,7 +52,7 @@ public static class WidgetBenchmarks
     /// <summary>Widget renders or updates in one sample (instances × iterations), for per-item numbers.</summary>
     public static int LastItems { get; private set; } = 1;
 
-    private static HiddenWindowHost Host => _host ??= new HiddenWindowHost(W, H);
+    internal static HiddenWindowHost Host => _host ??= new HiddenWindowHost(W, H);
 
     /// <summary>
     /// Every concrete UIControl type in the engine: public, internal and nested. Abstract types are excluded
@@ -71,14 +72,14 @@ public static class WidgetBenchmarks
     /// </summary>
     private static UIControl TreeNodeWithTarget()
     {
-        var target = new Virtual3D.World.GameSprite { Name = "Node" };
-        target.AddChild(new Virtual3D.World.GameSprite { Name = "Child" });
-        return new Virtual3D.UI.ITreeNode(target, 0);
+        var target = new Vivid3D.World.GameSprite { Name = "Node" };
+        target.AddChild(new Vivid3D.World.GameSprite { Name = "Child" });
+        return new Vivid3D.UI.ITreeNode(target, 0);
     }
 
-    private static UIControl WithOneTab(Virtual3D.UI.EditorTabGroup group)
+    private static UIControl WithOneTab(Vivid3D.UI.EditorTabGroup group)
     {
-        group.AddWindow(new Virtual3D.UI.IWindow { Size = new Vector2(320, 200), Title = "Tab" });
+        group.AddWindow(new Vivid3D.UI.IWindow { Size = new Vector2(320, 200), Title = "Tab" });
         return group;
     }
 
@@ -87,21 +88,21 @@ public static class WidgetBenchmarks
         // Types whose constructors need real arguments get explicit, valid arguments.
         UIControl? special = type.Name switch
         {
-            "EnumSelector" => (UIControl)Activator.CreateInstance(type, typeof(Virtual3D.UI.UIAlignment))!,
+            "EnumSelector" => (UIControl)Activator.CreateInstance(type, typeof(Vivid3D.UI.UIAlignment))!,
             "FileBrowserWindow" => (UIControl)Activator.CreateInstance(type, new VirtualEditor.UI.FileBrowserOptions(), new Action<string?>(_ => { }))!,
             "FolderBrowserWindow" => (UIControl)Activator.CreateInstance(type, new VirtualEditor.UI.FolderBrowserOptions(), new Action<string?>(_ => { }))!,
-            "IAnimationSelector" => (UIControl)Activator.CreateInstance(type, new Virtual3D.World.GameSprite())!,
+            "IAnimationSelector" => (UIControl)Activator.CreateInstance(type, new Vivid3D.World.GameSprite())!,
             // Rendering an empty tab group reads Windows[0] (engine bug, see notes): give it one tab.
-            "EditorTabGroup" => WithOneTab(new Virtual3D.UI.EditorTabGroup()),
+            "EditorTabGroup" => WithOneTab(new Vivid3D.UI.EditorTabGroup()),
             // Tree nodes read their target object; the object needs a name, and the node needs one child to draw the indicator.
             "ITreeNode" => TreeNodeWithTarget(),
-            "INodeControl" => new Virtual3D.UI.INodeControl(new Virtual3D.UI.EditorNode("Node", "Node")),
+            "INodeControl" => new Vivid3D.UI.INodeControl(new Vivid3D.UI.EditorNode("Node", "Node")),
             "PropertyCategorySection" => (UIControl)Activator.CreateInstance(type, "Category", 240f, true, new Action<bool>(_ => { }))!,
             // Private parts of a parent widget: they read state the parent creates, so they are measured through that parent.
             "ListViewContent" => throw new TestSkippedException("owned by IListView; measured through its render"),
             "PaletteHeader" => throw new TestSkippedException("owned by ICommandPalette; measured through its render"),
             // The message box splits its text in its constructor, so it needs a real message.
-            "IMessageBox" => new Virtual3D.UI.IMessageBox("Title", "Message text"),
+            "IMessageBox" => new Vivid3D.UI.IMessageBox("Title", "Message text"),
             "FolderBrowserCaptionLabel" => (UIControl)Activator.CreateInstance(type, new Func<(string text, Vector4 color)>(() => ("Caption", Vector4.One)), 1f, (Vector2?)null)!,
             _ => null,
         };
@@ -292,7 +293,7 @@ public static class WidgetBenchmarks
             Name = "IVBox layout of 500 children (CPU)",
             Run = () =>
             {
-                var box = new Virtual3D.UI.IVBox { Size = new Vector2(200, 20000), Interval = 2f, AutoSizeChildren = false };
+                var box = new Vivid3D.UI.IVBox { Size = new Vector2(200, 20000), Interval = 2f, AutoSizeChildren = false };
                 for (int i = 0; i < 500; i++)
                     box.AddChild(new TextPanel { Size = new Vector2(180, 18) });
                 var sw = Stopwatch.StartNew();

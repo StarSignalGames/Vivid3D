@@ -68,6 +68,13 @@ public class RlGameNode : GameNode
         }
     }
 
+    /// <summary>
+    /// Material edits made in the Properties editor's "[Material]" sections (see <see cref="MaterialOverrides"/>).
+    /// Saved with the scene and re-applied after init / scene load.
+    /// </summary>
+    [Browsable(false)]
+    public string MaterialOverridesJson { get; set; } = "";
+
     public bool TryGetInstance(out RlObject instance)
     {
         instance = null!;
@@ -153,6 +160,22 @@ public class RlGameNode : GameNode
     {
         base.OnInit();
         CallRl("OnInit", syncProps: true);
+        MaterialOverrides.Apply(this);
+    }
+
+    /// <summary>Scene load does not run RL OnInit; give scripts an `OnSceneLoaded` hook (editor + play).</summary>
+    internal override void RestoreAfterSceneLoad()
+    {
+        base.RestoreAfterSceneLoad();
+        try
+        {
+            CallRl("OnSceneLoaded", syncProps: true);
+            MaterialOverrides.Apply(this);
+        }
+        catch (Exception ex)
+        {
+            EngineDiagnostics.PrintError($"[RlGameNode] {Name}: OnSceneLoaded: {ex.Message}");
+        }
     }
 
     public override void OnPlacedInEditor()

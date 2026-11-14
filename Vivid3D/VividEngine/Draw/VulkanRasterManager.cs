@@ -62,9 +62,16 @@ namespace Vivid3D.Draw
         private Matrix4 _currentProj = Matrix4.Identity;
 
         private ParticleSystemManager? _particleSystem;
+        private StarFieldRenderer? _starField;
         public ParticleSystemManager? ParticleSystem => _particleSystem;
         private bool _particlePipelinesInitialized;
         private int _previewParticleSimSlot;
+
+        /// <summary>
+        /// Flip the GPU particle ping-pong slot once per particle step (like tool previews), instead of using the
+        /// renderer's global frame index. Fixes particles that live only one frame in the editor's play view.
+        /// </summary>
+        public static bool ParticleSimUsesOwnSlot { get; set; } = true;
         private Tex2D? _particleFallbackTex;
         private RainWeatherGpu? _rainGpu;
         private bool _ownsRainGpu = true;
@@ -444,6 +451,11 @@ namespace Vivid3D.Draw
         private DescriptorSetLayout _clusteredGLayout;
         private DescriptorSet[]     _clusteredGDescriptorSets = new DescriptorSet[2];
         /// <summary>Host-visible SH buffer with useSkySh=0 for HDR / non-PBR-sky paths.</summary>
+        // Flat ambient term for the clustered lighting pass (set 0, binding 10): vec4(rgb, unused), host-visible and
+        // persistently mapped so it can be rewritten every frame from the scene's directional light.
+        private Silk.NET.Vulkan.Buffer _ambientBuffer;
+        private Silk.NET.Vulkan.DeviceMemory _ambientMemory;
+        private void* _ambientMapped;
         private Silk.NET.Vulkan.Buffer _dummySkyShBuffer;
         private DeviceMemory _dummySkyShMemory;
         /// <summary>Last env cube ImageView bound into each skybox descriptor ring slot.</summary>
@@ -2661,6 +2673,8 @@ namespace Vivid3D.Draw
             }
             RainWeatherSystem.SyncPostProcesses();
 
+            // Stars first (one instanced draw, no particle state needed), then the particle simulation and draws.
+            RecordStarField(cmd, view, vulkanProj, invView);
             bool simulated = RecordGpuParticleSimulation(cmd, view, vulkanProj, invView, registry);
             bool scrubOverlay = _particleSystem != null && _particleSystem.HasPinnedScrubParticles;
             if (!simulated && !scrubOverlay)
@@ -2700,6 +2714,12 @@ namespace Vivid3D.Draw
                 return false;
 
             // Defer expensive particle GPU pools/pipelines until something actually needs sim/draw.
+            // "Needs sim" is false until the pipelines exist (NeedsGpuSimulation checks PipelinesReady), so a
+            // cold start with registered emitters would never create them and no particle would ever spawn
+            // (only the Particle FX editor's scrub path got past this). Create them as soon as an emitter exists.
+            if (!_particlePipelinesInitialized && _particleSystem.RegisteredEmitterCount > 0)
+                EnsureParticlePipelines();
+
             bool hasScrub = _particleSystem.HasPinnedScrubParticles;
             bool needsSim = _particleSystem.NeedsGpuSimulation();
             if (!needsSim && !hasScrub)
@@ -2720,7 +2740,17 @@ namespace Vivid3D.Draw
             // Wait only when we will touch the shared pool — registered-but-idle emitters
             // used to serialize dual-slot overlap every frame (FPS swing with no FX work).
             int otherSlot = (_frameIndex + 1) & 1;
-            WaitForFrameGpuComplete(otherSlot);
+            if (ParticleSimUsesOwnSlot && !_minimalToolPreview)
+            {
+                // The sim slot below alternates per particle step, not per raster frame, so wait for both slots'
+                // previous work (same as the tool previews do).
+                WaitForFrameGpuComplete(0);
+                WaitForFrameGpuComplete(1);
+            }
+            else
+            {
+                WaitForFrameGpuComplete(otherSlot);
+            }
             // Pin cinematic scrub overlays only after the fence — writing the shared pool
             // during seek raced in-flight draws and caused appear/disappear flicker.
             _particleSystem.PrepareScrubOverlayForDraw();
@@ -2731,8 +2761,11 @@ namespace Vivid3D.Draw
                 return false;
 
             int particleSlot = _frameIndex;
-            if (_minimalToolPreview)
+            if (_minimalToolPreview || ParticleSimUsesOwnSlot)
             {
+                // The alive-list ping-pong (read last step's survivors, write this step's) must flip on EVERY particle
+                // step. Keying it off the renderer's global frame index only works if that index flips exactly once per
+                // step; when it does not, every step reads a list nothing wrote and each particle lives one frame.
                 _previewParticleSimSlot = 1 - _previewParticleSimSlot;
                 particleSlot = _previewParticleSimSlot;
             }
@@ -2839,6 +2872,48 @@ namespace Vivid3D.Draw
                 }
             }
             return new Vector4(dir.X, dir.Y, dir.Z, amt);
+        }
+
+        /// <summary>Draws the star field (StarFieldRenderer) in its own rendering pass over the scene colour.</summary>
+        private void RecordStarField(CommandBuffer cmd, Matrix4 view, Matrix4 vulkanProj, Matrix4 invView)
+        {
+            if (_starField == null || !_starField.HasStars || _minimalToolPreview)
+                return;
+
+            TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout,
+                ImageLayout.DepthStencilReadOnlyOptimal, ImageAspectFlags.DepthBit);
+
+            var colorAttachment = new RenderingAttachmentInfo
+            {
+                SType = StructureType.RenderingAttachmentInfo,
+                ImageView = HalImageView(GBuffer.ColorView),
+                ImageLayout = ImageLayout.General,
+                LoadOp = AttachmentLoadOp.Load,
+                StoreOp = AttachmentStoreOp.Store,
+            };
+            var depthAttachment = new RenderingAttachmentInfo
+            {
+                SType = StructureType.RenderingAttachmentInfo,
+                ImageView = HalImageView(GBuffer.DepthView),
+                ImageLayout = ImageLayout.DepthStencilReadOnlyOptimal,
+                LoadOp = AttachmentLoadOp.Load,
+                StoreOp = AttachmentStoreOp.Store,
+            };
+            var extent = new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight);
+            var renderingInfo = new RenderingInfo
+            {
+                SType = StructureType.RenderingInfo,
+                RenderArea = new Rect2D(new Offset2D(0, 0), extent),
+                LayerCount = 1,
+                ColorAttachmentCount = 1,
+                PColorAttachments = &colorAttachment,
+                PDepthAttachment = &depthAttachment,
+            };
+
+            BeginHalRendering(cmd, &renderingInfo);
+            _starField.Record(cmd, extent, view * vulkanProj, invView.Row0.Xyz, invView.Row1.Xyz,
+                _rt.TextureDescriptorSetLayout, _rt.TextureDescriptorSet);
+            Hal(cmd).EndRendering();
         }
 
         private void RecordGpuParticleDraws(
@@ -3207,7 +3282,7 @@ namespace Vivid3D.Draw
             _vk.CreateDescriptorSetLayout(_device, &layoutInfo, null, out _clusterDataLayout);
 
             // 1b. G-Buffer & env/froxel layout for shading (Set 0)
-            var gBindings = stackalloc DescriptorSetLayoutBinding[10];
+            var gBindings = stackalloc DescriptorSetLayoutBinding[11];
             for (uint i = 0; i < 4; i++)
             {
                 // Compute + fragment: VSM mark pass reads depth (binding 3) from this set.
@@ -3220,10 +3295,13 @@ namespace Vivid3D.Draw
             gBindings[8] = new DescriptorSetLayoutBinding { Binding = 8, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.FragmentBit }; // GTAO
             gBindings[9] = new DescriptorSetLayoutBinding { Binding = 9, DescriptorType = DescriptorType.StorageBuffer, DescriptorCount = 1, StageFlags = ShaderStageFlags.FragmentBit }; // Sky SH L2
 
-            var gLayoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 10, PBindings = gBindings };
+            gBindings[10] = new DescriptorSetLayoutBinding { Binding = 10, DescriptorType = DescriptorType.StorageBuffer, DescriptorCount = 1, StageFlags = ShaderStageFlags.FragmentBit }; // Flat ambient term (directional light Ambient Color)
+
+            var gLayoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 11, PBindings = gBindings };
             _vk.CreateDescriptorSetLayout(_device, &gLayoutInfo, null, out _clusteredGLayout);
 
             EnsureDummySkyShBuffer();
+            EnsureAmbientBuffer();
 
             // 2. Generate Clusters Pipeline
             var pushRange = new PushConstantRange { StageFlags = ShaderStageFlags.ComputeBit | ShaderStageFlags.FragmentBit, Offset = 0, Size = (uint)sizeof(ClusterPushConstants) };
@@ -4514,6 +4592,8 @@ namespace Vivid3D.Draw
                 uint particleCap = _minimalToolPreview ? 1_024u : 1_024u;
                 MemDiag.Note($"RasterManager creating ParticleSystemManager maxParticles={particleCap} (GPU pools lazy, grow/shrink)");
                 _particleSystem = new ParticleSystemManager(rt.Context, maxParticles: particleCap, maxSpawnRequests: 1024, maxAliveIndices: particleCap);
+                _starField = new StarFieldRenderer(rt.Context);
+                StarFieldRenderer.Current = _starField;
                 MemDiag.Checkpoint("RasterManager after ParticleSystemManager");
                 _rainGpu = new RainWeatherGpu(rt);
                 // Create Build / GamePlayer never hit ShareRainGpu or SceneView Activate — without
@@ -4986,7 +5066,7 @@ namespace Vivid3D.Draw
             // Descriptor Pool
             var poolSizes = stackalloc DescriptorPoolSize[4];
             poolSizes[0] = new DescriptorPoolSize { Type = DescriptorType.CombinedImageSampler, DescriptorCount = 4096 };
-            poolSizes[1] = new DescriptorPoolSize { Type = DescriptorType.StorageBuffer, DescriptorCount = 1058 };
+            poolSizes[1] = new DescriptorPoolSize { Type = DescriptorType.StorageBuffer, DescriptorCount = 1066 }; // +8: flat-ambient binding on the clustered G sets
             poolSizes[2] = new DescriptorPoolSize { Type = DescriptorType.StorageImage, DescriptorCount = 512 }; // bloom/vol/vrs/vis + headroom
             poolSizes[3] = new DescriptorPoolSize { Type = DescriptorType.UniformBuffer, DescriptorCount = 128 };
 
@@ -9630,6 +9710,10 @@ namespace Vivid3D.Draw
                 }
             }
 
+            // Scene ambient (directional light's Ambient Lighting / Ambient Color). Set per frame by every manager
+            // from its own registry, so a tool preview cannot leak its ambient into the scene view.
+            PublishSceneAmbient(registry.AmbientEnabled, registry.AmbientColor255);
+
             // Day-night / PBR sky: advance time, bake LUTs/IBL, inject Sun+Moon directionals.
             // Tool previews must not inherit SceneView's sky — Tick allocates atmosphere/cloud GPU state.
             if (!_minimalToolPreview)
@@ -10713,6 +10797,7 @@ namespace Vivid3D.Draw
             _staticMeshCount = 0;
             var activeLights = new List<GameLight3D>();
             CollectLights(graph, activeLights);
+            UpdateSceneAmbientFromLights(graph);
             _currentLightCount = activeLights.Count;
             _rt.UpdateLightBuffer(activeLights);
 
@@ -12667,7 +12752,10 @@ namespace Vivid3D.Draw
             }
             var shInfo = new DescriptorBufferInfo { Buffer = shBuf, Offset = 0, Range = shRange };
 
-            var writes = stackalloc WriteDescriptorSet[10];
+            EnsureAmbientBuffer();
+            var ambientInfo = new DescriptorBufferInfo { Buffer = _ambientBuffer, Offset = 0, Range = 16 };
+
+            var writes = stackalloc WriteDescriptorSet[11];
             for (int i = 0; i < 9; i++)
             {
                 writes[i] = new WriteDescriptorSet
@@ -12680,6 +12768,15 @@ namespace Vivid3D.Draw
                     PImageInfo = &imageInfos[i]
                 };
             }
+            writes[10] = new WriteDescriptorSet
+            {
+                SType = StructureType.WriteDescriptorSet,
+                DstSet = _clusteredGDescriptorSets[frameIdx],
+                DstBinding = 10,
+                DescriptorCount = 1,
+                DescriptorType = DescriptorType.StorageBuffer,
+                PBufferInfo = &ambientInfo
+            };
             writes[9] = new WriteDescriptorSet
             {
                 SType = StructureType.WriteDescriptorSet,
@@ -12690,7 +12787,93 @@ namespace Vivid3D.Draw
                 PBufferInfo = &shInfo
             };
 
-            UpdateDeferredDescriptorSet(_clusteredGDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(writes, 10));
+            UpdateDeferredDescriptorSet(_clusteredGDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(writes, 11));
+        }
+
+        /// <summary>Host-visible, persistently mapped 16-byte buffer holding the flat ambient term (rgb + pad).</summary>
+        private void EnsureAmbientBuffer()
+        {
+            if (_ambientBuffer.Handle != 0) return;
+            const ulong size = 16;
+            var info = new BufferCreateInfo
+            {
+                SType = StructureType.BufferCreateInfo,
+                Size = size,
+                Usage = BufferUsageFlags.StorageBufferBit,
+                SharingMode = SharingMode.Exclusive
+            };
+            _vk.CreateBuffer(_device, &info, null, out _ambientBuffer);
+            _vk.GetBufferMemoryRequirements(_device, _ambientBuffer, out var reqs);
+            var alloc = new MemoryAllocateInfo
+            {
+                SType = StructureType.MemoryAllocateInfo,
+                AllocationSize = reqs.Size,
+                MemoryTypeIndex = _rt.Context.FindMemoryType(
+                    reqs.MemoryTypeBits,
+                    MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit)
+            };
+            _vk.AllocateMemory(_device, &alloc, null, out _ambientMemory);
+            _vk.BindBufferMemory(_device, _ambientBuffer, _ambientMemory, 0);
+            void* mapped;
+            _vk.MapMemory(_device, _ambientMemory, 0, size, 0, &mapped);
+            _ambientMapped = mapped;
+            new Span<byte>(mapped, (int)size).Clear();
+        }
+
+        /// <summary>
+        /// Reads the scene's directional light (a visible one if any, else any enabled one) and publishes its
+        /// Ambient Lighting toggle + Ambient Color: the renderer statics gate hemisphere/IBL ambient (via the
+        /// environment-intensity push) and the flat term is written to the lighting pass buffer.
+        /// No directional light = ambient stays on with no flat term (previous behaviour).
+        /// Set every frame by each manager just before it records lighting, so previews cannot leak into the scene.
+        /// </summary>
+        private void UpdateSceneAmbientFromLights(GameGraph graph)
+        {
+            // Same rule as GameGraph's ECS sync: ambient exists only while a directional light is live; if the scene's
+            // directional light(s) are all disabled/hidden there is no ambient; no directional light at all = legacy (on).
+            GameLight3D? live = null;
+            bool anyDisabledSun = false;
+            void Find(GameObject node, bool parentVisible)
+            {
+                if (live != null) return;
+                bool vis = parentVisible && node.IsActive && !(node is GraphNode gn && !gn.IsVisible);
+                foreach (var child in node.Children)
+                {
+                    if (child is GameLight3D l)
+                    {
+                        if (l.Type != Light3DType.Directional) continue;
+                        if (l.IsEnabled && l.IsActive && vis) { live = l; return; }
+                        anyDisabledSun = true;
+                    }
+                    else if (child is not NodeComponent)
+                        Find(child, vis);
+                }
+            }
+            foreach (var root in graph.Roots) Find(root, true);
+
+            // Directional light(s) exist but none is live = ambient OFF; no directional light at all = scene settings decide.
+            if (live != null)
+                PublishSceneAmbient(live.AmbientEnabled, live.AmbientColor);
+            else
+                PublishSceneAmbient(!anyDisabledSun, Vector3.Zero);
+        }
+
+        /// <summary>
+        /// Applies the scene ambient for this manager's frame: gates sky/IBL/hemisphere ambient through the renderer
+        /// statics and writes the flat term (Ambient Color / 255, zero when off) for the lighting pass.
+        /// Called by RenderECS (from the ECS registry the scene graph fills) and by the legacy RenderScene path.
+        /// </summary>
+        private void PublishSceneAmbient(bool enabled, Vector3 color255)
+        {
+            Vector3 term = enabled ? Vector3.ComponentMax(color255, Vector3.Zero) / 255f : Vector3.Zero;
+            if (enabled != Renderer.AmbientEnabled || term != Renderer.AmbientTerm)
+                Console.WriteLine($"[Ambient] Ambient Lighting {(enabled ? "ON" : "OFF")}, flat term {term.X * 255f:0},{term.Y * 255f:0},{term.Z * 255f:0}");
+            Renderer.AmbientEnabled = enabled;
+            Renderer.AmbientTerm = term;
+
+            EnsureAmbientBuffer();
+            if (_ambientMapped != null)
+                *(Vector4*)_ambientMapped = new Vector4(term, enabled ? 0f : 1f); // w = 1: ambient forced off
         }
 
         private void EnsureDummySkyShBuffer()
@@ -14386,6 +14569,17 @@ namespace Vivid3D.Draw
                 {
                     try { _vk.FreeMemory(_device, _dummySkyShMemory, null); } catch { }
                     _dummySkyShMemory = default;
+                }
+                if (_ambientBuffer.Handle != 0)
+                {
+                    try { _vk.DestroyBuffer(_device, _ambientBuffer, null); } catch { }
+                    _ambientBuffer = default;
+                }
+                if (_ambientMemory.Handle != 0)
+                {
+                    try { _vk.FreeMemory(_device, _ambientMemory, null); } catch { }
+                    _ambientMemory = default;
+                    _ambientMapped = null;
                 }
             }
             catch (Exception ex)

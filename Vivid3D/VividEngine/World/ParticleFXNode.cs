@@ -142,13 +142,191 @@ namespace Vivid3D.World
             EnsureReady();
             UpdateWorldTransform(Parent is GraphNode p ? p.WorldMatrix : Matrix4.Identity);
             _begunThisPlay = true;
-            if (!IsEffectivelyRenderable())
+            bool renderable = IsEffectivelyRenderable();
+            if (LogBegin)
+            {
+                Console.WriteLine($"[ParticleFXNode] Begin '{Name}': asset='{_fxAssetPath}' effects={_effects.Count} " +
+                    $"particleSystem={(_particles != null ? "bound" : "NULL")} renderable={renderable} " +
+                    $"worldPos={WorldPosition}");
+            }
+            if (!renderable)
                 return;
             foreach (var fx in _effects)
             {
                 if (_particles != null)
                     fx.Register(_particles);
                 fx.PlayOnce(_particles);
+            }
+        }
+
+        /// <summary>Print one line each time <see cref="Begin"/> runs (diagnostics for scripted FX).</summary>
+        public static bool LogBegin { get; set; } = false;
+
+        private float _diagTimer;
+        private uint _diagLastSteps;
+        private ulong _diagLastSpawned;
+        private int _updateTicks;
+
+        /// <summary>One status line per second while emitting: GPU alive count + every emitter's state (diagnostics).</summary>
+        private void LogEmitterStatus(float dt)
+        {
+            _updateTicks++;
+            if (!LogBegin || !IsEmitting || !Name.EndsWith("_L", StringComparison.Ordinal))
+                return;
+            _diagTimer += dt;
+            if (_diagTimer < 1f)
+                return;
+            _diagTimer = 0f;
+            DumpStatus();
+        }
+
+        /// <summary>Print this FX's live state now (diagnostics; scripts may call it on their own timer).</summary>
+        public void DumpStatus()
+        {
+            string gpu = "no particle system";
+            if (_particles != null)
+            {
+                uint steps = _particles.DiagSimSteps;
+                ulong spawned = _particles.DiagSpawnTotal;
+                gpu += $" spawnedTotal={spawned} (+{spawned - _diagLastSpawned} since last)";
+                _diagLastSpawned = spawned;
+                gpu = $"registered={_particles.RegisteredEmitterCount} enabled={_particles.Enabled} " +
+                      $"capacity={_particles.DiagCapacity} lastStepDt={_particles.DiagLastStepDelta:F4}s " +
+                      $"simSteps={steps} (+{steps - _diagLastSteps} since last)";
+                _diagLastSteps = steps;
+                if (_particles.TryGetCounters(out var c))
+                    gpu += $" aliveQuads={c.AliveQuadCount} prevAliveQuads={c.PrevAliveQuadCount}";
+                else
+                    gpu += " counters=unavailable";
+            }
+
+            Console.WriteLine($"[ParticleFXNode] '{Name}' status: {gpu} | nodeUpdateTicks={_updateTicks} " +
+                $"visible={IsEffectivelyRenderable()} updateEnabled={IsEffectivelyUpdateEnabled(this)} suspended={_visibilitySuspended}");
+            foreach (var fx in _effects)
+            {
+                foreach (var e in fx.Emitters)
+                {
+                    string tex = "";
+                    if (e is QuadParticleEmitter q)
+                        tex = $" tex='{q.TexturePath}' {q.Texture?.Width}x{q.Texture?.Height} loading={q.Texture?.IsLoading} gpuIdx={q.GpuTextureIndex}";
+                    Console.WriteLine($"    {e.GetType().Name} '{e.DisplayName}' active={e.IsActive} rate={e.SpawnRate} size={e.Size} " +
+                        $"life={e.Lifetime} pos={e.Position}{tex}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Uniform scale of every hosted FX (positions, velocities, spawn radius and sprite sizes). Lets an FX authored
+        /// at editor scale be used on a large object. Runtime setting; 1 = as authored.
+        /// </summary>
+        [Browsable(false)]
+        public float FxScale
+        {
+            get => _fxScale;
+            set
+            {
+                _fxScale = MathF.Max(0.0001f, value);
+                ApplyFxScale();
+            }
+        }
+
+        private float _fxScale = 1f;
+
+        private void ApplyFxScale()
+        {
+            foreach (var fx in _effects)
+            {
+                fx.LocalScale = new Vector3(_fxScale);
+                fx.SyncGpuEmitters();
+            }
+        }
+
+        private bool _ignoreParentScale;
+
+        /// <summary>
+        /// Measure this FX in world units: ignore the scale inherited from parent nodes (e.g. an engine exhaust under
+        /// a model scaled 600x). Off by default. Runtime setting; set it from a script before the FX first begins.
+        /// </summary>
+        [Browsable(false)]
+        public bool IgnoreParentScale
+        {
+            get => _ignoreParentScale;
+            set
+            {
+                _ignoreParentScale = value;
+                ApplyIgnoreParentScale();
+            }
+        }
+
+        private void ApplyIgnoreParentScale()
+        {
+            foreach (var fx in _effects)
+            {
+                fx.IgnoreWorldScale = _ignoreParentScale;
+                fx.SyncGpuEmitters();
+            }
+        }
+
+        /// <summary>
+        /// Aim every billboard layer's emission along a WORLD-space direction (e.g. exhaust opposite a ship's nose),
+        /// whatever this node's own rotation is. Each layer keeps its authored speed (its SpeedMultiplier scales the
+        /// unit direction) and gets a box spread of <paramref name="spread"/> (0 = a laser-straight jet, ~0.2 = a
+        /// narrow cone). Call every frame while the direction changes.
+        /// </summary>
+        public void SetEmissionDirection(Vector3 worldDirection, float spread)
+        {
+            if (worldDirection.LengthSquared < 1e-10f)
+                return;
+            worldDirection.Normalize();
+            Vector3 box = new Vector3(MathF.Max(0f, spread));
+            foreach (var fx in _effects)
+            {
+                foreach (var e in fx.Emitters)
+                {
+                    if (e is not QuadParticleEmitter q)
+                        continue;
+                    // Velocities are authored in emitter-local space and rotated by the emitter's world transform at
+                    // spawn, so convert the wanted world direction back into that local space.
+                    Matrix4 world = q.WorldTransform;
+                    if (MathF.Abs(world.Determinant) < 1e-12f)
+                        continue;
+                    Vector3 local = Vector3.TransformVector(worldDirection, Matrix4.Invert(world));
+                    if (local.LengthSquared < 1e-12f)
+                        continue;
+                    local.Normalize();
+                    q.InitialVelocityMin = local - box;
+                    q.InitialVelocityMax = local + box;
+                }
+            }
+        }
+
+        /// <summary>True while any hosted layer is spawning (between <see cref="Begin"/> and <see cref="StopEmitting"/>).</summary>
+        [Browsable(false)]
+        public bool IsEmitting
+        {
+            get
+            {
+                foreach (var fx in _effects)
+                {
+                    if (fx.IsPlaying)
+                        return true;
+                }
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Stop spawning new particles but let the ones already in flight live out their lifetime (an engine
+        /// throttling down, not a switch-off). Unlike <see cref="Stop"/> it leaves the node's play flag alone, so
+        /// <see cref="Begin"/> can restart it any time. No-op when nothing is emitting.
+        /// </summary>
+        public void StopEmitting()
+        {
+            _begunThisPlay = false;
+            foreach (var fx in _effects)
+            {
+                if (fx.IsPlaying)
+                    fx.Stop();
             }
         }
 
@@ -497,6 +675,8 @@ namespace Vivid3D.World
             if (_visibilitySuspended)
                 return;
 
+            LogEmitterStatus(dt);
+
             bool editorPreview = ProjectInfo.CurrentRunMode != RunMode.Playing
                 && ProjectInfo.CurrentRunMode != RunMode.Paused;
 
@@ -711,6 +891,9 @@ namespace Vivid3D.World
                 {
                     fx.DetachFromParent();
                     fx.IsEditorTransient = true;
+                    fx.IgnoreWorldScale = _ignoreParentScale;
+                    if (MathF.Abs(_fxScale - 1f) > 1e-6f)
+                        fx.LocalScale = new Vector3(_fxScale);
                     AddChild(fx, preserveWorldTransform: false);
                     fx.SyncGpuEmitters();
                     _effects.Add(fx);

@@ -91,11 +91,14 @@ public class RlGameComponent : GameComponent
             return false;
         }
 
+        // The JSON mirror is refreshed on demand (ScriptPropsJson getter); capture the live values before a rebind reloads them.
         _instance = instance;
         _instance.Host = this;
         _className = cls;
         _bound = true;
         _bindGeneration = session.RuntimeGeneration;
+        if (_schemaReady)
+            _scriptPropsJson = _props.ToJson();
         _props.RebuildSchemaFrom(instance.Type);
         _props.LoadJson(_scriptPropsJson);
         _schemaReady = true;
@@ -120,8 +123,6 @@ public class RlGameComponent : GameComponent
         {
             var live = _instance ?? inst;
             _props.PullFromInstance(live);
-            if (_schemaReady)
-                _scriptPropsJson = _props.ToJson();
         }
     }
 

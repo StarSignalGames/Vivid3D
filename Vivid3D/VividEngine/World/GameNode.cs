@@ -22,7 +22,7 @@ namespace Vivid3D.World
         /// Used by <see cref="NodeInteraction.ColliderForPlayer"/> for Entered/Left filtering.
         /// </summary>
         [ShowInEditor]
-        [Category("Gameplay")]
+        [Category("General")]
         [Description("Marks this GameNode as a player (local or multiplayer).")]
         public bool IsPlayer { get; set; }
 
@@ -754,8 +754,18 @@ namespace Vivid3D.World
                 BlendSpacePath = ResourceManager.NormalizePath(blendSpacePath);
         }
 
+        /// <summary>
+        /// True when this node can rebuild its model from a mesh path on load. Only then is the imported tree left
+        /// out of the scene file; a model parented by hand (no path) has nothing to rebuild it from and must be saved
+        /// as ordinary children, otherwise the play snapshot / save / stop-reload silently drops it.
+        /// </summary>
+        private bool MeshRootIsReloadable =>
+            !string.IsNullOrEmpty(StaticMeshPath) || !string.IsNullOrEmpty(SkeletalMeshPath);
+
         internal bool ShouldSkipSerializingChild(GraphNode child)
         {
+            if (!MeshRootIsReloadable)
+                return false;
             if (_meshRoot != null)
                 return child == _meshRoot;
             return IsLikelyRuntimeMeshRoot(child);
@@ -891,7 +901,8 @@ namespace Vivid3D.World
         internal List<(string ParentPath, GraphNode Attachment)> CollectMeshAttachmentsForSerialize()
         {
             var result = new List<(string, GraphNode)>();
-            if (_meshRoot == null)
+            // When the model tree is saved as ordinary children, its attachments are saved with it.
+            if (_meshRoot == null || !MeshRootIsReloadable)
                 return result;
 
             foreach (var node in ModelImporter.GetAllNodes(_meshRoot))

@@ -2,7 +2,7 @@
 # Output per type: %TEMP%\pt\<Type>.txt. Summary: %TEMP%\pt\summary.txt. Completion marker: %TEMP%\pt\DONE.
 param([int]$TimeoutSec = 180)
 
-$exe = 'C:\GameProjects\Virtual3D\GuiTests\bin\Release\net11.0\GuiTests.exe'
+$exe = 'C:\GameProjects\Vivid3D\GuiTests\bin\Release\net11.0\GuiTests.exe'
 $out = Join-Path $env:TEMP 'pt'
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $out | Out-Null

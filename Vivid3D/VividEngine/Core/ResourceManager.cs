@@ -2054,10 +2054,11 @@ namespace Vivid3D.Core
                         clone.Animations.AddRange(anim.Animations);
                         clone.CurrentAnimation = anim.CurrentAnimation;
                         clone.CurrentTime = 0f;
-                        // Never let a placement clone auto-play absolute FBX keys — that
-                        // corrupts Assimp rest before ViewModelIdlePlayer captures bind.
+                        // Placement clones start idle (bind pose) and only animate once
+                        // SkeletalMeshComponent.SetAnimation / PlayAnimation starts a clip.
+                        // Hosts that clock the animator themselves set ManualAdvance.
                         clone.IsPlaying = false;
-                        clone.ManualAdvance = true;
+                        clone.ManualAdvance = false;
                         clone.PlaybackMode = anim.PlaybackMode;
                         break;
                     }

@@ -11,7 +11,7 @@ namespace Vivid3D.World
         [Browsable(false)]
         public Mesh? Mesh { get; set; }
 
-        [ShowInEditor]
+        [HideInEditor]
         [Category("Materials")]
         [DisplayName("Custom Rasterizer")]
         [Description("Optional .cs material override for deferred / raster rendering.")]
@@ -36,7 +36,7 @@ namespace Vivid3D.World
         [Browsable(false)]
         public bool HasCustomMaterial { get; set; }
         
-        [ShowInEditor]
+        [HideInEditor]
         [Category("Mesh Reference")]
         public string? ModelPath { get; set; }
 
@@ -44,7 +44,7 @@ namespace Vivid3D.World
         [Category("Mesh Reference")]
         public int MeshIndex { get; set; }
 
-        [ShowInEditor]
+        [HideInEditor]
         [Category("Materials")]
         [DisplayName("Custom Raytraced Material")]
         [Description("Optional .cs material override for ray-traced rendering (chit shader).")]
@@ -58,13 +58,13 @@ namespace Vivid3D.World
         /// When &gt; 1, draw this mesh as a square XZ GPU instance grid (one ECS entity).
         /// Used by Benchmark Bench6 so 10k spheres do not hit <c>MaxEntities</c>.
         /// </summary>
-        [ShowInEditor]
+        [HideInEditor]
         [Category("GPU Instances")]
         [DisplayName("Grid Count")]
         public int GpuInstanceGridCount { get; set; } = 1;
 
         /// <summary>XZ spacing between GPU instances when <see cref="GpuInstanceGridCount"/> &gt; 1.</summary>
-        [ShowInEditor]
+        [HideInEditor]
         [Category("GPU Instances")]
         [DisplayName("Grid Spacing")]
         public float GpuInstanceSpacing { get; set; } = 2.5f;

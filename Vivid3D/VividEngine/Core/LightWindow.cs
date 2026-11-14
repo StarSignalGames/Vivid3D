@@ -938,6 +938,12 @@ namespace Vivid3D.Core
 
 
 
+        protected override void OnMouseDown(MouseButtonEventArgs e)
+        {
+            base.OnMouseDown(e);
+            GameInput.LatchMouseDown((int)e.Button);
+        }
+
         protected override void OnTextInput(TextInputEventArgs e)
         {
             base.OnTextInput(e);

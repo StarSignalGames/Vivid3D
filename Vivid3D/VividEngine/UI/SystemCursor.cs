@@ -48,6 +48,40 @@ namespace Vivid3D.UI
         private static SubclassProc? _mainProc;
         private static bool _mainHooked;
 
+        /// <summary>True while the editor's Scene View is playing the game.</summary>
+        public static bool SceneViewPlayActive { get; set; }
+
+        /// <summary>
+        /// True while the project game cursor is drawn under the pointer (Scene View play, mouse over the
+        /// viewport). The OS pointer is blanked instead of showing the last editor cursor on top of it.
+        /// </summary>
+        public static bool HideOsPointer { get; private set; }
+
+        /// <summary>Blank (or give back) the OS pointer. Applies immediately; the hook keeps it blank afterwards.</summary>
+        public static void SetHideOsPointer(bool hide)
+        {
+            if (hide == HideOsPointer)
+            {
+                if (hide && OperatingSystem.IsWindows())
+                    SetCursor(IntPtr.Zero);
+                return;
+            }
+
+            HideOsPointer = hide;
+            _hasHoverState = false; // re-apply the editor cursor once the pointer is given back
+            if (!OperatingSystem.IsWindows())
+                return;
+            if (hide)
+            {
+                EnsureMainHook();
+                SetCursor(IntPtr.Zero);
+            }
+            else
+            {
+                ApplyArrow();
+            }
+        }
+
         private static bool _hasHoverState;
         private static UIControl? _lastHovered;
         private static UICursorKind? _lastKind;
@@ -115,7 +149,22 @@ namespace Vivid3D.UI
         {
             // Project game cursor owns the pointer (drawn in Draw2D) — do not force a Win32 stock cursor.
             if (Vivid3D.Core.GameCursorOverlay.IsActive)
-                return;
+            {
+                if (HideOsPointer)
+                {
+                    // Over the Scene View play surface: blank the OS pointer so only the game cursor shows.
+                    if (OperatingSystem.IsWindows())
+                    {
+                        EnsureMainHook();
+                        SetCursor(IntPtr.Zero);
+                    }
+                    _hasHoverState = false; // re-apply the editor cursor once the pointer leaves
+                    return;
+                }
+                // Test Project / GamePlayer own their window's pointer; editor play over editor chrome falls through.
+                if (!SceneViewPlayActive)
+                    return;
+            }
 
             EnsureMainHook();
 
@@ -167,6 +216,12 @@ namespace Vivid3D.UI
             IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, UIntPtr uIdSubclass, IntPtr dwRefData)
         {
             // Hit-test code is the low word of lParam. Only the client area uses our cursor.
+            if (uMsg == WmSetCursor && (lParam.ToInt64() & 0xFFFF) == HtClient && HideOsPointer)
+            {
+                SetCursor(IntPtr.Zero);
+                return new IntPtr(1);
+            }
+
             if (uMsg == WmSetCursor && (lParam.ToInt64() & 0xFFFF) == HtClient && _desired != IntPtr.Zero)
             {
                 SetCursor(_desired);

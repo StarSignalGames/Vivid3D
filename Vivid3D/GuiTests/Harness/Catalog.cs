@@ -22,6 +22,11 @@ public static class Catalog
         MoreWidgetTests.Register(Compliance);
         CullingTests.Register(Integrity);
         WidgetBenchmarks.Register(Benchmarks);
+        PropertiesEditorBench.Register(Benchmarks);
+        PropertiesBreakdown.Register(Benchmarks);
+        PropertiesDump.Register(Compliance);
+        PropertiesDumpAll.Register(Compliance);
+        PropertiesEditorBench.RegisterCompliance(Compliance);
     }
 }
 

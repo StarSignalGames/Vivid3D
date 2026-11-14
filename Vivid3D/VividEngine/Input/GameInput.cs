@@ -276,11 +276,57 @@ namespace Vivid3D.Input
         public static OpenTK.Mathematics.Vector2 ScreenMousePosition =>
             new OpenTK.Mathematics.Vector2(ScreenMouseX, ScreenMouseY);
 
+        /// <summary>Real (wall-clock) seconds since the process started, updated each input frame. Use for timing
+        /// presses; the game's frame clock can run at a different speed to real time.</summary>
+        public static double WallSeconds { get; private set; }
+
+        // Presses latched from real mouse-down events (see LatchMouseDown). Polling the button state once per frame
+        // misses a click that goes down and up inside one frame, so a fast double-click arrived as nothing.
+        private static readonly bool[] _latchedPress = new bool[(int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Last];
+        private static readonly bool[] _latchedDouble = new bool[(int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Last];
+        private static readonly bool[] _pressThisFrame = new bool[(int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Last];
+        private static readonly bool[] _doubleThisFrame = new bool[(int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Last];
+        private static readonly long[] _lastDownTicks = new long[(int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Last];
+        private static readonly bool[] _suppressPoll = new bool[(int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Last];
+        public const double LatchDoubleClickSeconds = 0.5;
+
+        /// <summary>Called from the window's mouse-down event (main thread), so no press is lost between frames.</summary>
+        public static void LatchMouseDown(int button)
+        {
+            if (button < 0 || button >= _latchedPress.Length) return;
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            _latchedPress[button] = true;
+            if (_lastDownTicks[button] != 0
+                && (now - _lastDownTicks[button]) / (double)System.Diagnostics.Stopwatch.Frequency <= LatchDoubleClickSeconds)
+            {
+                _latchedDouble[button] = true;
+                _lastDownTicks[button] = 0;   // a third quick press is a single press
+            }
+            else
+            {
+                _lastDownTicks[button] = now;
+            }
+        }
+
         public static void Update(float dt)
         {
             DeltaTime = dt;
+            WallSeconds = System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
             for (int i = 0; i < MouseButtons.Length; i++)
             {
+                // One physical press can arrive twice: as a window mouse-down event (latched) and as a change in the
+                // per-frame button poll. Count it once: a latched press suppresses the poll edge until the button is up.
+                bool latched = _latchedPress[i];
+                bool polled = MouseButtons[i] && !_prevMouseButtons[i];
+                if (latched)
+                    _suppressPoll[i] = true;
+                if (!MouseButtons[i])
+                    _suppressPoll[i] = false;
+                _pressThisFrame[i] = latched || (polled && !_suppressPoll[i]);
+                _doubleThisFrame[i] = _latchedDouble[i];
+                _latchedPress[i] = false;
+                _latchedDouble[i] = false;
+
                 _doubleClicked[i] = false;
                 _clickTimer[i] += dt;
 
@@ -316,7 +362,7 @@ namespace Vivid3D.Input
         public static bool IsButtonPressed(int button)
         {
             if (button < 0 || button >= MouseButtons.Length) return false;
-            return MouseButtons[button] && !_prevMouseButtons[button];
+            return _pressThisFrame[button];
         }
 
         public static bool IsButtonReleased(int button)
@@ -328,7 +374,7 @@ namespace Vivid3D.Input
         public static bool IsDoubleClicked(int button)
         {
             if (button < 0 || button >= _doubleClicked.Length) return false;
-            return _doubleClicked[button];
+            return _doubleClicked[button] || _doubleThisFrame[button];
         }
 
         public static bool IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys key)

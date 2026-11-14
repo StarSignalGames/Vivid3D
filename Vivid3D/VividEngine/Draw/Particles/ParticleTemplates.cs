@@ -60,6 +60,10 @@ namespace Vivid3D.Draw.Particles
         // Quad
         public Vector4 StartColor { get; set; } = new(1, 1, 1, 0.9f);
         public Vector4 EndColor { get; set; } = new(1, 1, 1, 0);
+        /// <summary>Billboard twinkle strength 0..1 (0 = off). See <see cref="GpuParticleEmitter"/> quad twinkle.</summary>
+        public float TwinkleAmount { get; set; } = 0f;
+        /// <summary>Billboard twinkle pulse rate 0..1.</summary>
+        public float TwinkleSpeed { get; set; } = 0.5f;
         /// <summary>Legacy / ribbon center velocity. Quads prefer <see cref="InitialVelocityMin"/> / <see cref="InitialVelocityMax"/>.</summary>
         public Vector3 InitialVelocity { get; set; } = new(0, 1.25f, 0);
         /// <summary>Legacy isotropic half-range (ribbons; also migrates old quad assets).</summary>
@@ -284,6 +288,8 @@ namespace Vivid3D.Draw.Particles
                             CollisionFriction = CollisionFriction,
                             CollisionRestitution = CollisionRestitution,
                             CollisionRadius = CollisionRadius,
+                            TwinkleAmount = TwinkleAmount,
+                            TwinkleSpeed = TwinkleSpeed,
                         };
                         e.SetParticleImage(string.IsNullOrWhiteSpace(TexturePath)
                             ? ParticleTextureGpu.DefaultPath

@@ -64,6 +64,8 @@ namespace Vivid3D.Draw
         public const uint DrawRoundedOutline = 28;
         /// <summary>Several rectangles and quads recorded as one command (scratch offset + count). Resume index at +28.</summary>
         public const uint DrawFused = 29;
+        /// <summary>Fast-section mode toggle (Draw2D.BeginFastSection): Solid blends are folded into Alpha so batches do not split.</summary>
+        public const uint SetFastMode = 30;
     }
 
     public unsafe struct Draw2DCommandWriter
@@ -181,6 +183,13 @@ namespace Vivid3D.Draw
         {
             byte* slot = NextSlot();
             WriteU32(slot, 0, Draw2DCommands.PopScissor);
+        }
+
+        public void SetFastMode(bool on)
+        {
+            byte* slot = NextSlot();
+            WriteU32(slot, 0, Draw2DCommands.SetFastMode);
+            WriteI32(slot, 8, on ? 1 : 0);
         }
 
         public void PushAlpha(float alpha)

@@ -870,6 +870,17 @@ namespace Vivid3D.UI
             }
         }
 
+        /// <summary>
+        /// Editor windows render their content through the fast 2D GUI path (see docs/FastGui.md): one CPU clip,
+        /// translate-only transforms, culling, one batch. Never used for game/play UIs (they need TDRotation) or
+        /// GUI-designer canvases; set false to force the legacy path for one window.
+        /// </summary>
+        public bool FastGui { get; set; } = true;
+
+        private bool UseFastGui =>
+            FastGui && FastGuiEnabled && Rotation == 0f && TDRotation == Vector3.Zero
+            && OwnerUI != null && !OwnerUI.UseGameChrome && !OwnerUI.IsEditorMode;
+
         public override void OnRender(Draw2D renderer, Font? font)
         {
             if (!IsVisible) return;
@@ -992,6 +1003,7 @@ namespace Vivid3D.UI
             // Finally, render the scroller
             if (_scrollContainer != null && _scrollContainer.IsVisible)
             {
+                _scrollContainer.FastSection = UseFastGui;
                 _scrollContainer.Render(renderer, font);
             }
         }

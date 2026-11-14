@@ -8,6 +8,7 @@ layout(location = 3) flat in uint vTypeFlags;
 layout(location = 4) in float vRainFar;
 layout(location = 5) in vec2 vRainAtlas;
 layout(location = 6) in float vRainLit;
+layout(location = 7) flat in uint vTwinkleSeed;
 layout(location = 0) out vec4 oColor;
 layout(location = 1) out float outOverlayLinearDepth;
 
@@ -58,6 +59,23 @@ float sceneSoftFade(float bandMeters, float biasMeters)
     float sceneLinear = (2.0 * near * far) / max(1e-4, (far + near - zNdc * (far - near)));
     float delta = sceneLinear - particleLinearViewDepth();
     return smoothstep(-max(0.0, biasMeters), max(0.08, bandMeters), delta);
+}
+
+// Twinkle (generic per-billboard option). Flags: bit 16 = on, bits 17-20 = amount (0..15), bits 21-24 = speed (0..15).
+// Each particle has its own phase from vTwinkleSeed, so neighbours do not flash together. Brightness only.
+float twinkleFactor(uint flags, uint seed)
+{
+    float amt = float((flags >> 17u) & 15u) / 15.0;
+    float spd = 0.25 + float((flags >> 21u) & 15u) * 0.25;
+    float ph = float(seed & 1023u) / 1024.0 * 6.2831853;
+    float g = float((seed >> 10u) & 7u);
+    float w1 = (1.3 + g * 0.37) * spd;
+    float w2 = (3.1 + g * 0.53) * spd;
+    float s = 0.6 * sin(uSim.uTime * w1 + ph) + 0.4 * sin(uSim.uTime * w2 + ph * 2.3);
+    float p = 0.5 + 0.5 * s;
+    p = p * p * p * p;
+    // baseline dims a little, glints overshoot (same curve the old star twinkle used)
+    return 1.0 - 0.55 * amt + 2.0 * amt * p;
 }
 
 void main()
@@ -131,6 +149,8 @@ void main()
             outOverlayLinearDepth = kOverlayDepthClear;
             return;
         }
+        if ((vTypeFlags & (1u << 16)) != 0u)
+            c.rgb *= twinkleFactor(vTypeFlags, vTwinkleSeed);
         oColor = c;
     }
     outOverlayLinearDepth = (oColor.a > 1e-4)

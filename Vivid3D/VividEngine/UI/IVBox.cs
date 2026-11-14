@@ -153,10 +153,41 @@ namespace Vivid3D.UI
             return h - Interval + Padding.W;
         }
 
+        // Cheap layout-input signature so callers that re-measure every frame (e.g. property category sections)
+        // can skip a full PerformLayout when nothing that feeds the layout changed.
+        private int _sigCount = -1;
+        private float _sigSumX, _sigSumY, _sigW, _sigH;
+
+        private void ComputeSignature(out int n, out float sx, out float sy)
+        {
+            n = 0; sx = 0f; sy = 0f;
+            var children = Children;
+            for (int i = 0; i < children.Count; i++)
+            {
+                var c = children[i];
+                if (!c.IsVisible) continue;
+                n++;
+                sx += c.Size.X;
+                sy += c.Size.Y;
+            }
+        }
+
+        /// <summary>Recalculates layout only if child count/sizes/visibility or this box's size changed since the last layout.</summary>
+        public bool RecalculateLayoutIfChanged()
+        {
+            ComputeSignature(out int n, out float sx, out float sy);
+            if (!_layoutDirty && n == _sigCount && sx == _sigSumX && sy == _sigSumY && Size.X == _sigW && Size.Y == _sigH)
+                return false;
+            RecalculateLayout();
+            return true;
+        }
+
         /// <summary>Force layout now and clear the dirty flag (safe to call from outside).</summary>
         public void RecalculateLayout()
         {
             PerformLayout();
+            ComputeSignature(out _sigCount, out _sigSumX, out _sigSumY);
+            _sigW = Size.X; _sigH = Size.Y;
             _layoutDirty = false;
         }
 

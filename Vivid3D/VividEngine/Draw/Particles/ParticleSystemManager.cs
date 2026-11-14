@@ -234,6 +234,13 @@ namespace Vivid3D.Draw.Particles
 
         public int RegisteredEmitterCount => _emitterRegistry.Count;
 
+        // Diagnostics: pool size, last simulation step delta, and the running count of simulation steps.
+        public uint DiagCapacity => _maxParticles;
+        public float DiagLastStepDelta => _wallClockDelta;
+        public uint DiagSimSteps => (uint)_frameIndex;
+        private ulong _diagSpawnTotal;
+        public ulong DiagSpawnTotal => _diagSpawnTotal;
+
         /// <summary>
         /// True when GPU emitters are spawning or particles may still be aging.
         /// Scene View idle-skip must keep recording 3D so editor FX animate at rest.
@@ -1088,6 +1095,10 @@ namespace Vivid3D.Draw.Particles
             int count = _emitterRegistry.CollectActiveSpawnRequests(_spawnStaging.AsSpan(0, cap), deltaTime);
             if (count <= 0)
                 return 0;
+
+            // Diagnostics: total particles requested this run (sum of each request's spawn count).
+            for (int di = 0; di < count; di++)
+                _diagSpawnTotal += (ulong)Math.Max(0, _spawnStaging[di].IdTypeMaxSpawn.W);
 
             fixed (ParticleSpawnRequest* src = _spawnStaging)
             {

@@ -40,6 +40,10 @@ layout(std430, set = 0, binding = 9) readonly buffer SkyShBuffer {
     float padB;
     float padC;
 } skySh;
+// Flat ambient term from the scene's directional light (Ambient Color / 255, already 0 when Ambient Lighting is off).
+layout(std430, set = 0, binding = 10) readonly buffer AmbientTermBuffer {
+    vec4 ambientTerm;
+};
 
 layout(push_constant) uniform Constants {
     mat4 uInverseProjection;
@@ -737,6 +741,17 @@ void main()
             ambient = max(iblAmb, hemiAmb * envIntensity * 0.25);
     }
 
+    // Flat ambient term (directional light "Ambient Color"): diffuse fill scaled by albedo and AO.
+    // Independent of the IBL/hemisphere gate above; the CPU writes 0 when Ambient Lighting is off.
+    if (!skipLighting)
+        ambient += ambientTerm.rgb * albedo * (1.0 - metallic) * ao;
+    // ambientTerm.w = 1 means "ambient forced OFF" (directional light's Ambient Lighting off, or the scene's only
+    // directional light is disabled). Read live from the buffer every frame, so it also wins over a push-constant
+    // environment intensity baked into a cached command buffer. Zero-initialised = ambient on (legacy).
+    const bool ambientForcedOff = ambientTerm.w > 0.5;
+    if (ambientForcedOff)
+        ambient = vec3(0.0);
+
     vec3 volumetricLight = vec3(0.0);
     float transmittance = 1.0;
 
@@ -762,7 +777,7 @@ void main()
         // Ambient/IBL is faded by T for aerial perspective; replace lost energy with
         // sky-colored inscatter so distant surfaces keep the HDR look (was white haze).
         vec3 skyInscatter = vec3(0.0);
-        if (envIntensity > 1e-4 && transmittance < 0.999) {
+        if (!ambientForcedOff && envIntensity > 1e-4 && transmittance < 0.999) {
             vec3 skyDir = normalize(-V);
             if (skySh.useSkySh >= 0.5)
                 skyInscatter = max(skyShIrradiance(skyDir), vec3(0.0)) * envIntensity;

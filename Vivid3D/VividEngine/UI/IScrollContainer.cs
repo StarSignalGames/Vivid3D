@@ -217,6 +217,12 @@ namespace Vivid3D.UI
             return false;
         }
 
+        /// <summary>
+        /// Opt in to the fast 2D GUI path for everything inside this scroller: a single CPU clip rectangle,
+        /// translate-only (x,y) child transforms, culling of off-screen children, and no per-control clip/flush.
+        /// </summary>
+        public bool FastSection { get; set; }
+
         public override void OnRender(Draw2D renderer, Font? font)
         {
             InRenderLayout = true;
@@ -244,6 +250,31 @@ namespace Vivid3D.UI
             float snapB = MathF.Floor(clipY + clipH);
             float snapW = Math.Max(1f, snapR - snapX);
             float snapH = Math.Max(1f, snapB - snapY);
+
+            // Fast section (opt-in, see Draw2D.BeginFastSection): one CPU clip, translate-only children, off-screen
+            // rows skipped, no forced flushes. Falls back to the exact legacy path when the scroller is rotated.
+            bool fastSection = FastSection && FastGuiEnabled && Rotation == 0f && TDRotation == Vector3.Zero
+                && renderer.BeginFastSection(new Vector2(snapX, snapY), new Vector2(snapW, snapH));
+            if (fastSection)
+            {
+                try
+                {
+                    var fc = base.Children;
+                    for (int i = 0; i < fc.Count; i++)
+                    {
+                        if (fc[i] is not UIControl child || !child.IsVisible || child == Scroller)
+                            continue;
+                        child.Render(renderer, font);
+                    }
+                }
+                finally
+                {
+                    renderer.EndFastSection();
+                }
+                if (Scroller.IsVisible)
+                    Scroller.Render(renderer, font);
+                return;
+            }
 
             renderer.Flush();
             renderer.PushScissor(new Vector2(snapX, snapY), new Vector2(snapW, snapH));

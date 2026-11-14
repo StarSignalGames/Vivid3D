@@ -928,6 +928,16 @@ namespace Vivid3D.UI
             if (ClipsContent && (Size.X <= 0.5f || Size.Y <= 0.5f))
                 return;
 
+            // Fast section: translate-only transforms, no nested clip (FastClipRedundant), outside-clip culling.
+            bool fast = renderer.InFastSection;
+            bool simple = Rotation == 0f && TDRotation == Vector3.Zero;
+            bool savedCullValid = false;
+            if (fast && simple && renderer.FastCullValid && IsOutsideFastClip(renderer))
+            {
+                renderer.FastCulledCount++;
+                return;
+            }
+
             if (_renderPassDepth > 0)
             {
                 if (_renderStamp == _renderPassId)
@@ -950,11 +960,30 @@ namespace Vivid3D.UI
                 && Rotation == 0f && TDRotation == Vector3.Zero;
             if (!identityLocal)
             {
-                localMatrix = GetLocalMatrixCached();
-                renderer.PushTransform(localMatrix);
+                if (fast && simple)
+                {
+                    renderer.PushTranslate(Position.X, Position.Y);
+                    renderer.FastOrigin += Position;
+                }
+                else
+                {
+                    localMatrix = GetLocalMatrixCached();
+                    renderer.PushTransform(localMatrix);
+                    if (fast)
+                    {
+                        savedCullValid = renderer.FastCullValid;
+                        renderer.FastCullValid = false;
+                    }
+                }
             }
 
-            if (ClipsContent)
+            bool clipped = ClipsContent && !(fast && FastClipRedundant != null && FastClipRedundant());
+            if (clipped && fast && Draw2D.FastNestedClipStats != null)
+            {
+                string cn = GetType().Name;
+                Draw2D.FastNestedClipStats[cn] = Draw2D.FastNestedClipStats.GetValueOrDefault(cn) + 1;
+            }
+            if (clipped)
             {
                 renderer.PushScissor(Vector2.Zero, Size);
             }
@@ -976,13 +1005,45 @@ namespace Vivid3D.UI
                 RenderBackdropChildren(renderer, font);
             OnRender(renderer, font);
 
-            if (ClipsContent)
+            if (clipped)
             {
                 renderer.PopScissor();
             }
 
             if (!identityLocal)
+            {
                 renderer.PopTransform();
+                if (fast)
+                {
+                    if (simple)
+                        renderer.FastOrigin -= Position;
+                    else
+                        renderer.FastCullValid = savedCullValid;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Fast sections only (<see cref="Draw2D.BeginFastSection"/>): when this returns true for a control that has
+        /// <see cref="ClipsContent"/>, its own scissor is skipped because the section clip plus culling already bound
+        /// the drawing. Return false while the content may overflow the control (e.g. while it animates open/closed).
+        /// </summary>
+        public Func<bool>? FastClipRedundant;
+
+        /// <summary>Global switch for the fast 2D GUI path (A/B comparison and emergency off). Default on.</summary>
+        public static bool FastGuiEnabled { get; set; } = true;
+
+        /// <summary>True when this control (axis-aligned, unscaled) lies fully outside the fast-section clip.</summary>
+        private bool IsOutsideFastClip(Draw2D renderer)
+        {
+            if (Size.X <= 0.5f || Size.Y <= 0.5f)
+                return false; // zero-size overlays/gizmos draw outside their own rect
+            const float margin = 64f; // shadows, glows, overflowing text
+            Vector2 o = renderer.FastOrigin;
+            Vector4 c = renderer.FastClip;
+            float x = o.X + Position.X, y = o.Y + Position.Y;
+            return x + Size.X <= c.X - margin || x >= c.X + c.Z + margin
+                || y + Size.Y <= c.Y - margin || y >= c.Y + c.W + margin;
         }
 
         public virtual void OnRender(Draw2D renderer, Font? font)

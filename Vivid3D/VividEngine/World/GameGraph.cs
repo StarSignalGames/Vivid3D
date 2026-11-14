@@ -1689,11 +1689,36 @@ namespace Vivid3D.World
         {
             bodyCreationSettings.AllowedDOFs = AllowedDOFs.TranslationX | AllowedDOFs.TranslationY | AllowedDOFs.TranslationZ;
         }
+        if (motionType == MotionType.Dynamic)
+        {
+            // Per-node tuning (e.g. a spaceship: no gravity, no drag, locked to the XZ plane).
+            bodyCreationSettings.GravityFactor = node.PhysicsGravityScale;
+            if (node.PhysicsLinearDamping >= 0f)
+                bodyCreationSettings.LinearDamping = node.PhysicsLinearDamping;
+            if (node.PhysicsAngularDamping >= 0f)
+                bodyCreationSettings.AngularDamping = node.PhysicsAngularDamping;
+            if (node.PhysicsPlanarXZ)
+                bodyCreationSettings.AllowedDOFs = AllowedDOFs.TranslationX | AllowedDOFs.TranslationZ | AllowedDOFs.RotationY;
+        }
         Body body = BodyInterface.CreateBody(bodyCreationSettings);
         BodyInterface.AddBody(body.ID, Activation.Activate);
         node.PhysicsBodyID = body.ID;
         _bodyToNode[body.ID] = node;
         return true;
+    }
+
+    /// <summary>
+    /// Drop <paramref name="node"/>'s Jolt body (if any) and create a fresh one from its current physics settings.
+    /// Use after changing PhysicsType / Mass / the Physics* tuning properties while playing.
+    /// </summary>
+    public bool RebuildPhysicsBody(GraphNode node)
+    {
+        if (node == null || BodyInterface.IsNull)
+        {
+            return false;
+        }
+        ReleasePhysicsBody(node);
+        return TryCreatePhysicsBody(node);
     }
 
     public void ReleasePhysicsBody(GraphNode node)
@@ -3514,6 +3539,38 @@ namespace Vivid3D.World
                     RemoveNodeLightFromEcs(lightComp, ecs);
                 else
                     ApplyLightToEcs(lightComp, owner, ecs);
+            }
+
+            // Scene ambient belongs to the directional light and only exists while that light is live (enabled,
+            // active, visible). If the scene's directional light(s) are all disabled/hidden there is NO ambient at all.
+            // A scene with no directional light keeps ambient on (the scene's IBL setting decides).
+            {
+                GameLight3D? liveSun = null, anySun = null;
+                for (int li = 0; li < _lightRegistry.Count; li++)
+                {
+                    var l = _lightRegistry[li];
+                    if (l.Owner == null || l.Type != Light3DType.Directional)
+                        continue;
+                    if (l.IsEnabled && l.IsActive && GraphNode.IsEffectivelyVisible(l.Owner)) { liveSun = l; break; }
+                    anySun ??= l;
+                }
+                if (liveSun != null)
+                {
+                    ecs.AmbientEnabled = liveSun.AmbientEnabled;
+                    ecs.AmbientColor255 = liveSun.AmbientColor;
+                }
+                else if (anySun != null)
+                {
+                    // The scene's directional light(s) are all disabled/hidden: no ambient of any kind.
+                    ecs.AmbientEnabled = false;
+                    ecs.AmbientColor255 = Vector3.Zero;
+                }
+                else
+                {
+                    // No directional light in the scene at all: leave ambient to the scene's own settings (IBL etc.).
+                    ecs.AmbientEnabled = true;
+                    ecs.AmbientColor255 = Vector3.Zero;
+                }
             }
             Profiler.EndSampleIfCapturing("Bake: lights");
 

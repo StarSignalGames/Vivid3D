@@ -61,6 +61,8 @@ layout(location = 3) flat out uint vTypeFlags;
 layout(location = 4) out float vRainFar;
 layout(location = 5) out vec2 vRainAtlas;
 layout(location = 6) out float vRainLit;
+// Per-particle twinkle seed (flat). Used only when the twinkle flag is set in TypeFlags (bit 16).
+layout(location = 7) flat out uint vTwinkleSeed;
 
 vec3 unpackEndRgb(uint packed)
 {
@@ -405,4 +407,5 @@ void main()
     vUV = corner * 0.5 + 0.5;
     vTexIndex = p.TextureIndex & 0xFFFFu;
     vTypeFlags = p.TypeFlags;
+    vTwinkleSeed = aliveIndex * 2654435761u + 1u;
 }

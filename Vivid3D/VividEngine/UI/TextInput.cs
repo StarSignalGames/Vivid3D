@@ -108,6 +108,22 @@ namespace Vivid3D.UI
             OnFocusLost?.Invoke(Text);
         }
 
+        private string? _fitText; private float _fitW = -1f, _fitScale; private bool _fitResult;
+
+        /// <summary>True when the unfocused text (or placeholder) fits in <paramref name="visibleW"/>, so it needs no clip. Cached.</summary>
+        private bool TextFitsUnclipped(Font font, float visibleW)
+        {
+            if (HasKeyboardFocus || _scrollOffset != 0f)
+                return false;
+            string s = string.IsNullOrEmpty(Text) ? (Placeholder ?? "") : Text!;
+            if (!ReferenceEquals(s, _fitText) && s != _fitText || _fitW != visibleW || _fitScale != TextScale)
+            {
+                _fitText = s; _fitW = visibleW; _fitScale = TextScale;
+                _fitResult = s.Length == 0 || font.MeasureString(s, TextScale).X <= visibleW - 1f;
+            }
+            return _fitResult;
+        }
+
         private void ApplyUnfocusedScroll(Font font, float visibleWidth)
         {
             if (ScrollToEndWhenUnfocused && !string.IsNullOrEmpty(Text))
@@ -129,6 +145,7 @@ namespace Vivid3D.UI
             TextColor = GameUI.CurrentTheme.TextColor;
             CanFocus = true;
             ClipsContent = true;
+            FastClipRedundant = () => true; // fast GUI: field content stays inside its box (text has its own inner clip)
             CanBeEdited = true;
             _blinkTimer = 0f;
         }
@@ -520,7 +537,12 @@ namespace Vivid3D.UI
                 if (!HasKeyboardFocus)
                     ApplyUnfocusedScroll(font, visibleW);
 
-                renderer.PushScissor(new Vector2(padding, 0), new Vector2(visibleW, Size.Y));
+                // Fast GUI: an unfocused field whose text fits needs no text clip.
+                bool textClip = !(renderer.InFastSection && TextFitsUnclipped(font, visibleW));
+                if (textClip)
+                    renderer.PushScissor(new Vector2(padding, 0), new Vector2(visibleW, Size.Y));
+                if (renderer.InFastSection && Draw2D.FastNestedClipStats != null && textClip)
+                    Draw2D.FastNestedClipStats["TextInput.text"] = Draw2D.FastNestedClipStats.GetValueOrDefault("TextInput.text") + 1;
 
                 ClampCursorToText();
                 string text = Text ?? "";
@@ -567,7 +589,8 @@ namespace Vivid3D.UI
                     }
                 }
 
-                renderer.PopScissor();
+                if (textClip)
+                    renderer.PopScissor();
             }
         }
 

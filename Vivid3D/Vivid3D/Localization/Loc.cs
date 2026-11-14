@@ -34,6 +34,7 @@ namespace VirtualEditor.Localization
             EnumSelector.LabelFormatter = TEnum;
             EnumSelector.TypeLabelFormatter = TEnumType;
             IPropertiesEditor.MixedValueLabelProvider = () => T("<Diff>");
+            IPropertiesEditor.MaterialOnlyModeProvider = () => EditorGlobals.CurrentSelectMode == SelectMode.Material;
             GameUI.Localize = T;
         }
 

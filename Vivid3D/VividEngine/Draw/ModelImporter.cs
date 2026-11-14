@@ -910,9 +910,14 @@ namespace Vivid3D.Draw
             mat.NormalMap = ResolveAndLoad(normalPath, "Normal", searchDirs, model, mat.Name, projectPath);
             mat.MetallicMap = ResolveAndLoad(metallicPath, "Metalic", searchDirs, model, mat.Name, projectPath);
             mat.RoughnessMap = ResolveAndLoad(roughnessPath, "Roughness", searchDirs, model, mat.Name, projectPath);
-            // Scene/model import skips AO, Emissive, and Height maps (IO/GPU cost).
+            // Scene/model import skips AO and Height maps (IO/GPU cost). Emissive maps ARE loaded
+            // (city lights, glowing panels); FBX exporters write EmissiveColor = white with the map as the mask.
             mat.AOMap = null;
-            mat.EmissiveMap = null;
+            string? emissivePath = aiMat.HasTextureEmissive ? aiMat.TextureEmissive.FilePath : null;
+            mat.EmissiveMap = ResolveAndLoad(emissivePath, "Emissive", searchDirs, model, mat.Name, projectPath);
+            // A white emissive colour without its map would be a flat white glow over the whole mesh.
+            if (aiMat.HasTextureEmissive && mat.EmissiveMap == null)
+                mat.EmissiveColor = Vector3.Zero;
             mat.HeightMap = null;
 
             // Only rediscover sibling maps when Assimp (or a packed RM tip) authored at least one

@@ -72,6 +72,10 @@ namespace VirtualEditor.Rendering
                 }
 
                 int count = ResolveOutlineEntityIds(_collectScratch);
+                // A selection with more renderables than the outline budget (e.g. a background container with thousands of
+                // sprites) would draw a truncated, meaningless outline and re-render hundreds of entities every frame: skip it.
+                if (count >= _collectScratch.Length)
+                    return;
                 for (int i = 0; i < count; i++)
                     destination.Add(_collectScratch[i]);
             }

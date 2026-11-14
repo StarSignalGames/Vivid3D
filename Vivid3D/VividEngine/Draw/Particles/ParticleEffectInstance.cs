@@ -880,6 +880,12 @@ namespace Vivid3D.Draw.Particles
         /// <summary>Push GameNode world transform into GPU emitter spawn origins.</summary>
         public void SyncGpuEmitters() => SyncEmittersFromWorldTransform(force: true);
 
+        /// <summary>
+        /// When true, emitter spawn offsets and velocities use a world matrix with the parent chain's scale removed,
+        /// so the FX is measured in world units even when attached under a heavily scaled model hierarchy.
+        /// </summary>
+        public bool IgnoreWorldScale { get; set; }
+
         private void SyncEmittersFromWorldTransform(bool force)
         {
             Vector3 worldPos = WorldPosition;
@@ -1009,6 +1015,12 @@ namespace Vivid3D.Draw.Particles
             // Same matrix the mesh path uploads (Local * Parent). Do not rebuild pose
             // from an extracted quaternion — that slides attached VFX along local Z.
             Matrix4 fxWorld = WorldMatrix;
+            if (IgnoreWorldScale)
+            {
+                // Authored in world units: drop the scale inherited from the parent chain (an FX under a model
+                // scaled 600x would otherwise scatter its spawns 600x further). Keep this FX's own LocalScale.
+                fxWorld = Matrix4.CreateScale(LocalScale) * Matrix4.CreateFromQuaternion(worldRot) * Matrix4.CreateTranslation(worldPos);
+            }
             foreach (var e in _emitters)
             {
                 Matrix4 world = e.LocalSpawnOffset.LengthSquared > 1e-12f
@@ -1017,6 +1029,8 @@ namespace Vivid3D.Draw.Particles
                 e.WorldTransform = world;
                 e.Position = world.ExtractTranslation();
                 e.Rotation = worldRot;
+                if (e is QuadParticleEmitter quadEmitter)
+                    quadEmitter.SizeScale = scaleAvg;   // an FX scaled up/down scales its sprites too, not just offsets
                 if (e is ForceFieldParticleEmitter field)
                     field.WorldScale = scaleAvg;
             }

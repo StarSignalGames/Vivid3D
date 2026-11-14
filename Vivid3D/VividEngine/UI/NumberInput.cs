@@ -64,7 +64,10 @@ namespace Vivid3D.UI
             base.Text = FormatDisplay(_value);
         }
 
-        protected override float TextPaddingRight => 4f + SpinnerWidth;
+        /// <summary>Up/down stepper strip. Off for dense editors (vector components): no strip, wider text area, cheaper draw/update. Up/Down keys and scrubbing still work.</summary>
+        public bool ShowSpinner { get; set; } = true;
+
+        protected override float TextPaddingRight => ShowSpinner ? 4f + SpinnerWidth : 4f;
 
         /// <summary>Square corners so neighbouring fields in a vector row join without notches.</summary>
         public bool SquareCorners { get; set; }
@@ -74,7 +77,7 @@ namespace Vivid3D.UI
         public override void OnMouseDown(MouseButton button)
         {
             // Spinner presses are handled in OnUpdate (polled), so they never start a text-selection drag.
-            if (button == MouseButton.Left && SpinnerAt(GetLocalMouse()) != 0)
+            if (ShowSpinner && button == MouseButton.Left && SpinnerAt(GetLocalMouse()) != 0)
                 return;
 
             base.OnMouseDown(button);
@@ -90,6 +93,13 @@ namespace Vivid3D.UI
         public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
         {
             base.OnUpdate(args);
+            if (!ShowSpinner)
+            {
+                if (_isHovered)
+                    CursorKind = UICursorKind.IBeam;
+                return;
+            }
+
 
             _hoverSpin = _isHovered ? SpinnerAt(GetLocalMouse()) : 0;
 
@@ -129,7 +139,8 @@ namespace Vivid3D.UI
         public override void OnRender(Draw2D renderer, Font? font)
         {
             base.OnRender(renderer, font);
-            DrawSpinner(renderer);
+            if (ShowSpinner)
+                DrawSpinner(renderer);
         }
 
         private Vector2 GetLocalMouse()
@@ -141,6 +152,7 @@ namespace Vivid3D.UI
         /// <summary>Returns +1 for the up half, -1 for the down half, 0 when outside the spinner strip.</summary>
         private int SpinnerAt(Vector2 local)
         {
+            if (!ShowSpinner) return 0;
             if (local.X < Size.X - SpinnerWidth || local.X > Size.X) return 0;
             if (local.Y < 0f || local.Y > Size.Y) return 0;
             return local.Y < Size.Y * 0.5f ? 1 : -1;

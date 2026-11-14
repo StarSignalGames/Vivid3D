@@ -89,6 +89,79 @@ namespace Vivid3D.World
             for (int i = 0; i < 100; i++) BoneMatrices[i] = Matrix4.Identity;
         }
 
+        // ---- Animation ------------------------------------------------------
+        // Playback state lives on the model's AnimatorComponent (one per model, shared by all of its
+        // skinned meshes). These members are the per-mesh entry point to it.
+
+        /// <summary>The animator that drives this mesh's skeleton (ModelRoot, owner, or an ancestor), or null.</summary>
+        [Browsable(false)]
+        public AnimatorComponent? Animator
+        {
+            get
+            {
+                if (_animator != null && _animator.Owner != null)
+                    return _animator;
+                _animator = null;
+
+                var node = ModelRoot ?? Owner;
+                while (node != null)
+                {
+                    var a = node.GetComponent<AnimatorComponent>();
+                    if (a != null)
+                        return _animator = a;
+                    node = node.Parent as GraphNode;
+                }
+                return null;
+            }
+        }
+
+        private AnimatorComponent? _animator;
+
+        /// <summary>Play a clip from the start. loop=true repeats; loop=false plays once and holds the last frame.</summary>
+        public bool SetAnimation(string name, bool loop)
+            => Animator?.SetAnimation(name, loop) ?? false;
+
+        public bool HasAnimation(string name) => Animator?.HasAnimation(name) ?? false;
+
+        /// <summary>Name of the current clip, or "" if none.</summary>
+        [Browsable(false)]
+        public string CurrentAnimation => Animator?.CurrentAnimation ?? "";
+
+        /// <summary>True while a clip is advancing.</summary>
+        [Browsable(false)]
+        public bool IsAnimationPlaying => Animator?.IsPlaying ?? false;
+
+        /// <summary>True once a non-looping clip has played to its end.</summary>
+        [Browsable(false)]
+        public bool IsAnimationFinished => Animator?.IsFinished ?? false;
+
+        [Browsable(false)]
+        public bool IsAnimationLooping => Animator?.Loop ?? false;
+
+        /// <summary>Current clip position in seconds.</summary>
+        [Browsable(false)]
+        public float AnimationTime => Animator?.TimeSeconds ?? 0f;
+
+        /// <summary>Current clip length in seconds.</summary>
+        [Browsable(false)]
+        public float AnimationDuration => Animator?.DurationSeconds ?? 0f;
+
+        /// <summary>0..1 progress through the current clip.</summary>
+        [Browsable(false)]
+        public float AnimationProgress => Animator?.NormalizedTime ?? 0f;
+
+        [Browsable(false)]
+        public float AnimationSpeed
+        {
+            get => Animator?.Speed ?? 1f;
+            set { var a = Animator; if (a != null) a.Speed = value; }
+        }
+
+        public void RestartAnimation() => Animator?.Restart();
+        public void PauseAnimation() => Animator?.Pause();
+        public void ResumeAnimation() => Animator?.Resume();
+        public void StopAnimation() => Animator?.Stop();
+
         public Vector3[] EnsureJointWorldPositions(int count)
         {
             if (JointWorldPositions == null || JointWorldPositions.Length < count)

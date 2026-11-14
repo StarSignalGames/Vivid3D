@@ -41,6 +41,17 @@ namespace Vivid3D.World
 
         private GraphNode? _headNode;
         private CameraComponent? _camera;
+        private FPSArms? _arms;
+
+        /// <summary>First-person arms: <c>Arms.SetMesh(...)</c> picks the model, <c>Arms.SetAnimation(name, loop)</c> animates it.</summary>
+        [Browsable(false)]
+        public FPSArms Arms => _arms ??= new FPSArms(this);
+
+        /// <summary>Shortcut for <c>Arms.SetMesh(model)</c>.</summary>
+        public bool SetMesh(GraphNode armsModel) => Arms.SetMesh(armsModel);
+
+        /// <summary>Shortcut for <c>Arms.SetMesh(modelPath)</c>.</summary>
+        public bool SetMesh(string armsModelPath) => Arms.SetMesh(armsModelPath);
         private float _yaw;
         private float _pitch;
         private bool _yawInitialized;
@@ -456,6 +467,8 @@ namespace Vivid3D.World
             // touch cameras, physics yaw, or eye height during cinematic sequences.
             if (!IsActive || !IsEffectivelyVisible(this) || !IsEffectivelyUpdateEnabled(this))
                 return;
+
+            _arms?.Update(dt);
 
             // Cinematic owns the view — no setup/look/move (body stays put for restore).
             if (GameCine.IsAnyPlaying)

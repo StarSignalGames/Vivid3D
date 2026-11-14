@@ -150,12 +150,42 @@ namespace Vivid3D.Draw.Particles
             DocumentCache[normalized] = data;
         }
 
+        // Last-write time of each document when it was cached, so an edit on disk is picked up without restarting.
+        private static readonly ConcurrentDictionary<string, long> DiskStamp =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Drop the cached copy of a document when its file has changed on disk since it was cached (edited in another
+        /// tool or by hand). Without this an FX edit is invisible until the editor is restarted.
+        /// </summary>
+        private static void DropCacheIfChangedOnDisk(string normalizedPath)
+        {
+            try
+            {
+                string disk = ResourceManager.GetPath(normalizedPath);
+                if (!File.Exists(disk))
+                    return;
+                long stamp = File.GetLastWriteTimeUtc(disk).Ticks;
+                if (DiskStamp.TryGetValue(normalizedPath, out long known) && known != stamp)
+                {
+                    JsonCache.TryRemove(normalizedPath, out _);
+                    DocumentCache.TryRemove(normalizedPath, out _);
+                }
+                DiskStamp[normalizedPath] = stamp;
+            }
+            catch
+            {
+                // Best effort: a failed stat just keeps the cached copy.
+            }
+        }
+
         public static ParticleFxGraph? LoadFromFile(string path)
         {
             if (string.IsNullOrWhiteSpace(path))
                 return null;
 
             string normalized = ResourceManager.NormalizePath(path);
+            DropCacheIfChangedOnDisk(normalized);
             if (DocumentCache.TryGetValue(normalized, out ParticleFxDocumentData? cached) && cached != null)
                 return Rebuild(cached);
 
@@ -182,6 +212,7 @@ namespace Vivid3D.Draw.Particles
                 return;
 
             string normalized = ResourceManager.NormalizePath(path);
+            DropCacheIfChangedOnDisk(normalized);
             if (DocumentCache.ContainsKey(normalized))
                 return;
 
@@ -440,6 +471,8 @@ namespace Vivid3D.Draw.Particles
                     t.SizeInertia = quad.SizeInertia;
                     t.SpeedMultiplier = quad.SpeedMultiplier;
                     t.CollideWithScene = quad.CollideWithScene;
+                    t.TwinkleAmount = quad.TwinkleAmount;
+                    t.TwinkleSpeed = quad.TwinkleSpeed;
                     t.CollisionResponse = quad.CollisionResponse;
                     t.CollisionFriction = quad.CollisionFriction;
                     t.CollisionRestitution = quad.CollisionRestitution;

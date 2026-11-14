@@ -1330,6 +1330,15 @@ namespace Vivid3D.UI
                 }
             }
 
+            // Many controls (IWindow, ...) read GameUI.CurrentTheme directly. A game-chrome UI draws with the
+            // game's PlayTheme for this render only, then the editor theme is put back untouched.
+            UITheme? editorTheme = null;
+            if (UseGameChrome && PlayTheme != null && !ReferenceEquals(CurrentTheme, PlayTheme))
+            {
+                editorTheme = CurrentTheme;
+                CurrentTheme = PlayTheme;
+            }
+
             try
             {
             Font? uiFont = UseGameChrome ? (GetActiveFont(this) ?? CurrentFont) : CurrentFont;
@@ -1428,6 +1437,8 @@ namespace Vivid3D.UI
             }
             finally
             {
+                if (editorTheme != null)
+                    CurrentTheme = editorTheme;
                 if (pushedAlpha)
                     renderer.PopAlpha();
             }
@@ -1747,7 +1758,10 @@ namespace Vivid3D.UI
             // Skip while play-mode Game mouse lock owns the host cursor, or a project game cursor is drawn.
             if (!FloatingWindowManager.SuppressMainUiInput
                 && !Vivid3D.Input.GameInput.IsGameMouseLocked
-                && !Vivid3D.Core.GameCursorOverlay.IsActive)
+                && (!Vivid3D.Core.GameCursorOverlay.IsActive
+                    // Scene View play: editor chrome around the viewport keeps its normal cursors; only the
+                    // viewport (HideOsPointer) hands the pointer to the game cursor.
+                    || (SystemCursor.SceneViewPlayActive && !SystemCursor.HideOsPointer)))
                 SystemCursor.ApplyForUi();
 
             if (raiseFrameDefer)

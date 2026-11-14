@@ -285,6 +285,58 @@ namespace Vivid3D.World
             }
         }
 
+        /// <summary>
+        /// Make this node a free-floating spaceship body: a convex-hull dynamic body with no gravity and the given
+        /// damping (0 = coasts forever), locked to the XZ plane (moves in X/Z, turns about Y). Safe to call before or
+        /// during play: the body is rebuilt if it already exists, otherwise it is created with these settings on Play.
+        /// </summary>
+        public void EnableSpacePhysics(float mass, float linearDamping = 0f, float angularDamping = 0f)
+        {
+            PhysicsType = PhysicsType.Convex;
+            PhysicsEnabled = true;
+            IsStatic = false;
+            MovementType = MovementType.Dynamic;
+            if (mass > 0f)
+                Mass = mass;
+            PhysicsGravityScale = 0f;
+            PhysicsLinearDamping = MathF.Max(0f, linearDamping);
+            PhysicsAngularDamping = MathF.Max(0f, angularDamping);
+            PhysicsPlanarXZ = true;
+            Graph?.RebuildPhysicsBody(this);
+        }
+
+        private GraphNode? _bankVisual;
+        private Matrix4 _bankBase = Matrix4.Identity;
+
+        /// <summary>
+        /// Visual-only roll: tilt <paramref name="visual"/> (a child holding the ship's model) by
+        /// <paramref name="angleRadians"/> about <paramref name="axis"/> given in THIS node's local space
+        /// (right-hand rule: positive rolls a ship facing along the axis to its right). The physics body is untouched,
+        /// so it works while the body is locked to yaw only. Pass 0 to put the visual back exactly as authored.
+        /// </summary>
+        public void SetBankRoll(GraphNode? visual, Vector3 axis, float angleRadians)
+        {
+            if (visual == null)
+                return;
+            if (!ReferenceEquals(visual, _bankVisual))
+            {
+                _bankVisual = visual;
+                _bankBase = visual.LocalRotation;   // the authored rotation, before any roll
+            }
+
+            if (MathF.Abs(angleRadians) < 1e-5f)
+            {
+                visual.LocalRotation = _bankBase;
+                return;
+            }
+
+            if (axis.LengthSquared < 1e-8f)
+                axis = Vector3.UnitZ;
+            axis.Normalize();
+            // Row-vector convention: authored rotation first, then the roll in this node's space.
+            visual.LocalRotation = _bankBase * Matrix4.CreateFromAxisAngle(axis, angleRadians);
+        }
+
         /// <summary>Apply a linear impulse in world space.</summary>
         public void AddImpulse(Vector3 impulse) =>
             AddImpulse(impulse, TransformSpace.World);

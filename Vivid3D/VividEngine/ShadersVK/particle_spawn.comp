@@ -611,8 +611,15 @@ void main()
         uint orientMode = uint(modeAndInertia & 3);
         float sizeInertia = max(0.01, float(modeAndInertia >> 2) * 0.001);
         float pitchDeg = r.SizeLifeAccDt.z;
-        float endSize = max(0.001, r.SizeLifeAccDt.w);
-        float startSize = max(0.001, r.SizeLifeAccDt.x);
+        // Per-particle variety for camera-facing billboards (stars): SeedPad.z low 16 = size variance x1000,
+        // high 16 = twinkle chance x100. Other orientations keep their yaw/roll meaning.
+        uint packedZ = uint(r.SeedPad.z);
+        uint varMilli = (orientMode == 0u) ? (packedZ & 0xFFFFu) : 0u;
+        uint twCenti = (orientMode == 0u) ? ((packedZ >> 16) & 0xFFFFu) : 0u;
+        uint sSeed = seed ^ 0x68E31DA4u;
+        float sizeF = max(0.05, 1.0 + (float(varMilli) * 0.001) * (2.0 * rand01(sSeed) - 1.0));
+        float endSize = max(0.001, r.SizeLifeAccDt.w) * sizeF;
+        float startSize = max(0.001, r.SizeLifeAccDt.x) * sizeF;
         int yawRollPacked = r.SeedPad.z;
         int yawCenti = (yawRollPacked << 16) >> 16;
         int rollCenti = yawRollPacked >> 16;
@@ -640,7 +647,15 @@ void main()
         p.MaxAge = max(0.01, r.SizeLifeAccDt.y);
         p.Size = startSize;
         // TypeFlags bits 8-9 = orientation mode
-        p.TypeFlags = typeFlags | (1u << 3) | ((orientMode & 3u) << 8);
+        // Twinkle chance: keep the emitter's twinkle bits (16-24) only for the chosen share of particles.
+        uint pFlags = typeFlags;
+        if (twCenti > 0u)
+        {
+            uint tSeed = seed ^ 0x2C1B3C6Du;
+            if (rand01(tSeed) >= float(twCenti) * 0.01)
+                pFlags = pFlags & ~0x01FF0000u;
+        }
+        p.TypeFlags = pFlags | (1u << 3) | ((orientMode & 3u) << 8);
         p.ParentIndex = endPacked;
         p.SegmentIndex = seg;
         p.EmitterId = uint(r.IdTypeMaxSpawn.x);

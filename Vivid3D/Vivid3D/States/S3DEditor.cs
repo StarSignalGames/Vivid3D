@@ -78,6 +78,11 @@ namespace VirtualEditor.States
         private ToolCluster? _modeGroup;
         private ToolCluster? _snapGroup;
         private ToolCluster? _cameraGroup;
+        private ToolCluster? _overloadGroup;
+        private ToolDivider? _overloadDivider;
+        private ISelector? _overloadSelector;
+        private List<CameraOverload> _cameraOverloads = new();
+        private bool _overloadGroupAttached;
         private ToolCluster? _playbackGroup;
         private IButton? _btnOmni;
         private IButton? _btnTranslate;
@@ -191,6 +196,7 @@ namespace VirtualEditor.States
             EditorGlobals.ViewportRenderModeChanged -= SyncRenderModeMenuChecks;
             EditorGlobals.ViewportRenderModeChanged += SyncRenderModeMenuChecks;
             LoadEditorPlugins();
+            RefreshCameraOverloads();
 
             // 5. Setup Window Dock Manager (leave bottom strip for status bar)
             _dockManager = new WindowDockManager
@@ -1124,6 +1130,97 @@ namespace VirtualEditor.States
             var resonance = VirtualEngine.Resonance.ResonanceSession.Current;
             resonance.Reloaded -= OnResonanceEditorModsReloaded;
             resonance.Reloaded += OnResonanceEditorModsReloaded;
+        }
+
+        /// <summary>
+        /// Rediscover project <see cref="CameraOverload"/> classes and show/hide the toolbar drop-down
+        /// ("Normal" + one entry per overload). Keeps the active overload across script recompiles.
+        /// </summary>
+        private void RefreshCameraOverloads()
+        {
+            if (_toolBar == null)
+                return;
+
+            string? activeType = _sceneViewWindow?.ActiveCameraOverload?.GetType().FullName;
+            _sceneViewWindow?.SetCameraOverload(null);
+
+            _cameraOverloads = CameraOverload.Discover(Vivid3D.Scripting.ScriptManager.Instance.CurrentAssembly);
+
+            if (_cameraOverloads.Count == 0)
+            {
+                if (_overloadGroupAttached && _overloadGroup != null)
+                {
+                    _toolBar.RemoveChild(_overloadGroup);
+                    if (_overloadDivider != null)
+                        _toolBar.RemoveChild(_overloadDivider);
+                    _overloadGroupAttached = false;
+                    _toolBar.Relayout();
+                }
+                return;
+            }
+
+            if (_overloadGroup == null)
+            {
+                _overloadGroup = new ToolCluster(Loc.T("Overload"));
+                _overloadDivider = new ToolDivider();
+                _overloadSelector = new ISelector
+                {
+                    Label = Loc.T("Camera"),
+                    Icon = ProceduralIcons.Camera128,
+                    Size = new Vector2(200, 24),
+                    Tooltip = Loc.T("Camera overload: replaces the editor camera movement (Normal = default fly camera)")
+                };
+                _overloadSelector.OnSelectedIndexChanged = idx =>
+                {
+                    CameraOverload? o = idx >= 1 && idx <= _cameraOverloads.Count ? _cameraOverloads[idx - 1] : null;
+                    _sceneViewWindow?.SetCameraOverload(o);
+                };
+                _overloadGroup.AddControl(_overloadSelector);
+            }
+
+            var items = new List<string> { "Normal" };
+            foreach (var o in _cameraOverloads)
+                items.Add(o.DisplayName);
+            _overloadSelector!.Items = items;
+
+            int sel = 0;
+            if (activeType != null)
+            {
+                int i = _cameraOverloads.FindIndex(o => o.GetType().FullName == activeType);
+                if (i >= 0)
+                    sel = i + 1;
+            }
+            _overloadSelector.SelectedIndex = sel;
+
+            if (!_overloadGroupAttached)
+            {
+                _toolBar.AddTool(_overloadDivider!, row: 1);
+                _toolBar.AddTool(_overloadGroup, row: 1);
+                _overloadGroupAttached = true;
+            }
+            else
+            {
+                _toolBar.Relayout();
+            }
+
+            if (sel > 0)
+                _sceneViewWindow?.SetCameraOverload(_cameraOverloads[sel - 1]);
+        }
+
+        /// <summary>Select the overload saved in a scene (full type name); null or unknown = Normal.</summary>
+        private void ApplySceneCameraOverload(string? typeName)
+        {
+            if (_overloadSelector == null || _cameraOverloads.Count == 0)
+            {
+                // Project has no overloads: stay Normal but remember the scene's choice for re-save.
+                Vivid3D.Core.SceneSerializer.CurrentEditorCameraOverload = typeName;
+                return;
+            }
+
+            int i = typeName == null ? -1 : _cameraOverloads.FindIndex(o => o.GetType().FullName == typeName);
+            _overloadSelector.SelectedIndex = i + 1;
+            _sceneViewWindow?.SetCameraOverload(i >= 0 ? _cameraOverloads[i] : null);
+            Vivid3D.Core.SceneSerializer.CurrentEditorCameraOverload = i >= 0 ? typeName : null;
         }
 
         private void OnResonanceEditorModsReloaded()
@@ -2269,6 +2366,7 @@ namespace VirtualEditor.States
                     Matrix4.CreateRotationX(result.EditorCameraPitch) *
                     Matrix4.CreateRotationY(result.EditorCameraYaw);
             }
+                ApplySceneCameraOverload(result.EditorCameraOverload);
 
             EditorGlobals.ActiveGameCamera = null;
             if (!string.IsNullOrEmpty(result.ActiveGameCameraNodeName) && EditorGlobals.CurrentGraph != null)
@@ -2798,6 +2896,7 @@ namespace VirtualEditor.States
                             Matrix4.CreateRotationX(result.EditorCameraPitch) *
                             Matrix4.CreateRotationY(result.EditorCameraYaw);
                     }
+                ApplySceneCameraOverload(result.EditorCameraOverload);
 
                     EditorGlobals.ActiveGameCamera = null;
                     if (!string.IsNullOrEmpty(result.ActiveGameCameraNodeName))
@@ -3581,6 +3680,7 @@ namespace VirtualEditor.States
         {
             if (_mainMenu != null && _editorPluginManager != null)
                 _editorPluginManager.Refresh(_mainMenu, ShowWindow);
+            RefreshCameraOverloads();
 
             if (EditorGlobals.CurrentGraph == null) return;
 
@@ -3631,6 +3731,7 @@ namespace VirtualEditor.States
                             Matrix4.CreateRotationX(result.EditorCameraPitch) * 
                             Matrix4.CreateRotationY(result.EditorCameraYaw);
                     }
+                ApplySceneCameraOverload(result.EditorCameraOverload);
 
                     EditorGlobals.ActiveGameCamera = null;
                     if (!string.IsNullOrEmpty(result.ActiveGameCameraNodeName))

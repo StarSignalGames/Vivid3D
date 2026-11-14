@@ -435,12 +435,15 @@ namespace VirtualEditor.States
 
         private void SetupDockLayout()
         {
-            float availableHeight = Window.ClientSize.Y - 60f;
+            // Shell title + menu + toolbar: lay them out below the custom title bar (same call the resize path uses),
+            // instead of hard-coding menu y=0 / toolbar y=24 / dock y=60, which put the menu inside the title bar.
+            float chromeBottom = UI.LayoutDefaultTopChrome(Window.ClientSize.X, 24f, 36f);
+            float availableHeight = Window.ClientSize.Y - chromeBottom;
 
             _dockManager = new WindowDockManager
             {
                 Size = new Vector2(Window.ClientSize.X, availableHeight),
-                Position = new Vector2(0, 60f),
+                Position = new Vector2(0, chromeBottom),
                 LeftWidth = 260f,
                 RightWidth = 320f,
                 BottomHeight = 220f

@@ -136,11 +136,16 @@ namespace VirtualEditor.UI
             row.AddChild(line1);
 
             // Line 2: Value Configuration
-            var line2 = new IHBox { Size = new Vector2(rowW, 26), Interval = 8, AutoSizeChildren = false, Padding = new Vector4(10, 0, 0, 0) };
+            // StretchLastChild: the value area takes whatever width is left, so it follows the real panel width
+            // (a width baked in at build time ran past the panel edge and hid the 2nd/3rd vector fields).
+            var line2 = new IHBox { Size = new Vector2(rowW, 26), Interval = 8, AutoSizeChildren = false, StretchLastChild = true, Padding = new Vector4(10, 0, 0, 0) };
             
             line2.AddChild(new TextLabel { Text = Loc.T("Value:"), Size = new Vector2(40, 24), TextScale = 0.6f, TextColor = new Vector4(0.7f, 0.7f, 0.7f, 1.0f) });
 
-            var valueArea = new IHBox { Size = new Vector2(rowW - 65, 24), Interval = 4, AutoSizeChildren = false };
+            // Number / vector rows split the width equally between their inputs and track the area as it resizes;
+            // texture and matrix rows keep their own fixed sizes.
+            bool equalSplit = variable.Type != GraphVarType.Tex2D && variable.Type != GraphVarType.Matrix;
+            var valueArea = new IHBox { Size = new Vector2(rowW - 65, 24), Interval = 4, AutoSizeChildren = equalSplit };
             PopulateValueArea(valueArea, variable);
             line2.AddChild(valueArea);
             
@@ -296,11 +301,10 @@ namespace VirtualEditor.UI
 
         private UIControl CreateComponentInput(string label, float value, Action<float> onChanged, float width)
         {
-            var box = new IHBox { Size = new Vector2(width, 24), Interval = 0, AutoSizeChildren = false };
+            // The number input itself is the child, so the equal-split layout can resize it.
             var input = new NumberInput { Text = value.ToString(System.Globalization.CultureInfo.InvariantCulture), Size = new Vector2(width, 24), TextScale = 0.65f };
-            input.OnTextChanged = (t) => { if (float.TryParse(t, out float f)) onChanged(f); };
-            box.AddChild(input);
-            return box;
+            input.OnTextChanged = (t) => { if (float.TryParse(t, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float f)) onChanged(f); };
+            return input;
         }
 
         public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)

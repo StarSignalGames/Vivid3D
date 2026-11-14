@@ -41,53 +41,53 @@ namespace Vivid3D.World
         [Range(1.0f, 179.0f)]
         public float SpotAngle { get; set; } = 45.0f; // Cone angle in degrees
 
-        [Category("Shadows")]
+        [Category("Light")]
         [Description("Enable shadow casting for this light.")]
         public bool CastShadows { get; set; } = true;
 
-        [Category("Shadows")]
+        [Category("Light")]
         [Description("The blurriness of shadow edges.")]
         [Range(0.0f, 10.0f)]
         public float ShadowSoftness { get; set; } = 1.0f;
 
-        [Category("Shadows")]
+        [Category("Light")]
         [Description("If enabled, shadows cast infinitely. If disabled, shadows are limited by ShadowLength.")]
         public bool InfiniteShadows { get; set; } = true;
 
-        [Category("Shadows")]
+        [Category("Light")]
         [Description("The maximum length of shadows in pixels (if InfiniteShadows is off).")]
         [Range(1.0f, 2048.0f)]
         public float ShadowLength { get; set; } = 512.0f;
 
-        [Category("Light Effects")]
+        [Category("Light")]
         [Description("If enabled, the light will flicker like a torch.")]
         public bool Flicker { get; set; } = false;
 
-        [Category("Light Effects")]
+        [Category("Light")]
         [Description("The speed of the flicker animation.")]
         [Range(0.1f, 20.0f)]
         public float FlickerSpeed { get; set; } = 1.0f;
 
-        [Category("Light Effects")]
+        [Category("Light")]
         [Description("How much the light intensity varies during flickering.")]
         [Range(0.0f, 1.0f)]
         public float FlickerIntensity { get; set; } = 0.5f;
 
-        [Category("Light Effects")]
+        [Category("Light")]
         [Description("If enabled, the light will pulse smoothly.")]
         public bool Pulse { get; set; } = false;
 
-        [Category("Light Effects")]
+        [Category("Light")]
         [Description("The speed of the pulse animation.")]
         [Range(0.1f, 10.0f)]
         public float PulseSpeed { get; set; } = 1.0f;
 
-        [Category("Light Effects")]
+        [Category("Light")]
         [Description("The range of the pulse oscillation.")]
         [Range(0.0f, 1.0f)]
         public float PulseIntensity { get; set; } = 0.3f;
 
-        [Category("Visuals")]
+        [Category("Light")]
         [Description("A texture mask used to project patterns from the light (Gobo).")]
         public Tex2D? CookieMap { get; set; }
 

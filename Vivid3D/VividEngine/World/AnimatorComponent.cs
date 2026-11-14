@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System;
 using System.ComponentModel;
 using Vivid3D.UI;
+using Vivid3D.Core;
 
 namespace Vivid3D.World
 {
@@ -45,6 +46,98 @@ namespace Vivid3D.World
 
         private Dictionary<string, GraphNode> _nodeCache = new Dictionary<string, GraphNode>();
 
+        /// <summary>Playback speed multiplier (1 = authored speed).</summary>
+        [ShowInEditor]
+        [Category("Animation")]
+        public float Speed { get; set; } = 1f;
+
+        /// <summary>True when the current clip loops.</summary>
+        [Browsable(false)]
+        public bool Loop
+        {
+            get => PlaybackMode == AnimationPlaybackMode.Loop;
+            set => PlaybackMode = value ? AnimationPlaybackMode.Loop : AnimationPlaybackMode.Once;
+        }
+
+        /// <summary>True once a non-looping clip has reached its last frame. Always false while looping.</summary>
+        [Browsable(false)]
+        public bool IsFinished { get; private set; }
+
+        /// <summary>Raised once when a non-looping clip reaches its end.</summary>
+        public event Action<AnimatorComponent, string>? Finished;
+
+        [Browsable(false)]
+        public bool HasClips => Animations.Count > 0;
+
+        /// <summary>Length of the current clip in seconds (0 if none).</summary>
+        [Browsable(false)]
+        public float DurationSeconds => GetClipDurationSeconds();
+
+        /// <summary>Playback position of the current clip in seconds.</summary>
+        [Browsable(false)]
+        public float TimeSeconds
+        {
+            get
+            {
+                var clip = FindClip(CurrentAnimation);
+                if (clip == null || clip.TicksPerSecond <= 0.0001f) return 0f;
+                return CurrentTime / clip.TicksPerSecond;
+            }
+        }
+
+        /// <summary>0..1 progress through the current clip.</summary>
+        [Browsable(false)]
+        public float NormalizedTime
+        {
+            get
+            {
+                var clip = FindClip(CurrentAnimation);
+                if (clip == null || clip.Duration <= 0.0001f) return 0f;
+                return Math.Clamp(CurrentTime / clip.Duration, 0f, 1f);
+            }
+        }
+
+        public bool HasAnimation(string? name) => FindClip(name) != null;
+
+        /// <summary>
+        /// Start a clip from frame 0. <paramref name="loop"/> true loops it; false plays once and holds the last frame
+        /// (<see cref="IsFinished"/> becomes true). Returns false if no clip matches the name.
+        /// </summary>
+        public bool SetAnimation(string name, bool loop)
+        {
+            var clip = FindClip(name);
+            if (clip == null)
+            {
+                EngineDiagnostics.PrintEditorWarning($"[Animator] clip '{name}' not found on '{Owner?.Name}' ({Animations.Count} clips)");
+                return false;
+            }
+
+            CurrentAnimation = clip.Name;
+            CurrentTime = 0f;
+            Loop = loop;
+            IsFinished = false;
+            IsPlaying = true;
+            SamplePose();
+            return true;
+        }
+
+        /// <summary>Rewind the current clip to frame 0 and resume playing.</summary>
+        public void Restart()
+        {
+            CurrentTime = 0f;
+            IsFinished = false;
+            IsPlaying = !string.IsNullOrEmpty(CurrentAnimation);
+            SamplePose();
+        }
+
+        public void Pause() => IsPlaying = false;
+
+        public void Resume()
+        {
+            if (!IsFinished && !string.IsNullOrEmpty(CurrentAnimation))
+                IsPlaying = true;
+        }
+
         public void PlayAnimation(string name)
             => PlayAnimation(name, PlaybackMode);
 
@@ -53,6 +146,7 @@ namespace Vivid3D.World
             CurrentAnimation = name;
             CurrentTime = 0.0f;
             PlaybackMode = mode;
+            IsFinished = false;
             IsPlaying = true;
             SamplePose();
         }
@@ -111,7 +205,9 @@ namespace Vivid3D.World
             var clip = FindClip(CurrentAnimation);
             if (clip == null) return;
 
-            CurrentTime += dt * clip.TicksPerSecond;
+            float tps = clip.TicksPerSecond > 0.0001f ? clip.TicksPerSecond : 30f;
+            CurrentTime += Math.Max(dt, 0f) * Speed * tps;
+            bool justFinished = false;
             if (PlaybackMode == AnimationPlaybackMode.Loop)
             {
                 if (clip.Duration > 0.0001f && CurrentTime > clip.Duration)
@@ -123,10 +219,14 @@ namespace Vivid3D.World
                 {
                     CurrentTime = clip.Duration;
                     IsPlaying = false;
+                    IsFinished = true;
+                    justFinished = true;
                 }
             }
 
             ApplyClipAtTime(clip, CurrentTime);
+            if (justFinished)
+                Finished?.Invoke(this, clip.Name);
         }
 
         public AnimationClip? FindClip(string? name)
@@ -180,6 +280,7 @@ namespace Vivid3D.World
             if (TryBuildBoneNodeMap(Owner, out var boneMap) && boneMap.Count > 0)
             {
                 AnimationPoseSolver.ApplyClip(clip, time, boneMap);
+                RefreshSkin();
                 return;
             }
 
@@ -193,6 +294,27 @@ namespace Vivid3D.World
                     node.LocalScale = InterpolateScaling(channel, time);
                 }
             }
+        }
+
+        /// <summary>
+        /// Host-driven animators (<see cref="ManualAdvance"/>) are not followed by the graph's skin pass
+        /// in every update path, so push bone matrices here and drop any frozen bind-pose skin.
+        /// </summary>
+        private void RefreshSkin()
+        {
+            if (!ManualAdvance || Owner == null) return;
+
+            Matrix4 parent = Owner.Parent is GraphNode p ? p.WorldMatrix : Matrix4.Identity;
+            Owner.UpdateWorldTransform(parent);
+            foreach (var node in ModelImporter.GetAllNodes(Owner))
+            {
+                foreach (var comp in node.Components)
+                {
+                    if (comp is SkeletalMeshComponent skel)
+                        skel.UpdateBoneMatrices();
+                }
+            }
+            VulkanRTManager.Current?.InvalidateFrozenBindPoseSkin();
         }
 
         private static bool TryBuildBoneNodeMap(GraphNode? root, out Dictionary<string, GraphNode> map)

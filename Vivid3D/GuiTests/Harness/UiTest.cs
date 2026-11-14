@@ -1,4 +1,4 @@
-﻿using Virtual3D.Testing;
+﻿using Vivid3D.Testing;
 
 namespace GuiTests;
 
@@ -20,7 +20,7 @@ public static class UiTest
     {
         get
         {
-            object? device = Virtual3D.Vulkan.VulkanEngine.Context;
+            object? device = Vivid3D.Vulkan.VulkanEngine.Context;
             if (_font == null || !ReferenceEquals(_fontDevice, device))
             {
                 _font = new Font(Path.Combine(AppContext.BaseDirectory, "Assets", "Inter-Regular.ttf"), 16f);
@@ -38,8 +38,8 @@ public static class UiTest
     {
         PrimeFont(Font);
         // Controls draw with the theme's font (IToggleSwitch etc.), which has its own atlas that must also be uploaded.
-        PrimeFont(Virtual3D.UI.GameUI.CurrentTheme?.Font);
-        PrimeFont(Virtual3D.UI.GameUI.CurrentFont);
+        PrimeFont(Vivid3D.UI.GameUI.CurrentTheme?.Font);
+        PrimeFont(Vivid3D.UI.GameUI.CurrentFont);
         PrepareIconTextures();
     }
 
@@ -69,7 +69,7 @@ public static class UiTest
         if (_iconsPrepared)
             return;
         _iconsPrepared = true;
-        foreach (var type in typeof(Virtual3D.UI.UIControl).Assembly.GetTypes())
+        foreach (var type in typeof(Vivid3D.UI.UIControl).Assembly.GetTypes())
         {
             if (!type.IsAbstract && !type.IsSealed || !type.IsClass)
                 continue;

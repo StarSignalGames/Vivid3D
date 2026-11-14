@@ -1,5 +1,5 @@
 ﻿using OpenTK.Windowing.GraphicsLibraryFramework;
-using Virtual3D.World;
+using Vivid3D.World;
 
 namespace GuiTests;
 

@@ -65,6 +65,8 @@ namespace Vivid3D.Draw
         private ulong _vboOffset;
         private ulong _currentTextureId;
         private int _currentBlendMode = 1;
+        /// <summary>Fast-section mode: Solid (0) blends batch as Alpha (1). See Draw2D.BeginFastSection.</summary>
+        private bool _fastMode;
         private int _currentPipelineId = PipelineDefault;
         private int _batchPipelineId = PipelineDefault;
         private PushConstantsBlur _blurPush = new() { UvMin = Vector2.Zero, UvMax = Vector2.One };
@@ -150,6 +152,7 @@ namespace Vivid3D.Draw
             _loggedVboExhaustion = false;
             _currentTextureId = 0;
             _currentBlendMode = blendMode;
+            _fastMode = false;
             _currentPipelineId = PipelineDefault;
             _batchPipelineId = PipelineDefault;
             _stencilLevel = 0;
@@ -508,6 +511,9 @@ namespace Vivid3D.Draw
                     PopOneScissor();
                     return 0;
                 }
+                case Draw2DCommands.SetFastMode:
+                    _fastMode = ReadI32(slot, 8) != 0;
+                    return 0;
                 case Draw2DCommands.PushAlpha:
                     PushAlpha(ReadF32(slot, 8));
                     return 0;
@@ -1039,7 +1045,7 @@ namespace Vivid3D.Draw
                 NoteTexturePair(_currentTextureId, textureId);
                 return true;
             }
-            if (_currentBlendMode != blendMode)
+            if (_currentBlendMode != ((_fastMode && blendMode == 0) ? 1 : blendMode))
             {
                 FlushByBlend++;
                 NoteElementFlush();
@@ -1109,7 +1115,7 @@ namespace Vivid3D.Draw
         private void PrepareBatch(ulong textureId, int blendMode)
         {
             _currentTextureId = textureId;
-            _currentBlendMode = blendMode;
+            _currentBlendMode = (_fastMode && blendMode == 0) ? 1 : blendMode;
             _batchPipelineId = _currentPipelineId;
             if (SlotForTexture != null && (!_batchSlotValid || _batchSlotKey != textureId))
             {

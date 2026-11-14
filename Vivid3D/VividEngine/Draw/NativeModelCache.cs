@@ -14,7 +14,7 @@ namespace Vivid3D.Draw
     public static class NativeModelCache
     {
         private const string Magic = "LFMDL";
-        private const int CurrentVersion = 35; // Dedupe requires full vert/index equality (v34 sampled-hash false matches).
+        private const int CurrentVersion = 36; // v36: emissive maps load again. Dedupe requires full vert/index equality (v34 sampled-hash false matches).
         private const int LfmStreamBufferSize = 1 << 20; // 1 MiB — better for large sequential .lfm reads/writes
 
         public static bool IsCurrentCache(string cachePath)
@@ -416,9 +416,10 @@ namespace Vivid3D.Draw
                             mat.RoughnessMap = rediscoverMaps && TextureImporter.IsPackedMetallicRoughnessPath(rougP)
                                 ? null
                                 : TryLoadCachedTexture(rougP, "Roughness", model);
-                            // Model import skips AO / Emissive maps (paths still in .lfm for format compat).
+                            // Model import skips AO maps; emissive maps are loaded from the cached path.
                             mat.AOMap = null;
-                            mat.EmissiveMap = null;
+                            mat.EmissiveMap = TryLoadCachedTexture(emissP, "Emissive", model);
+                            MaterialPBR.EnsureEmissiveDefaults(mat);
 
                             // Empty cached paths are authoritative: untextured FBX materials must
                             // stay untextured. Do not scan Content/ for random *_albedo siblings.

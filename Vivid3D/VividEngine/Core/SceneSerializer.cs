@@ -379,6 +379,8 @@ namespace Vivid3D.Core
             public Vector3Data? EditorCameraPosition { get; set; }
             public float EditorCameraYaw { get; set; }
             public float EditorCameraPitch { get; set; }
+            /// <summary>Full type name of the selected editor CameraOverload; null/missing = Normal.</summary>
+            public string? EditorCameraOverload { get; set; }
             public CameraComponentData? EditorCameraSettings { get; set; }
             public RenderSettingsData? RenderSettings { get; set; }
             public List<PostProcessData>? PostProcesses { get; set; }
@@ -397,6 +399,13 @@ namespace Vivid3D.Core
             public List<NodeData> Roots { get; set; } = new List<NodeData>();
         }
 
+        /// <summary>Full type name of the editor CameraOverload in use (set by the editor); null = Normal. Written to scenes on save.</summary>
+        public static string? CurrentEditorCameraOverload { get; set; }
+
+        /// <summary>Editor camera FOV / far plane from before the active camera overload forced its own; null when none is forced. Saved instead of the forced values.</summary>
+        public static float? EditorCameraFovBeforeOverload { get; set; }
+        public static float? EditorCameraFarBeforeOverload { get; set; }
+
         public class LoadSceneResult
         {
             public string? SceneName { get; set; }
@@ -406,6 +415,8 @@ namespace Vivid3D.Core
             public Vector3? EditorCameraPosition { get; set; }
             public float EditorCameraYaw { get; set; }
             public float EditorCameraPitch { get; set; }
+            /// <summary>Full type name of the selected editor CameraOverload; null/missing = Normal.</summary>
+            public string? EditorCameraOverload { get; set; }
         }
 
         /// <summary>
@@ -1425,6 +1436,7 @@ namespace Vivid3D.Core
             }
 
             // Save editor camera transform and lens settings (editor camera is excluded from Roots)
+            scene.EditorCameraOverload = CurrentEditorCameraOverload;
             if (editorCameraNode != null)
             {
                 scene.EditorCameraPosition = new Vector3Data(editorCameraNode.LocalPosition);
@@ -1433,7 +1445,14 @@ namespace Vivid3D.Core
 
                 var editorCam = editorCameraNode.GetComponent<CameraComponent>();
                 if (editorCam != null)
+                {
                     scene.EditorCameraSettings = SerializeCameraSettings(editorCam);
+                    // A camera overload may force FOV / far plane; save the camera's own values instead.
+                    if (EditorCameraFovBeforeOverload.HasValue)
+                        scene.EditorCameraSettings.FieldOfView = EditorCameraFovBeforeOverload.Value;
+                    if (EditorCameraFarBeforeOverload.HasValue)
+                        scene.EditorCameraSettings.FarPlane = EditorCameraFarBeforeOverload.Value;
+                }
             }
 
             foreach (var root in graph.Roots)
@@ -2142,7 +2161,8 @@ namespace Vivid3D.Core
                     SceneScenario = scene.SceneScenario,
                     ActiveGameCameraNodeName = scene.ActiveGameCameraNodeName,
                     EditorCameraYaw = scene.EditorCameraYaw,
-                    EditorCameraPitch = scene.EditorCameraPitch
+                    EditorCameraPitch = scene.EditorCameraPitch,
+                    EditorCameraOverload = scene.EditorCameraOverload
                 };
                 if (scene.EditorCameraPosition != null)
                 {
@@ -2804,6 +2824,8 @@ namespace Vivid3D.Core
                 data.Properties["ShadowBias"] = light.ShadowBias;
                 data.Properties["SourceRadius"] = light.SourceRadius;
                 data.Properties["EnableVolumetric"] = light.EnableVolumetric;
+                data.Properties["AmbientEnabled"] = light.AmbientEnabled;
+                data.Properties["AmbientColor"] = new Vector3Data(light.AmbientColor);
             }
             else if (comp is WaterComponent water)
             {
@@ -3897,6 +3919,12 @@ namespace Vivid3D.Core
                             comp.OuterAngle = GetPropFloat(data.Properties, "OuterAngle", legacySpotAngle > 0 ? legacySpotAngle : 35.0f);
                             comp.CastShadows = GetPropBool(data.Properties, "CastShadows", true);
                             comp.HasSpecular = GetPropBool(data.Properties, "HasSpecular", true);
+                            comp.AmbientEnabled = GetPropBool(data.Properties, "AmbientEnabled", true);
+                            if (data.Properties.TryGetValue("AmbientColor", out var ambientObj))
+                            {
+                                var ambientData = JsonSerializer.Deserialize<Vector3Data>(JsonSerializer.Serialize(ambientObj));
+                                if (ambientData != null) comp.AmbientColor = ambientData.ToVector3();
+                            }
                             if (data.Properties.TryGetValue("ShadowQuality", out var qualityObj))
                             {
                                 string qualityName = qualityObj?.ToString() ?? "";

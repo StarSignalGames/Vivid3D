@@ -78,6 +78,11 @@ namespace Vivid3D.ECS
         public ETransform[] Transforms = new ETransform[MaxEntities];
         public ERenderable[] Renderables = new ERenderable[MaxEntities];
         public ELight[] Lights = new ELight[MaxEntities];
+
+        /// <summary>Scene ambient from the scene's directional light (<see cref="GameLight3D.AmbientEnabled"/>); set by GameGraph's light sync.</summary>
+        public bool AmbientEnabled = true;
+        /// <summary>Flat ambient term in 0..255 units (<see cref="GameLight3D.AmbientColor"/>); zero when there is no directional light.</summary>
+        public Vector3 AmbientColor255 = Vector3.Zero;
         
         // Bitmask or simple active flags
         public bool[] EntityActive = new bool[MaxEntities];

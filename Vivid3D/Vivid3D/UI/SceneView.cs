@@ -624,6 +624,11 @@ namespace VirtualEditor.UI
             // Hard-forbid this orbit camera as the 3D audio listener while Playing.
             Vivid3D.Audio.GameAudio.ForbiddenEditorListenerCamera = EditorCamera;
 
+            // Editor play honours the project's Game Cursor (Project Manager) like Test Project / GamePlayer.
+            ProjectInfo.UseProjectGameCursor = true;
+            SystemCursor.SceneViewPlayActive = true;
+            GameCursorOverlay.Invalidate();
+
             GameInput.SetMouseMode(MouseMode.Game, OwnerUI?.Host ?? GameManager.StateHost);
             EditorGlobals.CurrentGizmo?.CancelDrag();
             EditorGlobals.CurrentGraph?.GizmoRoots.Clear();
@@ -674,6 +679,9 @@ namespace VirtualEditor.UI
             CineTextTrack.StopAllActive();
             StopPlayHud();
             GameGlobalRuntime.Stop();
+            ProjectInfo.UseProjectGameCursor = false;
+            SystemCursor.SceneViewPlayActive = false;
+            SystemCursor.SetHideOsPointer(false);
             GameInput.MouseMode = MouseMode.GUI;
             GameInput.SyncHostCursor(OwnerUI?.Host);
             EditorGlobals.CurrentGizmo?.CancelDrag();
@@ -685,6 +693,28 @@ namespace VirtualEditor.UI
                 // Bake can recreate the particle system — rebind so scene FX render again.
                 BindAllParticleFxNodes();
             }
+        }
+
+        /// <summary>
+        /// Hide the OS pointer over the play viewport while the project Game Cursor is drawn there
+        /// (same rule as the Test Project preview); give it back everywhere else.
+        /// </summary>
+        private void UpdatePlayHostCursor(IStateHost? host)
+        {
+            // The editor window's WM_SETCURSOR hook (SystemCursor) owns the pointer: tell it to blank the OS
+            // pointer while the game cursor is drawn under it, and let editor cursors work everywhere else.
+            bool overViewport = false;
+            if (OwnerUI != null)
+            {
+                Vector2 m = OwnerUI.LocalMousePosition;
+                Vector2 p = GetAbsolutePosition() + new Vector2(0f, GetPlayTitleHeight());
+                Vector2 s = GetPlayViewportSize();
+                overViewport = m.X >= p.X && m.Y >= p.Y && m.X < p.X + s.X && m.Y < p.Y + s.Y;
+            }
+
+            SystemCursor.SetHideOsPointer(overViewport
+                && !GameInput.IsGameMouseLocked
+                && GameCursorOverlay.IsActive);
         }
 
         private Vector2 GetPlayViewportSize()
@@ -771,6 +801,7 @@ namespace VirtualEditor.UI
             }
 
             _playHudUi.Host = OwnerUI?.Host;
+            UpdatePlayHostCursor(OwnerUI?.Host);
             _playHudUi.ScreenOffset = GetAbsolutePosition() + new Vector2(0f, GetPlayTitleHeight());
             GameManager.PlayUI = _playHudUi;
             if (_activeHud != null)
@@ -1304,10 +1335,14 @@ namespace VirtualEditor.UI
             }
             } // end !IsSceneLoading IBL block
 
-            if (EditorCameraNode != null && ProjectInfo.CurrentRunMode != RunMode.Playing)
+            if (EditorCameraNode != null && ProjectInfo.CurrentRunMode != RunMode.Playing && _cameraOverload != null)
+            {
+                UpdateCameraOverload(dt);
+            }
+            else if (EditorCameraNode != null && ProjectInfo.CurrentRunMode != RunMode.Playing)
             {
                 var camNode = EditorCameraNode;
-                bool ctrlHeld = GameInput.IsKeyDown(Keys.LeftControl) || GameInput.IsKeyDown(Keys.RightControl);
+                bool ctrlHeld =GameInput.IsKeyDown(Keys.LeftControl) || GameInput.IsKeyDown(Keys.RightControl);
                 bool rmbDown = GameInput.IsButtonDown((int)MouseButton.Right);
                 if (_rmbContextPending && rmbDown)
                 {
@@ -2594,6 +2629,8 @@ namespace VirtualEditor.UI
 
                         // 5. 3D mesh pick for scene nodes (no icon overlap).
                         var sceneHit = EditorGlobals.CurrentGraph.MousePick(localMouseX, localMouseY, EditorCamera, viewportSize, onlyGizmos: false);
+                        if (sceneHit.Hit && IsUnselectableBackground(sceneHit.HitNode))
+                            sceneHit = RayCastHit.Miss;
                         if (sceneHit.Hit && sceneHit.HitNode != null)
                         {
                             if (IsGizmoPickNode(sceneHit.HitNode))
@@ -2675,6 +2712,8 @@ namespace VirtualEditor.UI
 
             var sceneHit = EditorGlobals.CurrentGraph.MousePick(
                 localMouse.X, localMouse.Y, EditorCamera, viewportSize, onlyGizmos: false);
+            if (sceneHit.Hit && IsUnselectableBackground(sceneHit.HitNode))
+                sceneHit = RayCastHit.Miss;
             if (!sceneHit.Hit || sceneHit.HitNode == null)
                 return;
             if (IsGizmoPickNode(sceneHit.HitNode))
@@ -2757,6 +2796,7 @@ namespace VirtualEditor.UI
             bool wantOrbit = EditorCameraNode != null
                 && ProjectInfo.CurrentRunMode != RunMode.Playing
                 && !_middlePanActive
+                && _cameraOverload == null
                 && GameInput.IsKeyDown(Keys.LeftControl)
                 && GameInput.IsButtonDown((int)MouseButton.Right)
                 && EditorGlobals.SelectedNode != null;
@@ -2916,6 +2956,20 @@ namespace VirtualEditor.UI
                 || !TryGetViewportMouse(out _, out _))
                 return false;
 
+            if (_cameraOverload != null)
+            {
+                bool handled = false;
+                try { handled = _cameraOverload.OnMouseWheel(offset.Y); }
+                catch (Exception ex) { Console.WriteLine($"[CameraOverload] OnMouseWheel failed: {ex.Message}"); }
+                if (handled)
+                {
+                    ApplyCameraOverloadPose(_cameraOverload);
+                    _editorCamNavigating = true;
+                    Vivid3D.Draw.GameRenderer.EditorViewportNavigating = true;
+                }
+                return handled;
+            }
+
             float step = WheelDollyUnits * GetEditorCameraSpeedScale();
             EditorCameraNode.Move(new Vector3(0f, 0f, -offset.Y * step), TransformSpace.Local);
             // Same commit as WASD / pan / look. Wheel runs in ProcessInput after OnUpdate,
@@ -2938,13 +2992,13 @@ namespace VirtualEditor.UI
         private void TickEditorLook()
         {
             bool playing = ProjectInfo.CurrentRunMode == RunMode.Playing;
-            if (playing || EditorCameraNode == null)
+            if (playing || EditorCameraNode == null || _cameraOverload != null)
             {
                 EndEditorLook();
                 return;
             }
 
-            bool rmb = GameInput.IsButtonDown((int)MouseButton.Right);
+            bool rmb =GameInput.IsButtonDown((int)MouseButton.Right);
             bool ctrl = GameInput.IsKeyDown(Keys.LeftControl) || GameInput.IsKeyDown(Keys.RightControl);
             bool pan = _middlePanActive && GameInput.IsButtonDown((int)MouseButton.Middle);
             bool orbit = ctrl && rmb && EditorGlobals.SelectedNode != null && !pan;
@@ -3031,6 +3085,159 @@ namespace VirtualEditor.UI
             camNode.LocalRotation = Matrix4.CreateRotationX(_cameraPitch) * Matrix4.CreateRotationY(_cameraYaw);
         }
 
+        /// <summary>StarsBG (and everything under it) is background: clicking it behaves like clicking empty space.</summary>
+        private static bool IsUnselectableBackground(GraphNode? node)
+        {
+            // StarsBG is an RL *component* on a plain node (its quads are transient children of that node),
+            // but also accept an RlGameNode script of the same class.
+            for (var n = node; n != null; n = n.Parent as GraphNode)
+            {
+                if (n is RlGameNode rl && string.Equals(rl.ClassName, "StarsBG", StringComparison.Ordinal))
+                    return true;
+                foreach (var comp in n.Components)
+                    if (comp is RlGameComponent rc && string.Equals(rc.ClassName, "StarsBG", StringComparison.Ordinal))
+                        return true;
+            }
+            return false;
+        }
+
+        private CameraOverload? _cameraOverload;
+        // Mirrored into SceneSerializer so saving writes the camera's own FOV / far plane, not the overload's.
+        private float? _fovBeforeOverload
+        {
+            get => Vivid3D.Core.SceneSerializer.EditorCameraFovBeforeOverload;
+            set => Vivid3D.Core.SceneSerializer.EditorCameraFovBeforeOverload = value;
+        }
+        private float? _farBeforeOverload
+        {
+            get => Vivid3D.Core.SceneSerializer.EditorCameraFarBeforeOverload;
+            set => Vivid3D.Core.SceneSerializer.EditorCameraFarBeforeOverload = value;
+        }
+
+        /// <summary>Active project camera overload, or null for the natural editor camera.</summary>
+        public CameraOverload? ActiveCameraOverload => _cameraOverload;
+
+        /// <summary>Switch the editor camera to <paramref name="overload"/>, or back to Normal with null.</summary>
+        public void SetCameraOverload(CameraOverload? overload)
+        {
+            if (ReferenceEquals(_cameraOverload, overload))
+                return;
+
+            Vivid3D.Core.SceneSerializer.CurrentEditorCameraOverload = overload?.GetType().FullName;
+            var old = _cameraOverload;
+            _cameraOverload = null;
+            // Leaving an overload: the camera stays exactly where the overload left it (position + look).
+            if (old != null && EditorCameraNode != null)
+                ApplyCameraOverloadPose(old);
+            if (old != null)
+            {
+                try { old.OnDeactivate(); }
+                catch (Exception ex) { Console.WriteLine($"[CameraOverload] {old.GetType().Name}.OnDeactivate failed: {ex.Message}"); }
+            }
+
+            if (old?.FieldOfView != null && EditorCamera != null && _fovBeforeOverload.HasValue)
+                EditorCamera.FieldOfView = _fovBeforeOverload.Value;
+            _fovBeforeOverload = null;
+            // Keep the overload's render distance (never shrink below it): the camera may be far from the scene, and
+            // restoring a shorter far plane clipped the whole scene away when switching back to Normal.
+            if (old?.FarPlane != null && EditorCamera != null)
+                EditorCamera.FarPlane = MathF.Max(_farBeforeOverload ?? 0f, old.FarPlane.Value);
+            _farBeforeOverload = null;
+
+            EndEditorLook();
+            CancelOrbitCamera();
+            CancelFrameCameraAnimation();
+            _middlePanActive = false;
+            _rmbLookArmed = false;
+
+            if (overload == null || EditorCameraNode == null)
+                return;
+
+            _cameraOverload = overload;
+            if (overload.FieldOfView != null && EditorCamera != null)
+            {
+                _fovBeforeOverload = EditorCamera.FieldOfView;
+                EditorCamera.FieldOfView = overload.FieldOfView.Value;
+            }
+            if (overload.FarPlane != null && EditorCamera != null)
+            {
+                _farBeforeOverload = EditorCamera.FarPlane;
+                EditorCamera.FarPlane = overload.FarPlane.Value;
+            }
+            overload.Position = EditorCameraNode.LocalPosition;
+            overload.Yaw = _cameraYaw;
+            overload.Pitch = _cameraPitch;
+            try { overload.OnActivate(); }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[CameraOverload] {overload.GetType().Name}.OnActivate failed: {ex.Message}");
+                _cameraOverload = null;
+                return;
+            }
+            ApplyCameraOverloadPose(overload);
+        }
+
+        private void ApplyCameraOverloadPose(CameraOverload overload)
+        {
+            if (EditorCameraNode == null)
+                return;
+            _cameraYaw = overload.Yaw;
+            _cameraPitch = overload.Pitch;
+            EditorCameraNode.LocalPosition = overload.Position;
+            EditorCameraNode.LocalRotation = Matrix4.CreateRotationX(_cameraPitch) * Matrix4.CreateRotationY(_cameraYaw);
+            CommitEditorCameraPose();
+        }
+
+        private void UpdateCameraOverload(float dt)
+        {
+            var overload = _cameraOverload;
+            var camNode = EditorCameraNode;
+            if (overload == null || camNode == null)
+                return;
+
+            CancelOrbitCamera();
+            CancelFrameCameraAnimation();
+
+            // Keep the overload's FOV even if a scene load reset the camera settings.
+            if (overload.FieldOfView is float fov && EditorCamera != null && EditorCamera.FieldOfView != fov)
+            {
+                _fovBeforeOverload ??= EditorCamera.FieldOfView;
+                EditorCamera.FieldOfView = fov;
+            }
+
+            if (overload.FarPlane is float far && EditorCamera != null && EditorCamera.FarPlane != far)
+            {
+                _farBeforeOverload ??= EditorCamera.FarPlane;
+                EditorCamera.FarPlane = far;
+            }
+
+            // Re-read the real pose first so scene loads / play-stop restores are respected.
+            overload.Position = camNode.LocalPosition;
+            overload.Yaw = _cameraYaw;
+            overload.Pitch = _cameraPitch;
+            Vector3 before = overload.Position;
+            float yawBefore = overload.Yaw, pitchBefore = overload.Pitch;
+
+            bool ctrl = GameInput.IsKeyDown(Keys.LeftControl) || GameInput.IsKeyDown(Keys.RightControl);
+            bool inputEnabled = !GameUI.FocusedControlIsTextInput() && !ctrl;
+            try
+            {
+                overload.OnUpdate(dt, inputEnabled);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[CameraOverload] {overload.GetType().Name}.OnUpdate failed: {ex.Message}");
+                SetCameraOverload(null);
+                return;
+            }
+
+            bool moved = overload.Position != before || overload.Yaw != yawBefore || overload.Pitch != pitchBefore;
+            if (moved)
+                ApplyCameraOverloadPose(overload);
+            _editorCamNavigating = moved;
+            _editorRmbLooking = false;
+        }
+
         private void CommitEditorCameraPose()
         {
             if (EditorCameraNode == null)
@@ -3042,7 +3249,7 @@ namespace VirtualEditor.UI
         /// <summary>Fold cursor motion since <see cref="OnUpdate"/> into the pose this present will draw.</summary>
         private void LatchEditorLookBeforePresent()
         {
-            if (EditorCameraNode == null || ProjectInfo.CurrentRunMode == RunMode.Playing)
+            if (EditorCameraNode == null || ProjectInfo.CurrentRunMode == RunMode.Playing || _cameraOverload != null)
                 return;
 
             bool rmb = GameInput.IsButtonDown((int)MouseButton.Right);
@@ -3155,6 +3362,8 @@ namespace VirtualEditor.UI
 
             var sceneHit = EditorGlobals.CurrentGraph.MousePick(
                 viewportMouse.X, viewportMouse.Y, EditorCamera, viewportSize, onlyGizmos: false);
+            if (sceneHit.Hit && IsUnselectableBackground(sceneHit.HitNode))
+                sceneHit = RayCastHit.Miss;
             if (sceneHit.Hit && sceneHit.HitNode != null
                 && !IsGizmoPickNode(sceneHit.HitNode)
                 && sceneHit.HitNode.Name != "Editor Camera"

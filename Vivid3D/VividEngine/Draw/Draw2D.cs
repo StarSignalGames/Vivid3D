@@ -1056,6 +1056,76 @@ namespace Vivid3D.Draw
             }
         }
 
+        // ------------------------------------------------------------------------------------------------
+        // Fast section ("slipstream"): axis-aligned, translate-only 2D GUI with ONE CPU clip.
+        // Inside a section: no rotation/scale transforms (UIControl only pushes x,y), nested ClipsContent scissors
+        // are dropped (UIControl.FastClipRedundant), controls entirely outside the section clip are not recorded,
+        // and Solid blends fold into Alpha so text, fills and rounded rects share one batch.
+        // Everything records into the normal command list, so a section can later be redirected to a texture
+        // (call BeginFastSection after TryPushUiColorTarget) without changing any caller.
+        // ------------------------------------------------------------------------------------------------
+
+        /// <summary>True between <see cref="BeginFastSection"/> and <see cref="EndFastSection"/>.</summary>
+        public bool InFastSection { get; private set; }
+        /// <summary>Section clip in section-local space (x, y, w, h).</summary>
+        public Vector4 FastClip { get; private set; }
+        /// <summary>Accumulated x,y offset of the control being drawn, in section-local space. Maintained by UIControl.</summary>
+        public Vector2 FastOrigin;
+        /// <summary>False once a rotated/scaled control is entered; culling by FastOrigin is then unsafe.</summary>
+        public bool FastCullValid;
+        /// <summary>Controls skipped by section culling during the last section (diagnostics).</summary>
+        public int FastCulledCount;
+        /// <summary>Diagnostics (off by default): controls that still pushed their own scissor inside a fast section, by type.</summary>
+        public static Dictionary<string, int>? FastNestedClipStats;
+
+        /// <summary>
+        /// Starts a fast section. <paramref name="pos"/>/<paramref name="size"/> is the single clip rectangle, in the
+        /// current local space. Not re-entrant: a nested call is ignored (its End is ignored too).
+        /// </summary>
+        public bool BeginFastSection(Vector2 pos, Vector2 size)
+        {
+            if (InFastSection)
+                return false;
+            _cmdWriter.SetFastMode(true);
+            PushScissor(pos, size);
+            FastClip = new Vector4(pos.X, pos.Y, size.X, size.Y);
+            FastOrigin = Vector2.Zero;
+            FastCullValid = true;
+            FastCulledCount = 0;
+            InFastSection = true;
+            return true;
+        }
+
+        /// <summary>Ends the section started by a <see cref="BeginFastSection"/> call that returned true.</summary>
+        public void EndFastSection()
+        {
+            if (!InFastSection)
+                return;
+            PopScissor();
+            _cmdWriter.SetFastMode(false);
+            InFastSection = false;
+        }
+
+        /// <summary>Translate-only transform push (cheap: no 4x4 multiply while the current transform is a translation).</summary>
+        public void PushTranslate(float x, float y)
+        {
+            _queryTransformStack.Push(_queryTransform);
+            var q = _queryTransform;
+            if (q.M11 == 1f && q.M22 == 1f && q.M33 == 1f && q.M44 == 1f
+                && q.M12 == 0f && q.M13 == 0f && q.M14 == 0f && q.M21 == 0f && q.M23 == 0f && q.M24 == 0f
+                && q.M31 == 0f && q.M32 == 0f && q.M34 == 0f)
+            {
+                q.M41 += x;
+                q.M42 += y;
+            }
+            else
+            {
+                q = Matrix4.CreateTranslation(x, y, 0f) * q;
+            }
+            _queryTransform = q;
+            _cmdWriter.PushTransform(Matrix4.CreateTranslation(x, y, 0f));
+        }
+
         public void PushTransform(Matrix4 transform)
         {
             _queryTransformStack.Push(_queryTransform);

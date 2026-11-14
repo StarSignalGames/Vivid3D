@@ -10,52 +10,52 @@ namespace Vivid3D.World
     public class CameraComponent : NodeComponent
     {
         [ShowInEditor]
-        [Category("Lens")]
+        [Category("Camera")]
         [Description("Vertical field of view in degrees.")]
         public float FieldOfView { get; set; } = 60.0f;
 
         [Browsable(false)]
-        [Category("Lens")]
+        [Category("Camera")]
         [Description("Near clip plane distance in world units.")]
         public float NearPlane { get; set; } = 0.1f;
 
         [Browsable(false)]
-        [Category("Lens")]
+        [Category("Camera")]
         [Description("Far clip plane distance in world units.")]
         public float FarPlane { get; set; } = 1000.0f;
 
         [Browsable(false)]
-        [Category("Lens")]
+        [Category("Camera")]
         [Description("Width / height aspect ratio used for projection.")]
         public float AspectRatio { get; set; } = 1.77f;
 
         [ShowInEditor]
-        [Category("Depth Of Field")]
+        [Category("Camera")]
         [Description("Enable physically-inspired depth of field on this camera.")]
         public bool EnableDepthOfField { get; set; } = false;
 
         [ShowInEditor]
-        [Category("Focus")]
+        [Category("Camera")]
         [Description("Linear eye-space distance (meters) where the scene is sharpest.")]
         public float FocusDistance { get; set; } = 5.0f;
 
         [ShowInEditor]
-        [Category("Focus")]
+        [Category("Camera")]
         [Description("Distance range around the focus plane that stays sharp. Smaller = thinner focal plane.")]
         public float FocusRange { get; set; } = 2.5f;
 
         [ShowInEditor]
-        [Category("Bokeh")]
+        [Category("Camera")]
         [Description("Maximum blur radius in pixels at half resolution. Controls bokeh size.")]
         public float MaxBlurSize { get; set; } = 12.0f;
 
         [ShowInEditor]
-        [Category("Bokeh")]
+        [Category("Camera")]
         [Description("Overall blend strength of the defocused layer (0 = off, 1 = full).")]
         public float DoFIntensity { get; set; } = 1.0f;
 
         [Browsable(false)]
-        [Category("Quality")]
+        [Category("Camera")]
         [Description("Number of gather samples for the bokeh pass. Higher = smoother, slower.")]
         public int DoFSampleCount { get; set; } = 32;
 

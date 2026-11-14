@@ -229,17 +229,22 @@ public class RlFpsController : FPSController, IRlClrBaseHost
 
     void EnsureFpsViewModel()
     {
-        var existing = FindChildByName("FPS View");
-        if (existing != null)
-        {
-            EnsureViewModelIdlePlayer(existing);
+        // The script's EnsureViewModel sets Arms' mesh and starts its first clip, then flags _viewReady.
+        // Skip the call while that holds so per-frame editor updates stay cheap.
+        if (Arms.HasMesh && ScriptViewReady())
             return;
-        }
         if (HasRlMethod("EnsureViewModel"))
             CallRl("EnsureViewModel", syncProps: true);
-        var view = FindChildByName("FPS View");
-        if (view != null)
-            EnsureViewModelIdlePlayer(view);
+    }
+
+    bool ScriptViewReady()
+    {
+        if (_instance != null && _instance.Fields.TryGetValue("_viewReady", out var v))
+        {
+            try { return v.AsBool(); }
+            catch { return false; }
+        }
+        return false;
     }
 
     /// <summary>
@@ -298,27 +303,6 @@ public class RlFpsController : FPSController, IRlClrBaseHost
             if (children[i] is GraphNode child)
                 CollectFpsControllersUnder(child, into);
         }
-    }
-
-    void EnsureViewModelIdlePlayer(GraphNode view)
-    {
-        // Viewmodel should not cast traditional/VSM shadows — that forces an early skin
-        // CB and doubles GPU skin work for a first-person mesh the player never sees lit.
-        if (view.CastShadows)
-            view.CastShadows = false;
-        foreach (var n in ModelImporter.GetAllNodes(view))
-        {
-            if (n.CastShadows)
-                n.CastShadows = false;
-        }
-
-        var player = view.GetComponent<ViewModelIdlePlayer>();
-        if (player == null)
-        {
-            player = view.AddComponent<ViewModelIdlePlayer>();
-            player.ClipName = IdleClipFromScript();
-        }
-        player.ExternallyDriven = true;
     }
 
     /// <summary>
@@ -391,6 +375,8 @@ public class RlFpsController : FPSController, IRlClrBaseHost
         }
         bool wasPlaying = IsPlaying;
         base.Play();
+        if (!wasPlaying)
+            Arms.RestartAnimation();
         if (!wasPlaying && HasRlMethod("OnPlay"))
             CallRl("OnPlay", syncProps: true);
     }
@@ -430,13 +416,7 @@ public class RlFpsController : FPSController, IRlClrBaseHost
 
     void DestroyFpsViewModel()
     {
-        var view = FindChildByName("FPS View");
-        if (view == null)
-            return;
-        if (view.Parent is GraphNode parent)
-            parent.RemoveChild(view);
-        else
-            view.Graph?.RemoveRoot(view);
+        Arms.Clear();
         if (_instance != null && _instance.Fields.ContainsKey("_viewReady"))
             _instance.Fields["_viewReady"] = RlValue.FromBool(false);
     }
@@ -448,9 +428,8 @@ public class RlFpsController : FPSController, IRlClrBaseHost
             base.Update(dt);
             return;
         }
-        // Clock the viewmodel here so a one-shot PlayAnimation cannot leave the clip stuck,
-        // and so the graph child walk does not advance the same clip a second time.
-        PrepareViewModelClock();
+        // Arms are advanced by FPSController.Update (reached through base.Update from the script
+        // and from the editor path below).
         // Fast path: AST→CLR compiled Update (no interpreter / no Push-Pull).
         if (IsPlaying && _bound && _hasUpdate && _instance != null &&
             _bindGeneration == ResonanceSession.Current.RuntimeGeneration)
@@ -460,17 +439,14 @@ public class RlFpsController : FPSController, IRlClrBaseHost
             {
                 _instance.Host = this;
                 fast(_instance, dt);
-                AdvanceViewModel(dt);
                 return;
             }
             CallRl("Update", syncProps: false, dt);
-            AdvanceViewModel(dt);
             return;
         }
         if (IsPlaying && HasRlMethod("Update"))
         {
             CallRl("Update", syncProps: false, dt);
-            AdvanceViewModel(dt);
             return;
         }
 
@@ -478,70 +454,6 @@ public class RlFpsController : FPSController, IRlClrBaseHost
         // Editor does not run the RL Update, so a controller already in the scene
         // never reached EnsureViewModel until play. Spawn the arms as soon as the head exists.
         EnsureFpsViewModel();
-        AdvanceViewModel(dt);
-    }
-
-    const string DefaultIdleClip = "FPS_Arms_Rig|Pistol_Idle";
-
-    void PrepareViewModelClock()
-    {
-        var anim = FindViewModelAnimator();
-        if (anim != null)
-            anim.ManualAdvance = true;
-    }
-
-    /// <summary>
-    /// Keep the viewmodel placed and ensure <see cref="ViewModelIdlePlayer"/> is attached.
-    /// Idle sampling lives on that component so the graph child walk always clocks it.
-    /// </summary>
-    void AdvanceViewModel(float dt)
-    {
-        var view = FindChildByName("FPS View");
-        if (view == null)
-            return;
-
-        // Sight-on-crosshair placement put the root ~0.57 m below the lens.
-        if (view.LocalPosition.Y < -0.35f)
-            view.LocalPosition = new Vector3(0f, -0.08f, -0.15f);
-
-        EnsureViewModelIdlePlayer(view);
-        view.GetComponent<ViewModelIdlePlayer>()?.Tick(dt);
-    }
-
-    string IdleClipFromScript()
-    {
-        if (_instance != null && _instance.Fields.TryGetValue("IdleClip", out var v))
-        {
-            try
-            {
-                string s = v.AsString();
-                if (!string.IsNullOrWhiteSpace(s))
-                    return s;
-            }
-            catch { /* use the authored idle name */ }
-        }
-        return DefaultIdleClip;
-    }
-
-    AnimatorComponent? FindViewModelAnimator()
-    {
-        var view = FindChildByName("FPS View");
-        return view == null ? null : FindAnimator(view);
-    }
-
-    static AnimatorComponent? FindAnimator(GraphNode node)
-    {
-        var direct = node.GetComponent<AnimatorComponent>();
-        if (direct != null && direct.Animations.Count > 0)
-            return direct;
-
-        foreach (var n in ModelImporter.GetAllNodes(node))
-        {
-            var anim = n.GetComponent<AnimatorComponent>();
-            if (anim != null && anim.Animations.Count > 0)
-                return anim;
-        }
-        return direct;
     }
 
     /// <inheritdoc />

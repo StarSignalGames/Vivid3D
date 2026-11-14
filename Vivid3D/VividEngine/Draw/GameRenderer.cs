@@ -1655,7 +1655,16 @@ namespace Vivid3D.Draw
         /// pass is independent and stays bright (does not use this push).
         /// </summary>
         public static float LightingEnvironmentIntensityPush =>
-            EnableIBL ? EffectiveEnvironmentIntensity : 0f;
+            (EnableIBL && AmbientEnabled) ? EffectiveEnvironmentIntensity : 0f;
+
+        /// <summary>
+        /// Scene-wide ambient on/off, set each frame from the scene's directional light
+        /// (<see cref="GameLight3D.AmbientEnabled"/>). Off zeroes hemisphere + IBL ambient and the flat term.
+        /// </summary>
+        public static bool AmbientEnabled { get; set; } = true;
+
+        /// <summary>Flat ambient term (linear 0..1) from the directional light's Ambient Color; zero when ambient is off or there is no directional light.</summary>
+        public static Vector3 AmbientTerm { get; set; } = Vector3.Zero;
         /// <summary>True when the skybox should sample the environment cubemap.</summary>
         public static bool UsesCubeMapSky => ActiveEnvironmentType == EnvironmentType.CubeMap;
         /// <summary>True when procedural Bruneton / Hillaire PBR sky is active.</summary>

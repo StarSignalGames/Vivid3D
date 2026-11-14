@@ -565,12 +565,61 @@ namespace Vivid3D.Draw.Particles
         /// <summary>OR'd into <see cref="TypeFlags"/> (rain wrap, splash snap, velocity stretch).</summary>
         public ParticleTypeFlags ExtraTypeFlags { get; set; }
 
+        /// <summary>
+        /// Twinkle: each billboard brightness-pulses on its own phase. 0 = off. Amount is how far it dims and
+        /// overshoots (0 = steady, 1 = strong glints); Speed sets the pulse rate (0 = slow, 1 = fast).
+        /// </summary>
+        public float TwinkleAmount { get; set; }
+        public float TwinkleSpeed { get; set; } = 0.5f;
+
+        /// <summary>
+        /// Per-particle size variety for camera-facing billboards: each particle's size is scaled by a random factor
+        /// in 1 +/- SizeVariance (0 = all the same size).
+        /// </summary>
+        public float SizeVariance { get; set; }
+
+        /// <summary>
+        /// Share of particles (0..1) that twinkle, chosen per particle. Needs TwinkleAmount &gt; 0. 0.02 = 1 in 50.
+        /// When 0, every particle twinkles (TwinkleAmount applies to all).
+        /// </summary>
+        public float TwinkleChance { get; set; }
+
+        /// <summary>
+        /// Packs twinkle into TypeFlags: bit 16 on, bits 17-20 amount, bits 21-24 speed (all 0..15).
+        /// The GPU decodes it in particle_billboard.frag.
+        /// </summary>
+        private uint TwinkleBits()
+        {
+            if (TwinkleAmount <= 0f)
+                return 0u;
+            uint amt = (uint)Math.Clamp(MathF.Round(TwinkleAmount * 15f), 0f, 15f);
+            uint spd = (uint)Math.Clamp(MathF.Round(TwinkleSpeed * 15f), 0f, 15f);
+            return (1u << 16) | (amt << 17) | (spd << 21);
+        }
+
         public override ParticleTypeFlags TypeFlags =>
             ParticleTypeFlags.Quad
             | ExtraTypeFlags
-            | (SpawnInBox ? ParticleTypeFlags.SpawnBox : 0);
+            | (SpawnInBox ? ParticleTypeFlags.SpawnBox : 0)
+            | (ParticleTypeFlags)TwinkleBits();
 
         private bool _gpuTextureResolved;
+
+        /// <summary>
+        /// Uniform multiplier on billboard size and spawn radius (set from the owning FX's scale), so an FX authored at
+        /// editor scale can be reused on something much larger. 1 = as authored.
+        /// </summary>
+        public float SizeScale { get; set; } = 1f;
+
+        /// <summary>
+        /// Forget the resolved bindless slot so the next <see cref="EnsureGpuTexture"/> resolves it again. Needed when an
+        /// emitter was registered before the texture resolver existed (it then silently kept the fallback slot 0).
+        /// </summary>
+        public void InvalidateGpuTexture()
+        {
+            _gpuTextureResolved = false;
+            GpuTextureIndex = 0;
+        }
 
         public void SetParticleImage(string path)
         {
@@ -638,7 +687,7 @@ namespace Vivid3D.Draw.Particles
             float gravity = GravityEnabled ? Math.Max(0f, GravityScale) : 0f;
             if ((ExtraTypeFlags & ParticleTypeFlags.WeatherRain) != 0)
                 collideMode = RainVolumeLayer;
-            req.Params2 = new Vector4(Math.Max(0f, SpawnRadius), gravity, collideMode, collideParam);
+            req.Params2 = new Vector4(Math.Max(0f, SpawnRadius) * Math.Max(0.0001f, SizeScale), gravity, collideMode, collideParam);
 
             int mode = (int)OrientationMode;
             if (mode < 0 || mode > 3) mode = 0;
@@ -653,10 +702,23 @@ namespace Vivid3D.Draw.Particles
             // Pack inertia*1000 into the upper bits of SeedPad.y with mode in low 2 bits.
             int inertiaMilli = (int)Math.Clamp(SizeInertia * 1000f, 1f, 100_000f);
             int modeAndInertia = (mode & 3) | ((inertiaMilli & 0x3FFFFFFF) << 2);
-            req.SeedPad = new Vector4i(req.SeedPad.X, modeAndInertia, packedYawRoll, (int)GpuTextureIndex);
+            // Camera-facing billboards carry per-particle variety in the yaw/roll slot (unused when facing the camera):
+            // low 16 = size variance x1000, high 16 = twinkle chance x100. See particle_spawn.comp.
+            // The shader reads this slot as variety for every camera-facing billboard (mode 0), so it must always be
+            // written there: zero when unused. Passing yaw/roll through made ordinary emitters (exhaust, smoke) read
+            // them as huge random size variance.
+            int zPacked = packedYawRoll;
+            if (mode == 0)
+            {
+                int varMilli = (int)(Math.Clamp(SizeVariance, 0f, 1f) * 1000f) & 0xFFFF;
+                int twCenti = (int)(Math.Clamp(TwinkleChance, 0f, 1f) * 100f) & 0xFFFF;
+                zPacked = varMilli | (twCenti << 16);
+            }
+            req.SeedPad = new Vector4i(req.SeedPad.X, modeAndInertia, zPacked, (int)GpuTextureIndex);
 
-            float startSize = Math.Max(0.001f, Size);
-            float endSize = EndSize > 0.0001f ? Math.Max(0.001f, EndSize) : startSize;
+            float scale = Math.Max(0.0001f, SizeScale);
+            float startSize = Math.Max(0.001f, Size * scale);
+            float endSize = EndSize > 0.0001f ? Math.Max(0.001f, EndSize * scale) : startSize;
             req.SizeLifeAccDt = new Vector4(
                 startSize,
                 req.SizeLifeAccDt.Y,

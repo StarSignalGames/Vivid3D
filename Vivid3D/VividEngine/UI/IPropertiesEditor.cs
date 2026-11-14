@@ -54,6 +54,13 @@ namespace Vivid3D.UI
         private static string FormatDisplayName(string name)
             => s_displayNameCache.GetOrAdd(name, static n => Regex.Replace(n, "([a-z])([A-Z])", "$1 $2"));
 
+        private static string FormatUpper(string s)
+            => s_displayNameCache.GetOrAdd(s + "        private static string FormatDisplayNameLower(string name)up", static key => key.Substring(0, key.Length - 3).ToUpperInvariant());
+
+        private static string FormatDisplayNameUpper(string name)
+            => s_displayNameCache.GetOrAdd(name + "        private static string FormatDisplayNameLower(string name)upper", static key =>
+                Regex.Replace(key.Substring(0, key.Length - "        private static string FormatDisplayNameLower(string name)upper".Length), "([a-z])([A-Z])", "$1 $2").ToUpperInvariant());
+
         private static string FormatDisplayNameLower(string name)
             => s_displayNameCache.GetOrAdd(name + "\0lower", static key =>
             {
@@ -113,6 +120,9 @@ namespace Vivid3D.UI
             public (float min, float max)? Range { get; set; }
             public PropertyInfo? Info { get; set; }
             public object? TargetObject { get; set; }
+            /// <summary>Set on "[Material]" rows: the selected node and the material's display path, so edits can be saved (<see cref="MaterialOverrides"/>).</summary>
+            public GraphNode? MaterialOwnerRoot { get; set; }
+            public string? MaterialPath { get; set; }
             /// <summary>Optional Resonance node-ref filter (class name / subclass).</summary>
             public Func<GraphNode, bool>? NodeAcceptPredicate { get; set; }
 
@@ -169,6 +179,8 @@ namespace Vivid3D.UI
                 else if (actualTarget is Vivid3D.Draw.Material editedMat)
                 {
                     MaterialEditNotify.Notify(editedMat);
+                    if (MaterialOwnerRoot != null && MaterialPath != null && Info != null)
+                        MaterialOverrides.Record(MaterialOwnerRoot, MaterialPath, editedMat, ResolveProperty(editedMat, Info));
                 }
             }
 
@@ -446,7 +458,26 @@ namespace Vivid3D.UI
         /// is compatible with the target — never reuse another subclass's PropertyInfo
         /// (that causes TargetException on GetValue/SetValue across CineAudioTrack vs CineNarrationTrack etc.).
         /// </summary>
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Type, PropertyInfo), PropertyInfo> s_resolveCache = new();
+
+        /// <summary>Cached per (runtime type, discovered property): the lookup used to run GetProperty/GetProperties+LINQ on every per-frame value read.</summary>
         private static bool TryResolvePropertyForTarget(object actualTarget, PropertyInfo info, out PropertyInfo resolved)
+        {
+            resolved = null!;
+            if (actualTarget == null || info == null) return false;
+            var key = (actualTarget.GetType(), info);
+            if (s_resolveCache.TryGetValue(key, out var hit))
+            {
+                resolved = hit;
+                return true;
+            }
+            if (!TryResolvePropertyForTargetUncached(actualTarget, info, out resolved))
+                return false;
+            s_resolveCache[key] = resolved;
+            return true;
+        }
+
+        private static bool TryResolvePropertyForTargetUncached(object actualTarget, PropertyInfo info, out PropertyInfo resolved)
         {
             resolved = null!;
             if (actualTarget == null || info == null) return false;
@@ -613,6 +644,10 @@ namespace Vivid3D.UI
         /// Wired from the editor via <see cref="MixedValueLabelProvider"/>.
         /// </summary>
         public static Func<string>? MixedValueLabelProvider { get; set; }
+
+        /// <summary>Editor hook: true while the scene select mode is Material. A selected node with materials then lists only its material sections.</summary>
+        public static Func<bool>? MaterialOnlyModeProvider { get; set; }
+        private bool _lastMaterialOnly;
 
         private static string MixedValueLabel => MixedValueLabelProvider?.Invoke() ?? "<Diff>";
 
@@ -963,6 +998,80 @@ namespace Vivid3D.UI
             return header;
         }
 
+        private const string MaterialCategoryPrefix = "[Material] ";
+
+        /// <summary>
+        /// Bottom-of-inspector sections for the materials on the selected node and every descendant
+        /// (e.g. a world's planet mesh and its runtime corona sphere): PBR parameters and maps, or a
+        /// custom material's graph variables. Edits go through the normal property path, so
+        /// <see cref="MaterialEditNotify"/> fires and the change shows live.
+        /// </summary>
+        private void AppendMaterialCategories(Dictionary<string, List<PropertyData>> categories)
+        {
+            if (_target is not GraphNode root)
+                return;
+            // Editor: material sections belong to Material select mode only (Node / Mesh modes stay free of them).
+            if (MaterialOnlyModeProvider != null && !MaterialOnlyModeProvider())
+                return;
+
+            foreach (var (path, mat) in MaterialOverrides.EnumerateMaterials(root))
+            {
+                string matName = MaterialOverrides.MaterialLabel(mat);
+                string cat = $"{MaterialCategoryPrefix}{path} — {matName}";
+                foreach (var prop in GetEditableMaterialProperties(mat))
+                {
+                    if (!MatchesSearch(prop.Name, cat, matName, path)) continue;
+                    if (!categories.TryGetValue(cat, out var list))
+                        categories[cat] = list = new List<PropertyData>();
+                    list.Add(new PropertyData
+                    {
+                        Name = prop.Name,
+                        Info = prop,
+                        PropertyType = prop.PropertyType,
+                        TargetObject = mat,
+                        Category = cat,
+                        MaterialOwnerRoot = root,
+                        MaterialPath = path
+                    });
+                }
+            }
+        }
+
+        private static IEnumerable<PropertyInfo> GetEditableMaterialProperties(Vivid3D.Draw.Material mat)
+        {
+            bool isUser = mat is Vivid3D.Draw.UserMaterial;
+            foreach (var p in mat.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            {
+                if (!p.CanRead || !p.CanWrite || p.GetIndexParameters().Length > 0) continue;
+                var t = p.PropertyType;
+                bool supported = t == typeof(float) || t == typeof(int) || t == typeof(bool) || t == typeof(string)
+                    || t == typeof(Vector2) || t == typeof(Vector3) || t == typeof(Vector4)
+                    || t == typeof(Tex2D) || t.IsEnum;
+                if (!supported) continue;
+
+                var browsable = p.GetCustomAttribute<System.ComponentModel.BrowsableAttribute>();
+                if (browsable != null && !browsable.Browsable) continue;
+                if (Attribute.IsDefined(p, typeof(HideInEditorAttribute))) continue;
+
+                if (isUser)
+                {
+                    // Custom materials: the graph's variables (+ culling). Engine plumbing stays hidden.
+                    if (!Attribute.IsDefined(p, typeof(Vivid3D.Graphs.GraphVariableAttribute)) && p.Name != "CullBackface")
+                        continue;
+                }
+                else
+                {
+                    switch (p.Name)
+                    {
+                        case "Name": case "FilePath": case "IsPostProcess": case "IsSkeletal":
+                        case "ImportedAlbedoSourcePath": case "LightmapMap": case "Shader":
+                            continue;
+                    }
+                }
+                yield return p;
+            }
+        }
+
         private void AppendResonanceScriptCategories(Dictionary<string, List<PropertyData>> categories)
         {
             if (_target is RlGameNode rlNode)
@@ -1040,6 +1149,65 @@ namespace Vivid3D.UI
                 return true;
 
             return false;
+        }
+
+        /// <summary>
+        /// Drops node-level categories that mean nothing for the selected kind of node, and folds duplicates.
+        /// Runs on the node's own property set, before interaction/script/material sections are appended.
+        /// Lights, cameras, sound, particle FX and transform (pivot) nodes have no mesh and no body, so Rendering,
+        /// Physics and Interaction are noise there. A collision box keeps Physics (its Collision settings are merged
+        /// into it) but has nothing to render.
+        /// </summary>
+        private void PruneIrrelevantNodeCategories(Dictionary<string, List<PropertyData>> categories)
+        {
+            if (_target is not GraphNode node)
+                return;
+
+            bool meshless = node is SoundNode or ParticleFXNode or TransformNode
+                || node.GetComponent<GameLight3D>() != null
+                || node.GetComponent<CameraComponent>() != null;
+            if (meshless)
+            {
+                categories.Remove("Rendering");
+                categories.Remove("Physics");
+                categories.Remove("Interaction");
+                if (categories.TryGetValue("General", out var general))
+                    general.RemoveAll(p => p.Name == "IsPlayer");
+            }
+
+            // Script nodes (.rl GameNode / FPS controller) with no mesh and no collider are logic-only hosts: Rendering,
+            // Physics, Interaction and the Resonance binding rows (script path / class) are noise on them. A script
+            // node that does carry a mesh or a physics type keeps the sections it can actually use.
+            if (node is RlGameNode or RlFpsController)
+            {
+                bool hasMesh = node.GetComponent<StaticMeshComponent>() != null
+                    || node.GetComponent<SkeletalMeshComponent>() != null;
+                categories.Remove("Resonance");
+                if (!hasMesh)
+                {
+                    categories.Remove("Rendering");
+                    categories.Remove("Interaction");
+                    if (node.PhysicsType == PhysicsType.None)
+                        categories.Remove("Physics");
+                    if (categories.TryGetValue("General", out var rlGeneral))
+                        rlGeneral.RemoveAll(p => p.Name == "IsPlayer");
+                }
+            }
+
+            // The logic-graph row only appears once a graph is attached.
+            if (string.IsNullOrWhiteSpace(node.LogicGraphPath) && categories.TryGetValue("General", out var gen2))
+                gen2.RemoveAll(p => p.Name == "LogicGraphPath");
+
+            if (node is CollisionBoxNode)
+            {
+                categories.Remove("Rendering");
+                if (categories.Remove("Collision", out var collision))
+                {
+                    if (!categories.TryGetValue("Physics", out var physics))
+                        categories["Physics"] = physics = new List<PropertyData>();
+                    physics.InsertRange(0, collision);
+                }
+            }
         }
 
         private void AppendRlExposedFields(
@@ -1128,6 +1296,12 @@ namespace Vivid3D.UI
             if (prop.Name.Contains("Intensity")) return (0, 80);
             if (prop.Name.Contains("Threshold")) return (0, 1);
             if (prop.Name.Contains("Range")) return (0, 1500);
+            // Material scalars are 0..1 (default (0,10) made Roughness / Metallic sliders useless).
+            if (prop.Info?.DeclaringType != null && typeof(Vivid3D.Draw.Material).IsAssignableFrom(prop.Info.DeclaringType)
+                && prop.Name is "Metallic" or "Roughness" or "AO")
+                return (0, 1);
+            // Top-down overworld camera height (OverworldControls.CameraHeight) — default (0,10) clamped it.
+            if (prop.Name.Contains("CameraHeight", StringComparison.OrdinalIgnoreCase)) return (0, 3000);
             if (prop.Name.Contains("MaxSteps") || prop.Name.Contains("StepCount")) return (1, 512);
             // HDR emissive factors (neon / lasers) — default (0,10) crushed overdrive edits.
             if (prop.Name.Contains("Emissive", StringComparison.OrdinalIgnoreCase)) return (0, 256);
@@ -1351,7 +1525,7 @@ namespace Vivid3D.UI
             _rootContainer.AddChild(_modifierActions);
 
             // Properties Area (Scrollable)
-            _scroller = new IScrollContainer { AllowScrolling = true, Position = Vector2.Zero };
+            _scroller = new IScrollContainer { AllowScrolling = true, Position = Vector2.Zero, FastSection = true };
             _propertiesContainer = new IVBox { Padding = new Vector4(5, 5, 5, 40), Interval = 0, AutoSizeChildren = false };
             _scroller.SetContent(_propertiesContainer);
             _scroller.AfterUpdateLayout = AlignPointerAnchor;
@@ -1457,6 +1631,13 @@ namespace Vivid3D.UI
                 if (_materialAssignCooldown > 0)
                     _materialAssignCooldown--;
 
+                bool materialOnly = MaterialOnlyModeProvider?.Invoke() == true;
+                if (materialOnly != _lastMaterialOnly)
+                {
+                    _lastMaterialOnly = materialOnly;
+                    _needsRebuild = true;
+                }
+
                 SyncBoundProperties();
 
                 if (_needsRebuild)
@@ -1544,17 +1725,48 @@ namespace Vivid3D.UI
                 refField.PlaceholderOverride = null;
         }
 
+        /// <summary>
+        /// Simple y test: is this binder's control within the scroll viewport (plus a margin)? Off-screen rows skip the
+        /// per-frame value fetch/compare in <see cref="SyncBoundProperties"/>; they sync as they scroll into the margin.
+        /// Unknown placement (control not under the properties container) counts as visible.
+        /// </summary>
+        private bool IsBinderNearViewport(PropertyBinder binder) => IsNearViewport(binder.Control);
+
+        private bool IsNearViewport(UIControl control)
+        {
+            const float margin = 160f;
+            float top = -_propertiesContainer.Position.Y - margin;
+            float bottom = top + _scroller.Size.Y + margin * 2f;
+            float y = 0f;
+            UIControl? c = control;
+            int guard = 0;
+            while (c != null && c != _propertiesContainer && guard++ < 32)
+            {
+                if (!c.IsVisible) return false; // collapsed section body or hidden row
+                y += c.Position.Y;
+                c = c.Parent as UIControl;
+            }
+            if (c != _propertiesContainer)
+                return true;
+            return y + control.Size.Y >= top && y <= bottom;
+        }
+
         private void SyncBoundProperties()
         {
             if (_needsRebuild) return;
             if (_target == null && (_manualProperties == null || _manualProperties.Count == 0)) return;
 
             string diffLabel = MixedValueLabel;
+            PropertyData? prevProp = null; DisplayValue prevDisplay = default;
             var binders = _binders;
             for (int i = 0; i < binders.Count; i++)
             {
                 var binder = binders[i];
-                var display = GetDisplayValue(binder.Property);
+                if (UIControl.FastGuiEnabled && !IsBinderNearViewport(binder)) continue;
+                // Vector rows have one binder per component: fetch the property once per frame, not once per component.
+                DisplayValue display;
+                if (ReferenceEquals(binder.Property, prevProp)) display = prevDisplay;
+                else { display = GetDisplayValue(binder.Property); prevProp = binder.Property; prevDisplay = display; }
                 object? val = display.Value;
                 bool isMixed = display.IsMixed;
                 if (binder.VectorIndex >= 0 && !isMixed)
@@ -2085,6 +2297,7 @@ namespace Vivid3D.UI
                             compHeaderName = $"[Component] {compType.Name} ({comp.Name})";
                         }
 
+                        var compKeys = new HashSet<string>();
                         foreach (var prop in compProps)
                         {
                             if (!prop.CanRead) continue;
@@ -2114,16 +2327,39 @@ namespace Vivid3D.UI
 
                             if (!categories.ContainsKey(catName)) categories[catName] = new List<PropertyData>();
                             categories[catName].Add(data);
+                            compKeys.Add(catName);
+                        }
+                        // A component with a single category needs no "Component — Category" sub-header: use the component header alone.
+                        if (compKeys.Count == 1 && compKeys.First() != compHeaderName && !categories.ContainsKey(compHeaderName)
+                            && categories.Remove(compKeys.First(), out var onlyList))
+                        {
+                            foreach (var d in onlyList) d.Category = compHeaderName;
+                            categories[compHeaderName] = onlyList;
                         }
                     }
                 }
+
+                if (_extraTargets.Count == 0)
+                    PruneIrrelevantNodeCategories(categories);
 
                 var ixOwner = ResolveNodeForInteractions(_target);
                 if (ixOwner != null && _extraTargets.Count == 0)
                     AppendInteractionCategories(ixOwner, categories);
 
                 if (_extraTargets.Count == 0)
+                {
                     AppendResonanceScriptCategories(categories);
+                    AppendMaterialCategories(categories);
+                }
+
+                // Material select mode (editor-provided): a node with materials shows only its material sections.
+                if (MaterialOnlyModeProvider?.Invoke() == true && _target is GraphNode
+                    && categories.Keys.Any(k => k.StartsWith(MaterialCategoryPrefix, StringComparison.Ordinal)))
+                {
+                    foreach (var key in categories.Keys.ToList())
+                        if (!key.StartsWith(MaterialCategoryPrefix, StringComparison.Ordinal))
+                            categories.Remove(key);
+                }
 
                 if (_extraTargets.Count > 0)
                 {
@@ -2171,8 +2407,10 @@ namespace Vivid3D.UI
                 bool isIxA = a.StartsWith("[Interaction]") || string.Equals(a, "Interaction", StringComparison.OrdinalIgnoreCase);
                 bool isIxB = b.StartsWith("[Interaction]") || string.Equals(b, "Interaction", StringComparison.OrdinalIgnoreCase);
                 // Script mode order: RL hosts → interactions → remaining; full mode keeps prior groups.
-                int groupA = isRlA ? 0 : isIxA ? 1 : isCompA ? 2 : 3;
-                int groupB = isRlB ? 0 : isIxB ? 1 : isCompB ? 2 : 3;
+                bool isMatA = a.StartsWith(MaterialCategoryPrefix, StringComparison.Ordinal);
+                bool isMatB = b.StartsWith(MaterialCategoryPrefix, StringComparison.Ordinal);
+                int groupA = isRlA ? 0 : isIxA ? 1 : isCompA ? 2 : isMatA ? 4 : 3;
+                int groupB = isRlB ? 0 : isIxB ? 1 : isCompB ? 2 : isMatB ? 4 : 3;
                 if (groupA != groupB) return groupA.CompareTo(groupB);
 
                 int idxA = preferredOrder.IndexOf(a);
@@ -2241,6 +2479,7 @@ namespace Vivid3D.UI
                 section.Header.ModifiedCount = CountModified(propsInCat);
                 section.Header.OnSetAll = SetAllCategoriesExpanded;
                 section.CategoryKey = catName;
+                section.NearViewport = IsNearViewport;
                 newChildren.Add(section);
 
                 foreach (var prop in propsInCat)
@@ -2880,7 +3119,7 @@ namespace Vivid3D.UI
                     return;
                 float scale = theme.FlatChrome ? 0.62f : 0.78f;
                 float textY = (Size.Y - drawFont.Height * scale) * 0.5f + drawFont.Ascent * scale;
-                string title = theme.FlatChrome ? Title.ToUpperInvariant() : Title;
+                string title = theme.FlatChrome ? FormatUpper(Title) : Title;
                 Vector4 color = theme.FlatChrome ? theme.PropListHeaderTextColor : theme.PropHeaderTextColor;
                 float x = theme.FlatChrome ? 16f : 22f;
                 if (!theme.FlatChrome)
@@ -2896,6 +3135,15 @@ namespace Vivid3D.UI
             public PropertyCategoryHeader Header { get; }
             public IVBox Content { get; }
             public string CategoryKey { get; set; } = "";
+            /// <summary>Fast GUI: a settled section wholly outside the scroll viewport skips update and input (set by the editor).</summary>
+            public Func<UIControl, bool>? NearViewport;
+
+            public override bool ProcessInput(bool inputConsumed = false)
+            {
+                if (UIControl.FastGuiEnabled && NearViewport != null && !NearViewport(this))
+                    return inputConsumed;
+                return base.ProcessInput(inputConsumed);
+            }
 
             private readonly Action<bool> _onExpandedChanged;
             private bool _expanded;
@@ -2928,6 +3176,9 @@ namespace Vivid3D.UI
                     Padding = GameUI.CurrentTheme.FlatChrome ? new Vector4(4, 2, 4, 8) : Vector4.Zero
                 };
                 AddChild(Content);
+                // Fast GUI path: the section clip + culling bound the rows, so the per-section scissor is redundant
+                // unless the section is easing open/closed (rows then overflow the shrinking viewport).
+                Content.FastClipRedundant = () => !_isAnimating;
             }
 
             /// <summary>Laid-out section height — do not walk clipped children (under-scroll otherwise).</summary>
@@ -2935,7 +3186,7 @@ namespace Vivid3D.UI
 
             private float MeasureContentHeight()
             {
-                Content.RecalculateLayout();
+                Content.RecalculateLayoutIfChanged();
                 // Slack so the last row is not clipped under the section / scroll viewport.
                 return Content.GetContentHeight() + 4f;
             }
@@ -2969,6 +3220,8 @@ namespace Vivid3D.UI
 
             public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
             {
+                if (UIControl.FastGuiEnabled && NearViewport != null && !_isAnimating && !NearViewport(this))
+                    return;
                 base.OnUpdate(args);
 
                 float fullHeight = MeasureContentHeight();
@@ -3016,7 +3269,9 @@ namespace Vivid3D.UI
                 Content.Position = new Vector2(0, headerH);
                 Content.Size = new Vector2(width, contentH);
                 Content.IsEnabled = contentH > 1f;
-                Content.RecalculateLayout();
+                // Collapsed sections: hide the body so its rows are not updated, input-walked or synced at all.
+                Content.IsVisible = contentH > 1f;
+                Content.RecalculateLayoutIfChanged();
 
                 Size = new Vector2(width, headerH + contentH);
             }
@@ -3080,6 +3335,42 @@ namespace Vivid3D.UI
                 }
             }
 
+            // Derived header text (regex split, upper-casing, count strings, measured widths) is cached: it used to be
+            // rebuilt with allocations and a Regex on every frame for every header.
+            private string? _cTitle, _cPrimary, _cSecondary, _cCountStr, _cChangedStr;
+            private int _cCount = -1, _cMod = -1;
+            private Font? _cFont;
+            private float _cScale = -1f, _cPrimaryW, _cSecondaryW, _cCountW, _cChangedW;
+            private HeaderKind _cKind;
+
+            private void EnsureTextCache(Font f, float scale, HeaderKind kind)
+            {
+                bool fontOrScale = !ReferenceEquals(_cFont, f) || _cScale != scale || _cKind != kind;
+                if (!fontOrScale && _cTitle == Title && _cCount == PropertyCount && _cMod == ModifiedCount)
+                    return;
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
+                if (_cTitle != Title || _cKind != kind || _cPrimary == null)
+                {
+                    if (!TrySplitTaggedTitle(Title, out string p, out string s))
+                    {
+                        p = Regex.Replace(Title, "([a-z])([A-Z])", "$1 $2");
+                        s = "";
+                    }
+                    if (kind == HeaderKind.Category)
+                        p = p.ToUpperInvariant();
+                    _cPrimary = p;
+                    _cSecondary = s;
+                }
+                _cPrimaryW = f.MeasureString(_cPrimary!, scale).X;
+                _cSecondaryW = string.IsNullOrEmpty(_cSecondary) ? 0f : f.MeasureString(_cSecondary!, scale * 0.90f).X;
+                _cCountStr = PropertyCount > 0 ? PropertyCount.ToString(inv) : "";
+                _cCountW = PropertyCount > 0 ? f.MeasureString(_cCountStr, 0.58f).X : 0f;
+                _cChangedStr = ModifiedCount > 0 ? ModifiedCount.ToString(inv) : "";
+                _cChangedW = ModifiedCount > 0 ? f.MeasureString(_cChangedStr, 0.58f).X : 0f;
+                _cTitle = Title; _cCount = PropertyCount; _cMod = ModifiedCount;
+                _cFont = f; _cScale = scale; _cKind = kind;
+            }
+
             private void RenderFlat(Draw2D renderer, Font? font)
             {
                 var theme = GameUI.CurrentTheme;
@@ -3132,55 +3423,21 @@ namespace Vivid3D.UI
                 renderer.DrawRect(new Vector2(inset, 5f), new Vector2(3f, Math.Max(1f, Size.Y - 10f)), barCol, null, BlendMode.Solid);
                 float textY = (Size.Y - drawFont.Height * textScale) * 0.5f + drawFont.Ascent * textScale;
                 float x = 14f + LabelIndent;
-                if (!TrySplitTaggedTitle(Title, out string primary, out string secondary))
-                    primary = Regex.Replace(Title, "([a-z])([A-Z])", "$1 $2");
-                if (kind == HeaderKind.Category)
-                    primary = primary.ToUpperInvariant();
+                EnsureTextCache(drawFont, textScale, kind);
+                string primary = _cPrimary!;
+                string secondary = _cSecondary!;
 
                 drawFont.DrawString(renderer, primary, new Vector2(x, textY), textScale, textCol);
-                x += drawFont.MeasureString(primary, textScale).X + 8f;
+                x += _cPrimaryW + 8f;
 
                 if (!string.IsNullOrEmpty(secondary))
                 {
                     float ss = textScale * 0.90f;
                     drawFont.DrawString(renderer, secondary, new Vector2(x, textY), ss, mutedCol);
-                    x += drawFont.MeasureString(secondary, ss).X + 8f;
+                    x += _cSecondaryW + 8f;
                 }
 
-                const float markPad = 16f;
-                float right = Size.X - markPad - 10f;
-                if (PropertyCount > 0)
-                {
-                    string count = PropertyCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                    float cs = 0.58f;
-                    Vector2 csz = drawFont.MeasureString(count, cs);
-                    right -= csz.X;
-                    if (right > x)
-                        drawFont.DrawString(renderer, count, new Vector2(right, textY), cs, mutedCol);
-                    right -= 10f;
-                }
-
-                if (ModifiedCount > 0)
-                {
-                    string changed = ModifiedCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                    float cs = 0.58f;
-                    Vector2 csz = drawFont.MeasureString(changed, cs);
-                    right -= csz.X;
-                    Vector4 changedCol = theme.ButtonSelectedBorderColor;
-                    if (right > x)
-                    {
-                        renderer.DrawRoundedRect(new Vector2(right - 10f, Size.Y * 0.5f - 3f), new Vector2(6f, 6f), changedCol, 3f);
-                        drawFont.DrawString(renderer, changed, new Vector2(right, textY), cs, changedCol);
-                    }
-                }
-
-                Vector4 markCol = kind == HeaderKind.Category ? mutedCol : Vector4.Lerp(kindCol, textCol, 0.25f);
-                markCol.W = (0.55f + 0.45f * Math.Max(_hoverT, _fillT)) * dim;
-                Vector2 markC = new Vector2(Size.X - markPad, Size.Y * 0.5f);
-                if (_hoverT > 0.02f)
-                    renderer.DrawRoundedRect(markC - new Vector2(8f, 8f), new Vector2(16f, 16f),
-                        new Vector4(kindCol.X, kindCol.Y, kindCol.Z, 0.14f * _hoverT), 5f);
-                DrawPlusMinus(renderer, markC, _chevT, markCol, 1f - 0.08f * _pressT);
+                // Header shows only its name: the right-side count, modified badge and +/- mark were removed.
             }
 
             private static HeaderKind DetectKind(string title)
@@ -3442,7 +3699,7 @@ namespace Vivid3D.UI
                     Font? f = font ?? theme.Font ?? GameUI.CurrentFont;
                     if (f != null)
                     {
-                        string display = Regex.Replace(Title, "([a-z])([A-Z])", "$1 $2");
+                        string display = FormatDisplayName(Title);
                         float ts = 0.62f;
                         float ty = (Size.Y - f.Height * ts) * 0.5f + f.Ascent * ts;
                         Vector4 col = theme.PropListHeaderTextColor;
@@ -3487,7 +3744,7 @@ namespace Vivid3D.UI
                 Font? drawFont = font ?? theme.Font ?? GameUI.CurrentFont;
                 if (drawFont != null)
                 {
-                    string display = Regex.Replace(Title, "([a-z])([A-Z])", "$1 $2").ToUpperInvariant();
+                    string display = FormatDisplayNameUpper(Title);
                     float textScale = 0.60f;
                     float textY = (Size.Y - drawFont.Height * textScale) * 0.5f + drawFont.Ascent * textScale;
                     drawFont.DrawString(renderer, display, new Vector2(24, textY), textScale, theme.PropListHeaderTextColor);
@@ -3508,7 +3765,7 @@ namespace Vivid3D.UI
             bool flat = GameUI.CurrentTheme.FlatChrome;
             float accentW = flat && axis != ' ' ? 13f : 4f;
             var accent = new VectorAccentControl { Size = new Vector2(accentW, 24), Color = color, Axis = axis };
-            var input = new NumberInput { Value = value, Size = new Vector2(Math.Max(20f, width - accentW), 24), TextScale = 0.65f, CanFocus = true, SquareCorners = flat && axis != ' ' };
+            var input = new NumberInput { Value = value, Size = new Vector2(Math.Max(20f, width - accentW), 24), TextScale = 0.65f, CanFocus = true, SquareCorners = flat && axis != ' ', ShowSpinner = axis == ' ' };
             if (showMixed)
                 input.Text = MixedValueLabel;
 
@@ -3597,6 +3854,7 @@ namespace Vivid3D.UI
 
         private class VectorAccentControl : UIControl
         {
+            private string? _letter; private char _letterAxis = '0'; private Font? _letterFont; private Vector2 _letterSize;
             public Vector4 Color { get; set; }
             public char Axis { get; set; }
             public Action? OnScrubStart { get; set; }
@@ -3675,9 +3933,16 @@ namespace Vivid3D.UI
                     Font? drawFont = font ?? theme.Font ?? GameUI.CurrentFont;
                     if (drawFont != null && Axis != ' ')
                     {
-                        string letter = Axis.ToString();
+                        // Cached: the letter string and its measured size used to be rebuilt every frame.
+                        if (_letterAxis != Axis || !ReferenceEquals(_letterFont, drawFont))
+                        {
+                            _letter = Axis.ToString();
+                            _letterSize = drawFont.MeasureString(_letter, 0.66f);
+                            _letterAxis = Axis; _letterFont = drawFont;
+                        }
+                        string letter = _letter!;
                         float ts = 0.66f;
-                        Vector2 m = drawFont.MeasureString(letter, ts);
+                        Vector2 m = _letterSize;
                         float cx = (Size.X - m.X) * 0.5f + 1f;
                         float cy = (Size.Y - drawFont.Height * ts) * 0.5f + drawFont.Ascent * ts;
                         // Second pass offset by 0.5px for a heavier stroke.
@@ -4068,9 +4333,21 @@ namespace Vivid3D.UI
         private class PropertyRow : UIControl
         {
             public PropertyRowBackground? Bg { get; set; }
+            /// <summary>Fast GUI: rows far outside the scroll viewport skip their per-frame update (set by the editor).</summary>
+            public Func<UIControl, bool>? NearViewport;
+
+            public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+            {
+                if (UIControl.FastGuiEnabled && NearViewport != null && !NearViewport(this))
+                    return;
+                base.OnUpdate(args);
+            }
 
             public override bool ProcessInput(bool inputConsumed = false)
             {
+                // Off-screen rows (outside the scroll viewport + margin) cannot be hit: skip their input walk.
+                if (UIControl.FastGuiEnabled && NearViewport != null && !NearViewport(this))
+                    return inputConsumed;
                 UpdateLocalMouseHit();
                 if (!inputConsumed && Bg != null && Bg.OnPinClick != null
                     && Vivid3D.Input.GameInput.IsButtonPressed((int)MouseButton.Left)
@@ -4672,7 +4949,7 @@ namespace Vivid3D.UI
             float rowHeight = isMultiline
                 ? multiEditorH + 4f
                 : (largePreview ? 74 : (GameUI.CurrentTheme.FlatChrome ? 26 : 24));
-            var row = new PropertyRow { Size = new Vector2(w, rowHeight) };
+            var row = new PropertyRow { Size = new Vector2(w, rowHeight), NearViewport = IsNearViewport };
 
             string formattedName = GetPropertyDisplayName(prop);
             float labelWidth = _labelColumn > 1f ? _labelColumn : ComputePropertyLabelColumnWidth(formattedName, w);
@@ -5322,7 +5599,7 @@ namespace Vivid3D.UI
                 float min = fullRange.min;
                 float max = fullRange.max;
 
-                var input = new NumberInput { Value = Convert.ToDouble(val ?? 0), Size = new Vector2(55, 24), TextScale = 0.70f, Min = min, Max = max, CanFocus = true, IntegerMode = propType == typeof(int) };
+                var input = new NumberInput { Value = Convert.ToDouble(val ?? 0), Size = new Vector2(55, 24), TextScale = 0.70f, Min = min, Max = max, CanFocus = true, IntegerMode = propType == typeof(int), ShowSpinner = false };
                 if (isMixed)
                     input.Text = MixedValueLabel;
 

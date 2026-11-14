@@ -108,11 +108,23 @@ namespace Vivid3D.World
 
         [ShowInEditor]
         [Category("Light")]
+        [DisplayName("Ambient Lighting")]
+        [Description("Directional lights only: scene-wide ambient on/off. Off removes ALL ambient (sky/IBL, hemisphere fill and the flat term below), so surfaces no light reaches are 0,0,0.")]
+        public bool AmbientEnabled { get; set; } = true;
+
+        [ShowInEditor]
+        [Category("Light")]
+        [DisplayName("Ambient Color (0-255)")]
+        [Description("Directional lights only: flat ambient term added to surfaces (scaled by albedo and AO) while Ambient Lighting is on. 0,0,0 = none.")]
+        public Vector3 AmbientColor { get; set; } = new Vector3(64f, 64f, 64f);
+
+        [ShowInEditor]
+        [Category("Light")]
         [Description("Maximum range of the light. Not used for Directional lights.")]
         public float Range { get; set; } = 10.0f;
 
         [ShowInEditor]
-        [Category("Shadows")]
+        [Category("Light")]
         [Description("Area-light radius (m) for contact-hardening penumbra. 0 = sharp umbra with tier soft edge only. Try 0.02–0.08 for a soft rim; larger values look blurry.")]
         public float SourceRadius { get; set; } = 0.0f;
 
@@ -132,17 +144,17 @@ namespace Vivid3D.World
         public bool HasSpecular { get; set; } = true;
 
         [ShowInEditor]
-        [Category("Shadows")]
+        [Category("Light")]
         public bool CastShadows { get; set; } = true;
 
         [ShowInEditor]
-        [Category("Shadows")]
+        [Category("Light")]
         [DisplayName("Smooth Shadows")]
         [Description("Soft penumbra via Vogel-disk PCF (rotated per pixel). Off = hard 1-tap. Point/Spot/Directional.")]
         public bool Smooth { get; set; } = true;
 
         [ShowInEditor]
-        [Category("Shadows")]
+        [Category("Light")]
         [DisplayName("Smoothing Quality")]
         [Description("Vogel filter when Smooth Shadows is on. High=more taps / thin edge (not blurrier). Mid is usually best for solid+soft.")]
         public SoftShadowsQuality SoftShadowsQuality
@@ -152,12 +164,12 @@ namespace Vivid3D.World
         }
 
         [ShowInEditor]
-        [Category("Shadows")]
+        [Category("Light")]
         [Description("Static caches the unmoving world into the point-light cube. Moving redraws the whole cube because the light itself can move.")]
         public LightMobility Mobility { get; set; } = LightMobility.Static;
 
         [ShowInEditor]
-        [Category("Shadows")]
+        [Category("Light")]
         [Description("Shadow density. Point/Spot: High=4K…Retro=0.5K. Directional: High≈1cm clipmap texels (sharpest near window), Mid/Low/Retro widen coverage.")]
         public LightShadowQuality ShadowQuality
         {
@@ -171,7 +183,7 @@ namespace Vivid3D.World
 
         /// <summary>Pixel resolution derived from <see cref="ShadowQuality"/> (used by raster/RT paths).</summary>
         [Browsable(false)]
-        [Category("Shadows")]
+        [Category("Light")]
         public int ShadowResolution
         {
             get => _shadowResolution;
@@ -183,13 +195,13 @@ namespace Vivid3D.World
         }
 
         [ShowInEditor]
-        [Category("Shadows")]
+        [Category("Light")]
         [DisplayName("Shadow Bias")]
         [Description("Extra receiver bias in metres (raises the auto distance-scaled floor; never replaces it). Directional default 0.005. Raise if acne.")]
         public float ShadowBias { get; set; } = 0.005f;
 
         [ShowInEditor]
-        [Category("Volumetrics")]
+        [Category("Light")]
         public bool EnableVolumetric { get; set; } = false;
 
         /// <summary>World-space travel direction (sun → scene). Lighting uses L = -Direction.</summary>

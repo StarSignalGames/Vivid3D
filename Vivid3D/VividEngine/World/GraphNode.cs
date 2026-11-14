@@ -523,7 +523,25 @@ namespace Vivid3D.World
         /// </summary>
         [Browsable(false)]
         public bool FreezePhysicsRotation { get; set; } = false;
-        
+
+        // ---- Runtime physics tuning (not serialized; applied when the Jolt body is created) ----
+
+        /// <summary>Multiplier on world gravity for this body. 0 = weightless (space). Default 1.</summary>
+        [Browsable(false)]
+        public float PhysicsGravityScale { get; set; } = 1f;
+
+        /// <summary>Linear damping (1/s). Negative = leave the engine default. 0 = no drag (space).</summary>
+        [Browsable(false)]
+        public float PhysicsLinearDamping { get; set; } = -1f;
+
+        /// <summary>Angular damping (1/s). Negative = leave the engine default. 0 = spins until stopped.</summary>
+        [Browsable(false)]
+        public float PhysicsAngularDamping { get; set; } = -1f;
+
+        /// <summary>Restrict the body to the XZ plane: translate in X/Z and turn about Y only (top-down space).</summary>
+        [Browsable(false)]
+        public bool PhysicsPlanarXZ { get; set; } = false;
+
         [Browsable(false)]
         public BodyID? PhysicsBodyID { get; set; }
 
@@ -1046,7 +1064,7 @@ namespace Vivid3D.World
 
         /// <summary>Project-relative path to a <c>.lgraph</c> that runs on this node in Play mode.</summary>
         [ShowInEditor]
-        [Category("Logic")]
+        [Category("General")]
         [Description("Logic graph (.lgraph) assigned to this node. On Tick / On Begin Play fire while the scene is playing.")]
         public string LogicGraphPath
         {
@@ -1253,7 +1271,6 @@ namespace Vivid3D.World
         /// Rain height / puddles treat <see cref="Moving"/> meshes as absent so a craft does not
         /// stamp a roof or pick up the deck puddles until it has actually settled.
         /// </summary>
-        [ShowInEditor]
         [Category("Transform")]
         [Description("True while this node's world pose is changing, and for one second after it stops.")]
         public bool Moving { get; private set; }
@@ -2069,6 +2086,24 @@ namespace Vivid3D.World
         public void PlayAnimation(string name)
         {
             GetComponent<AnimatorComponent>()?.PlayAnimation(name);
+        }
+
+        /// <summary>
+        /// First <see cref="SkeletalMeshComponent"/> on this node or anywhere below it, or null.
+        /// Use it to reach <c>SetAnimation(name, loop)</c> from a model root.
+        /// </summary>
+        public SkeletalMeshComponent? GetSkeletalMesh()
+        {
+            var direct = GetComponent<SkeletalMeshComponent>();
+            if (direct != null)
+                return direct;
+            foreach (var n in ModelImporter.GetAllNodes(this))
+            {
+                var sk = n.GetComponent<SkeletalMeshComponent>();
+                if (sk != null)
+                    return sk;
+            }
+            return null;
         }
 
         /// <summary>
