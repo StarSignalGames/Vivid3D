@@ -4,6 +4,7 @@ using System;
 
 namespace Vivid3D.UI
 {
+    /// <summary>One entry in a menu. It can be a command, a checkable option, a submenu, or a separator.</summary>
     public class IMenuItem : UIControl
     {
         public Action? OnClick { get; set; }

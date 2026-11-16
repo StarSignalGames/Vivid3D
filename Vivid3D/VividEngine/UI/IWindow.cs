@@ -23,6 +23,7 @@ namespace Vivid3D.UI
         Bottom = 8,
     }
 
+    /// <summary>A movable, resizable window that can contain other controls, with an optional title bar.</summary>
     public partial class IWindow : UIControl
     {
         private const float ExternalMinWidth = 240f;

@@ -519,6 +519,25 @@ namespace Vivid3D.UI
         }
 
         public static UIControl? HoveredControl { get; set; }
+
+        /// <summary>
+        /// True while the mouse is over any of THIS UI's controls (a window, a button, a panel...) that takes mouse
+        /// input: decorations that ignore the mouse (<see cref="UIControl.IgnoresHitTest"/>, cosmetic backdrops) do
+        /// not count. Refreshed every <see cref="ProcessInput"/>, so game code (a world that reacts to clicks and
+        /// keys) reads it before acting: when it is true, the mouse belongs to the UI and the world should ignore
+        /// the click / key. It holds through a drag that started on a control. False when this UI is not taking
+        /// input (e.g. the play HUD during play without <see cref="AllowInputDuringPlay"/>).
+        /// </summary>
+        public bool MouseOverUI { get; private set; }
+
+        /// <summary>
+        /// True while a right-button gesture that STARTED in the world (not on a control) is still held. For the
+        /// whole gesture this UI is inert: nothing hovers, presses or blocks (<see cref="MouseOverUI"/> stays
+        /// false), so dragging the pointer over a window or button while steering does not touch the UI. Only UIs
+        /// that take input during play (<see cref="AllowInputDuringPlay"/>) do this; editor UI is unaffected.
+        /// </summary>
+        public bool WorldHoldsMouse { get; private set; }
+
         public static IVerticalMenu? ActiveContextMenu { get; set; }
 
         /// <summary>
@@ -1023,6 +1042,8 @@ namespace Vivid3D.UI
             // Otherwise an invisible grabbed cursor still moves over editor chrome and shows tooltips.
             if (ProjectInfo.CurrentRunMode == RunMode.Playing && !AllowInputDuringPlay)
             {
+                MouseOverUI = false;
+                WorldHoldsMouse = false;
                 if (ReferenceEquals(HoveredControl?.OwnerUI, this))
                     HoveredControl = null;
                 _tooltipControl = null;
@@ -1033,6 +1054,7 @@ namespace Vivid3D.UI
 
             if (UseOpacity && Opacity <= 0.001f && !IsEditorMode)
             {
+                MouseOverUI = false;
                 if (ReferenceEquals(HoveredControl?.OwnerUI, this))
                     HoveredControl = null;
                 _tooltipControl = null;
@@ -1153,6 +1175,26 @@ namespace Vivid3D.UI
                 }
             }
 
+            // Anything consumed from here on is this UI's controls taking the mouse (see MouseOverUI).
+            bool consumedBeforeControls = inputConsumed;
+
+            // A right-button gesture that began in the world keeps the mouse until the button is released: the UI
+            // does not hover, press or block for its whole length (see WorldHoldsMouse).
+            if (WorldHoldsMouse)
+            {
+                if (Vivid3D.Input.GameInput.IsButtonDown((int)MouseButton.Right))
+                {
+                    MouseOverUI = false;
+                    if (ReferenceEquals(HoveredControl?.OwnerUI, this))
+                        HoveredControl = null;
+                    _tooltipControl = null;
+                    _tooltipVisible = false;
+                    _hoverTimer = 0f;
+                    return inputConsumed;
+                }
+                WorldHoldsMouse = false;
+            }
+
             // 1. Process Overlays first (highest priority)
             // Use a snapshot to safely handle removal during ProcessInput (e.g. selector closing itself)
             CopySnapshot(Overlays, _overlaysSnapshot);
@@ -1230,6 +1272,16 @@ namespace Vivid3D.UI
             if (Dock != null && Dock != lockedRoot && Dock.ProcessInput(inputConsumed))
             {
                 inputConsumed = true;
+            }
+
+            MouseOverUI = inputConsumed && !consumedBeforeControls;
+
+            // A right press that no control took starts a world gesture; the UI stays inert until it is released.
+            if (AllowInputDuringPlay && !MouseOverUI
+                && Vivid3D.Input.GameInput.IsButtonPressed((int)MouseButton.Right)
+                && Vivid3D.Input.GameInput.IsButtonDown((int)MouseButton.Right))
+            {
+                WorldHoldsMouse = true;
             }
 
             // Handle context menu auto-close

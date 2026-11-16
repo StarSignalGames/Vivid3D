@@ -6,6 +6,7 @@ using Vivid3D.Vulkan;
 
 namespace Vivid3D.States
 {
+    /// <summary>The base class of every game screen. A State is pushed onto the window's state stack and receives init, update, render, resize, and destroy calls.</summary>
     public abstract class State
     {
         public IStateHost Window { get; set; }

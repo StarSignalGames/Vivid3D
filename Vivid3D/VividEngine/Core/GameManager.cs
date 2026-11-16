@@ -9,6 +9,7 @@ using Vivid3D.UI;
 
 namespace Vivid3D.Core
 {
+    /// <summary>Global game-loop services: frame timing and frame rate, the screen size, and which in-game user interface is active.</summary>
     public static class GameManager
     {
         public static GameMap? CurrentMap { get; set; }
@@ -289,6 +290,17 @@ namespace Vivid3D.Core
         public static Vector2 ScreenSize { get; set; }
         public static float DeltaTime { get; private set; }
         public static int FPS { get; set; }
+
+        /// <summary>
+        /// Show the FPS counter while playing. Off by default: in play the counter is hidden, and F3 toggles it
+        /// (GameState.UpdateState). Outside play (editing) the editor's own FPS settings apply unchanged.
+        /// </summary>
+        public static bool ShowPlayFps { get; set; }
+
+        /// <summary>True when the FPS counter should be drawn right now: always outside play, in play only when
+        /// <see cref="ShowPlayFps"/> is on.</summary>
+        public static bool FpsCounterAllowed =>
+            ProjectInfo.CurrentRunMode != RunMode.Playing || ShowPlayFps;
 
         /// <summary>
         /// Global simulation / cinematic time multiplier (1 = realtime).

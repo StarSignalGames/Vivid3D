@@ -16,6 +16,7 @@ namespace Vivid3D.UI
     public enum UIAnchorY { Top, Middle, Bottom, Stretch }
     public enum UIAlignment { Left, Center, Right }
 
+    /// <summary>The base class for every on-screen control, with position, size, visibility, rendering, and input handling.</summary>
     public class UIControl : Vivid3D.World.GameObject, IDisposable
     {
         public static bool MouseWheelConsumed { get; set; }

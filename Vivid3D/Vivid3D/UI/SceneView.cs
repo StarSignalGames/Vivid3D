@@ -1996,6 +1996,9 @@ namespace VirtualEditor.UI
         {
             if (font == null || ProjectInfo.IsStandaloneGamePlayer || !EditorGlobals.ShowViewportFpsOverlay)
                 return;
+            // In play the counter is hidden unless F3 turned it on (GameManager.ShowPlayFps).
+            if (!GameManager.FpsCounterAllowed)
+                return;
 
             int fps = GameManager.FPS;
             int viewFps = Vivid3D.Draw.GameRenderer.SampleViewportFramesPerSecond();
@@ -2100,10 +2103,12 @@ namespace VirtualEditor.UI
             if (ProjectInfo.CurrentRunMode != RunMode.Playing)
             {
                 GameInput.PlayViewportSize = Vector2.Zero;
+                GameInput.PlayInputFromEditor = false;
                 GameInput.SyncHostCursor(OwnerUI?.Host);
                 return;
             }
 
+            GameInput.PlayInputFromEditor = true;
             Vector2 viewportSize = Size;
             float titleHeight = 0f;
             if (ShowTitleBar && !IsTabbed && !IsDockedGuest)
@@ -3769,6 +3774,9 @@ namespace VirtualEditor.UI
 
                     var nodeInstance = result.Node!;
                     nodeInstance.LocalPosition = spawnPos;
+                    // Now that it has its drop position, let it align itself (e.g. a craft onto the play plane).
+                    if (nodeInstance is GameNode droppedGameNode)
+                        droppedGameNode.OnPositionedInEditor();
                     EditorNodeCommands.AddCreatedNode(nodeInstance);
                     global::Vivid3D.Core.EngineDiagnostics.LogVerbose($"[SceneView] Successfully dropped GameNode script: {nodeInstance.Name} at {spawnPos}");
                 }

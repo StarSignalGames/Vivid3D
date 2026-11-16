@@ -8,6 +8,7 @@ using OpenTK.Windowing.GraphicsLibraryFramework;
 
 namespace Vivid3D.UI
 {
+    /// <summary>A vertical menu list that holds menu items and can open at a screen position.</summary>
     public class IVerticalMenu : UIControl
     {
         private IMenuItem? _activeSubMenuItem;

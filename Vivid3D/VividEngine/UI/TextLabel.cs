@@ -13,6 +13,7 @@ namespace Vivid3D.UI
         SectionHeader
     }
 
+    /// <summary>A control that displays a line or block of text.</summary>
     public class TextLabel : UIControl
     {
         public override Vector2 DefaultSize => new Vector2(100, 20);

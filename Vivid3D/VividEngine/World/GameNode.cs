@@ -9,6 +9,7 @@ using System.Linq;
 
 namespace Vivid3D.World
 {
+    /// <summary>A node in the game world that can hold a mesh, animation, and behaviour. It is the base for everything placed in a scene that the game controls.</summary>
     public partial class GameNode : GraphNode
     {
         private GraphNode? _meshRoot;
@@ -43,6 +44,15 @@ namespace Vivid3D.World
         /// Not called for scene load or for objects constructed in gameplay code.
         /// </summary>
         public virtual void OnPlacedInEditor()
+        {
+        }
+
+        /// <summary>
+        /// Called after a node dropped into the Scene View has been given its drop position (OnPlacedInEditor runs
+        /// before that, so a position set there is overwritten). Lets a node snap or align itself, e.g. onto a
+        /// game's play plane.
+        /// </summary>
+        public virtual void OnPositionedInEditor()
         {
         }
 

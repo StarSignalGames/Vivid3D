@@ -305,6 +305,22 @@ namespace Vivid3D.World
             Graph?.RebuildPhysicsBody(this);
         }
 
+        /// <summary>
+        /// Make this node a solid, immovable sphere (a planet): a static Jolt sphere body sized from the node's mesh
+        /// bounds and world scale, so dynamic bodies (ships) collide with it and are knocked and spun by the contact.
+        /// <paramref name="restitution"/> is the bounce, <paramref name="friction"/> the grip on a glancing hit.
+        /// Call it once the mesh and scale are in place (e.g. on Play); the body is rebuilt if it already exists.
+        /// </summary>
+        public void EnableStaticSphereBody(float restitution = 0.2f, float friction = 0.3f)
+        {
+            PhysicsType = PhysicsType.Sphere;
+            PhysicsEnabled = true;
+            IsStatic = true;
+            Restitution = restitution;
+            Friction = friction;
+            Graph?.RebuildPhysicsBody(this);
+        }
+
         private GraphNode? _bankVisual;
         private Matrix4 _bankBase = Matrix4.Identity;
 

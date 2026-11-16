@@ -9,6 +9,7 @@ using System.ComponentModel;
 
 namespace Vivid3D.UI
 {
+    /// <summary>A clickable button that can show text, an icon, or both.</summary>
     public class IButton : UIControl
     {
         public override Vector2 DefaultSize => new Vector2(128, 30);

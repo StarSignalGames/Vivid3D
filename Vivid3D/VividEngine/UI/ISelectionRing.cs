@@ -38,6 +38,13 @@ namespace Vivid3D.UI
         [Category("Ring")]
         public float SpinDegreesPerSecond { get; set; } = 14f;
 
+        /// <summary>Rotates the whole ring (ticks, arcs, dashes and the lock-on triangles) by this many degrees,
+        /// on top of the slow spin. Screen-space angle, clockwise on screen (0 = the first triangle points right).
+        /// A game sets it every frame to the owner's yaw so the ring turns with the target.</summary>
+        [ShowInEditor]
+        [Category("Ring")]
+        public float YawDegrees { get; set; }
+
         /// <summary>Overall opacity multiplier.</summary>
         [ShowInEditor]
         [Category("Ring")]
@@ -116,7 +123,7 @@ namespace Vivid3D.UI
             {
                 float d = k * tickStep;
                 float len = Near(d % 30f, 30f) ? 12f : Near(d % 10f, 10f) ? 8f : 5f;
-                float a = (spin * 0.5f + d) * MathF.PI / 180f;
+                float a = (spin * 0.5f + YawDegrees + d) * MathF.PI / 180f;
                 Vector2 dir = new Vector2(MathF.Cos(a), MathF.Sin(a));
                 r.DrawLine(c + dir * (rTickOut - len * u), c + dir * rTickOut, tickCol, 1.5f);
             }
@@ -130,7 +137,7 @@ namespace Vivid3D.UI
             float accentGap = PxToDeg(8f * u, rArc);
             for (int i = 0; i < 4; i++)
             {
-                float mid = spin + i * 90f + 45f;
+                float mid = spin + YawDegrees + i * 90f + 45f;
                 float a0 = mid - arcSweep * 0.5f;
                 Arc(r, c, rArc, a0, arcSweep, main, 4.5f * u);
                 Arc(r, c, rArc, a0, arcSweep, core, 1.6f);
@@ -145,7 +152,7 @@ namespace Vivid3D.UI
             float dashSweep = Math.Min(dashStep * 0.6f, PxToDeg(10f * u, rDash));
             Vector4 dashCol = Tinted(Color, 0.7f);
             for (int i = 0; i < dashes; i++)
-                Arc(r, c, rDash, -spin * 1.6f + i * dashStep, dashSweep, dashCol, 2f);
+                Arc(r, c, rDash, -spin * 1.6f + YawDegrees + i * dashStep, dashSweep, dashCol, 2f);
 
             // Lock-on triangles at the four compass points, apex pointing in, breathing slightly.
             float breathe = 1.5f * MathF.Sin(_time * 3f);
@@ -154,7 +161,7 @@ namespace Vivid3D.UI
             Vector4 triCol = Tinted(pale, 1f);
             for (int i = 0; i < 4; i++)
             {
-                float a = i * 90f * MathF.PI / 180f;
+                float a = (i * 90f + YawDegrees) * MathF.PI / 180f;
                 FillTriangle(r, c, a, rTri - height + breathe, height, halfBase, triCol);
             }
         }

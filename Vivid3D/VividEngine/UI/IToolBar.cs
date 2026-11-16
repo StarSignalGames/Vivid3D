@@ -9,6 +9,7 @@ using System.Linq;
 
 namespace Vivid3D.UI
 {
+    /// <summary>A toolbar that holds tool clusters and dividers, with optional docking to the edges of a window.</summary>
     public class IToolBar : UIControl
     {
         /// <summary>Single-row height when docked top/bottom (also one band of a two-row bar).</summary>

@@ -1,12 +1,12 @@
 === Bench GPU timing (EMA, low-rate) ===
-Time: 2026-11-14 18:18:01
+Time: 2026-11-16 12:09:07
 Scene: OverworldStart.scene
 Mode: Editor | Play=False
-FPS: 276.0
-Cull C: 8  NC: 0  BVH draws: 0  Pool: 8
-GPU Vis: 0.07 ms
-GPU Resolve: 0.35 ms
-GPU Deferred: 0.14 ms
+FPS: 231.0
+Cull C: 13  NC: 0  BVH draws: 0  Pool: 13
+GPU Vis: 0.10 ms
+GPU Resolve: 0.34 ms
+GPU Deferred: 0.16 ms
 GPU CSM: 0.00 ms
 Flux: meshlets=False cut=True ready=True jobs=0 orig=0 after=0 
 

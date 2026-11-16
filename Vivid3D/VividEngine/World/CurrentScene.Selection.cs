@@ -28,6 +28,24 @@ namespace Vivid3D.World
         }
 
         /// <summary>
+        /// Top-down radius of the node's physical body, for path planning. A node with a Sphere physics body (a
+        /// planet) uses only its OWN mesh, exactly what the Jolt sphere is built from, so child meshes such as the
+        /// glow corona do not inflate it (a ship in the glow is outside the planet's body). Every other node uses
+        /// <see cref="NodeWorldRadiusXZ"/>.
+        /// </summary>
+        public static float NodeBodyRadiusXZ(GraphNode node)
+        {
+            if (node.PhysicsType == PhysicsType.Sphere && TryGetWorldBounds(node, out BoundingBox own))
+            {
+                Vector3 size = own.Max - own.Min;
+                float r = MathF.Max(size.X, size.Z) * 0.5f;
+                if (r > 0f)
+                    return r;
+            }
+            return NodeWorldRadiusXZ(node);
+        }
+
+        /// <summary>
         /// Top-down radius of the node's mesh bounds: the larger of the X and Z half-extents. Tighter than
         /// <see cref="NodeWorldRadius"/> (the 3D half-diagonal, 1.7x too big for a sphere seen from above).
         /// 0 when the node has no mesh.

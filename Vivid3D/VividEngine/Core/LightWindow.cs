@@ -1093,6 +1093,7 @@ namespace Vivid3D.Core
 
                     bool showEditorFps = ShowFpsOverlay && ProjectInfo.Mode == EngineMode.Editor
                         && !ProjectInfo.IsStandaloneGamePlayer
+                        && GameManager.FpsCounterAllowed
                         && Vivid3D.UI.GameUI.CurrentFont != null;
                     if (showEditorFps)
                     {
@@ -1295,6 +1296,7 @@ namespace Vivid3D.Core
                         FloatingWindowManager.Render();
 
                     bool showEditorFps = ShowFpsOverlay && ProjectInfo.Mode == EngineMode.Editor
+                        && GameManager.FpsCounterAllowed
                         && Vivid3D.UI.GameUI.CurrentFont != null;
                     if (showEditorFps)
                     {

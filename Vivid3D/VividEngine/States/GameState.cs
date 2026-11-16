@@ -15,6 +15,7 @@ using Draw2D = Vivid3D.Draw.Draw2D;
 
 namespace Vivid3D.States
 {
+    /// <summary>A State for playable game screens. It adds scene loading, a loading screen with progress reporting, and the play HUD.</summary>
     public abstract class GameState : State
     {
         protected Draw2D? UIRenderer;
@@ -769,23 +770,34 @@ namespace Vivid3D.States
             base.UpdateState(args);
             float dt = (float)args.Time;
 
+            // F3 shows / hides the FPS counter while playing (hidden by default; see GameManager.ShowPlayFps).
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing
+                && Vivid3D.Input.GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.F3))
+                GameManager.ShowPlayFps = !GameManager.ShowPlayFps;
+
             if ((ProjectInfo.Mode == EngineMode.Game || ProjectInfo.CurrentRunMode == RunMode.Playing)
                 && Window != null)
             {
-                Vivid3D.Input.GameInput.PlayViewportSize = new OpenTK.Mathematics.Vector2(
-                    Window.ClientSize.X, Window.ClientSize.Y);
+                // In editor play the scene view sets the play viewport and mouse (SceneView.UpdatePlayInputContext);
+                // do not overwrite them with the whole window's size and raw window mouse coordinates.
+                if (!Vivid3D.Input.GameInput.PlayInputFromEditor)
+                    Vivid3D.Input.GameInput.PlayViewportSize = new OpenTK.Mathematics.Vector2(
+                        Window.ClientSize.X, Window.ClientSize.Y);
                 UI.FadeOverlaySize = Vivid3D.Input.GameInput.PlayViewportSize;
                 GameManager.PlayUI = UI;
                 if (_activeHud != null)
                     _activeHud.TargetResolution = Vivid3D.Input.GameInput.PlayViewportSize;
-                if (Vivid3D.Input.GameInput.MouseMode == Vivid3D.Input.MouseMode.Game)
+                if (!Vivid3D.Input.GameInput.PlayInputFromEditor)
                 {
-                    Vivid3D.Input.GameInput.PlayMousePosition = Vivid3D.Input.GameInput.PlayViewportSize * 0.5f;
-                }
-                else
-                {
-                    Vivid3D.Input.GameInput.PlayMousePosition = new OpenTK.Mathematics.Vector2(
-                        Vivid3D.Input.GameInput.MouseX, Vivid3D.Input.GameInput.MouseY);
+                    if (Vivid3D.Input.GameInput.MouseMode == Vivid3D.Input.MouseMode.Game)
+                    {
+                        Vivid3D.Input.GameInput.PlayMousePosition = Vivid3D.Input.GameInput.PlayViewportSize * 0.5f;
+                    }
+                    else
+                    {
+                        Vivid3D.Input.GameInput.PlayMousePosition = new OpenTK.Mathematics.Vector2(
+                            Vivid3D.Input.GameInput.MouseX, Vivid3D.Input.GameInput.MouseY);
+                    }
                 }
                 Vivid3D.Input.GameInput.SyncHostCursor(Window);
             }

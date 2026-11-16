@@ -14,6 +14,7 @@ namespace Vivid3D.Input
         GUI
     }
 
+    /// <summary>Static input services for the game: the mouse mode, coordinate offsets, and whether the user interface is blocking gameplay input.</summary>
     public static class GameInput
     {
         private static Stack<Vector2> _offsetStack = new Stack<Vector2>();
@@ -38,6 +39,10 @@ namespace Vivid3D.Input
 
         /// <summary>Mouse position in play-viewport coordinates while the editor is in play mode.</summary>
         public static Vector2 PlayMousePosition { get; set; }
+
+        /// <summary>True while the editor's scene view owns the play viewport size and mouse (editor play mode).
+        /// GameState must not overwrite them with the whole window's size and raw window mouse coordinates.</summary>
+        public static bool PlayInputFromEditor { get; set; }
 
         /// <summary>
         /// Game: cursor locked for look (unlimited turn). GUI: free cursor for in-game UI.
@@ -251,6 +256,10 @@ namespace Vivid3D.Input
 
         public static Vector2 MousePosition => new Vector2(MouseX, MouseY);
         public static OpenTK.Mathematics.Vector2 MouseScrollDelta;
+
+        /// <summary>Mouse wheel movement this frame (notches; + = wheel pushed away from the user). A plain
+        /// property so scripts can read it without touching the field.</summary>
+        public static float MouseWheelY => MouseScrollDelta.Y;
 
         private static uint _inputFrameId;
         private static uint _scrollConsumedFrameId;

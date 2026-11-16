@@ -184,6 +184,20 @@ public class RlGameNode : GameNode
         CallRl("OnPlacedInEditor", syncProps: true);
     }
 
+    /// <summary>Gives scripts an `OnPositionedInEditor` hook, run once the dropped node has its position.</summary>
+    public override void OnPositionedInEditor()
+    {
+        base.OnPositionedInEditor();
+        try
+        {
+            CallRl("OnPositionedInEditor", syncProps: true);
+        }
+        catch (Exception ex)
+        {
+            EngineDiagnostics.PrintError($"[RlGameNode] {Name}: OnPositionedInEditor: {ex.Message}");
+        }
+    }
+
     public override void Play()
     {
         bool wasPlaying = IsPlaying;
