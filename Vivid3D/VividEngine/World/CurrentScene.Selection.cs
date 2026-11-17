@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using OpenTK.Mathematics;
 using Vivid3D.Core;
+using Vivid3D.Draw;
 
 namespace Vivid3D.World
 {
@@ -25,6 +26,51 @@ namespace Vivid3D.World
             center = (box.Min + box.Max) * 0.5f;
             radius = (box.Max - box.Min).Length * 0.5f;
             return true;
+        }
+
+        /// <summary>
+        /// Top-down radius of every mesh under <paramref name="node"/> in the node's OWN units: the node's own scale is
+        /// not included (a mesh authored at radius 1 gives 1 whatever the node's scale), and it is built from the
+        /// nodes' local matrices only, so it is right even before the scene's world matrices have been updated (right
+        /// after a load or a drop). 0 when there is no mesh. Use it to size things that hang off a node relative to its
+        /// mesh, e.g. a glow around a planet.
+        /// </summary>
+        public static float NodeLocalRadiusXZ(GraphNode node) => NodeLocalRadiusXZ(node, "");
+
+        /// <summary>Same, ignoring every descendant named <paramref name="skipChildName"/> (and what is under it):
+        /// e.g. "Corona", so a glow built around a planet does not count as part of the planet.</summary>
+        public static float NodeLocalRadiusXZ(GraphNode node, string skipChildName)
+        {
+            bool any = false;
+            BoundingBox box = default;
+            AccumulateLocalBounds(node, Matrix4.Identity, skipChildName ?? "", ref box, ref any);
+            if (!any)
+                return 0f;
+            Vector3 size = box.Max - box.Min;
+            return MathF.Max(size.X, size.Z) * 0.5f;
+        }
+
+        // `rel` is `n`'s transform relative to the node the walk started at (row-vector convention:
+        // child = child.LocalMatrix * parent).
+        private static void AccumulateLocalBounds(GraphNode n, Matrix4 rel, string skip, ref BoundingBox box, ref bool any)
+        {
+            foreach (NodeComponent comp in n.Components)
+            {
+                Mesh? m = comp is StaticMeshComponent sm ? sm.Mesh
+                    : comp is SkeletalMeshComponent sk ? sk.Mesh : null;
+                if (m == null)
+                    continue;
+                BoundingBox b = m.LocalAABB.Transform(rel);
+                box = any ? BoundingBox.Union(box, b) : b;
+                any = true;
+            }
+
+            foreach (var child in n.GraphChildren)
+            {
+                if (skip.Length > 0 && child.Name == skip)
+                    continue;
+                AccumulateLocalBounds(child, child.LocalMatrix * rel, skip, ref box, ref any);
+            }
         }
 
         /// <summary>

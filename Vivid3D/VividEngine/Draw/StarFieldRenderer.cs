@@ -479,9 +479,12 @@ namespace Vivid3D.Draw
                     var depthStencil = new PipelineDepthStencilStateCreateInfo
                     {
                         SType = StructureType.PipelineDepthStencilStateCreateInfo,
-                        DepthTestEnable = false,
+                        // Read-only depth TEST (never write): the pass binds the scene depth read-only. With the test
+                        // off, every star drew over planets and craft no matter where it was in the world. Same
+                        // compare as the particle billboards use in this pass setup.
+                        DepthTestEnable = true,
                         DepthWriteEnable = false,
-                        DepthCompareOp = CompareOp.Always,
+                        DepthCompareOp = CompareOp.LessOrEqual,
                     };
                     var dynStates = stackalloc DynamicState[2];
                     dynStates[0] = DynamicState.Viewport;

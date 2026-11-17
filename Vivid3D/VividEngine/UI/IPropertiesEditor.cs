@@ -4806,6 +4806,9 @@ namespace Vivid3D.UI
             if (name.Equals("LogicGraphPath", StringComparison.OrdinalIgnoreCase))
                 return new[] { ".lgraph", ".json" };
 
+            if (name.EndsWith("OrdersPath", StringComparison.OrdinalIgnoreCase))
+                return new[] { ".aiorders.json" };
+
             if (name.Equals("QuestPath", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("QuestFile", StringComparison.OrdinalIgnoreCase) ||
                 name.EndsWith("QuestPath", StringComparison.OrdinalIgnoreCase))
@@ -4859,6 +4862,10 @@ namespace Vivid3D.UI
                 ok = filePath.EndsWith(QuestAssetExtension, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(ext, QuestAssetExtension, StringComparison.OrdinalIgnoreCase);
             }
+
+            // *OrdersPath: only *.aiorders.json (AI order sets from the Order Creator).
+            if (ok && prop.Name.EndsWith("OrdersPath", StringComparison.OrdinalIgnoreCase))
+                ok = filePath.EndsWith(".aiorders.json", StringComparison.OrdinalIgnoreCase);
 
             if (!ok) return false;
 
@@ -4940,6 +4947,7 @@ namespace Vivid3D.UI
                 || prop.Name == "QuestPath"
                 || prop.Name == "QuestFile"
                 || prop.Name.EndsWith("QuestPath", StringComparison.OrdinalIgnoreCase)
+                || prop.Name.EndsWith("OrdersPath", StringComparison.OrdinalIgnoreCase)
                 || prop.Category == "Materials"
                 || typeof(Vivid3D.Draw.Material).IsAssignableFrom(propType);
             bool compactPath = GameUI.CurrentTheme.FlatChrome

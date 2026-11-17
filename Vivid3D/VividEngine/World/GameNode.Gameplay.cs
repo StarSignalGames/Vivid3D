@@ -313,11 +313,39 @@ namespace Vivid3D.World
         /// </summary>
         public void EnableStaticSphereBody(float restitution = 0.2f, float friction = 0.3f)
         {
+            EnableStaticSphereBody(restitution, friction, 0f);
+        }
+
+        /// <summary>
+        /// Same, with the sphere's radius given in world units (<paramref name="radius"/> &gt; 0) instead of derived
+        /// from the mesh. Use it when the model is nested under inner nodes that scale or rotate it, which the
+        /// mesh-derived radius does not see (the ship then sinks into the planet).
+        /// </summary>
+        public void EnableStaticSphereBody(float restitution, float friction, float radius)
+        {
+            PhysicsBodyWorldY = null;
+            EnableStaticSphereBodyCore(restitution, friction, radius);
+        }
+
+        /// <summary>
+        /// Same, with the sphere's CENTRE placed at world height <paramref name="bodyWorldY"/> instead of this node's
+        /// own Y. For a top-down game whose ships fly on one plane: a planet drawn below (or above) that plane needs its
+        /// collision sphere centred on the plane, so the sphere's cross-section there is the full planet disc.
+        /// </summary>
+        public void EnableStaticSphereBody(float restitution, float friction, float radius, float bodyWorldY)
+        {
+            PhysicsBodyWorldY = bodyWorldY;
+            EnableStaticSphereBodyCore(restitution, friction, radius);
+        }
+
+        private void EnableStaticSphereBodyCore(float restitution, float friction, float radius)
+        {
             PhysicsType = PhysicsType.Sphere;
             PhysicsEnabled = true;
             IsStatic = true;
             Restitution = restitution;
             Friction = friction;
+            PhysicsSphereRadius = radius;
             Graph?.RebuildPhysicsBody(this);
         }
 

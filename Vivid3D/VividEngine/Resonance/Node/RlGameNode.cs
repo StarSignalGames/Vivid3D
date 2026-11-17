@@ -84,6 +84,19 @@ public class RlGameNode : GameNode
         return true;
     }
 
+    /// <summary>
+    /// Call a method of this node's Resonance script by name (strings, numbers and bools as arguments). Lets C#
+    /// project code (a CustomEvent, an editor tool) hand work to a script class without referencing Resonance.
+    /// Returns false when the node has no bound script. A method the script does not define is a no-op.
+    /// </summary>
+    public bool InvokeScript(string method, params object[] args)
+    {
+        if (string.IsNullOrWhiteSpace(method) || !EnsureBound() || _instance == null)
+            return false;
+        CallRl(method, syncProps: false, args);
+        return true;
+    }
+
     void InvalidateBind()
     {
         _bound = false;
@@ -220,7 +233,53 @@ public class RlGameNode : GameNode
         // Same gate as GraphNode.Update: a hidden or deactivated node must not keep running its script.
         if (IsPlaying && GraphNode.IsEffectivelyVisible(this) && GraphNode.IsEffectivelyUpdateEnabled(this))
             CallRl("OnUpdate", syncProps: false, dt);
+        else if (!IsPlaying)
+            EditorUpdate(dt);
         if (RlProfiling.Enabled) ExceptionWatch.Tick();
+    }
+
+    int _editorHookGeneration = -1;
+    bool _hasEditorUpdate;
+    bool _editorUpdateFailed;
+
+    /// <summary>
+    /// Gives scripts an `OnEditorUpdate(dt)` hook that runs every frame while NOT playing (editing a scene), so a
+    /// node can keep itself in step with what the editor changes (e.g. a glow that follows a planet's size).
+    /// Only scripts that define the method pay anything; one that throws is switched off until it is reloaded.
+    /// </summary>
+    void EditorUpdate(float dt)
+    {
+        if (_editorUpdateFailed && _editorHookGeneration == _bindGeneration)
+            return;
+        if (!GraphNode.IsEffectivelyVisible(this) || !EnsureBound() || _instance == null)
+            return;
+
+        if (_editorHookGeneration != _bindGeneration)
+        {
+            _editorHookGeneration = _bindGeneration;
+            _editorUpdateFailed = false;
+            _hasEditorUpdate = false;
+            for (var t = _instance.Type; t != null; t = t.BaseType)
+            {
+                if (t.Methods.ContainsKey("OnEditorUpdate"))
+                {
+                    _hasEditorUpdate = true;
+                    break;
+                }
+            }
+        }
+
+        if (!_hasEditorUpdate)
+            return;
+        try
+        {
+            CallRl("OnEditorUpdate", syncProps: false, dt);
+        }
+        catch (Exception ex)
+        {
+            _editorUpdateFailed = true;
+            EngineDiagnostics.PrintError($"[RlGameNode] {Name}: OnEditorUpdate: {ex.Message}");
+        }
     }
 }
 

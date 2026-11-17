@@ -542,6 +542,23 @@ namespace Vivid3D.World
         [Browsable(false)]
         public bool PhysicsPlanarXZ { get; set; } = false;
 
+        /// <summary>
+        /// Radius (world units) of a <see cref="PhysicsType.Sphere"/> body. 0 or less = take it from the node's mesh
+        /// (the first mesh's local bounds times the node's scale, which misses any scale or rotation on the model's
+        /// inner nodes). A game that knows the real radius sets it, so a nested model gets a sphere that fits.
+        /// </summary>
+        [Browsable(false)]
+        public float PhysicsSphereRadius { get; set; } = 0f;
+
+        /// <summary>
+        /// World Y the physics body is created at, instead of the node's own Y (null = the node's Y). For a static
+        /// body in a top-down game whose play plane is not at the node's height: a planet drawn below the plane still
+        /// needs its collision sphere centred ON the plane, or the sphere's cross-section there is smaller than the
+        /// visible disc (and vanishes altogether when the sphere does not reach the plane).
+        /// </summary>
+        [Browsable(false)]
+        public float? PhysicsBodyWorldY { get; set; }
+
         [Browsable(false)]
         public BodyID? PhysicsBodyID { get; set; }
 

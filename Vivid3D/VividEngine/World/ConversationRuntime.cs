@@ -72,6 +72,38 @@ namespace Vivid3D.World
 
         public static bool IsActive => _ui != null;
 
+        private static string _speakerActorName = "";
+        private static GraphNode? _speakerActorNode;
+
+        /// <summary>Name of the scene node speaking the current line (the node's ActorNode), or "" when no
+        /// conversation is running or the line has no actor.</summary>
+        public static string SpeakerActorName => IsActive ? (_current?.ActorNode ?? "") : "";
+
+        /// <summary>
+        /// The scene node speaking the current line, or null (no conversation, no actor set, or no node of that name
+        /// in the scene). Resolved once per actor name and cached, so it is cheap to read every frame.
+        /// </summary>
+        public static GraphNode? SpeakerActor
+        {
+            get
+            {
+                string name = SpeakerActorName;
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    _speakerActorName = "";
+                    _speakerActorNode = null;
+                    return null;
+                }
+
+                if (!string.Equals(name, _speakerActorName, StringComparison.Ordinal) || _speakerActorNode == null)
+                {
+                    _speakerActorName = name;
+                    _speakerActorNode = CurrentScene.FindNodeByName(name.Trim());
+                }
+                return _speakerActorNode;
+            }
+        }
+
         /// <summary>
         /// Start a conversation using the scene ConversationUI path mounted on <paramref name="hud"/>.
         /// </summary>
@@ -201,7 +233,9 @@ namespace Vivid3D.World
 
             if (_savedMouseMode == null)
             {
-                _savedMouseMode = ProjectInfo.CurrentRunMode == RunMode.Playing
+                // A game that runs with a free cursor (SuppressHostCursorGrab, e.g. a top-down overworld) keeps the
+                // mode it is in; only look-mode games are assumed to be in Game mode while playing.
+                _savedMouseMode = ProjectInfo.CurrentRunMode == RunMode.Playing && !GameInput.SuppressHostCursorGrab
                     ? MouseMode.Game
                     : GameInput.MouseMode;
             }
@@ -374,8 +408,9 @@ namespace Vivid3D.World
                 ?? (ProjectInfo.CurrentRunMode == RunMode.Playing ? MouseMode.Game : MouseMode.GUI);
             _savedMouseMode = null;
 
-            // Dialogue always returns to look mode while the scene is still playing.
-            if (ProjectInfo.CurrentRunMode == RunMode.Playing)
+            // Dialogue returns to look mode while the scene is still playing, unless the game runs with a free
+            // cursor (SuppressHostCursorGrab): then it goes back to the mode saved when the conversation started.
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing && !GameInput.SuppressHostCursorGrab)
                 restore = MouseMode.Game;
 
             GameInput.SetMouseMode(restore, GameManager.StateHost);

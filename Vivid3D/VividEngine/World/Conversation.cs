@@ -14,6 +14,12 @@ namespace Vivid3D.World
         public string AudioPath { get; set; } = "";
         /// <summary>Optional portrait/image shown on the ConversationUI SpeakerImage widget.</summary>
         public string SpeakerImagePath { get; set; } = "";
+        /// <summary>
+        /// Optional scene node (by name) that is speaking this line: the actor in the world. While the node is
+        /// active, <see cref="ConversationRuntime.SpeakerActor"/> is that node, so a game can mark who is talking (a
+        /// ring round a ship, a camera cut) without any change to the conversation code. Empty = no actor.
+        /// </summary>
+        public string ActorNode { get; set; } = "";
         /// <summary>Optional .event started when this node becomes active.</summary>
         public string PreEvent { get; set; } = "";
         /// <summary>Optional .event started when leaving this node (reply click or continue/end).</summary>

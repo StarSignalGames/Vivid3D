@@ -20,6 +20,7 @@ namespace VirtualEditor.UI
         private ITextEditor _longTextEditor;
         private TextInput _audioPathInput;
         private TextInput _speakerImageInput;
+        private TextInput _actorInput;
         private TextInput _preEventInput;
         private TextInput _postEventInput;
         private NumberInput _durationInput;
@@ -146,6 +147,14 @@ namespace VirtualEditor.UI
                 if (_selectedNode != null) _selectedNode.SpeakerImagePath = text;
             };
             _rightPane.AddChild(_speakerImageInput);
+
+            _rightPane.AddChild(new TextLabel { Text = "Actor (scene node speaking this line, optional):", TextScale = 0.85f, Size = new Vector2(200, 18) });
+            _actorInput = new TextInput { Size = new Vector2(500, 26), Placeholder = "Scene node name, e.g. ScoutMK2" };
+            _actorInput.OnTextChanged = (text) =>
+            {
+                if (_selectedNode != null) _selectedNode.ActorNode = text;
+            };
+            _rightPane.AddChild(_actorInput);
 
             _rightPane.AddChild(new TextLabel { Text = "Pre Event (.event, runs when node becomes active):", TextScale = 0.85f, Size = new Vector2(200, 18) });
             _preEventInput = new TextInput { Size = new Vector2(500, 26), Placeholder = "Assets/Events/intro.event" };
@@ -365,6 +374,7 @@ namespace VirtualEditor.UI
             _longTextEditor.FullText = node.LongText;
             _audioPathInput.Text = node.AudioPath ?? "";
             _speakerImageInput.Text = node.SpeakerImagePath ?? "";
+            _actorInput.Text = node.ActorNode ?? "";
             _preEventInput.Text = node.PreEvent ?? "";
             _postEventInput.Text = node.PostEvent ?? "";
             _durationInput.Text = node.Duration.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);

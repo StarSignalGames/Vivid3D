@@ -1475,7 +1475,11 @@ namespace Vivid3D.World
         }
         if (node.PhysicsType == PhysicsType.Sphere)
         {
-            Shape shape3 = new SphereShapeSettings(Math.Max(vector3.X, Math.Max(vector3.Y, vector3.Z))).Create();
+            // An explicit radius (set by the game) wins over the mesh-derived one.
+            float sphereRadius = node.PhysicsSphereRadius > 0f
+                ? node.PhysicsSphereRadius
+                : Math.Max(vector3.X, Math.Max(vector3.Y, vector3.Z));
+            Shape shape3 = new SphereShapeSettings(sphereRadius).Create();
             if (HasShapeError(shape3))
             {
                 return null;
@@ -1657,9 +1661,12 @@ namespace Vivid3D.World
             return false;
         }
         OpenTK.Mathematics.Quaternion quaternion = node.WorldMatrix.ExtractRotation();
+        OpenTK.Mathematics.Vector3 bodyPosition = node.WorldPosition;
+        if (node.PhysicsBodyWorldY.HasValue)
+            bodyPosition.Y = node.PhysicsBodyWorldY.Value;   // e.g. a planet's sphere centred on the play plane
         BodyCreationSettings bodyCreationSettings = PhysicsJolt.CreateBodySettings(
             shapeForNode,
-            node.WorldPosition,
+            bodyPosition,
             new System.Numerics.Quaternion(quaternion.X, quaternion.Y, quaternion.Z, quaternion.W),
             motionType,
             objectLayer);
