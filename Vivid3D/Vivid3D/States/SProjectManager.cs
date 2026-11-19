@@ -233,9 +233,9 @@ namespace VirtualEditor.States
                 return;
             }
 
-            // Create the preview window dimensions (window size - 100px each side)
-            float previewW = Math.Max(400, Window.ClientSize.X - 200);
-            float previewH = Math.Max(300, Window.ClientSize.Y - 200);
+            // Preview fills the whole window
+            float previewW = Math.Max(400, Window.ClientSize.X);
+            float previewH = Math.Max(300, Window.ClientSize.Y);
             // Match IGamePreview content area (title bar 30 + toolbar 32) so RT isn't resized on first frame.
             const float previewChrome = 30f + 32f;
             float contentH = Math.Max(1, previewH - previewChrome);
@@ -285,7 +285,7 @@ namespace VirtualEditor.States
             _gamePreview = new IGamePreview
             {
                 Size = new Vector2(previewW, previewH),
-                Position = new Vector2(100, 100),
+                Position = new Vector2(0, 0),
                 Runner = runner,
                 Renderer = _renderer,
                 ShowCloseButton = true

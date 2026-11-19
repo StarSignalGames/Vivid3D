@@ -50,6 +50,19 @@ namespace Vivid3D.World
             return MathF.Max(size.X, size.Z) * 0.5f;
         }
 
+        /// <summary>True when <paramref name="name"/> is one of the comma separated names in <paramref name="skipList"/> ("Corona,Clouds").</summary>
+        private static bool SkipListHas(string skipList, string? name)
+        {
+            if (string.IsNullOrEmpty(name))
+                return false;
+            if (skipList.IndexOf(',') < 0)
+                return skipList == name;
+            foreach (string part in skipList.Split(','))
+                if (part.Trim() == name)
+                    return true;
+            return false;
+        }
+
         // `rel` is `n`'s transform relative to the node the walk started at (row-vector convention:
         // child = child.LocalMatrix * parent).
         private static void AccumulateLocalBounds(GraphNode n, Matrix4 rel, string skip, ref BoundingBox box, ref bool any)
@@ -67,7 +80,7 @@ namespace Vivid3D.World
 
             foreach (var child in n.GraphChildren)
             {
-                if (skip.Length > 0 && child.Name == skip)
+                if (skip.Length > 0 && SkipListHas(skip, child.Name))
                     continue;
                 AccumulateLocalBounds(child, child.LocalMatrix * rel, skip, ref box, ref any);
             }

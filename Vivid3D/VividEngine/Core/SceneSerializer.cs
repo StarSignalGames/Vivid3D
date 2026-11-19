@@ -128,6 +128,7 @@ namespace Vivid3D.Core
             public bool UseODO { get; set; }
             public bool EnvironmentMapping { get; set; } = true;
             public bool CastShadows { get; set; } = true;
+            public bool RenderInBloom { get; set; } = true;
             public bool Interaction { get; set; }
             public float InteractionRange { get; set; } = 3.0f;
             public string InteractionCollision { get; set; } = "Tris";
@@ -887,6 +888,19 @@ namespace Vivid3D.Core
             return result;
         }
 
+        private static List<PostProcessData>? _lastScenePostProcesses;
+
+        /// <summary>
+        /// Re-apply the post-process values authored in the last loaded scene (after something such as the
+        /// project's graphics tier has overwritten them), so a preview matches the editor's play mode.
+        /// </summary>
+        public static void ReapplyLastScenePostProcesses(IList<PostProcess>? live)
+        {
+            if (live == null || live.Count == 0 || _lastScenePostProcesses == null)
+                return;
+            ApplyPostProcesses(_lastScenePostProcesses, live, null);
+        }
+
         private static List<PostProcessData>? _pendingPostProcessLoad;
         private static bool? _pendingLegacyEnableSsr;
 
@@ -905,6 +919,8 @@ namespace Vivid3D.Core
 
         private static void ApplyPostProcesses(List<PostProcessData>? saved, IList<PostProcess>? live, bool? legacyEnableSsr)
         {
+            if (saved != null && saved.Count > 0)
+                _lastScenePostProcesses = saved;
             if (live == null)
             {
                 _pendingPostProcessLoad = saved;
@@ -2021,7 +2037,7 @@ namespace Vivid3D.Core
                 }
 
                 if (options?.GraphOnly != true && options?.PreserveGpuResources != true)
-                    ApplyPostProcesses(scene.PostProcesses, GameRenderer.PostProcesses, scene.RenderSettings?.EnableCinematicSSR);
+                    ApplyPostProcesses(scene.PostProcesses, (renderer as GameRenderer)?.InstancePostProcesses ?? GameRenderer.PostProcesses, scene.RenderSettings?.EnableCinematicSSR);
 
                 graph.NavMesh = null;
                 graph.Influences.Clear();
@@ -2273,6 +2289,7 @@ namespace Vivid3D.Core
                 UseODO = node.UseODO,
                 EnvironmentMapping = node.EnvironmentMapping,
                 CastShadows = node.CastShadows,
+                RenderInBloom = node.RenderInBloom,
                 Interaction = node.Interaction,
                 InteractionRange = node.InteractionRange,
                 InteractionCollision = node.InteractionCollision.ToString(),
@@ -2310,6 +2327,8 @@ namespace Vivid3D.Core
                     }
                 }
             }
+
+            node.WriteVehicleSettings(data.Properties);
 
             if (node is TerrainData terrain)
                 WriteTerrainSceneProperties(terrain, data.Properties);
@@ -3609,6 +3628,7 @@ namespace Vivid3D.Core
             // Environment mapping on by default (Sketchfab-style). Migrate legacy scenes that saved false.
             node.EnvironmentMapping = true;
             node.CastShadows = data.CastShadows;
+            node.RenderInBloom = data.RenderInBloom;
             node.Interaction = data.Interaction;
             node.InteractionRange = data.InteractionRange > 0f ? data.InteractionRange : 3.0f;
             if (Enum.TryParse<InteractionCollisionType>(data.InteractionCollision, out var ixCol))
@@ -3653,6 +3673,8 @@ namespace Vivid3D.Core
             string collisionSoundPath = GetPropString(data.Properties, "CollisionSoundPath");
             if (!string.IsNullOrEmpty(collisionSoundPath))
                 node.CollisionSoundPath = collisionSoundPath;
+
+            node.ReadVehicleSettings(data.Properties);
 
             string proceduralPrimitive = GetPropString(data.Properties, "ProceduralPrimitive");
             if (!string.IsNullOrEmpty(proceduralPrimitive) &&

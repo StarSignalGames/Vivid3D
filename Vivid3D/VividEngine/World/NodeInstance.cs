@@ -63,6 +63,7 @@ namespace Vivid3D.World
                 Restitution = source.Restitution
             };
 
+            inst.CopyVehicleSettingsFrom(source);
             CopySharedMeshComponents(source, inst);
             foreach (var child in source.GraphChildren)
             {

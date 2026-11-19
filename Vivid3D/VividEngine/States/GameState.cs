@@ -350,6 +350,115 @@ namespace Vivid3D.States
             });
         }
 
+        private bool _playFireStartEvent = true;
+        private Action? _beforePlayHook;
+        private Action? _afterPlayHook;
+
+        /// <summary>
+        /// As <see cref="SetScene"/>, but the scene comes from JSON text (a snapshot, or a composed scene) and the play start
+        /// can be tuned: <paramref name="fireStartEvent"/> false = not a new game (no start event), and the hooks run just
+        /// before / after the graph starts playing. It goes through the very same teardown, loading screen, Bake and HUD
+        /// start as SetScene, which keeps the renderer's baked scene in step with the graph.
+        /// <paramref name="onFinished"/> always runs on the main thread when the load is over, successful or not.
+        /// </summary>
+        public bool SetSceneFromJson(string json, string displayName, bool fireStartEvent, Action? beforePlay, Action? afterPlay, Action? onFinished)
+        {
+            if (SceneGraph == null) SceneGraph = new GameGraph();
+            if (_sceneLoadBusy || string.IsNullOrWhiteSpace(json))
+                return false;
+
+            if (SceneGraph.State != GraphState.Stopped)
+                SceneGraph.StopForSceneChange();
+
+            SceneHudRuntime.Stop(ref _activeHud);
+            ActiveCamera = null;
+
+            _sceneLoadBusy = true;
+            _sceneLoadCancelled = false;
+            _playFireStartEvent = fireStartEvent;
+            _beforePlayHook = beforePlay;
+            _afterPlayHook = afterPlay;
+
+            var ui = UI;
+            ui.Host = Window;
+            ui.UseGameChrome = true;
+            ui.AllowInputDuringPlay = true;
+            ui.HandleInputInUpdate = true;
+            var viewport = new Vector2(Math.Max(1, Window.ClientSize.X), Math.Max(1, Window.ClientSize.Y));
+            ui.FadeOverlaySize = viewport;
+            GameManager.PlayUI = ui;
+
+            HideSceneLoadOverlay();
+            ShowSceneLoadUi(ui, viewport, null, displayName);
+
+            var graph = SceneGraph;
+            var renderer = Renderer;
+            int mainThreadId = Environment.CurrentManagedThreadId;
+
+            void RunOnMain(Action action)
+            {
+                if (Environment.CurrentManagedThreadId == mainThreadId)
+                {
+                    action();
+                    return;
+                }
+                using var done = new ManualResetEventSlim(false);
+                Exception? error = null;
+                ui.Post(() =>
+                {
+                    try { action(); }
+                    catch (Exception ex) { error = ex; }
+                    finally { done.Set(); }
+                });
+                done.Wait();
+                if (error != null)
+                    throw new InvalidOperationException(error.Message, error);
+            }
+
+            _sceneLoadTask = Task.Run(() =>
+            {
+                SceneSerializer.LoadSceneResult? result = null;
+                try
+                {
+                    result = SceneSerializer.LoadSceneFromJson(graph, json, renderer, "", new SceneSerializer.SceneLoadOptions
+                    {
+                        OnProgress = (fraction, _) => ReportSceneLoadProgress(fraction),
+                        RunOnMainThread = RunOnMain
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("[GameState] Scene load from JSON failed: " + ex.Message);
+                }
+
+                ui.Post(() =>
+                {
+                    try
+                    {
+                        if (!_sceneLoadCancelled && result != null)
+                            ApplyLoadedScene(result, displayName);
+                        else if (!_sceneLoadCancelled)
+                            Console.WriteLine("[GameState] SetSceneFromJson failed to load '" + displayName + "'.");
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine("[GameState] SetSceneFromJson apply failed: " + ex);
+                    }
+                    finally
+                    {
+                        HideSceneLoadOverlay();
+                        _sceneLoadBusy = false;
+                        _sceneLoadTask = null;
+                        _beforePlayHook = null;
+                        _afterPlayHook = null;
+                        _playFireStartEvent = true;
+                        try { onFinished?.Invoke(); } catch (Exception ex) { Console.WriteLine("[GameState] onFinished: " + ex.Message); }
+                    }
+                });
+            });
+            return true;
+        }
+
         private void ShowSceneLoadUi(
             GameUI ui,
             Vector2 viewport,
@@ -534,7 +643,14 @@ namespace Vivid3D.States
             // HUD before Play so StartEvent → StartConversation can mount ConversationUI.
             _activeHud = SceneHudRuntime.TryStart(SceneGraph, UI, viewport);
 
-            SceneGraph.Play();
+            var beforePlay = _beforePlayHook;
+            var afterPlay = _afterPlayHook;
+            _beforePlayHook = null;
+            _afterPlayHook = null;
+            beforePlay?.Invoke();
+            SceneGraph.Play(fireStartEvent: _playFireStartEvent, fireBeginPlayLogic: true);
+            _playFireStartEvent = true;
+            afterPlay?.Invoke();
             // Skip/stabilize physics for a couple frames after a heavy SetScene hitch.
             _physicsWarmupFrames = 2;
             // OnSceneRenderSettingsApplied may have fired during load (before we subscribed
@@ -550,6 +666,10 @@ namespace Vivid3D.States
             }
             // Scene JSON can overwrite GameRenderer MSAA — restore player prefs (or seed first-run file).
             EngineSettings.ApplyForPlaySession();
+            // Test Project preview: the project's graphics tier (engineSettings.json) just replaced the scene's bloom values.
+            // Put the authored ones back so the preview looks exactly like the editor's play mode.
+            if (Renderer != null && Window != null && Window.GetType().Name == "GameRunner")
+                SceneSerializer.ReapplyLastScenePostProcesses(Renderer.InstancePostProcesses);
             Console.WriteLine($"[GameState] Scene ready: {path}");
         }
 

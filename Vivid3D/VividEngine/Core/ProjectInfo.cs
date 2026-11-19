@@ -32,6 +32,7 @@ namespace Vivid3D.Core
                     return;
                 _currentProjectPath = value;
                 Register.Clear();
+                StoryState.Clear();
                 ResourceManager.InitVFS(value);
                 ProjectSettings.Load(value);
                 Profiler.ConfigureLogFiles(

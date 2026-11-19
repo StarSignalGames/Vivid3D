@@ -19,7 +19,11 @@ void main()
     ivec2 outPx = ivec2(gl_FragCoord.xy);
     ivec2 fullSize = max(ivec2(push.uSrcFullResolution), ivec2(1));
     ivec2 sp = clamp(outPx, ivec2(0), fullSize - ivec2(1));
-    vec3 c = texelFetch(uSrcTexture, sp, 0).rgb;
+    vec4 src = texelFetch(uSrcTexture, sp, 0);
+    vec3 c = src.rgb;
+    // vis_resolve writes alpha 0.5 for nodes that opted out of bloom (GraphNode.RenderInBloom off).
+    if (abs(src.a - 0.5) < 0.02)
+        c = vec3(0.0);
 
     float l = max(c.r, max(c.g, c.b));
     float knee = 0.06;

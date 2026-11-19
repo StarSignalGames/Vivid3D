@@ -63,6 +63,8 @@ namespace Vivid3D.Draw
 
         private ParticleSystemManager? _particleSystem;
         private StarFieldRenderer? _starField;
+        private float _particleDiagAccum;
+        private int _particleDiagFrames;
         public ParticleSystemManager? ParticleSystem => _particleSystem;
         private bool _particlePipelinesInitialized;
         private int _previewParticleSimSlot;
@@ -1276,6 +1278,46 @@ namespace Vivid3D.Draw
             public DescriptorSet[] DescriptorSets = new DescriptorSet[2];
             public Vivid3D.Graphics.GPUBuffer?[] UniformBuffers = new Vivid3D.Graphics.GPUBuffer?[2];
             public bool HasUniforms;
+            // Further descriptor sets / uniform buffers for the 2nd, 3rd... draw that uses this pipeline in one frame (see GetDrawSet).
+            public System.Collections.Generic.List<DescriptorSet>[] ExtraSets = { new(), new() };
+            public System.Collections.Generic.List<Vivid3D.Graphics.GPUBuffer?>[] ExtraBuffers = { new(), new() };
+        }
+
+        // Draws made with each forward-alpha pipeline so far this frame (reset by the render functions).
+        private readonly System.Collections.Generic.Dictionary<CustomResolvePipelineData, int> _forwardAlphaDrawCounts = new();
+
+        /// <summary>
+        /// The descriptor set and uniform buffer for the drawIdx-th draw with a pipeline in one frame.
+        /// Every entity has its own material values, so each draw needs its own: writing a later entity's values into the
+        /// one shared set / buffer changed what earlier recorded draws read (wrong values, and a command buffer made invalid
+        /// by a descriptor set updated after it was bound). The first draw uses the pipeline's own set; extra ones are created
+        /// on demand and kept.
+        /// </summary>
+        private unsafe (DescriptorSet Set, Vivid3D.Graphics.GPUBuffer? Buffer) GetDrawSet(CustomResolvePipelineData d, int frameIdx, int drawIdx)
+        {
+            if (drawIdx <= 0 || d.DescriptorSetLayout.Handle == 0)
+                return (d.DescriptorSets[frameIdx], d.UniformBuffers[frameIdx]);
+            var sets = d.ExtraSets[frameIdx];
+            var bufs = d.ExtraBuffers[frameIdx];
+            while (sets.Count < drawIdx)
+            {
+                var layout = d.DescriptorSetLayout;
+                var allocInfo = new DescriptorSetAllocateInfo
+                {
+                    SType = StructureType.DescriptorSetAllocateInfo,
+                    DescriptorPool = _descriptorPool,
+                    DescriptorSetCount = 1,
+                    PSetLayouts = &layout
+                };
+                DescriptorSet ds;
+                if (_vk.AllocateDescriptorSets(_device, &allocInfo, &ds) != Result.Success)
+                    return (d.DescriptorSets[frameIdx], d.UniformBuffers[frameIdx]);   // pool full: share (old behaviour)
+                sets.Add(ds);
+                bufs.Add(d.HasUniforms
+                    ? CreateBuffer(1024, BufferUsageFlags.UniformBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit)
+                    : null);
+            }
+            return (sets[drawIdx - 1], bufs[drawIdx - 1]);
         }
 
         private void EnsureSkyboxSpvs()
@@ -2807,6 +2849,15 @@ namespace Vivid3D.Draw
             // Provide a real time source to GPU shaders (used for shimmer/flicker, etc).
             // Base on wall dt; RecordComputeFrame applies TimeScale to simulation separately.
             _particleTimeSeconds += dt * GameManager.TimeScale;
+            // TEMP DIAGNOSTIC: once a second, what the particle sim is fed (compare editor play vs Test Project).
+            _particleDiagAccum += dt;
+            _particleDiagFrames++;
+            if (_particleDiagAccum >= 1f)
+            {
+                Console.WriteLine($"[ParticleDiag] fps={_particleDiagFrames / _particleDiagAccum:F0} lastDt={dt * 1000f:F1}ms emitters={_particleSystem.RegisteredEmitterCount} capacity={_particleSystem.DiagCapacity} fixedStep={_particleSystem.UseFixedTimeStep} timeScale={GameManager.TimeScale}");
+                _particleDiagAccum = 0f;
+                _particleDiagFrames = 0;
+            }
 
             var simParams = new ParticleSimParams
             {
@@ -2877,6 +2928,17 @@ namespace Vivid3D.Draw
         /// <summary>Draws the star field (StarFieldRenderer) in its own rendering pass over the scene colour.</summary>
         private void RecordStarField(CommandBuffer cmd, Matrix4 view, Matrix4 vulkanProj, Matrix4 invView)
         {
+            // The star field resolves its sprites through the bindless hook, which only particle emitters used to bind.
+            // A scene with a star background but no emitters (an intro sequence) never bound it, so the stars waited
+            // forever ("resolver NOT bound"). Bind it here, before HasStars (cells are only built once it resolves).
+            if (_starField != null && !_minimalToolPreview && ParticleTextureGpu.ResolveIndex == null)
+            {
+                // Only the sprite-slot hook (what the star field needs). Do NOT configure the particle system here:
+                // it owns its own texture set / depth / default sprite and binds them itself once emitters exist.
+                var starRt = _rt;
+                ParticleTextureGpu.ResolveIndex = tex => starRt.IsDisposing ? -1 : starRt.GetOrImportTexture(tex);
+            }
+
             if (_starField == null || !_starField.HasStars || _minimalToolPreview)
                 return;
 
@@ -3811,6 +3873,8 @@ namespace Vivid3D.Draw
         public const ulong InstanceFlagShadowCaster = 16uL;
         /// <summary>World-baked static merge group. The model stays identity; do not patch it from an entity.</summary>
         public const ulong InstanceFlagMergedBatch = 32uL;
+        /// <summary>GraphNode.RenderInBloom is off: vis_resolve marks the pixel (alpha 0.5) so the bloom prefilter skips it.</summary>
+        public const ulong InstanceFlagNoBloom = 64uL;
 
         public static ulong PackInstanceFlags(in ERenderable renderable)
         {
@@ -3826,6 +3890,8 @@ namespace Vivid3D.Draw
                 flags |= InstanceFlagStatic;
             if (renderable.CastShadows)
                 flags |= InstanceFlagShadowCaster;
+            if (renderable.ExcludeFromBloom)
+                flags |= InstanceFlagNoBloom;
             return flags;
         }
 
@@ -15358,6 +15424,7 @@ namespace Vivid3D.Draw
             if (_transparentUserEntities.Count == 0 && _transparentPbrEntities.Count == 0)
                 return;
 
+            _forwardAlphaDrawCounts.Clear();
             if (ForwardMsaaReady)
             {
                 RenderTransparentUserMaterialsMsaa(cmd, registry, view, vulkanProj);
@@ -15429,8 +15496,10 @@ namespace Vivid3D.Draw
                     }
                 }
 
-                var matDS = matPipeline.DescriptorSets[_frameIndex];
-                UpdateCustomDescriptorSetsForMaterial(_frameIndex, userMat, spvPath, matDS);
+                _forwardAlphaDrawCounts.TryGetValue(matPipeline, out int drawIdx);
+                _forwardAlphaDrawCounts[matPipeline] = drawIdx + 1;
+                var (matDS, matUniformBuf) = GetDrawSet(matPipeline, _frameIndex, drawIdx);
+                UpdateCustomDescriptorSetsForMaterial(_frameIndex, userMat, spvPath, matDS, matUniformBuf);
 
                 Hal(cmd).BindPipeline(matPipeline.HalPipeline);
                 if (matPipeline.DescriptorSetLayout.Handle != 0)
@@ -15505,8 +15574,10 @@ namespace Vivid3D.Draw
                     }
                 }
 
-                var matDS = matPipeline.DescriptorSets[_frameIndex];
-                UpdateCustomDescriptorSetsForMaterial(_frameIndex, userMat, spvPath, matDS);
+                _forwardAlphaDrawCounts.TryGetValue(matPipeline, out int drawIdx);
+                _forwardAlphaDrawCounts[matPipeline] = drawIdx + 1;
+                var (matDS, matUniformBuf) = GetDrawSet(matPipeline, _frameIndex, drawIdx);
+                UpdateCustomDescriptorSetsForMaterial(_frameIndex, userMat, spvPath, matDS, matUniformBuf);
 
                 Hal(cmd).BindPipeline(matPipeline.HalPipeline);
                 if (matPipeline.DescriptorSetLayout.Handle != 0)
@@ -15977,7 +16048,7 @@ namespace Vivid3D.Draw
                 UpdateCustomDescriptorSetsForMaterial(frameIdx, userMat, customShaderPath, _customDescriptorSets[frameIdx]);
         }
 
-        private unsafe void UpdateCustomDescriptorSetsForMaterial(int frameIdx, UserMaterial userMat, string customShaderPath, DescriptorSet targetDs)
+        private unsafe void UpdateCustomDescriptorSetsForMaterial(int frameIdx, UserMaterial userMat, string customShaderPath, DescriptorSet targetDs, Vivid3D.Graphics.GPUBuffer? uniformOverride = null)
         {
             if (targetDs.Handle == 0) return;
 
@@ -16097,8 +16168,9 @@ namespace Vivid3D.Draw
                     }
                 }
 
-                Vivid3D.Graphics.GPUBuffer? uBuf = null;
-                if (_customForwardAlphaPipelines.TryGetValue(MakeForwardAlphaPipelineKey(customShaderPath, userMat.CullBackface), out var forwardPipelineData))
+                Vivid3D.Graphics.GPUBuffer? uBuf = uniformOverride;
+                if (uBuf != null) { }
+                else if (_customForwardAlphaPipelines.TryGetValue(MakeForwardAlphaPipelineKey(customShaderPath, userMat.CullBackface), out var forwardPipelineData))
                     uBuf = forwardPipelineData.UniformBuffers[frameIdx];
                 else if (_customForwardAlphaPipelines.TryGetValue(MakeForwardAlphaPipelineKey(customShaderPath, userMat.CullBackface, 1, opaque: true), out var refractionPipelineData))
                     uBuf = refractionPipelineData.UniformBuffers[frameIdx];

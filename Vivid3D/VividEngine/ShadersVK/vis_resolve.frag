@@ -505,7 +505,8 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize, vec2 samplePx,
     }
 
     // Pure emissive → RenderColor for bloom prefilter (before deferred overwrites it).
-    lit = vec4(vec3(emissive), 1.0);
+    // Alpha is the bloom mask: 0.5 = this instance opted out of bloom (GraphNode.RenderInBloom off), 1.0 = blooms.
+    lit = vec4(vec3(emissive), ((instanceFlags & 64u) != 0u) ? 0.5 : 1.0);
     // Bake self-illumination into albedo so deferred / skipLighting shows a hard glow core
     // (bloom alone was a soft halo with a dark surface).
     albedoRough = vec4(vec3(albedo.rgb) + vec3(emissive), float(roughness));

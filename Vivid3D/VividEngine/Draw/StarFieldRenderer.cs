@@ -270,6 +270,22 @@ namespace Vivid3D.Draw
 
         public void BeginStars() => _staging.Clear();
 
+        /// <summary>
+        /// Draw no stars at all until the next <see cref="CommitStars"/>. The field is only ever replaced by a script, so
+        /// when the scene that fed it goes away (a scene change) its last upload would otherwise stay on screen.
+        /// </summary>
+        public void ClearStars()
+        {
+            _staging.Clear();
+            _count = 0;
+            // The scene that fed the field is gone: so are the sprites it registered (their textures belong to it) and the
+            // cells built from them. The next background starts from scratch (kinds, then cells), instead of finding the old
+            // cells "already loaded" and drawing nothing until the camera crosses a cell edge.
+            _kinds.Clear();
+            _cellStars.Clear();
+            _cellsDirty = true;
+        }
+
         public void AddStar(float x, float y, float z, float size, float r, float g, float b, float a, int texture)
         {
             _staging.Add(new StarVertex

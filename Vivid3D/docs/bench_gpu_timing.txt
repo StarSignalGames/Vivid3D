@@ -1,12 +1,12 @@
 === Bench GPU timing (EMA, low-rate) ===
-Time: 2026-11-17 11:34:46
-Scene: OverworldStart.scene
+Time: 2026-11-18 14:56:39
+Scene: The Badlands
 Mode: Editor | Play=True
-FPS: 229.0
-Cull C: 14  NC: 0  BVH draws: 0  Pool: 0
-GPU Vis: 0.07 ms
-GPU Resolve: 0.19 ms
-GPU Deferred: 0.09 ms
+FPS: 0.0
+Cull C: 0  NC: 0  BVH draws: 0  Pool: 0
+GPU Vis: 0.09 ms
+GPU Resolve: 0.42 ms
+GPU Deferred: 0.28 ms
 GPU CSM: 0.00 ms
 Flux: meshlets=False cut=True ready=True jobs=0 orig=0 after=0 
 

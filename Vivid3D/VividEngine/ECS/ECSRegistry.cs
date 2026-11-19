@@ -23,6 +23,8 @@ namespace Vivid3D.ECS
         public BoundingBox WorldAABB;
         public bool IsVisible;
         public bool CastShadows;
+        /// <summary>GraphNode.RenderInBloom is off: this renderable's emissive is left out of the bloom prefilter. (Inverted so a default renderable still blooms.)</summary>
+        public bool ExcludeFromBloom;
         public RenderKind RenderKind;
         public bool UseODO;
         public bool EnvironmentMapping;

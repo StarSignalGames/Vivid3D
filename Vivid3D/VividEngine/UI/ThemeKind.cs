@@ -15,13 +15,17 @@ namespace Vivid3D.UI
         Metal,
         Solid,
         ModernLight,
-        ModernDark
+        ModernDark,
+        ModernBlueDark,
+        ModernBlueLight
     }
 
     /// <summary>Themes offered for editor chrome. Game GUI still uses <see cref="ThemeKind"/>.</summary>
     public enum EditorThemeKind
     {
         ModernLight,
-        ModernDark
+        ModernDark,
+        ModernBlueDark,
+        ModernBlueLight
     }
 }

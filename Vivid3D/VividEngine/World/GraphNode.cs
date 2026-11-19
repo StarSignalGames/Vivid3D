@@ -78,6 +78,8 @@ namespace Vivid3D.World
         Convex,
         /// <summary>Jolt height-field collider. Built from <see cref="TerrainData"/> on Play (always static).</summary>
         Terrain,
+        /// <summary>Wheeled vehicle: the node is the chassis (a convex hull of its non-wheel meshes) and its wheel pivots become a Jolt vehicle on Play. See GraphNode.Vehicle.cs.</summary>
+        Vehicle,
         None
     }
 
@@ -94,7 +96,7 @@ namespace Vivid3D.World
         Convex
     }
 
-    public class GraphNode : GameObject
+    public partial class GraphNode : GameObject
     {
         private Vector3 _localPosition = Vector3.Zero;
         private Matrix4 _localRotation = Matrix4.Identity;
@@ -236,6 +238,35 @@ namespace Vivid3D.World
                     _castShadows = value;
                     foreach (var child in GraphChildren)
                         child.CastShadows = value;
+                    if (Graph != null)
+                    {
+                        Graph.IsDirty = true;
+                        GameRenderer.InvalidateAllCaches();
+                    }
+                }
+            }
+        }
+
+        private bool _renderInBloom = true;
+
+        /// <summary>
+        /// When false, this node's emissive output is left out of the emissive bloom pass: it still glows on the surface
+        /// but does not bleed light around itself. On by default.
+        /// </summary>
+        [ShowInEditor]
+        [Category("Rendering")]
+        [DisplayName("Render In Bloom")]
+        [Description("When off, this node's emissive light is not added to the bloom glow (it still shows on the surface). Use it for HUD-like markers and overlays that must stay crisp.")]
+        public bool RenderInBloom
+        {
+            get => _renderInBloom;
+            set
+            {
+                if (_renderInBloom != value)
+                {
+                    _renderInBloom = value;
+                    foreach (var child in GraphChildren)
+                        child.RenderInBloom = value;
                     if (Graph != null)
                     {
                         Graph.IsDirty = true;
@@ -1719,6 +1750,10 @@ namespace Vivid3D.World
                 if (PhysicsType == PhysicsType.Terrain && propertyName == nameof(IsStatic))
                     return false;
             }
+
+            // Vehicle tuning only for vehicles.
+            if (PhysicsType != PhysicsType.Vehicle && IsVehicleSetting(propertyName))
+                return false;
 
             return base.IsPropertyVisible(propertyName);
         }

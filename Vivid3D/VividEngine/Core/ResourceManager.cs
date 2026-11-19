@@ -2018,6 +2018,7 @@ namespace Vivid3D.Core
                 Restitution = source.Restitution
             };
             node.SetLocalRotationFromAnimation(srcRot);
+            node.CopyVehicleSettingsFrom(source);
 
             foreach (var comp in source.Components)
             {

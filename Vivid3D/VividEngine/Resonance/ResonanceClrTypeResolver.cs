@@ -81,6 +81,7 @@ public sealed class ResonanceClrTypeResolver : IRlClrTypeResolver
         ("Matrix4", typeof(Matrix4)),
         ("Quaternion", typeof(Quaternion)),
         ("PhysicsType", typeof(PhysicsType)),
+        ("VehicleAxles", typeof(VehicleAxles)),
         ("MathF", typeof(MathF)),
     };
 

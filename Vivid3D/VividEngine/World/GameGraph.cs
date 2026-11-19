@@ -212,7 +212,7 @@ namespace Vivid3D.World
         public const ushort DynamicVal = 1;
     }
 
-    public class GameGraph : IDisposable
+    public partial class GameGraph : IDisposable
     {
         private static int _shadowPoseSerial;
         private static int _shadowDynamicPoseSerial;
@@ -1531,6 +1531,10 @@ namespace Vivid3D.World
             }
             return shape5;
         }
+        if (node.PhysicsType == PhysicsType.Vehicle)
+        {
+            return CreateVehicleChassisShape(node);
+        }
         if (node.PhysicsType == PhysicsType.Terrain)
         {
             return CreateTerrainHeightFieldShape(node);
@@ -1673,6 +1677,8 @@ namespace Vivid3D.World
         bodyCreationSettings.Friction = node.Friction;
         bodyCreationSettings.Restitution = node.Restitution;
         float num = node.Mass;
+        if (num <= 0f && node.PhysicsType == PhysicsType.Vehicle)
+            num = DefaultVehicleMass;
         if (num <= 0f && node is FPSController)
         {
             num = 80f;
@@ -1711,6 +1717,8 @@ namespace Vivid3D.World
         BodyInterface.AddBody(body.ID, Activation.Activate);
         node.PhysicsBodyID = body.ID;
         _bodyToNode[body.ID] = node;
+        if (node.PhysicsType == PhysicsType.Vehicle)
+            TryCreateVehicle(node, body);
         return true;
     }
 
@@ -1734,6 +1742,7 @@ namespace Vivid3D.World
         {
             return;
         }
+        DisposeVehicle(node);
         BodyID bodyID = node.PhysicsBodyID.Value;
         node.PhysicsBodyID = null;
         _bodyToNode.Remove(bodyID);
@@ -1754,6 +1763,7 @@ namespace Vivid3D.World
 
     private void CleanupPhysics()
     {
+        DisposeAllVehicles();
         if (PhysicsSystem == null || BodyInterface.IsNull)
         {
             return;
@@ -1900,6 +1910,9 @@ namespace Vivid3D.World
             gameTimeObject.OnStop();
         }
         GameTimeObjects.Clear();
+        // The star field is drawn from whatever a script last uploaded; with this scene's scripts gone, nothing would
+        // ever replace it, so it would keep drawing this scene's stars in the next one.
+        Vivid3D.Draw.StarFieldRenderer.Current?.ClearStars();
         long tdPhys = System.Diagnostics.Stopwatch.GetTimestamp();
         CleanupPhysics();
         Console.WriteLine($"[LoadTiming] TearDown: physics cleanup {System.Diagnostics.Stopwatch.GetElapsedTime(tdPhys).TotalMilliseconds:F0} ms");
@@ -2691,6 +2704,7 @@ namespace Vivid3D.World
                 for (int ri = 0; ri < _rootsSnapshot.Count; ri++)
                     PrepareClimbPhysicsRecursive(_rootsSnapshot[ri]);
                 CapturePreStepVelocities();
+                PreStepVehicles(clamped);
                 var physSw = Stopwatch.StartNew();
                 PhysicsSystem.Update(clamped, collisionSteps, _jobSystem);
                 physSw.Stop();
@@ -2712,6 +2726,7 @@ namespace Vivid3D.World
                 CopyRootsSnapshot();
                 for (int ri = 0; ri < _rootsSnapshot.Count; ri++)
                     UpdatePhysicsTransformsRecursive(_rootsSnapshot[ri]);
+                PostStepVehicles();
 
                 FrameDefer.Run(FramePhase.AfterPhysics);
 
@@ -3682,6 +3697,7 @@ namespace Vivid3D.World
                 r.IsStatic = (smc.Owner.IsStatic || smc.Owner.PhysicsType == PhysicsType.Terrain) && !smc.Owner.BvhLocalMotion;
             r.MovementType = ResolveMovementType(smc.Owner);
             r.CastShadows = smc.CastShadows && smc.Owner.CastShadows;
+            r.ExcludeFromBloom = !smc.Owner.RenderInBloom;
             r.GpuInstanceGridCount = Math.Max(1, smc.GpuInstanceGridCount);
             r.GpuInstanceSpacing = smc.GpuInstanceSpacing > 1e-4f ? smc.GpuInstanceSpacing : 2.5f;
             if (smc.Mesh != null && (smc.Owner.HasMoved || structureDirty))
@@ -3706,6 +3722,7 @@ namespace Vivid3D.World
             r.BoneOffset = sk.BoneOffset;
             r.SkeletalComp = sk;
             r.CastShadows = skRoot.CastShadows;
+            r.ExcludeFromBloom = !skRoot.RenderInBloom;
             if (sk.Mesh != null)
             {
                 r.WorldAABB = MeshPickUtility.ComputeApproxWorldBoundsFromBones(sk, sk.Mesh);
@@ -3745,6 +3762,7 @@ namespace Vivid3D.World
                 r.IsStatic = (smc.Owner.IsStatic || smc.Owner.PhysicsType == PhysicsType.Terrain) && !smc.Owner.BvhLocalMotion;
                 r.SkeletalComp = null;
                 r.CastShadows = smc.CastShadows && smc.Owner.CastShadows;
+                r.ExcludeFromBloom = !smc.Owner.RenderInBloom;
                 r.GpuInstanceGridCount = Math.Max(1, smc.GpuInstanceGridCount);
                 r.GpuInstanceSpacing = smc.GpuInstanceSpacing > 1e-4f ? smc.GpuInstanceSpacing : 2.5f;
 
@@ -3804,6 +3822,7 @@ namespace Vivid3D.World
                 r.BoneOffset = sk.BoneOffset;
                 r.SkeletalComp = sk;
                 r.CastShadows = skRoot.CastShadows;
+                r.ExcludeFromBloom = !skRoot.RenderInBloom;
                 if (sk.Mesh != null)
                 {
                     r.WorldAABB = MeshPickUtility.ComputeApproxWorldBoundsFromBones(sk, sk.Mesh);

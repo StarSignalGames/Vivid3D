@@ -516,9 +516,18 @@ namespace VirtualEditor.Runtime
 
             if (_intro.IsActive)
             {
-                renderer.Begin();
-                _intro.Render(renderer, new Vector2(renderer.ScreenWidth, renderer.ScreenHeight));
-                renderer.End();
+                // Embedded preview (Test Project) already has a frame open on this renderer: drawing into it
+                // is enough. Beginning/ending again would skip the Begin and then End the editor's frame.
+                bool ownFrame = !ReferenceEquals(Draw2D.Current, renderer);
+                if (ownFrame)
+                    renderer.Begin();
+                // Embedded: fill the preview content rect (ClientSize), not the whole editor surface.
+                var introSize = ownFrame
+                    ? new Vector2(renderer.ScreenWidth, renderer.ScreenHeight)
+                    : new Vector2(Math.Max(1, ClientSize.X), Math.Max(1, ClientSize.Y));
+                _intro.Render(renderer, introSize);
+                if (ownFrame)
+                    renderer.End();
                 return;
             }
 

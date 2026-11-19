@@ -273,6 +273,13 @@ namespace Vivid3D.UI
             SetReaderDocumentPalette(p.Panel, p.Text, p.Accent);
         }
 
+        /// <summary>0xRRGGBB → opaque Vector4.</summary>
+        protected static Vector4 Hex(int rgb) => new Vector4(
+            ((rgb >> 16) & 0xFF) / 255f,
+            ((rgb >> 8) & 0xFF) / 255f,
+            (rgb & 0xFF) / 255f,
+            1f);
+
         private static Vector4 WithAlpha(Vector4 c, float a) => new Vector4(c.X, c.Y, c.Z, a);
 
         /// <summary>Nudge toward white (towardWhite=1) or black (0) by <paramref name="amount"/>.</summary>
@@ -328,6 +335,58 @@ namespace Vivid3D.UI
             Accent = new Vector4(0.161f, 0.443f, 0.871f, 1f),
             OnAccent = new Vector4(1f, 1f, 1f, 1f),
             Shadow = new Vector4(0.06f, 0.09f, 0.16f, 0.12f),
+        })
+        { }
+    }
+
+    /// <summary>
+    /// Navy/slate dark theme based on the Tokyo Night palette (tokyonight.org/palette):
+    /// #16161e / #1a1b26 / #24283b surfaces, #c0caf5 text, #7aa2f7 blue accent.
+    /// </summary>
+    public class ThemeModernBlueDark : ThemeModern
+    {
+        public ThemeModernBlueDark() : base("Modern Blue Dark", false, new Palette
+        {
+            Gap = Hex(0x16161E),
+            Panel = Hex(0x1A1B26),
+            Surface = Hex(0x24283B),
+            Hover = Hex(0x2F3450),
+            Pressed = Hex(0x13141C),
+            Input = Hex(0x15161F),
+            Border = Hex(0x292E42),
+            BorderStrong = Hex(0x3B4261),
+            Text = Hex(0xC0CAF5),
+            TextMuted = Hex(0x8B93BA),
+            TextDim = Hex(0x565F89),
+            Accent = Hex(0x7AA2F7),
+            OnAccent = Hex(0x16161E),
+            Shadow = new Vector4(0f, 0f, 0.05f, 0.50f),
+        })
+        { }
+    }
+
+    /// <summary>
+    /// Cool blue-tinted light theme: Fluent blue (#0078D4) accent on white panels with
+    /// blue-gray neutrals and a navy text color.
+    /// </summary>
+    public class ThemeModernBlueLight : ThemeModern
+    {
+        public ThemeModernBlueLight() : base("Modern Blue Light", true, new Palette
+        {
+            Gap = Hex(0xD9E5F3),
+            Panel = Hex(0xFFFFFF),
+            Surface = Hex(0xEDF3FA),
+            Hover = Hex(0xDFEAF7),
+            Pressed = Hex(0xC9DBEF),
+            Input = Hex(0xF4F8FC),
+            Border = Hex(0xCCDAEA),
+            BorderStrong = Hex(0xA3B9D4),
+            Text = Hex(0x1B2A41),
+            TextMuted = Hex(0x50637D),
+            TextDim = Hex(0x7A8CA5),
+            Accent = Hex(0x0078D4),
+            OnAccent = Hex(0xFFFFFF),
+            Shadow = new Vector4(0.04f, 0.12f, 0.25f, 0.14f),
         })
         { }
     }

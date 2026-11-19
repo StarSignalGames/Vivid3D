@@ -476,7 +476,8 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize, vec2 samplePx,
     albedo += (dither - 0.5) / 255.0;
 
     // Pure emissive → RenderColor for bloom prefilter (before deferred overwrites it).
-    lit = vec4(emissive, 1.0);
+    // Alpha is the bloom mask: 0.5 = this instance opted out of bloom (GraphNode.RenderInBloom off), 1.0 = blooms.
+    lit = vec4(emissive, ((instanceFlags & 64u) != 0u) ? 0.5 : 1.0);
     // Bake self-illumination into albedo so deferred / skipLighting shows a hard glow core.
     albedoRough = vec4(albedo + emissive, roughness);
     // Keep authored metallic for skeletal — -1 sentinel skipped IBL (hemi@1 vs IBL@envIntensity).

@@ -22,6 +22,7 @@ namespace VirtualEditor.UI
         
         private UIControl? _previewHoveredControl;
         private UIControl? _previewMouseLockedControl;
+        private bool _osPointerHiddenByPreview;
         private Font? _previewFont;
         private UITheme? _previewTheme;
 
@@ -174,6 +175,21 @@ namespace VirtualEditor.UI
                         GameInput.SyncHostCursor(_runner);
                     }
 
+                    // Game mouse locked (intro scenes, FPS look): the game owns the pointer, so blank the
+                    // editor window's OS cursor while it is over the preview.
+                    // Menus (GUI mode) with a project game cursor draw their own pointer, so hide the OS one there too.
+                    bool hideOsPointer = _runner != null && isMouseOverPreview
+                        && (GameInput.IsGameMouseLocked || GameCursorOverlay.ShouldReplaceOsCursor());
+                    if (hideOsPointer != _osPointerHiddenByPreview)
+                    {
+                        SystemCursor.SetHideOsPointer(hideOsPointer);
+                        _osPointerHiddenByPreview = hideOsPointer;
+                    }
+                    else if (hideOsPointer)
+                    {
+                        SystemCursor.SetHideOsPointer(true);
+                    }
+
                     // Mask mouse buttons if not over preview and not locked, to prevent misclicks.
                     // Skip while Game mouse is grabbed — cursor is centered on the host window and
                     // often outside the preview rect, which would wipe RMB before Use/interact.
@@ -252,14 +268,7 @@ namespace VirtualEditor.UI
                 // Render game (offscreen pass for GameState only)
                 if (_runner != null && _runner.IsIntroPlaying)
                 {
-                    Vector2 localContentPos = new Vector2(1, topOffset);
-                    renderer.DrawRect(localContentPos, contentSize, new Vector4(0f, 0f, 0f, 1f), null, BlendMode.Solid);
-                    renderer.PushScissor(localContentPos, contentSize);
-                    Matrix4 translation = Matrix4.CreateTranslation(localContentPos.X, localContentPos.Y, 0.0f);
-                    renderer.PushTransform(translation);
-                    _runner.Render(renderer);
-                    renderer.PopTransform();
-                    renderer.PopScissor();
+                    // Drawn after the window frame below, which would otherwise paint over it.
                 }
                 else if (_runner != null && _runner.IsRunning)
                 {
@@ -302,6 +311,18 @@ namespace VirtualEditor.UI
 
             // Render the window frame (background, title bar, border, children)
             base.OnRender(renderer, font);
+
+            // Company intro video: on top of the window frame, inside the content area.
+            if (contentSize.X > 0 && contentSize.Y > 0 && _runner != null && _runner.IsIntroPlaying)
+            {
+                Vector2 introPos = new Vector2(1, topOffset);
+                renderer.DrawRect(introPos, contentSize, new Vector4(0f, 0f, 0f, 1f), null, BlendMode.Solid);
+                renderer.PushScissor(introPos, contentSize);
+                renderer.PushTransform(Matrix4.CreateTranslation(introPos.X, introPos.Y, 0.0f));
+                _runner.Render(renderer);
+                renderer.PopTransform();
+                renderer.PopScissor();
+            }
 
             // Blit scene output and render game UI over the content area
             if (contentSize.X > 0 && contentSize.Y > 0)
@@ -421,6 +442,11 @@ namespace VirtualEditor.UI
 
         public override void Dispose()
         {
+            if (_osPointerHiddenByPreview)
+            {
+                SystemCursor.SetHideOsPointer(false);
+                _osPointerHiddenByPreview = false;
+            }
             _runner?.Dispose();
             base.Dispose();
         }

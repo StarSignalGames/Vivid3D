@@ -22,12 +22,18 @@ namespace Vivid3D.UI
             ThemeKind.Solid => new ThemeSolid(),
             ThemeKind.ModernLight => new ThemeModernLight(),
             ThemeKind.ModernDark => new ThemeModernDark(),
+            ThemeKind.ModernBlueDark => new ThemeModernBlueDark(),
+            ThemeKind.ModernBlueLight => new ThemeModernBlueLight(),
             _ => new ThemeDark()
         };
 
-        public static UITheme CreateEditor(EditorThemeKind kind) => kind == EditorThemeKind.ModernLight
-            ? new ThemeModernLight()
-            : new ThemeModernDark();
+        public static UITheme CreateEditor(EditorThemeKind kind) => kind switch
+        {
+            EditorThemeKind.ModernLight => new ThemeModernLight(),
+            EditorThemeKind.ModernBlueDark => new ThemeModernBlueDark(),
+            EditorThemeKind.ModernBlueLight => new ThemeModernBlueLight(),
+            _ => new ThemeModernDark()
+        };
 
         /// <summary>Maps a saved editor theme name (current or retired) to a Modern editor theme.</summary>
         public static EditorThemeKind ParseEditorTheme(string? saved)
@@ -40,14 +46,18 @@ namespace Vivid3D.UI
             return EditorThemeKind.ModernDark;
         }
 
-        public static EditorThemeKind EditorKindOf(UITheme? theme) =>
-            theme is ThemeModernLight || (theme is not ThemeModern && IsLightTheme(theme))
-                ? EditorThemeKind.ModernLight
-                : EditorThemeKind.ModernDark;
+        public static EditorThemeKind EditorKindOf(UITheme? theme) => theme switch
+        {
+            ThemeModernBlueLight => EditorThemeKind.ModernBlueLight,
+            ThemeModernBlueDark => EditorThemeKind.ModernBlueDark,
+            ThemeModernLight => EditorThemeKind.ModernLight,
+            ThemeModernDark => EditorThemeKind.ModernDark,
+            _ => IsLightTheme(theme) ? EditorThemeKind.ModernLight : EditorThemeKind.ModernDark
+        };
 
         public static bool IsLightKind(ThemeKind kind) =>
             kind is ThemeKind.Light or ThemeKind.LightFlat or ThemeKind.Sky or ThemeKind.One
-                or ThemeKind.Metal or ThemeKind.ModernLight;
+                or ThemeKind.Metal or ThemeKind.ModernLight or ThemeKind.ModernBlueLight;
 
         public static bool IsLightTheme(UITheme? theme) =>
             theme != null && (theme.IsLight || IsLightKind(KindOf(theme)));
@@ -56,6 +66,8 @@ namespace Vivid3D.UI
         {
             ThemeModernLight => ThemeKind.ModernLight,
             ThemeModernDark => ThemeKind.ModernDark,
+            ThemeModernBlueLight => ThemeKind.ModernBlueLight,
+            ThemeModernBlueDark => ThemeKind.ModernBlueDark,
             ThemeArcade => ThemeKind.Arcade,
             ThemeSky => ThemeKind.Sky,
             ThemeLightFlat => ThemeKind.LightFlat,

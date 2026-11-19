@@ -1490,6 +1490,7 @@ namespace VirtualEditor.UI
             newNode.MovementType = oldNode.MovementType;
             newNode.Friction = oldNode.Friction;
             newNode.Restitution = oldNode.Restitution;
+            newNode.CopyVehicleSettingsFrom(oldNode);
             newNode.CollisionLayer = oldNode.CollisionLayer;
             newNode.FolderName = oldNode.FolderName;
             newNode.LogicGraphPath = oldNode.LogicGraphPath;

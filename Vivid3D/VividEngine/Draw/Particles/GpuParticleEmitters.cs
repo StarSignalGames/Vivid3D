@@ -642,8 +642,11 @@ namespace Vivid3D.Draw.Particles
             {
                 if (Texture == null && !string.IsNullOrWhiteSpace(TexturePath))
                     Texture = ResourceManager.LoadTexture(TexturePath);
-                GpuTextureIndex = ParticleTextureGpu.ResolveOrDefault(Texture, fallbackIndex);
-                _gpuTextureResolved = true;
+                uint resolvedIdx = ParticleTextureGpu.ResolveOrDefault(Texture, fallbackIndex);
+                GpuTextureIndex = resolvedIdx;
+                // Until the bindless hook is bound (a fresh Test Project / game RT binds it on its first frame) the slot is only a
+                // fallback sprite: keep it unresolved so it is looked up again, instead of caching the plain default for good.
+                _gpuTextureResolved = Texture == null || ParticleTextureGpu.ResolveIndex != null;
             }
             catch (Exception ex)
             {
@@ -901,8 +904,9 @@ namespace Vivid3D.Draw.Particles
             {
                 if (Texture == null && !string.IsNullOrWhiteSpace(TexturePath))
                     Texture = ResourceManager.LoadTexture(TexturePath);
-                GpuTextureIndex = ParticleTextureGpu.ResolveOrDefault(Texture, fallbackIndex);
-                _gpuTextureResolved = true;
+                uint resolvedIdx = ParticleTextureGpu.ResolveOrDefault(Texture, fallbackIndex);
+                GpuTextureIndex = resolvedIdx;
+                _gpuTextureResolved = Texture == null || ParticleTextureGpu.ResolveIndex != null;
             }
             catch (Exception ex)
             {

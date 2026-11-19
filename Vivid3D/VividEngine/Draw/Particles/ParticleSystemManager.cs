@@ -362,7 +362,19 @@ namespace Vivid3D.Draw.Particles
             if (_gpuResourcesReady)
                 return;
             AllocateGlobalResources();
+            RebindBufferDescriptors();
             _gpuResourcesReady = true;
+        }
+
+        /// <summary>
+        /// The descriptor sets are written once, when the pipelines are created. Pools that are released (a scene change) and
+        /// allocated again are NEW buffers, so the sets must be written again or the compute / draw passes read buffers that
+        /// no longer exist (a destroyed-buffer validation error, then a lost device).
+        /// </summary>
+        private void RebindBufferDescriptors()
+        {
+            if (_descriptorResourcesCreated)
+                UpdateAllDescriptorSets();
         }
 
         public void RegisterEmitter(GpuParticleEmitter emitter)
@@ -543,6 +555,7 @@ namespace Vivid3D.Draw.Particles
             _maxParticles = next;
             _maxAliveIndices = next;
             AllocateGlobalResources();
+            RebindBufferDescriptors();
             _gpuResourcesReady = true;
         }
 

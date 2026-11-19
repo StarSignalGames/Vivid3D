@@ -125,6 +125,8 @@ namespace Vivid3D.UI
             // Core library commands
             AddCommand("Themes: Switch to Modern Light", () => { GameUI.CurrentTheme = ThemeFactory.CreateEditor(EditorThemeKind.ModernLight); SaveTheme(EditorThemeKind.ModernLight); }, group: "View");
             AddCommand("Themes: Switch to Modern Dark", () => { GameUI.CurrentTheme = ThemeFactory.CreateEditor(EditorThemeKind.ModernDark); SaveTheme(EditorThemeKind.ModernDark); }, group: "View");
+            AddCommand("Themes: Switch to Modern Blue Dark", () => { GameUI.CurrentTheme = ThemeFactory.CreateEditor(EditorThemeKind.ModernBlueDark); SaveTheme(EditorThemeKind.ModernBlueDark); }, group: "View");
+            AddCommand("Themes: Switch to Modern Blue Light", () => { GameUI.CurrentTheme = ThemeFactory.CreateEditor(EditorThemeKind.ModernBlueLight); SaveTheme(EditorThemeKind.ModernBlueLight); }, group: "View");
 
             AddCommand("Edit: Undo", () => HistoryManager.Undo(), "Ctrl+Z", "Edit");
             AddCommand("Edit: Redo", () => HistoryManager.Redo(), "Ctrl+Y", "Edit");

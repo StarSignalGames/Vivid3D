@@ -225,6 +225,11 @@ namespace Vivid3D.World
 
                 // Do NOT call GameRenderer.Current.Wait() here: Wait() runs ProcessPendingMeshInvalidations on the
                 // scene RT, and PlayUI/script pumps are not always that RT's creating thread.
+                // The frame being recorded on the render worker must be finished first, though: the capture shares
+                // material / descriptor state with it, and updating that while the frame has it bound is what the
+                // validation layer reports (a command buffer made invalid by a descriptor set updated under it).
+                // Frames are started from the main thread, which is busy capturing, so none starts meanwhile.
+                GameRenderer.Current?.WaitForInFlightFrame();
 
                 int px = Math.Clamp(size, 64, 1024);
                 if (!EnsureRig(px))

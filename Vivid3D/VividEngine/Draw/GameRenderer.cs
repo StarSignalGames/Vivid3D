@@ -2042,6 +2042,21 @@ namespace Vivid3D.Draw
         public void Wait() => Wait(System.Threading.Timeout.InfiniteTimeSpan);
 
         /// <summary>
+        /// Block until the frame being recorded on the render worker (if any) has finished recording. Unlike
+        /// <see cref="Wait()"/> it does NOT process pending mesh invalidations, so it is safe from any thread. Used before
+        /// something else touches shared GPU state (an offscreen capture), so a descriptor set the frame has bound is never
+        /// updated under it.
+        /// </summary>
+        public void WaitForInFlightFrame(int timeoutMs = 5000)
+        {
+            var task = _activeRenderTask;
+            if (task == null || task.IsCompleted)
+                return;
+            try { task.Wait(timeoutMs); }
+            catch (Exception) { /* a failed frame is reported by the renderer itself */ }
+        }
+
+        /// <summary>
         /// Wait for the in-flight render task. Use a finite timeout for StopPlay / scene
         /// reload — infinite Wait hung Shift+Esc when a play frame never completed.
         /// </summary>
