@@ -1467,7 +1467,8 @@ namespace VirtualEditor.UI
             _isDropTarget = false;
         }
 
-        private GameNode UpgradeToGameNode(GraphNode oldNode)
+        /// <summary>Replaces a plain node with a GameNode copy (same as dropping a component script on a non-GameNode). Static: also used by the MCP bridge.</summary>
+        public static GameNode UpgradeToGameNode(GraphNode oldNode)
         {
             if (oldNode is GameNode gameNode) return gameNode;
 

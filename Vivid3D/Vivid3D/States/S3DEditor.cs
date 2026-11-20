@@ -1983,6 +1983,18 @@ namespace VirtualEditor.States
                 HistoryManager.Clear();
                 HistoryManager.MarkSaved();
                 global::Vivid3D.Core.EngineDiagnostics.LogVerbose("[S3DEditor] Run With New Scene: skipping last-scene restore.");
+
+                // MCP open_editor(scene=<path>): open that specific scene instead of a blank one.
+                if (EditorGlobals.GridOnNextStart)
+                {
+                    EditorGlobals.GridOnNextStart = false;
+                    EditorGlobals.ShowViewportGrid = true; // new scenes start with the floor reference grid visible
+                }
+
+                string? startScene = EditorGlobals.OpenSceneOnStart;
+                EditorGlobals.OpenSceneOnStart = null;
+                if (!string.IsNullOrWhiteSpace(startScene))
+                    LoadSceneFromPath(startScene);
                 return;
             }
 
@@ -2616,6 +2628,33 @@ namespace VirtualEditor.States
             if (_playDisplaySelector?.SelectedValue is PlayDisplayMode mode)
                 return mode;
             return EditorGlobals.PreferredPlayDisplayMode;
+        }
+
+        // ---- MCP bridge entry points: main thread only; they reuse the same paths as the toolbar/menu. ----
+        public void McpStartPlay() => StartPlay();
+        public void McpStopPlay() => StopPlay();
+        public void McpTogglePause() => TogglePausePlay();
+        public void McpNewScene()
+        {
+            NewScene();
+            EditorGlobals.ShowViewportGrid = true; // new scenes start with the floor reference grid visible
+        }
+        public bool McpSceneBusy => _sceneLoadBusy;
+
+        /// <summary>Saves to <paramref name="path"/>, or to the current scene path when null. Returns false if neither exists or the write failed.</summary>
+        public bool McpSaveScene(string? path)
+        {
+            string? target = string.IsNullOrWhiteSpace(path) ? EditorGlobals.CurrentScenePath : path;
+            return !string.IsNullOrWhiteSpace(target) && WriteSceneToPath(target);
+        }
+
+        /// <summary>Starts an (asynchronous) scene load. Poll <see cref="McpSceneBusy"/> for completion.</summary>
+        public bool McpLoadScene(string path)
+        {
+            if (_sceneLoadBusy || _editorDestroying || string.IsNullOrWhiteSpace(path))
+                return false;
+            LoadSceneFromPath(path);
+            return true;
         }
 
         private void StartPlay()

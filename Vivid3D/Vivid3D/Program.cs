@@ -1,6 +1,7 @@
 using Vivid3D.Core;
 using VirtualEditor.Utils;
 using VirtualEditor.Docs;
+using VirtualEditor.Mcp;
 
 namespace VirtualEditor
 {
@@ -74,9 +75,25 @@ namespace VirtualEditor
             try { Directory.SetCurrentDirectory(exeDir); }
             catch { /* ignore */ }
 
-            using (var window = Virtual3DEditorWindow.Create())
+            // AI bridge: always on (opt out with --no-mcp). Vivid3D.exe <project> [--mcp-port=8765] [--mcp-token=...]
+            McpServer? mcp = null;
+            var mcpOptions = McpOptions.Parse(args);
+            if (mcpOptions != null)
             {
-                window.Run();
+                try { mcp = McpServer.Start(mcpOptions); }
+                catch (Exception ex) { Console.WriteLine($"[Mcp] Failed to start: {ex.Message}"); }
+            }
+
+            try
+            {
+                using (var window = Virtual3DEditorWindow.Create())
+                {
+                    window.Run();
+                }
+            }
+            finally
+            {
+                mcp?.Dispose();
             }
         }
 

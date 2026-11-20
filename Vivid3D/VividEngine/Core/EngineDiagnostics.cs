@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using Vivid3D.Draw;
@@ -41,6 +42,18 @@ namespace Vivid3D.Core
                 if (value != null)
                     FlushPendingConsole(value);
             }
+        }
+
+        /// <summary>
+        /// Raised for every line routed through <see cref="Log"/> / <c>Print*</c> (any thread).
+        /// Used by the MCP bridge to keep a tail of console output independent of the console panel.
+        /// </summary>
+        public static event Action<ConsoleMessageKind, string>? LineLogged;
+
+        private static void RaiseLineLogged(ConsoleMessageKind kind, string message)
+        {
+            try { LineLogged?.Invoke(kind, message); }
+            catch { /* observers must never break logging */ }
         }
 
         /// <summary>Reports a successfully resolved import texture to the S3D editor console.</summary>
@@ -109,6 +122,7 @@ namespace Vivid3D.Core
         public static void Log(string message, float r = 0.7f, float g = 0.85f, float b = 1f)
         {
             System.Console.WriteLine(message);
+            RaiseLineLogged(ConsoleMessageKind.Info, message);
             EditorConsole?.WriteLine(message, r, g, b);
         }
 
@@ -144,6 +158,8 @@ namespace Vivid3D.Core
             message ??= "";
             if (toSystemConsole)
                 System.Console.WriteLine(message);
+
+            RaiseLineLogged(kind, message);
 
             var sink = _editorConsole;
             if (sink != null)

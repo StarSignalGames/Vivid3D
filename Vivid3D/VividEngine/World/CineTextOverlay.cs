@@ -56,13 +56,15 @@ namespace Vivid3D.World
             const float designHeight = 1080f;
             float uiScale = Math.Max(0.25f, viewportSize.Y / designHeight);
             int bakeSize = Math.Clamp((int)MathF.Round(Math.Clamp(fontSize, 12f, 256f) * uiScale), 12, 256);
-            Font? font = ResolveFont(bakeSize);
+            Font? font = ResolveFont(bakeSize, out bool fallbackFont);
             if (font == null) return;
 
             renderer.Flush();
             renderer.SetShader(null);
 
-            const float textScale = 1f;
+            // The game font could not be baked at the requested size (no gamefont.ttf in the project): the fallback UI font is a fixed size,
+            // so scale it to honour the keyframe's Font Size instead of silently drawing every title at the same small size.
+            float textScale = fallbackFont ? Math.Max(0.25f, bakeSize * 1.25f / Math.Max(1f, font.Height)) : 1f;
             float maxTextWidth = Math.Max(32f, viewportSize.X * 0.82f);
             float lineSpacing = 1.25f;
             float lineHeight = font.Height * textScale * lineSpacing;
@@ -738,8 +740,9 @@ namespace Vivid3D.World
             return result;
         }
 
-        private static Font? ResolveFont(int pixelSize)
+        private static Font? ResolveFont(int pixelSize, out bool fallback)
         {
+            fallback = false;
             pixelSize = Math.Clamp(pixelSize, 8, 256);
             string? guiFontPath = CurrentScene.Graph?.GuiFontPath;
             if (string.IsNullOrWhiteSpace(guiFontPath))
@@ -756,6 +759,7 @@ namespace Vivid3D.World
                 Console.WriteLine($"[CineTextOverlay] Font load failed ({guiFontPath} @ {pixelSize}): {ex.Message}");
             }
 
+            fallback = true;
             return GameUI.PlayFont ?? GameUI.NarrationFont ?? GameUI.CurrentFont;
         }
 

@@ -496,7 +496,7 @@ namespace VirtualEditor
             return name + " Copy";
         }
 
-        private static void ApplyWorldTransform(GraphNode node, Vector3 worldPosition, Matrix4 worldRotation)
+        public static void ApplyWorldTransform(GraphNode node, Vector3 worldPosition, Matrix4 worldRotation)
         {
             if (node.Parent is GraphNode parent)
             {

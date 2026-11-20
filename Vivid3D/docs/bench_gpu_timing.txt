@@ -1,13 +1,13 @@
 === Bench GPU timing (EMA, low-rate) ===
-Time: 2026-11-18 14:56:39
-Scene: The Badlands
+Time: 2026-11-20 16:04:15
+Scene: Test Scene
 Mode: Editor | Play=True
-FPS: 0.0
-Cull C: 0  NC: 0  BVH draws: 0  Pool: 0
-GPU Vis: 0.09 ms
-GPU Resolve: 0.42 ms
-GPU Deferred: 0.28 ms
+FPS: 441.0
+Cull C: 0  NC: 17  BVH draws: 0  Pool: 17
+GPU Vis: 0.05 ms
+GPU Resolve: 0.25 ms
+GPU Deferred: 1.25 ms
 GPU CSM: 0.00 ms
-Flux: meshlets=False cut=True ready=True jobs=0 orig=0 after=0 
+Flux: meshlets=True cut=True ready=True jobs=0 orig=0 after=0 
 
 Notes: Vis ≫ Resolve ⇒ triangle/draw bound. BVH draws ≪ NC ⇒ instanced merge OK.

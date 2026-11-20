@@ -215,6 +215,15 @@ namespace VirtualEditor
         /// </summary>
         public static bool SkipNextSceneRestore { get; set; }
 
+        /// <summary>
+        /// With <see cref="SkipNextSceneRestore"/>: scene file the next 3D Scene Editor should open instead of the remembered one
+        /// (set by the MCP bridge's open_editor). Cleared once consumed.
+        /// </summary>
+        public static string? OpenSceneOnStart { get; set; }
+
+        /// <summary>MCP open_editor with a blank scene: turn the floor reference grid (Tools → Settings → Show Floor Grid) on once the scene starts.</summary>
+        public static bool GridOnNextStart { get; set; }
+
         /// <summary>Remembered last scene per project (normalized project folder → .scene path). Kept across config saves.</summary>
         private static readonly Dictionary<string, string> _lastScenePaths = new(StringComparer.OrdinalIgnoreCase);
 

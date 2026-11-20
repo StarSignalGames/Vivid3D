@@ -1341,6 +1341,9 @@ namespace Vivid3D.UI
             foreach (var child in control.Children) CollectTabable(child, list);
         }
 
+        /// <summary>Drawn at the end of the current UI's render (after panels, popups and tooltips). Set by tooling such as the MCP activity overlay.</summary>
+        public static Action<Draw2D, Font?, GameUI>? OverlayHook;
+
         public void Render(Draw2D renderer, bool includePlayOverlays = true)
         {
             bool raiseFrameDefer = ReferenceEquals(this, GameManager.CurrentUI);
@@ -1476,6 +1479,10 @@ namespace Vivid3D.UI
 
             if (ReferenceEquals(this, GameManager.PlayOrCurrentUI) || UseGameChrome || RenderDragVisual)
                 PointerReadout.Draw(renderer, uiFont);
+
+            // Optional tool overlay on the main UI only (e.g. the MCP activity box). Drawn above panels, below the game cursor.
+            if (ReferenceEquals(this, GameManager.CurrentUI))
+                OverlayHook?.Invoke(renderer, uiFont, this);
 
             if (includePlayOverlays)
                 RenderPlayOverlays(renderer);

@@ -415,7 +415,7 @@ namespace VirtualEditor.UI
             FinishBind();
         }
 
-        private static object PrepareEngine()
+        public static object PrepareEngine()
         {
             // Read the sheet only. Load(apply: true) pushes Bloom / lens flare / fog
             // onto the live view, which fired the first time this window was built.
@@ -429,14 +429,14 @@ namespace VirtualEditor.UI
             return EngineSettings.Current;
         }
 
-        private static object PrepareEditor()
+        public static object PrepareEditor()
         {
             EditorSettings.Load();
             EditorSettings.Save();
             return EditorSettings.Current;
         }
 
-        private static object PrepareProject()
+        public static object PrepareProject()
         {
             ProjectSettings.Load();
             ProjectSettings.Save();
@@ -481,7 +481,7 @@ namespace VirtualEditor.UI
             OwnerUI.AddOverlay(dropdown);
         }
 
-        private static IEnumerable<PostProcess> EnumerateEffects()
+        public static IEnumerable<PostProcess> EnumerateEffects()
         {
             if (GameRenderer.PostProcesses != null)
                 return GameRenderer.PostProcesses;

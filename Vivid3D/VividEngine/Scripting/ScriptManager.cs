@@ -928,6 +928,54 @@ namespace Vivid3D.Scripting
             }
         }
 
+        /// <summary>One compiler diagnostic from <see cref="CompileSnippetImage"/> (Line is 1-based, mapped through #line; 0 = outside the user region).</summary>
+        public readonly record struct SnippetDiagnostic(string Id, string Severity, string Message, int Line, int Column, string File);
+
+        /// <summary>
+        /// Compiles <paramref name="source"/> to an in-memory DLL image and returns the bytes (null on errors), with structured diagnostics.
+        /// Touches no ScriptManager state (does not set <see cref="LastCompilationError"/>, <see cref="CurrentAssembly"/> or caches), so the caller
+        /// can load it into a collectible <see cref="System.Runtime.Loader.AssemblyLoadContext"/> and unload it afterwards. Used by the MCP bridge.
+        /// </summary>
+        public byte[]? CompileSnippetImage(string source, string assemblyNamePrefix, List<SnippetDiagnostic> diagnostics)
+        {
+            var syntaxTree = CSharpSyntaxTree.ParseText(source, CreateProjectParseOptions(), path: "snippet.cs");
+            var compilation = CSharpCompilation.Create(
+                $"{assemblyNamePrefix}_{Guid.NewGuid():N}",
+                syntaxTrees: new[] { CreateProjectGlobalUsingsTree(), syntaxTree },
+                references: GetStandardReferences(),
+                options: CreateProjectCompilationOptions().WithAllowUnsafe(true));
+
+            using var ms = new MemoryStream();
+            EmitResult result = compilation.Emit(ms);
+            foreach (var d in result.Diagnostics)
+            {
+                if (d.Severity != DiagnosticSeverity.Error && d.Severity != DiagnosticSeverity.Warning) continue;
+                var span = d.Location.GetMappedLineSpan();
+                bool inSnippet = span.IsValid && span.Path == "snippet";
+                diagnostics.Add(new SnippetDiagnostic(
+                    d.Id, d.Severity.ToString(), d.GetMessage(),
+                    inSnippet ? span.StartLinePosition.Line + 1 : 0,
+                    inSnippet ? span.StartLinePosition.Character + 1 : 0,
+                    inSnippet ? "snippet" : "(wrapper)"));
+            }
+
+            return result.Success ? ms.ToArray() : null;
+        }
+
+        /// <summary>
+        /// Forces a full project script recompile now (same as the 2-second hot-reload would do) and resets the change snapshot.
+        /// Compile errors are available via <see cref="LastCompilationError"/>.
+        /// </summary>
+        public void Recompile()
+        {
+            lock (_compileLock)
+            {
+                CompileScripts();
+                CaptureTimestampSnapshot();
+                _lastScanUtc = DateTime.UtcNow;
+            }
+        }
+
         private Type? CompileIsolatedSource(string source, string className, string assemblyNamePrefix)
         {
             LastCompilationError = string.Empty;

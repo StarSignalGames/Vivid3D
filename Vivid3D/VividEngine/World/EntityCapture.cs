@@ -61,6 +61,7 @@ namespace Vivid3D.World
             internal Vector3 Rotation;
             internal int Size;
             internal string Exclude = "";
+            internal string FrameExclude = "";
             internal int Tries;
             private volatile bool _done;
             // Properties, not fields: the RL script engine reads properties only.
@@ -95,7 +96,7 @@ namespace Vivid3D.World
         /// rendering; asking again for the same entity while one is pending returns the pending request. Keep calling it
         /// each frame until <see cref="CaptureRequest.IsDone"/>: each call nudges the main thread to run the queue.
         /// </summary>
-        public static CaptureRequest Request(GraphNode entity, Vector3 rotationDegrees, int size = DefaultSize, string excludeNames = "")
+        public static CaptureRequest Request(GraphNode entity, Vector3 rotationDegrees, int size = DefaultSize, string excludeNames = "", string frameExcludeNames = "")
         {
             lock (_gate)
             {
@@ -105,7 +106,7 @@ namespace Vivid3D.World
                         PostPump();
                         return p;
                     }
-                var req = new CaptureRequest { Entity = entity, Rotation = rotationDegrees, Size = size, Exclude = excludeNames ?? "" };
+                var req = new CaptureRequest { Entity = entity, Rotation = rotationDegrees, Size = size, Exclude = excludeNames ?? "", FrameExclude = frameExcludeNames ?? "" };
                 if (entity == null)
                 {
                     req.Error = "entity is null";
@@ -183,7 +184,7 @@ namespace Vivid3D.World
 
             try
             {
-                work.Texture = Capture(work.Entity, work.Rotation, work.Size, work.Exclude);
+                work.Texture = Capture(work.Entity, work.Rotation, work.Size, work.Exclude, work.FrameExclude);
                 work.Error = work.Texture == null ? LastError : "";
             }
             catch (Exception ex)
@@ -200,13 +201,14 @@ namespace Vivid3D.World
             public NodeComponent Component;
             public Mesh Mesh;
             public Matrix4 Relative;            // part world -> entity space
+            public bool NoFrame;                // drawn, but not counted when the camera is framed
         }
 
         /// <summary>
         /// Capture <paramref name="entity"/> (its meshes, and every child's) as a square texture of <paramref name="size"/>
         /// pixels, turned by <paramref name="rotationDegrees"/>. Null when it cannot be captured.
         /// </summary>
-        public static Tex2D? Capture(GraphNode entity, Vector3 rotationDegrees, int size = DefaultSize, string excludeNames = "")
+        public static Tex2D? Capture(GraphNode entity, Vector3 rotationDegrees, int size = DefaultSize, string excludeNames = "", string frameExcludeNames = "")
         {
             LastError = "";
             if (entity == null)
@@ -243,7 +245,7 @@ namespace Vivid3D.World
                 if (!TryInvert(entityWorld, out Matrix4 entityInverse))
                     return null;
                 var parts = new List<Part>();
-                Collect(entity, entityInverse, parts, ParseNames(excludeNames));
+                Collect(entity, entityInverse, parts, ParseNames(excludeNames), ParseNames(frameExcludeNames), false);
                 if (parts.Count == 0)
                 {
                     LastError = "no meshes loaded under the entity yet";
@@ -423,22 +425,26 @@ namespace Vivid3D.World
             return set;
         }
 
-        private static void Collect(GraphNode node, Matrix4 entityInverse, List<Part> into, HashSet<string> exclude)
+        private static void Collect(GraphNode node, Matrix4 entityInverse, List<Part> into, HashSet<string> exclude,
+            HashSet<string> noFrame, bool inNoFrame)
         {
             if (!GraphNode.IsEffectivelyVisible(node))
                 return;
             if (exclude.Count > 0 && node.Name != null && exclude.Contains(node.Name))
                 return;                         // an excluded node and everything under it
+            // A node (and everything under it) can be drawn without counting toward the camera framing.
+            if (noFrame.Count > 0 && node.Name != null && noFrame.Contains(node.Name))
+                inNoFrame = true;
             foreach (NodeComponent c in node.Components)
             {
                 if (!c.IsEnabled)
                     continue;
                 Mesh? m = c is StaticMeshComponent sm ? sm.Mesh : c is SkeletalMeshComponent sk ? sk.Mesh : null;
                 if (m != null && m.Vertices != null && m.Indices != null)
-                    into.Add(new Part { Component = c, Mesh = m, Relative = node.WorldMatrix * entityInverse });
+                    into.Add(new Part { Component = c, Mesh = m, Relative = node.WorldMatrix * entityInverse, NoFrame = inNoFrame });
             }
             foreach (GraphNode child in node.GraphChildren)
-                Collect(child, entityInverse, into, exclude);
+                Collect(child, entityInverse, into, exclude, noFrame, inNoFrame);
         }
 
         /// <summary>A copy of one part under the capture target, placed by its entity-relative transform.</summary>
@@ -483,8 +489,13 @@ namespace Vivid3D.World
         {
             Vector3 min = new Vector3(float.MaxValue), max = new Vector3(float.MinValue);
             bool any = false;
+            // Parts marked NoFrame are left out of the bounds (unless nothing else is left to frame).
+            bool framed = false;
+            foreach (Part fp in parts) if (!fp.NoFrame) { framed = true; break; }
             foreach (Part p in parts)
             {
+                if (framed && p.NoFrame)
+                    continue;
                 Matrix4 m = p.Relative * turn;
                 Vertex[] verts = p.Mesh.Vertices;
                 for (int i = 0; i < verts.Length; i++)

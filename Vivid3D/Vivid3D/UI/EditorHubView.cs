@@ -642,6 +642,33 @@ namespace VirtualEditor.UI
             _ => Loc.T("All Workspaces")
         };
 
+        /// <summary>Hub workspace cards (id, title, description, hidden-from-hub flag) for tooling such as the MCP bridge.</summary>
+        public static IReadOnlyList<(string Id, string Title, string Description, bool Hidden)> ListWorkspaces() =>
+            BuildWorkspaceCatalog().Select(d => (d.Id, d.Title, d.Description, d.Hidden)).ToList();
+
+        /// <summary>
+        /// Creates the editor state a hub card would open. Matches by id ("3d-scene-editor"), title, or compact
+        /// forms like "s3deditor" / "3d". <paramref name="blankScene"/> mirrors "Run With New Scene" on the 3D Scene Editor.
+        /// </summary>
+        public static State? CreateWorkspace(string idOrTitle, bool blankScene, out string resolvedId)
+        {
+            resolvedId = "";
+            string Norm(string s) => new string(s.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+            string want = Norm(idOrTitle);
+            if (want.Length == 0) return null;
+
+            var catalog = BuildWorkspaceCatalog();
+            WorkspaceDef? def =
+                catalog.FirstOrDefault(d => Norm(d.Id) == want || Norm(d.Title) == want)
+                ?? (want is "s3deditor" or "s3d" or "sceneeditor" ? catalog.FirstOrDefault(d => d.Id == "3d-scene-editor") : null)
+                ?? catalog.FirstOrDefault(d => Norm(d.Id).Contains(want) || Norm(d.Title).Contains(want));
+            if (def == null) return null;
+
+            if (blankScene) def.PrepareAlternateOpen?.Invoke();
+            resolvedId = def.Id;
+            return def.Create();
+        }
+
         private static List<WorkspaceDef> BuildWorkspaceCatalog()
         {
             return new List<WorkspaceDef>

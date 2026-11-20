@@ -44,7 +44,11 @@ namespace Vivid3D.UI
             var ctx = VulkanEngine.Context;
             var rt = VulkanRTManager.Current;
             if (ctx == null || rt == null || drawContent == null)
+            {
+                Vivid3D.Core.EngineDiagnostics.PrintError(
+                    $"[DocsUiCapture] Capture unavailable: VulkanEngine.Context={(ctx == null ? "null" : "ok")}, VulkanRTManager.Current={(rt == null ? "null" : "ok")}.");
                 return false;
+            }
 
             int w = Math.Max(8, (int)MathF.Ceiling(clientSize.X));
             int h = Math.Max(8, (int)MathF.Ceiling(clientSize.Y));
@@ -80,7 +84,7 @@ namespace Vivid3D.UI
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[DocsUiCapture] Capture failed: {ex.Message}");
+                Vivid3D.Core.EngineDiagnostics.PrintError($"[DocsUiCapture] Capture failed: {ex}");
                 return false;
             }
         }

@@ -647,12 +647,12 @@ public static class RlAotOps
         var interp = RlAotServices.Interpreter;
         if (interp != null && interp.TryCallBaseMethod(self, name, args, out var rlBase))
             return rlBase;
-
+            
         if (self.Host is not IRlClrBaseHost clrHost)
             return CallHost(self, name, args);
         var bridge = self.Type.AotBridge ?? RlAotServices.Bridge;
         if (bridge == null) return RlValue.Null;
-        clrHost.EnterClrBaseDispatch();
+        clrHost.EnterClrBaseDispatch(); 
         try
         {
             if (bridge.TryInvoke(self.Host!, name, args, out var result))
