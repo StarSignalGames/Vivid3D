@@ -1,0 +1,28 @@
+﻿#version 450
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) readonly buffer Buf_Positions {
+    vec4 items[];
+} Positions;
+
+layout(std430, binding = 1) writeonly buffer Buf_OutPositions {
+    vec4 items[];
+} OutPositions;
+
+layout(push_constant) uniform PushConstants {
+    uint count;
+    float time;
+    float amp;
+} pc;
+
+float waveY(float x, float z, float t) {
+    return (sin(((pc.x * 0.55) + pc.t)) * cos(((pc.z * 0.55) + (pc.t * 0.85))));
+}
+
+void main() {
+    uint index = gl_GlobalInvocationID.x;
+    if (index >= pc.count) return;
+    vec4 p = Positions.items[index];
+    p.y = (p.y + (waveY(p.x, p.z, pc.time) * pc.amp));
+    OutPositions.items[index] = p;
+}

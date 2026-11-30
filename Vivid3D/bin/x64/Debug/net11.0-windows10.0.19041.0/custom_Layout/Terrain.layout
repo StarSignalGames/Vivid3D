@@ -1,0 +1,142 @@
+{
+  "Parent": "S3DEditor",
+  "Editor": {
+    "EditMode": "Translate",
+    "GizmoSpace": "Local",
+    "SelectMode": "Node",
+    "EditorMode": "Terrain",
+    "TerrainBrushMode": "Paint",
+    "TerrainBrushRadius": 1,
+    "TerrainBrushStrength": 0.3,
+    "TerrainActivePaintLayer": 0,
+    "TranslateStepMode": false,
+    "RotateStepMode": false,
+    "TranslateStep": 5,
+    "RotateStep": 5,
+    "AlignToNormal": true,
+    "SmartAlign": true
+  },
+  "Root": {
+    "Type": "Splitter",
+    "Orientation": "Vertical",
+    "SplitPoint": 0.7,
+    "Control1": {
+      "Type": "Splitter",
+      "Orientation": "Horizontal",
+      "SplitPoint": 0.2,
+      "Control1": {
+        "Type": "TabGroup",
+        "Orientation": "",
+        "SplitPoint": 0,
+        "Control1": null,
+        "Control2": null,
+        "Title": "",
+        "Content": null,
+        "Tabs": [],
+        "TabEntries": [
+          {
+            "Title": "Scene Graph",
+            "Content": "VirtualEditor.UI.ISceneGraph",
+            "FilePath": null
+          }
+        ],
+        "ActiveTab": 0
+      },
+      "Control2": {
+        "Type": "Splitter",
+        "Orientation": "Horizontal",
+        "SplitPoint": 0.7,
+        "Control1": {
+          "Type": "TabGroup",
+          "Orientation": "",
+          "SplitPoint": 0,
+          "Control1": null,
+          "Control2": null,
+          "Title": "",
+          "Content": null,
+          "Tabs": [],
+          "TabEntries": [
+            {
+              "Title": "3D Scene View",
+              "Content": "VirtualEditor.UI.SceneView",
+              "FilePath": null
+            },
+            {
+              "Title": "Event Editor",
+              "Content": "VirtualEditor.UI.IEventEditor",
+              "FilePath": null
+            }
+          ],
+          "ActiveTab": 1
+        },
+        "Control2": {
+          "Type": "TabGroup",
+          "Orientation": "",
+          "SplitPoint": 0,
+          "Control1": null,
+          "Control2": null,
+          "Title": "",
+          "Content": null,
+          "Tabs": [],
+          "TabEntries": [
+            {
+              "Title": "Properties",
+              "Content": "VirtualEditor.UI.IProperties",
+              "FilePath": null
+            },
+            {
+              "Title": "Post Processes",
+              "Content": "Virtual3D.UI.IPostProcessEditor",
+              "FilePath": null
+            },
+            {
+              "Title": "Terrain Tools",
+              "Content": "VirtualEditor.UI.ITerrainTools",
+              "FilePath": null
+            }
+          ],
+          "ActiveTab": 2
+        },
+        "Title": "",
+        "Content": null,
+        "Tabs": [],
+        "TabEntries": [],
+        "ActiveTab": 0
+      },
+      "Title": "",
+      "Content": null,
+      "Tabs": [],
+      "TabEntries": [],
+      "ActiveTab": 0
+    },
+    "Control2": {
+      "Type": "TabGroup",
+      "Orientation": "",
+      "SplitPoint": 0,
+      "Control1": null,
+      "Control2": null,
+      "Title": "",
+      "Content": null,
+      "Tabs": [],
+      "TabEntries": [
+        {
+          "Title": "Content Browser",
+          "Content": "VirtualEditor.UI.IContent",
+          "FilePath": null
+        },
+        {
+          "Title": "Console Output",
+          "Content": "VirtualEditor.UI.IConsoleWindow",
+          "FilePath": null
+        }
+      ],
+      "ActiveTab": 0
+    },
+    "Title": "",
+    "Content": null,
+    "Tabs": [],
+    "TabEntries": [],
+    "ActiveTab": 0
+  },
+  "Floating": []
+}

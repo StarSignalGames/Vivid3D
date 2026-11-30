@@ -1,0 +1,318 @@
+#version 450 core
+#extension GL_GOOGLE_include_directive : require
+
+#include "atmosphere_common.glsl"
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uMainColorMap;
+layout(set = 0, binding = 1) uniform sampler2D uDepthMap;
+layout(set = 0, binding = 2) uniform sampler2D uNormalMap;
+layout(set = 0, binding = 3) uniform sampler2D uAlbedoRoughMap;
+
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D uSsrOutput;
+layout(set = 0, binding = 5) uniform samplerCube uSkybox;
+layout(set = 0, binding = 6) uniform sampler2D uTransmittance;
+layout(set = 0, binding = 7) uniform sampler2D uMultiScatter;
+
+layout(push_constant) uniform SSRConstants {
+    mat4  uProjection;
+    mat4  uInvProjection;
+    mat4  uView;
+    float uIntensity;
+    int   uMaxSteps;
+    float uThickness;
+    float uResolutionScale;
+    int   uDebugMode;
+    int   uEnvironmentMode; // 0 cubemap, 1 color, 2 pbr sky
+    float uNightFactor;
+    float uSunDiscIntensity;
+    vec4  uSunDir;
+    vec4  uEnvironmentColor;
+} push;
+
+vec3 GetViewPos(vec2 uv, float depth) {
+    vec2 snc = uv * 2.0 - 1.0;
+    snc.y = -snc.y; // Flip Y to match OpenGL view space
+    vec4 clip  = vec4(snc, depth, 1.0);
+    vec4 vpos  = push.uInvProjection * clip;
+    return vpos.xyz / vpos.w;
+}
+
+vec3 ViewToScreen(vec3 vp) {
+    vec4 clip = push.uProjection * vec4(vp, 1.0);
+    vec2 ndc = clip.xy / clip.w;
+    ndc.y = -ndc.y;
+    return vec3(ndc * 0.5 + 0.5, clip.z / clip.w);
+}
+
+float FresnelSchlick(float cosTheta, float F0) {
+    return F0 + (1.0 - F0) * pow(max(1.0 - cosTheta, 0.0), 5.0);
+}
+
+vec3 ViewToWorldDir(vec3 v) {
+    // transpose(view) is not the world basis once the camera pitches (column 2
+    // diverges). A held opening shot then flips the reflected sky between the
+    // sun and the ground, and the glossy mesh flashes bright.
+    return normalize(inverse(mat3(push.uView)) * v);
+}
+
+vec3 SampleSky(vec3 viewReflect) {
+    vec3 ray = ViewToWorldDir(viewReflect);
+    vec3 skyColor;
+    if (push.uEnvironmentMode == 1) {
+        skyColor = push.uEnvironmentColor.rgb;
+    } else if (push.uEnvironmentMode == 2) {
+        vec3 sunDir = normalize(push.uSunDir.xyz);
+        if (ray.y < 0.0) {
+            vec3 horizonRay = normalize(vec3(ray.x, 0.02, ray.z));
+            vec3 horizonCol = atmSkyLuminance(uTransmittance, uMultiScatter, horizonRay, sunDir, 8);
+            skyColor = atmBelowHorizon(ray, horizonCol, push.uNightFactor);
+        } else {
+            skyColor = atmSkyLuminance(uTransmittance, uMultiScatter, ray, sunDir, 12);
+            if (sunDir.y > -0.02)
+                skyColor += atmSunDisc(ray, sunDir, push.uSunDiscIntensity);
+        }
+    } else {
+        skyColor = textureLod(uSkybox, ray, 0.0).rgb;
+    }
+    if (any(isnan(skyColor)) || any(isinf(skyColor)))
+        skyColor = vec3(0.0);
+    return clamp(skyColor, vec3(0.0), vec3(16.0));
+}
+
+// Minified object hits miss thin spec/text; keep the brightest nearby lit texel.
+vec3 FetchLitMax(ivec2 c) {
+    vec3 s = texelFetch(uMainColorMap, c, 0).rgb;
+    s = max(s, texelFetch(uMainColorMap, c + ivec2(1, 0), 0).rgb);
+    s = max(s, texelFetch(uMainColorMap, c + ivec2(-1, 0), 0).rgb);
+    s = max(s, texelFetch(uMainColorMap, c + ivec2(0, 1), 0).rgb);
+    s = max(s, texelFetch(uMainColorMap, c + ivec2(0, -1), 0).rgb);
+    return clamp(s, vec3(0.0), vec3(16.0));
+}
+
+void main() {
+    ivec2 coords = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size   = imageSize(uSsrOutput);
+    if (coords.x >= size.x || coords.y >= size.y) return;
+
+    vec2 uv = (vec2(coords) + 0.5) / vec2(size);
+
+    // Use texelFetch for exact discrete G-Buffer sampling
+    float roughness  = texelFetch(uAlbedoRoughMap, coords, 0).a;
+    float metallic   = clamp(texelFetch(uNormalMap, coords, 0).a, 0.0, 1.0);
+    float depth      = texelFetch(uDepthMap, coords, 0).r;
+
+    vec3 sceneColor  = texelFetch(uMainColorMap, coords, 0).rgb;
+
+    // Diffuse / fully rough: no mirror, no sky fallback.
+    float dielectricGloss = (1.0 - roughness) * (1.0 - roughness);
+    float envWeight = max(metallic, dielectricGloss);
+
+    // Skip background sky pixels (nothing to reflect from).
+    if (depth >= 0.9999 || envWeight < 0.02) {
+        if (push.uDebugMode == 1) { imageStore(uSsrOutput, coords, vec4(vec3(pow(depth, 50.0)), 1.0)); return; }
+        if (push.uDebugMode == 2) { imageStore(uSsrOutput, coords, vec4(0.0, 0.0, 0.0, 1.0)); return; }
+        if (push.uDebugMode == 3) { imageStore(uSsrOutput, coords, vec4(0.0, 0.0, 0.0, 1.0)); return; }
+        if (push.uDebugMode >= 4) { imageStore(uSsrOutput, coords, vec4(0.0, 0.0, 0.0, 1.0)); return; }
+        imageStore(uSsrOutput, coords, vec4(sceneColor, 1.0));
+        return;
+    }
+
+    vec3 viewPos    = GetViewPos(uv, depth);
+    vec3 viewNormal = normalize(texelFetch(uNormalMap, coords, 0).rgb * 2.0 - 1.0);
+    
+    if (push.uDebugMode == 1) {
+        // Mode 1: Visualize non-linear depth buffer directly
+        imageStore(uSsrOutput, coords, vec4(vec3(pow(depth, 50.0)), 1.0));
+        return;
+    }
+    if (push.uDebugMode == 2) {
+        // Mode 2: Visualize View Normal
+        imageStore(uSsrOutput, coords, vec4(viewNormal * 0.5 + 0.5, 1.0));
+        return;
+    }
+    if (push.uDebugMode == 3) {
+        // Mode 3: Visualize View Position (fract to make positional gradients clear)
+        imageStore(uSsrOutput, coords, vec4(fract(abs(viewPos) / 5.0), 1.0));
+        return;
+    }
+
+    vec3 viewDir    = normalize(viewPos);
+    vec3 reflectDir = normalize(reflect(viewDir, viewNormal));
+
+    if (push.uDebugMode == 4) {
+        // Mode 4: Visualize Reflection Direction
+        imageStore(uSsrOutput, coords, vec4(reflectDir * 0.5 + 0.5, 1.0));
+        return;
+    }
+
+    // AAA Self-Intersection Defense #1: Advance ray start by 5cm along reflectDir
+    // This completely clears normal map micro-bumps, roughness perturbations, and grazing floor depth undulations
+    vec3 vsRayStart   = viewPos + reflectDir * 0.05;
+    float maxDistance = 200.0;
+    vec3 vsRayEnd     = viewPos + reflectDir * maxDistance;
+
+    // Clip ray to near plane (z = -0.1 in OpenGL view space)
+    if (vsRayEnd.z > -0.1) {
+        float t = (-0.1 - vsRayStart.z) / reflectDir.z;
+        vsRayEnd = vsRayStart + reflectDir * t;
+    }
+
+    vec3 ssOrigin = ViewToScreen(vsRayStart);
+    vec3 ssEnd    = ViewToScreen(vsRayEnd);
+    vec3 ssDelta  = ssEnd - ssOrigin;
+
+    vec2 pixelDelta = ssDelta.xy * vec2(size);
+    float maxPixels = max(abs(pixelDelta.x), abs(pixelDelta.y));
+
+    // Stride of 2 pixels
+    float stride = 2.0; 
+    float stepCount = maxPixels / stride;
+    
+    vec3 ssStep = ssDelta / max(stepCount, 0.001);
+
+    vec3 ssPos = ssOrigin;
+    vec3 reflectionColor = vec3(0.0);
+    float hitAlpha = 0.0;
+    
+    int maxSteps = min(int(stepCount), push.uMaxSteps);
+    bool hit = false;
+    vec3 hitPos = vec3(0.0);
+    bool doMarch = envWeight >= 0.02;
+
+    for (int i = 0; i < maxSteps; i++) {
+        if (!doMarch)
+            break;
+        ssPos += ssStep;
+
+        if (ssPos.x < 0.0 || ssPos.x > 1.0 || ssPos.y < 0.0 || ssPos.y > 1.0 || ssPos.z < 0.0 || ssPos.z > 1.0) {
+            break;
+        }
+
+        // Step at least 2 strides away from origin to prevent self-intersection
+        if (i > 1) {
+            ivec2 fetchCoords = ivec2(ssPos.xy * vec2(size));
+            float sampledDepth = texelFetch(uDepthMap, fetchCoords, 0).r;
+            float zDiff = ssPos.z - sampledDepth;
+
+            // In Frostbite SSSR, any depth crossing (zDiff > 0.0) triggers a coarse thickness check!
+            if (zDiff > 0.0) {
+                vec3 actualViewPos = GetViewPos(ssPos.xy, sampledDepth);
+                vec3 rayViewPos    = GetViewPos(ssPos.xy, ssPos.z);
+                float coarseThickness = rayViewPos.z - actualViewPos.z;
+
+                // If coarseThickness is within the catch-all range (e.g. 0.5m), perform binary search!
+                if (coarseThickness <= 0.05 && coarseThickness >= -push.uThickness) {
+                    // Ping-Pong Binary Search Refinement (8 iterations)
+                    vec3 searchPos = ssPos;
+                    vec3 step = ssStep;
+                    
+                    for (int b = 0; b < 8; b++) {
+                        step *= 0.5;
+                        ivec2 bCoords = ivec2(searchPos.xy * vec2(size));
+                        float bDepth = texelFetch(uDepthMap, bCoords, 0).r;
+                        float bDiff = searchPos.z - bDepth;
+                        
+                        if (bDiff > 0.0) {
+                            searchPos -= step; // Still behind, go backwards
+                        } else {
+                            searchPos += step; // In front, go forwards
+                        }
+                    }
+                    
+                    ivec2 finalCoords = ivec2(searchPos.xy * vec2(size));
+                    float finalDepth = texelFetch(uDepthMap, finalCoords, 0).r;
+                    vec3 finalActualViewPos = GetViewPos(searchPos.xy, finalDepth);
+                    vec3 finalRayViewPos    = GetViewPos(searchPos.xy, searchPos.z);
+                    float viewThickness = finalRayViewPos.z - finalActualViewPos.z;
+                    
+                    // Final tight silhouette check (8cm)
+                    if (viewThickness <= 0.05 && viewThickness >= -0.08) {
+                        hit = true;
+                        hitPos = searchPos; // Save the refined position!
+                        break;              // We found a TRUE hit! Break out of the main march loop!
+                    }
+                    // Otherwise, binary search revealed this was a false silhouette hit! 
+                    // DO NOT BREAK! Let the outer loop continue marching from ssPos!
+                }
+            }
+        }
+    }
+
+    if (push.uDebugMode == 5) {
+        // Mode 5: Visualize Linear March Hit (Green) vs Miss (Red)
+        imageStore(uSsrOutput, coords, vec4(hit ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), 1.0));
+        return;
+    }
+
+    if (hit) {
+        vec3 searchPos = hitPos;
+        
+        ivec2 finalCoords = ivec2(searchPos.xy * vec2(size));
+        float finalDepth = texelFetch(uDepthMap, finalCoords, 0).r;
+        vec3 actualViewPos = GetViewPos(searchPos.xy, finalDepth);
+        vec3 rayViewPos    = GetViewPos(searchPos.xy, searchPos.z);
+        float viewThickness = rayViewPos.z - actualViewPos.z;
+        
+        // Thickness check after binary search against push.uThickness
+        if (viewThickness <= 0.05 && viewThickness >= -0.08) {
+            reflectionColor = FetchLitMax(finalCoords);
+
+            vec2  dCoords    = smoothstep(0.2, 0.6, abs(vec2(0.5) - searchPos.xy));
+            float screenFade = clamp(1.0 - (dCoords.x + dCoords.y), 0.0, 1.0);
+            
+            vec3 hitViewPos  = GetViewPos(searchPos.xy, searchPos.z);
+            float distFade   = 1.0 - clamp(length(hitViewPos - viewPos) / 40.0, 0.0, 1.0);
+            
+            float fresnel    = FresnelSchlick(dot(-viewDir, viewNormal), 0.04);
+            float scattering = mix(1.0, 0.4, roughness);
+
+            hitAlpha = screenFade * distFade * max(metallic, fresnel) * scattering;
+
+            // AAA Self-Intersection Defense #2: Reject hits within 10 pixels of the origin to eliminate grazing floor noise
+            float ssPixelDist = length((searchPos.xy - uv) * vec2(size));
+            if (ssPixelDist < 10.0) {
+                hitAlpha = 0.0;
+            }
+        }
+
+        if (push.uDebugMode == 6) {
+            // Mode 6: Visualize Binary Search Hit Coordinates (UV + Depth)
+            imageStore(uSsrOutput, coords, vec4(searchPos.xy, searchPos.z, 1.0));
+            return;
+        }
+        if (push.uDebugMode == 7) {
+            // Mode 7: Visualize Thickness (Green if within threshold, Red if too thick, Blue if negative/behind)
+            if (viewThickness <= 0.05 && viewThickness >= -0.08) {
+                imageStore(uSsrOutput, coords, vec4(0.0, 1.0, 0.0, 1.0)); // Green = Valid
+            } else if (viewThickness > 0.05) {
+                imageStore(uSsrOutput, coords, vec4(1.0, 0.0, 0.0, 1.0)); // Red = Too thick
+            } else {
+                imageStore(uSsrOutput, coords, vec4(0.0, 0.0, 1.0, 1.0)); // Blue = Negative/Behind
+            }
+            return;
+        }
+        if (push.uDebugMode == 8) {
+            // Mode 8: Visualize Hit Alpha / Fade
+            imageStore(uSsrOutput, coords, vec4(vec3(hitAlpha), 1.0));
+            return;
+        }
+    }
+
+    if (push.uDebugMode == 6 || push.uDebugMode == 7 || push.uDebugMode == 8) {
+        // If it missed, output black for Modes 6, 7, 8
+        imageStore(uSsrOutput, coords, vec4(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
+
+    // Sky only on a true miss, and only if this surface can actually reflect.
+    if (hitAlpha < 0.001 && envWeight >= 0.02) {
+        reflectionColor = SampleSky(reflectDir);
+        float spec = max(metallic, FresnelSchlick(dot(-viewDir, viewNormal), 0.04));
+        hitAlpha = spec * envWeight;
+    }
+
+    vec3 finalColor = mix(sceneColor, reflectionColor, clamp(hitAlpha * push.uIntensity, 0.0, 1.0));
+    imageStore(uSsrOutput, coords, vec4(finalColor, 1.0));
+}

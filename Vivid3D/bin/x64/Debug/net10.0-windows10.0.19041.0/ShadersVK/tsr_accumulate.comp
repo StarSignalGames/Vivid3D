@@ -1,0 +1,100 @@
+#version 460
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout (binding = 0) uniform sampler2D uCurrentColor;
+layout (binding = 1) uniform sampler2D uVelocityMap;
+layout (binding = 2) uniform sampler2D uDepthMap;
+layout (binding = 3) uniform sampler2D uHistoryMap;
+
+layout (rgba8, binding = 4) uniform image2D uOutputImage;
+
+layout(push_constant) uniform TSRConstants {
+    vec2 uRenderSize;
+    vec2 uDisplaySize;
+    vec2 uJitterOffset;
+    float uTemporalWeight;
+    float padding;
+} push;
+
+void main() {
+    ivec2 dtid = ivec2(gl_GlobalInvocationID.xy);
+    if (dtid.x >= push.uDisplaySize.x || dtid.y >= push.uDisplaySize.y) return;
+
+    vec2 uv = (vec2(dtid) + 0.5) / push.uDisplaySize;
+    vec2 currentUv = uv - push.uJitterOffset;
+    vec2 texelSize = 1.0 / push.uRenderSize;
+    bool upscaling = any(lessThan(push.uRenderSize, push.uDisplaySize));
+
+    float curDepth = textureLod(uDepthMap, currentUv, 0.0).r;
+    // Sky / clear: linear depth is 0 or huge. Do not accumulate history across that boundary.
+    bool skyPixel = curDepth <= 1e-4;
+
+    vec2 velocity = textureLod(uVelocityMap, currentUv, 0.0).rg;
+    float velPx = length(velocity * push.uDisplaySize);
+    if (velPx < 0.35)
+        velocity = vec2(0.0);
+
+    vec2 historyUV = uv - velocity;
+
+    vec3 currentColor = textureLod(uCurrentColor, currentUv, 0.0).rgb;
+
+    // RGB neighbourhood for clamping. YCoCg variance clip at terrain/sky silhouettes
+    // drives chroma to zero and shows up as flickering black wedges (see horizon marks).
+    vec3 rgbMin = vec3( 9999.0);
+    vec3 rgbMax = vec3(-9999.0);
+    float depthEdge = 0.0;
+
+    for (int x = -1; x <= 1; ++x) {
+        for (int y = -1; y <= 1; ++y) {
+            vec2 nuv = currentUv + vec2(x, y) * texelSize;
+            vec3 nrgb = textureLod(uCurrentColor, nuv, 0.0).rgb;
+            rgbMin = min(rgbMin, nrgb);
+            rgbMax = max(rgbMax, nrgb);
+            float nd = textureLod(uDepthMap, nuv, 0.0).r;
+            if (curDepth > 1e-4 && nd > 1e-4)
+                depthEdge = max(depthEdge, abs(curDepth - nd) / max(curDepth, 0.01));
+        }
+    }
+
+    float weight = push.uTemporalWeight;
+    bool stationary = velPx < 0.35;
+
+    if (historyUV.x < 0.0 || historyUV.x > 1.0 || historyUV.y < 0.0 || historyUV.y > 1.0) {
+        weight = 0.0;
+    } else if (!skyPixel) {
+        // Reprojection validity: reject history when another surface now occupies the
+        // reprojected texel (classic TAA disocclusion test).
+        float histDepth = textureLod(uDepthMap, historyUV, 0.0).r;
+        if (histDepth <= 1e-4 || abs(curDepth - histDepth) / max(curDepth, 0.01) > 0.05)
+            weight = 0.0;
+    }
+
+    // Depth discontinuities (terrain crest vs sky): never trust temporal history.
+    if (depthEdge > 0.04)
+        weight = 0.0;
+    else if (depthEdge > 0.015)
+        weight *= 0.25;
+
+    vec3 historyColor = (weight > 0.0)
+        ? textureLod(uHistoryMap, historyUV, 0.0).rgb
+        : currentColor;
+
+    // Luma-only reject for actual motion / disocclusion, not chroma (avoids black halos).
+    if (weight > 0.0 && !stationary) {
+        float curLuma = dot(currentColor, vec3(0.25, 0.5, 0.25));
+        float histLuma = dot(historyColor, vec3(0.25, 0.5, 0.25));
+        if (abs(curLuma - histLuma) > 0.18)
+            weight = 0.0;
+    }
+
+    historyColor = clamp(historyColor, rgbMin, rgbMax);
+
+    // Parked + upscaling: converge quickly but only where depth tests passed above.
+    if (stationary && upscaling && weight > 0.0)
+        weight = max(weight, 0.90);
+
+    vec3 finalRGB = mix(currentColor, historyColor, weight);
+    finalRGB = clamp(finalRGB, 0.0, 1.0);
+
+    imageStore(uOutputImage, dtid, vec4(finalRGB, 1.0));
+}

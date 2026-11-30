@@ -1,0 +1,36 @@
+#version 460
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uEquirectangularMap;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2DArray oCubemap;
+
+const float PI = 3.14159265359;
+
+vec3 get_cube_direction(vec2 uv, int face) {
+    vec2 tex = uv * 2.0 - 1.0;
+    vec3 dir;
+    if (face == 0) dir = vec3( 1.0, -tex.y, -tex.x); // +X
+    if (face == 1) dir = vec3(-1.0, -tex.y,  tex.x); // -X
+    if (face == 2) dir = vec3( tex.x,  1.0,  tex.y); // +Y
+    if (face == 3) dir = vec3( tex.x, -1.0, -tex.y); // -Y
+    if (face == 4) dir = vec3( tex.x, -tex.y,  1.0); // +Z
+    if (face == 5) dir = vec3(-tex.x, -tex.y, -1.0); // -Z
+    return normalize(dir);
+}
+
+void main() {
+    ivec3 coords = ivec3(gl_GlobalInvocationID.xyz);
+    ivec2 size = imageSize(oCubemap).xy;
+    
+    if (coords.x >= size.x || coords.y >= size.y) return;
+    
+    vec2 uv = vec2(coords.xy) / vec2(size);
+    vec3 v = get_cube_direction(uv, coords.z);
+    
+    float phi = atan(v.z, v.x);
+    float theta = acos(v.y);
+    vec2 equiUV = vec2((phi + PI) / (2.0 * PI), theta / PI);
+    
+    vec3 color = texture(uEquirectangularMap, equiUV).rgb;
+    imageStore(oCubemap, coords, vec4(color, 1.0));
+}

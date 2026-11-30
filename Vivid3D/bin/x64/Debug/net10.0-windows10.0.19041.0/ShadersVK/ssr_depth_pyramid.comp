@@ -1,0 +1,25 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 0) uniform sampler2D uInputDepth;
+layout(binding = 1, r32f) uniform writeonly image2D uOutputDepth;
+
+layout(push_constant) uniform Constants {
+    vec2 uInputSize;
+} push;
+
+void main() {
+    ivec2 coords = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uOutputDepth);
+    if (coords.x >= size.x || coords.y >= size.y) return;
+
+    vec2 basePos = vec2(coords.x * 2, coords.y * 2);
+
+    float d1 = texture(uInputDepth, (basePos + vec2(0.5, 0.5)) / push.uInputSize).r;
+    float d2 = texture(uInputDepth, (basePos + vec2(1.5, 0.5)) / push.uInputSize).r;
+    float d3 = texture(uInputDepth, (basePos + vec2(0.5, 1.5)) / push.uInputSize).r;
+    float d4 = texture(uInputDepth, (basePos + vec2(1.5, 1.5)) / push.uInputSize).r;
+    
+    float outDepth = min(min(d1, d2), min(d3, d4));
+    imageStore(uOutputDepth, coords, vec4(outDepth, 0.0, 0.0, 0.0));
+}

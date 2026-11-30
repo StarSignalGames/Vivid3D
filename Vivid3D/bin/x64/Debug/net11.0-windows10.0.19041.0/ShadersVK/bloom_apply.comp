@@ -1,0 +1,52 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform image2D uSceneColor;
+layout(set = 0, binding = 1, rgba16f) uniform readonly image2D uBloomImage;
+
+layout(push_constant) uniform Push {
+    vec2 uSceneSize;
+    float uIntensity;
+    float uDebugSolidGreen;
+    float uDebugShowBloomOnly;
+} push;
+
+vec3 sampleBloomBilinear(ivec2 scenePx)
+{
+    ivec2 bloomSize = imageSize(uBloomImage);
+    vec2 uv = (vec2(scenePx) + 0.5) / push.uSceneSize;
+    vec2 bc = uv * vec2(bloomSize) - 0.5;
+    ivec2 i0 = clamp(ivec2(floor(bc)), ivec2(0), bloomSize - ivec2(1));
+    ivec2 i1 = clamp(i0 + ivec2(1), ivec2(0), bloomSize - ivec2(1));
+    vec2 f = fract(bc);
+    vec3 c00 = imageLoad(uBloomImage, i0).rgb;
+    vec3 c10 = imageLoad(uBloomImage, ivec2(i1.x, i0.y)).rgb;
+    vec3 c01 = imageLoad(uBloomImage, ivec2(i0.x, i1.y)).rgb;
+    vec3 c11 = imageLoad(uBloomImage, i1).rgb;
+    vec3 cx0 = mix(c00, c10, f.x);
+    vec3 cx1 = mix(c01, c11, f.x);
+    return mix(cx0, cx1, f.y);
+}
+
+void main()
+{
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= int(push.uSceneSize.x) || px.y >= int(push.uSceneSize.y))
+        return;
+
+    if (push.uDebugSolidGreen > 0.5) {
+        imageStore(uSceneColor, px, vec4(0.0, 1.0, 0.0, 1.0));
+        return;
+    }
+
+    vec3 bloom = sampleBloomBilinear(px);
+
+    if (push.uDebugShowBloomOnly > 0.5) {
+        imageStore(uSceneColor, px, vec4(bloom * push.uIntensity, 1.0));
+        return;
+    }
+
+    vec3 scene = imageLoad(uSceneColor, px).rgb;
+    imageStore(uSceneColor, px, vec4(scene + bloom * push.uIntensity, 1.0));
+}

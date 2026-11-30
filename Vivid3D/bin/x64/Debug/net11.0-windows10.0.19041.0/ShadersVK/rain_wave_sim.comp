@@ -1,0 +1,78 @@
+#version 460
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(set = 0, binding = 0, rg16f) uniform readonly image2D uPrev;
+layout(set = 0, binding = 1, rg16f) uniform writeonly image2D uNext;
+layout(set = 0, binding = 2, r16f) uniform readonly image2D uPuddle;
+
+layout(push_constant) uniform PC
+{
+    vec4 uDtIntensity; // x dt, y intensity, z time, w map resolution
+    vec4 uScroll;      // xy = previous-field texel shift (world-locked ripples)
+} pc;
+
+float Hash(vec2 p)
+{
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+void main()
+{
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    int dim = int(pc.uDtIntensity.w);
+    if (p.x >= dim || p.y >= dim)
+        return;
+
+    // Keep ripples stuck to the world when the camera map snaps.
+    ivec2 src = ivec2(round(vec2(p) - pc.uScroll.xy));
+    bool srcIn = src.x >= 0 && src.y >= 0 && src.x < dim && src.y < dim;
+
+    vec2 prev = srcIn ? imageLoad(uPrev, src).rg : vec2(0.0);
+    float h = prev.r;
+    float hp = prev.g;
+
+    // Recover from a previous blow-up (NaN / huge values) without a separate clear pass.
+    if (h != h || hp != hp || abs(h) > 1.0 || abs(hp) > 1.0)
+    {
+        imageStore(uNext, p, vec4(0.0));
+        return;
+    }
+
+    ivec2 puddleSize = imageSize(uPuddle);
+    ivec2 puddleP = ivec2((vec2(p) + 0.5) / float(dim) * vec2(puddleSize));
+    puddleP = clamp(puddleP, ivec2(0), puddleSize - 1);
+    float mask = imageLoad(uPuddle, puddleP).r;
+
+    ivec2 n0 = src + ivec2(1, 0);
+    ivec2 n1 = src + ivec2(-1, 0);
+    ivec2 n2 = src + ivec2(0, 1);
+    ivec2 n3 = src + ivec2(0, -1);
+    float h0 = (n0.x >= 0 && n0.y >= 0 && n0.x < dim && n0.y < dim) ? imageLoad(uPrev, n0).r : h;
+    float h1 = (n1.x >= 0 && n1.y >= 0 && n1.x < dim && n1.y < dim) ? imageLoad(uPrev, n1).r : h;
+    float h2 = (n2.x >= 0 && n2.y >= 0 && n2.x < dim && n2.y < dim) ? imageLoad(uPrev, n2).r : h;
+    float h3 = (n3.x >= 0 && n3.y >= 0 && n3.x < dim && n3.y < dim) ? imageLoad(uPrev, n3).r : h;
+    float lap = h0 + h1 + h2 + h3 - 4.0 * h;
+
+    // 2D CFL needs c*dt <= ~0.707. A hard rail (zero the cell at ±0.12) punched
+    // holes through expanding rings — dark tiles and broken white discs.
+    float dt = clamp(pc.uDtIntensity.x, 0.0, 0.016);
+    float speed = 8.0;
+    float edge = min(min(float(p.x), float(p.y)), min(float(dim - 1 - p.x), float(dim - 1 - p.y)));
+    float border = smoothstep(0.0, 8.0, edge);
+    float damp = mix(0.82, 0.992, border);
+    float hn = (2.0 * h - hp + speed * speed * dt * dt * lap) * damp;
+
+    float intensity = clamp(pc.uDtIntensity.y, 0.0, 1.0);
+    float t = pc.uDtIntensity.z;
+    float drops = intensity * 18.0;
+    float rnd = Hash(vec2(p) * 0.37 + vec2(floor(t * drops)));
+    if (mask > 0.12 && border > 0.2 && rnd > 1.0 - (0.010 + intensity * 0.022))
+        hn -= (0.045 + Hash(vec2(p) + t) * 0.04) * border;
+
+    hn *= mix(0.0, 1.0, mask);
+    // Soft limiter keeps the ring continuous instead of zeroing the crest.
+    hn = tanh(hn * 10.0) * 0.09;
+    float hist = tanh(h * 10.0) * 0.09;
+
+    imageStore(uNext, p, vec4(hn, hist, 0.0, 0.0));
+}

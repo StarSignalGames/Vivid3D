@@ -1,0 +1,35 @@
+#version 450
+
+// Half-res bright-pass extract for cinematic BloomPostProcess (matches GL pp_bloom_threshold).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSrc;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D uDst;
+
+layout(push_constant) uniform Push {
+    ivec2 uDstSize;
+    vec2 uSrcTexel;   // 1 / full-res size
+    float uThreshold;
+    float uPad0;
+} push;
+
+void main()
+{
+    ivec2 dstPx = ivec2(gl_GlobalInvocationID.xy);
+    if (dstPx.x >= push.uDstSize.x || dstPx.y >= push.uDstSize.y)
+        return;
+
+    // 2x2 box downsample from full-res, then luma threshold.
+    vec2 uv = (vec2(dstPx) * 2.0 + 1.0) * push.uSrcTexel;
+    vec3 c = texture(uSrc, uv).rgb;
+    c += texture(uSrc, uv + vec2(push.uSrcTexel.x, 0.0)).rgb;
+    c += texture(uSrc, uv + vec2(0.0, push.uSrcTexel.y)).rgb;
+    c += texture(uSrc, uv + push.uSrcTexel).rgb;
+    c *= 0.25;
+
+    float brightness = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float knee = 0.05;
+    float amount = smoothstep(push.uThreshold - knee, push.uThreshold + knee, brightness);
+    imageStore(uDst, dstPx, vec4(c * amount, 1.0));
+}

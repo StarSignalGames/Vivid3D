@@ -1,0 +1,44 @@
+#version 450
+
+// Jimenez / LearnOpenGL physically-based bloom upsample:
+// 9-tap tent filter of lower mip, additively combined with current mip.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uLow;
+layout(set = 0, binding = 1) uniform sampler2D uHigh;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D uDst;
+
+layout(push_constant) uniform Push {
+    ivec2 uDstSize;
+    vec2 uLowTexel;
+    float uScatter; // filter radius in low-res texels (1 = textbook)
+    float uPad0;
+} push;
+
+void main()
+{
+    ivec2 dstPx = ivec2(gl_GlobalInvocationID.xy);
+    if (dstPx.x >= push.uDstSize.x || dstPx.y >= push.uDstSize.y)
+        return;
+
+    vec2 uv = (vec2(dstPx) + 0.5) / vec2(push.uDstSize);
+    vec2 t = push.uLowTexel * max(push.uScatter, 0.5);
+
+    // 3x3 tent (weights 1-2-1 / 2-4-2 / 1-2-1) / 16
+    vec3 bloom =
+          texture(uLow, uv + vec2(-1.0, -1.0) * t).rgb
+        + texture(uLow, uv + vec2( 1.0, -1.0) * t).rgb
+        + texture(uLow, uv + vec2(-1.0,  1.0) * t).rgb
+        + texture(uLow, uv + vec2( 1.0,  1.0) * t).rgb;
+    bloom *= 1.0 / 16.0;
+    bloom +=
+         (texture(uLow, uv + vec2( 0.0, -1.0) * t).rgb
+        + texture(uLow, uv + vec2(-1.0,  0.0) * t).rgb
+        + texture(uLow, uv + vec2( 1.0,  0.0) * t).rgb
+        + texture(uLow, uv + vec2( 0.0,  1.0) * t).rgb) * (2.0 / 16.0);
+    bloom += texture(uLow, uv).rgb * (4.0 / 16.0);
+
+    vec3 current = texture(uHigh, uv).rgb;
+    imageStore(uDst, dstPx, vec4(current + bloom, 1.0));
+}

@@ -1,0 +1,85 @@
+#version 460
+layout(local_size_x = 16, local_size_y = 16) in;
+
+// Distance rain haze only. Ground impacts live in rain_puddle.comp
+// (Lagarde wetness + world-space raindrop refraction on the surface).
+
+layout(set = 0, binding = 0) uniform sampler2D uColor;
+layout(set = 0, binding = 1) uniform sampler2D uDepth;
+layout(set = 0, binding = 2) uniform sampler2D uHeight;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D uOut;
+layout(set = 0, binding = 4) uniform sampler2D uSplash;
+
+layout(push_constant) uniform PC
+{
+    mat4 uInvViewProj;
+    vec4 uOriginSize;    // xy origin XZ, z worldSize, w indoor (unused for shelter; see LightHaze.w)
+    vec4 uCamPos;        // xyz cam, w intensity
+    vec4 uRainDirTime;
+    vec4 uLightHaze;     // xyz light dir, w CPU shelter (1 = under roof)
+} pc;
+
+vec3 ReconstructWorld(vec2 uv, float depth)
+{
+    vec2 ndc = uv * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+    vec4 world4 = pc.uInvViewProj * vec4(ndc, depth, 1.0);
+    return world4.xyz / max(abs(world4.w), 1e-8);
+}
+
+void main()
+{
+    ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uOut);
+    if (pix.x >= size.x || pix.y >= size.y)
+        return;
+
+    vec2 uv = (vec2(pix) + 0.5) / vec2(size);
+    vec3 color = textureLod(uColor, uv, 0.0).rgb;
+    float rawDepth = textureLod(uDepth, uv, 0.0).r;
+    float intensity = clamp(pc.uCamPos.w, 0.0, 1.0);
+
+    // Under a roof the 220 m sky path became a fog wall. Shelter is decided on the CPU
+    // (raycast) once per frame — sampling the rain height map here raced overlapped clears.
+    if (intensity < 0.02 || pc.uLightHaze.w > 0.5)
+    {
+        imageStore(uOut, pix, vec4(color, 1.0));
+        return;
+    }
+
+    vec3 world = ReconstructWorld(uv, rawDepth);
+    vec3 cam = pc.uCamPos.xyz;
+    vec3 view = world - cam;
+    float dist = length(view);
+    bool sky = rawDepth >= 0.9999;
+    vec3 viewDir = dist > 1e-4 ? (view / dist) : vec3(0.0, 0.0, 1.0);
+    if (sky)
+    {
+        dist = 220.0;
+        viewDir = normalize(view);
+    }
+    dist = min(dist, 260.0);
+
+    float lookUp = pow(clamp(viewDir.y, 0.0, 1.0), 0.85);
+    float heightM = sky ? mix(6.0, 70.0, lookUp) : max(0.0, world.y - cam.y);
+    float heightAtten = exp(-heightM * 0.028) * mix(1.0, 0.22, lookUp);
+
+    float sigma = 0.008 + intensity * 0.018;
+    float optical = sigma * dist * heightAtten;
+    float haze = 1.0 - exp(-optical);
+    haze = clamp(haze, 0.0, 0.78);
+
+    vec3 L = pc.uLightHaze.xyz;
+    float Llen = length(L);
+    if (Llen > 1e-5)
+        L *= inversesqrt(Llen);
+    else
+        L = vec3(0.22, 0.88, 0.35);
+    float sun = pow(clamp(dot(viewDir, L), 0.0, 1.0), 6.0);
+
+    vec3 hazeCol = mix(vec3(0.55, 0.62, 0.70), vec3(0.78, 0.82, 0.80), sun * 0.55);
+    float amount = haze * mix(0.42, 0.72, intensity);
+    color = mix(color, hazeCol, amount);
+
+    imageStore(uOut, pix, vec4(color, 1.0));
+}

@@ -1,0 +1,36 @@
+#version 450
+
+struct VSMPage {
+    uint physical;
+    uint state;
+    int worldX;
+    int worldY;
+};
+
+layout(std430, set = 0, binding = 0) buffer Pages { VSMPage pages[]; };
+layout(std430, set = 0, binding = 1) readonly buffer StaticPages { uint staticPages[]; };
+layout(std430, set = 0, binding = 2) readonly buffer DynamicPages { uint dynamicPages[]; };
+layout(std430, set = 0, binding = 3) readonly buffer Counters {
+    uint staticPageCount;
+    uint dynamicPageCount;
+    uint staticCmdCount;
+    uint dynamicCmdCount;
+    uint overlapCount[256];
+    uint drawnCount[256];
+};
+
+layout(local_size_x = 256) in;
+
+void main() {
+    uint i = gl_LocalInvocationID.x;
+    // Ready only when a draw was recorded. overlapCount alone marked margin-only
+    // pages ready while every fragment discarded outside the tile — lit holes.
+    if (i < staticPageCount) {
+        uint pageIndex = staticPages[i];
+        pages[pageIndex].state = drawnCount[pageIndex] > 0u ? 1u : 2u;
+    }
+    if (i < dynamicPageCount) {
+        uint pageIndex = dynamicPages[i];
+        pages[pageIndex].state = drawnCount[pageIndex] > 0u ? 1u : 2u;
+    }
+}

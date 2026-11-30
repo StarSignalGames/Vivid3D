@@ -1,0 +1,69 @@
+﻿#version 450
+layout(local_size_x = 256) in;
+layout(std430, binding = 0) buffer CloudOut { uint outPix[]; };
+layout(push_constant) uniform Params { uint W; uint H; uint seed; uint pad; } pc;
+
+const float PI = 3.14159265359;
+
+uint hash3(uvec3 p, uint s) {
+    uint h = p.x * 0x8da6b343u ^ p.y * 0xd8163841u ^ p.z * 0xcb1ab31fu ^ s * 0x9e3779b9u;
+    h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
+    return h;
+}
+float rnd(ivec3 i, uint s) { return float(hash3(uvec3(i + 4096), s) & 0xffffffu) / 16777215.0; }
+
+float vnoise(vec3 p, uint s) {
+    ivec3 i = ivec3(floor(p));
+    vec3 f = fract(p);
+    vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float n000 = rnd(i + ivec3(0,0,0), s), n100 = rnd(i + ivec3(1,0,0), s);
+    float n010 = rnd(i + ivec3(0,1,0), s), n110 = rnd(i + ivec3(1,1,0), s);
+    float n001 = rnd(i + ivec3(0,0,1), s), n101 = rnd(i + ivec3(1,0,1), s);
+    float n011 = rnd(i + ivec3(0,1,1), s), n111 = rnd(i + ivec3(1,1,1), s);
+    return mix(mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
+               mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y), u.z);
+}
+
+float fbm(vec3 p, int oct, uint s) {
+    float a = 0.5, sum = 0.0, norm = 0.0;
+    for (int i = 0; i < oct; i++) {
+        sum += a * vnoise(p, s + uint(i) * 101u);
+        norm += a;
+        p = p * 2.03 + vec3(17.1, 9.2, 5.7);
+        a *= 0.5;
+    }
+    return sum / norm;
+}
+
+// Cloud density (0..1) at a unit direction.
+float density(vec3 d, uint s) {
+    vec3 o = vec3(float(s & 255u), float((s >> 8) & 255u), float((s >> 16) & 255u)) * 0.37;
+    // domain warp: swirls the large shapes so they do not read as plain noise
+    vec3 w = vec3(fbm(d * 2.0 + o, 3, s), fbm(d * 2.0 + o + 31.7, 3, s + 7u), fbm(d * 2.0 + o + 63.3, 3, s + 13u)) - 0.5;
+    vec3 p = d * 2.6 + o + w * 1.6;
+    float big = fbm(p, 5, s + 3u);
+    float detail = fbm(p * 4.0 + 11.0, 4, s + 5u);
+    float v = big * 0.72 + detail * 0.28;
+    // cloud belts: a little more cover near the equator and mid latitudes
+    float belt = 0.5 + 0.5 * cos(d.y * 7.0);
+    v += (belt - 0.5) * 0.10;
+    // fbm clusters around 0.5: stretch it so the cover control in the material has room to work
+    return clamp((v - 0.5) * 1.75 + 0.5, 0.0, 1.0);
+}
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= pc.W * pc.H) return;
+    uint x = idx % pc.W;
+    uint y = idx / pc.W;
+    float lon = (float(x) + 0.5) / float(pc.W) * 2.0 * PI;
+    float lat = ((float(y) + 0.5) / float(pc.H) - 0.5) * PI;
+    vec3 d = vec3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon));
+
+    float dn = density(d, pc.seed);
+    // self shading: thicker cloud is a little darker at its core, thin edges catch the light
+    float shade = mix(1.0, 0.72, smoothstep(0.45, 1.0, dn));
+    uint a = uint(clamp(dn, 0.0, 1.0) * 255.0 + 0.5);
+    uint c = uint(clamp(shade, 0.0, 1.0) * 255.0 + 0.5);
+    outPix[idx] = c | (c << 8) | (c << 16) | (a << 24);
+}

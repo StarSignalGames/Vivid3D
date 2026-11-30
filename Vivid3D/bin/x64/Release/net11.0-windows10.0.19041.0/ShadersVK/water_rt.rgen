@@ -1,0 +1,384 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_ray_tracing : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_nonuniform_qualifier : require
+
+layout(binding = 0, set = 0) uniform accelerationStructureEXT topLevelAS;
+// Reflect / refract targets — rebound for the water RT pass.
+layout(binding = 1, set = 0, rgba16f) uniform image2D reflectImage;
+layout(binding = 5, set = 0, rgba16f) uniform image2D refractImage;
+// Scene linear depth (abs view Z) for occlusion against non-water geo + SSR march.
+layout(binding = 2, set = 0) uniform sampler2D sceneLinearDepth;
+// Pre-water scene HDR (HybridHdr / RenderColor) for hybrid SSR — Far Cry / AMD HSR style.
+layout(binding = 8, set = 0, rgba16f) uniform image2D sceneColorImage;
+layout(binding = 12, set = 0) uniform samplerCube uEnvMap;
+
+layout(set = 1, binding = 0) uniform sampler2D textures[];
+
+#include "rt_push.glsl"
+
+struct HitPayload {
+    vec3 color;
+    float hitT;
+    vec3 normal;
+    float roughness;
+    vec3 albedo;
+    vec3 attenuation;
+    int depth;
+    int stop;
+    vec3 nextOrigin;
+    vec3 nextDir;
+    int lastParticleIdx;
+};
+
+layout(location = 0) rayPayloadEXT HitPayload payload;
+
+bool HasUsableNormalMap(vec3 nm)
+{
+    if (dot(nm, nm) < 0.05)
+        return false;
+    vec3 flatN = nm - vec3(0.5, 0.5, 1.0);
+    return dot(flatN, flatN) > 0.002;
+}
+
+vec3 BlendRnm(vec3 n1, vec3 n2)
+{
+    n1.z += 1.0;
+    n2.xy *= -1.0;
+    return n1 * dot(n1, n2) / max(n1.z, 1e-4) - n2;
+}
+
+vec3 SampleEnv(vec3 dir, float lod)
+{
+    lod = clamp(lod, 0.0, 8.0);
+    if ((push.enableSkyboxReflections & 1) != 0)
+        return textureLod(uEnvMap, dir, lod).rgb;
+    if (push.envIntensity > 0.0)
+        return textureLod(uEnvMap, dir, lod).rgb * push.envIntensity;
+    return vec3(0.0);
+}
+
+// Planar water uses Lambert without /PI, so the same lights read ~π brighter than
+// energy-conserving RT chit. Scale hit radiance so RT water matches planar brightness.
+const float kPlanarMatchGain = 3.14159265;
+
+vec3 SoftClampHdr(vec3 c)
+{
+    // Soft knee kills cyan/white fireflies without crushing mid-tones.
+    float luma = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+    float soft = luma / (1.0 + luma * 0.08);
+    return c * (soft / luma);
+}
+
+vec3 FetchSceneColor(ivec2 c)
+{
+    ivec2 sz = imageSize(sceneColorImage);
+    c = clamp(c, ivec2(0), sz - ivec2(1));
+    vec3 s = imageLoad(sceneColorImage, c).rgb;
+    s = max(s, imageLoad(sceneColorImage, clamp(c + ivec2(1, 0), ivec2(0), sz - 1)).rgb);
+    s = max(s, imageLoad(sceneColorImage, clamp(c + ivec2(-1, 0), ivec2(0), sz - 1)).rgb);
+    s = max(s, imageLoad(sceneColorImage, clamp(c + ivec2(0, 1), ivec2(0), sz - 1)).rgb);
+    s = max(s, imageLoad(sceneColorImage, clamp(c + ivec2(0, -1), ivec2(0), sz - 1)).rgb);
+    return SoftClampHdr(clamp(s, vec3(0.0), vec3(32.0)));
+}
+
+// World → screen UV matching the raygen NDC convention (d.y = 1 - uv.y*2).
+vec3 WorldToScreen(vec3 worldPos, mat4 viewMat, mat4 projMat)
+{
+    vec4 viewH = viewMat * vec4(worldPos, 1.0);
+    vec4 clip = projMat * viewH;
+    float invW = 1.0 / max(abs(clip.w), 1e-6);
+    vec2 ndc = clip.xy * invW;
+    vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    return vec3(uv, clip.z * invW);
+}
+
+// Hybrid SSR result: 0 = need TraceRay, 1 = solid SSR hit, 2 = sky / open miss (raster or env — no TraceRay).
+// Massive water sheets mostly reflect sky; those used to fall through to TraceRay as "misses".
+int TryWaterSsr(
+    vec3 worldOrigin,
+    vec3 worldReflect,
+    vec3 camPos,
+    vec3 camForward,
+    mat4 viewMat,
+    mat4 projMat,
+    float smoothAmt,
+    out vec3 outColor,
+    out float confidence)
+{
+    outColor = vec3(0.0);
+    confidence = 0.0;
+    if ((push.enableReflections & 1) == 0)
+        return 0;
+
+    ivec2 colorSize = imageSize(sceneColorImage);
+    if (colorSize.x < 2 || colorSize.y < 2)
+        return 0;
+
+    // Skip self / micro-ripple self-hits.
+    vec3 rayOrigin = worldOrigin + worldReflect * 0.08;
+    float maxDist = clamp(push.maxRayDistance, 1.0, 120.0);
+    const int kMaxSteps = 48;
+    const float kThickness = 0.45;
+    const float kSkyDepth = 9000.0;
+    const float kStride = maxDist / float(kMaxSteps);
+
+    vec3 prevScreen = WorldToScreen(rayOrigin, viewMat, projMat);
+    bool sawOpaque = false;
+    bool nearMiss = false;
+    bool sawSky = false;
+    vec2 lastSkyUv = prevScreen.xy;
+    bool haveSkyUv = false;
+
+    for (int i = 1; i <= kMaxSteps; i++)
+    {
+        float t = float(i) * kStride;
+        vec3 worldPos = rayOrigin + worldReflect * t;
+        vec3 screen = WorldToScreen(worldPos, viewMat, projMat);
+
+        if (screen.x < 0.0 || screen.x > 1.0 || screen.y < 0.0 || screen.y > 1.0)
+        {
+            // Left the framebuffer. Pure sky/open → raster/env. Opaque near-miss → TraceRay
+            // (off-screen buildings). Never TraceRay just to sample the sky miss shader.
+            if (!sawOpaque && !nearMiss)
+            {
+                float envLod = mix(0.5, 2.5, clamp(smoothAmt, 0.0, 1.0));
+                if (haveSkyUv)
+                    outColor = FetchSceneColor(ivec2(lastSkyUv * vec2(colorSize)));
+                else
+                    outColor = SoftClampHdr(SampleEnv(worldReflect, envLod));
+                confidence = 1.0;
+                return 2;
+            }
+            break;
+        }
+
+        float rayEyeZ = abs(dot(worldPos - camPos, camForward));
+        float sceneEyeZ = textureLod(sceneLinearDepth, screen.xy, 0.0).r;
+
+        // Cleared / sky depth in the raster G-buffer — remember for raster sky sample.
+        if (sceneEyeZ < 0.02 || sceneEyeZ >= kSkyDepth)
+        {
+            sawSky = true;
+            lastSkyUv = screen.xy;
+            haveSkyUv = true;
+            prevScreen = screen;
+            continue;
+        }
+
+        // Crossed behind a closer surface (abs eye-Z).
+        if (rayEyeZ > sceneEyeZ)
+        {
+            sawOpaque = true;
+            float thickness = rayEyeZ - sceneEyeZ;
+            if (thickness <= kThickness)
+            {
+                // Reject very near self-hits in screen space.
+                float ssDist = length((screen.xy - prevScreen.xy) * vec2(colorSize));
+                if (i < 2 || ssDist < 1.5)
+                {
+                    prevScreen = screen;
+                    continue;
+                }
+
+                ivec2 fetch = ivec2(screen.xy * vec2(colorSize));
+                outColor = FetchSceneColor(fetch);
+
+                vec2 edge = smoothstep(vec2(0.02), vec2(0.12), screen.xy)
+                          * smoothstep(vec2(0.02), vec2(0.12), 1.0 - screen.xy);
+                float screenFade = edge.x * edge.y;
+                float distFade = 1.0 - clamp(t / maxDist, 0.0, 1.0);
+                float thickFade = 1.0 - clamp(thickness / kThickness, 0.0, 1.0);
+                confidence = clamp(screenFade * mix(0.55, 1.0, distFade) * mix(0.65, 1.0, thickFade), 0.0, 1.0);
+                return confidence > 0.05 ? 1 : 0;
+            }
+            nearMiss = true;
+        }
+
+        prevScreen = screen;
+    }
+
+    // Near-miss opaque (thickness too large) → TraceRay. Otherwise open sky — raster/env only.
+    if (nearMiss)
+        return 0;
+
+    float envLod = mix(0.5, 2.5, clamp(smoothAmt, 0.0, 1.0));
+    if (haveSkyUv)
+        outColor = FetchSceneColor(ivec2(lastSkyUv * vec2(colorSize)));
+    else
+        outColor = SoftClampHdr(SampleEnv(worldReflect, envLod));
+    confidence = 1.0;
+    return 2;
+}
+
+vec3 TraceShaded(vec3 origin, vec3 dir, float tMax, float smoothAmt)
+{
+    // Single hit only — no bounce loop / nested shadow TraceRays (those TDRs).
+    payload.depth = 0;
+    payload.stop = 0;
+    payload.hitT = tMax;
+    payload.color = vec3(0.0);
+    payload.normal = vec3(0.0, 1.0, 0.0);
+    payload.albedo = vec3(0.0);
+    payload.roughness = 1.0;
+    payload.lastParticleIdx = -1;
+    payload.attenuation = vec3(1.0);
+
+    // 0x03 = Raytraced | RasterizerRT
+    traceRayEXT(topLevelAS, gl_RayFlagsOpaqueEXT, 0x03u, 0, 0, 0,
+        origin, 0.02, dir, tMax, 0);
+
+    // Distant / glancing water: bias env LOD up so miss + gloss IBL are not sparkly LOD-0.
+    float envLodBias = mix(0.5, 2.5, clamp(smoothAmt, 0.0, 1.0));
+
+    if (payload.hitT >= 9999.0)
+    {
+        vec3 missCol = payload.color;
+        if (dot(missCol, missCol) < 1e-8)
+            missCol = SampleEnv(dir, envLodBias);
+        return SoftClampHdr(missCol);
+    }
+
+    vec3 lit = payload.color;
+    // Cheap glossy IBL stand-in for a second TraceRay bounce (planar-bright metals/glass).
+    vec3 N = payload.normal;
+    if (dot(N, N) > 1e-6)
+    {
+        vec3 V = -dir;
+        if (dot(N, V) < 0.0)
+            N = -N;
+        vec3 R = reflect(-V, N);
+        float gloss = pow(clamp(1.0 - payload.roughness, 0.0, 1.0), 2.0);
+        vec3 Fapprox = mix(vec3(0.08), max(payload.albedo, vec3(0.04)), clamp(gloss * 1.25, 0.0, 1.0));
+        float envLod = clamp(payload.roughness * 6.0 + envLodBias, 0.0, 8.0);
+        // No hard gloss floor — that forced sharp env sparkle on every hit.
+        lit += SampleEnv(R, envLod) * Fapprox * gloss;
+    }
+
+    // Clamp so π-boosted hits stay in rgba16f and do not poison HDR/temporal.
+    return SoftClampHdr(clamp(lit * kPlanarMatchGain, vec3(0.0), vec3(32.0)));
+}
+
+void main()
+{
+    ivec2 launchID = ivec2(gl_LaunchIDEXT.xy);
+    ivec2 launchSize = ivec2(gl_LaunchSizeEXT.xy);
+    ivec2 glCoords = launchID;
+
+    // Water params packed into RTConstants for this pass only (must not touch
+    // roughnessBias/metallicBias — chit applies those to every hit material):
+    // camPos.w = waterY, frameIndex = floatBits(uvScale), reflectionSoftness = time,
+    // enableBillboardReflections = normal map texture index (-1 = none).
+    // geometryCount must stay as the real TLAS geo count (chit bounds-checks it).
+    // enableReflections bit0 = hybrid SSR (screen-space first, TraceRay on miss).
+    float waterY = push.camPos.w;
+    float uvScale = max(intBitsToFloat(push.frameIndex), 0.02);
+    float time = push.reflectionSoftness;
+    int normalIdx = push.enableBillboardReflections;
+
+    vec2 uv = (vec2(launchID) + vec2(0.5)) / vec2(launchSize);
+    vec2 d = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    vec4 target = push.invProj * vec4(d.x, d.y, 1.0, 1.0);
+    vec3 rayDirView = normalize(target.xyz / target.w);
+    vec3 rayDir = normalize((push.invView * vec4(rayDirView, 0.0)).xyz);
+    vec3 rayOrigin = push.camPos.xyz;
+
+    // Analytic water plane (y = waterY).
+    if (abs(rayDir.y) < 1e-5)
+    {
+        imageStore(reflectImage, glCoords, vec4(0.0));
+        imageStore(refractImage, glCoords, vec4(0.0));
+        return;
+    }
+    float tHit = (waterY - rayOrigin.y) / rayDir.y;
+    if (tHit < 0.05)
+    {
+        imageStore(reflectImage, glCoords, vec4(0.0));
+        imageStore(refractImage, glCoords, vec4(0.0));
+        return;
+    }
+
+    vec3 worldPos = rayOrigin + rayDir * tHit;
+    // Match water.frag / hybrid: abs view-Z via camera forward.
+    vec3 camForward = normalize((push.invView * vec4(0.0, 0.0, -1.0, 0.0)).xyz);
+    float waterEyeZ = abs(dot(worldPos - rayOrigin, camForward));
+
+    float sceneDepth = textureLod(sceneLinearDepth, uv, 0.0).r;
+    if (sceneDepth > 0.01 && sceneDepth < 9999.0 && sceneDepth + 0.15 < waterEyeZ)
+    {
+        // Opaque geo in front of the water plane for this pixel.
+        imageStore(reflectImage, glCoords, vec4(0.0));
+        imageStore(refractImage, glCoords, vec4(0.0));
+        return;
+    }
+
+    float dist = length(worldPos - rayOrigin);
+    vec3 I = normalize(rayDir);
+    // Flatten ripple normals with distance + elevated/glancing views so 1-spp
+    // reflect rays do not sparkle across building façades.
+    float viewUp = clamp(abs(I.y), 0.0, 1.0);          // high when looking down / shallow graze from above
+    float distFlatten = smoothstep(25.0, 140.0, dist);
+    float angleFlatten = smoothstep(0.12, 0.55, viewUp);
+    float smoothAmt = clamp(distFlatten * 0.55 + angleFlatten * 0.65, 0.0, 0.92);
+
+    vec3 N = vec3(0.0, 1.0, 0.0);
+    if (normalIdx >= 0)
+    {
+        vec2 uv1 = worldPos.xz * vec2(uvScale) + time * vec2(0.05, 0.04);
+        vec2 uv2 = worldPos.xz * vec2(uvScale * 0.67) + time * vec2(-0.03, -0.02);
+        float normalLod = clamp(log2(max(dist, 1.0) * uvScale) - 1.0 + smoothAmt * 1.5, 0.0, 6.0);
+        vec3 nm1s = textureLod(textures[nonuniformEXT(normalIdx)], uv1, normalLod).rgb;
+        if (HasUsableNormalMap(nm1s))
+        {
+            vec3 nm1 = nm1s * 2.0 - 1.0;
+            vec3 nm2 = textureLod(textures[nonuniformEXT(normalIdx)], uv2, normalLod).rgb * 2.0 - 1.0;
+            float strength = mix(0.45, 0.12, smoothAmt);
+            nm1.xy *= strength;
+            nm2.xy *= strength;
+            // Plane TBN: X = tangent, Z = bitangent, Y = normal.
+            mat3 TBN = mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0));
+            N = normalize(TBN * BlendRnm(nm1, nm2));
+        }
+    }
+
+    // Blend toward flat plane normal for stable reflections at difficult angles.
+    N = normalize(mix(N, vec3(0.0, 1.0, 0.0), smoothAmt));
+    if (dot(N, -I) < 0.0)
+        N = -N;
+
+    float tMax = max(push.maxRayDistance, 1.0);
+    vec3 R = reflect(I, N);
+
+    mat4 viewMat = inverse(push.invView);
+    mat4 projMat = inverse(push.invProj);
+    vec3 ssrColor;
+    float ssrConf;
+    int ssrKind = TryWaterSsr(
+        worldPos + N * 0.05, R, rayOrigin, camForward, viewMat, projMat, smoothAmt, ssrColor, ssrConf);
+
+    vec3 reflectCol;
+    // 2 = sky/open miss → raster or env only (no TraceRay). Large water sheets hit this most.
+    // 1 = solid SSR: high conf skips TraceRay; mid blends; low fills with TraceRay.
+    // 0 = need TraceRay (off-screen / thick near-miss).
+    if (ssrKind == 2 || (ssrKind == 1 && ssrConf >= 0.72))
+    {
+        reflectCol = ssrColor;
+    }
+    else
+    {
+        vec3 rtCol = TraceShaded(worldPos + N * 0.05, R, tMax, smoothAmt);
+        if (ssrKind == 1 && ssrConf > 0.12)
+            reflectCol = mix(rtCol, ssrColor, ssrConf);
+        else
+            reflectCol = rtCol;
+    }
+
+    vec3 T = refract(I, N, 1.0 / 1.33);
+    if (dot(T, T) < 1e-6)
+        T = normalize(I - N * dot(I, N));
+    vec3 refractCol = SampleEnv(normalize(T), mix(1.0, 3.0, smoothAmt));
+
+    imageStore(reflectImage, glCoords, vec4(reflectCol, 1.0));
+    imageStore(refractImage, glCoords, vec4(refractCol, 1.0));
+}

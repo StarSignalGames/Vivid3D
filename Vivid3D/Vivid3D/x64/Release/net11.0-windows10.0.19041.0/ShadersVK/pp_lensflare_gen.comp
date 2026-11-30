@@ -1,0 +1,245 @@
+#version 450
+
+// Visible screen-space flare gen:
+//   - Chapman mirrored ghosts (primary — proven for threshold buffers)
+//   - HDRP-style scaled regular / reversed extras
+//   - Chapman cubic halo + HDRP polar warped
+//   - Barrel CA (HDRP / URP UberPost)
+// Note: Unity's REGULAR_FLARE_MULTIPLIER (0.1) assumes Bloom mip energy.
+//       Our bright-pass is sparse — use ~1.0 feature gain from the host.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSrc;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D uDst;
+
+layout(push_constant) uniform Push {
+    ivec2 uDstSize;
+    int uGhostCount;
+    float uSampleDimmer;
+    float uAspect;
+    float uHaloRadius;
+    float uHaloThickness;
+    float uChromaticAberration;
+    float uRegularMul;
+    float uReversedMul;
+    float uWarpedMul;
+    float uVignette;
+    float uStartingPosition;
+    float uGhostScale;
+    float uSpectralStrength;
+    float uWarpedScaleX;
+    float uWarpedScaleY;
+    float uColorR;
+    float uColorG;
+    float uColorB;
+    float uFeatureGain;
+} push;
+
+// Spectral tint — clear red/blue character without neon flood.
+vec3 SpectralLut(float t)
+{
+    float w = fract(t);
+    vec3 warm = vec3(1.08, 0.42, 0.28);  // warm red
+    vec3 mid  = vec3(0.95, 0.48, 0.88);  // soft magenta
+    vec3 cool = vec3(0.32, 0.55, 1.12);  // cool blue
+    if (w < 0.33)
+        return mix(warm, mid, w / 0.33);
+    if (w < 0.66)
+        return mix(mid, cool, (w - 0.33) / 0.33);
+    return mix(cool, warm, (w - 0.66) / 0.34);
+}
+
+vec2 ScaleUV(vec2 uv, float scaleAbs, bool invert)
+{
+    uv -= vec2(0.5);
+    uv *= 1.0 / max(scaleAbs, 1e-4);
+    uv += vec2(0.5);
+    if (invert)
+        uv = vec2(1.0) - uv;
+    return uv;
+}
+
+vec2 ScaleUVPolar(vec2 uv, float scaleAbs, bool invert)
+{
+    // Continuous radial warp — do NOT use atan-as-U (atan2 branch cut = hard mid-screen seam).
+    float scale = 1.0 / max(scaleAbs, 1e-4);
+    vec2 c = (uv - vec2(0.5)) * vec2(push.uWarpedScaleX, push.uWarpedScaleY);
+    float r = length(c);
+    if (r > 1e-5)
+    {
+        float nr = pow(clamp(r * scale * 1.41421356, 0.0, 2.5), 0.85);
+        c *= nr / r;
+    }
+    vec2 outUv = c + vec2(0.5);
+    if (invert)
+        outUv = vec2(1.0) - outUv;
+    return outUv;
+}
+
+vec2 ChromaDiff(vec2 uv)
+{
+    vec2 coords = 2.0 * uv - 1.0;
+    float r2 = dot(coords, coords);
+    vec2 end = uv - coords * r2 * push.uChromaticAberration;
+    return end - uv;
+}
+
+vec3 SampleCA(vec2 uv, float signScale)
+{
+    uv = clamp(uv, vec2(0.001), vec2(0.999));
+    float ca = push.uChromaticAberration;
+    if (ca < 1e-6)
+        return texture(uSrc, uv).rgb;
+
+    // Moderate prism split — enough red/blue, not rainbow smears.
+    vec2 barrel = ChromaDiff(uv) * signScale * 0.55;
+    vec2 fromCenter = uv - vec2(0.5);
+    float len = length(fromCenter);
+    vec2 axis = len > 1e-4 ? normalize(fromCenter) : vec2(1.0, 0.0);
+    vec2 prism = axis * (ca * 0.22) * signScale;
+
+    float r = texture(uSrc, clamp(uv + barrel + prism, vec2(0.0), vec2(1.0))).r;
+    float g = texture(uSrc, uv).g;
+    float b = texture(uSrc, clamp(uv - barrel - prism, vec2(0.0), vec2(1.0))).b;
+    return vec3(r, g * 0.92, b);
+}
+
+float WindowCubic(float x, float radius, float thickness)
+{
+    float d = abs(x - radius) / max(thickness, 1e-4);
+    if (d > 1.0) return 0.0;
+    return 1.0 - d * d * (3.0 - 2.0 * d);
+}
+
+float EdgeWeight(vec2 suv)
+{
+    // Chapman: fade samples near screen edge
+    float d = distance(suv, vec2(0.5));
+    return 1.0 - smoothstep(0.0, 0.75, d);
+}
+
+void main()
+{
+    ivec2 dstPx = ivec2(gl_GlobalInvocationID.xy);
+    if (dstPx.x >= push.uDstSize.x || dstPx.y >= push.uDstSize.y)
+        return;
+
+    vec2 uv = (vec2(dstPx) + 0.5) / vec2(push.uDstSize);
+    vec3 tint = vec3(push.uColorR, push.uColorG, push.uColorB);
+    float gain = max(push.uFeatureGain, 0.25);
+
+    // Soft edge emphasis — never fully kill mid-screen ghosts (Vignette=1 used to zero the center).
+    float vx = abs(2.0 * uv.x - 1.0);
+    float vy = abs(2.0 * uv.y - 1.0);
+    float vignetteRound = clamp(pow(vx + vy, 2.0), 0.0, 1.0);
+    vignetteRound = mix(1.0, mix(0.45, 1.0, vignetteRound), clamp(push.uVignette, 0.0, 1.0));
+    // Soft center atten for warped features (no hard floor that used to keep atan seams lit).
+    float vignetteX = mix(0.2, 1.0, clamp(pow(vx, 2.0), 0.0, 1.0));
+
+    int count = clamp(push.uGhostCount, 0, 8);
+    float start = max(push.uStartingPosition, 0.01);
+    float scaleExp = max(push.uGhostScale, 0.01);
+    float dimmer = clamp(push.uSampleDimmer, 0.05, 1.0);
+    float spacing = mix(0.25, 0.55, clamp(push.uSampleDimmer, 0.0, 1.0)); // Chapman ghost spacing from dimmer
+
+    vec3 chapman = vec3(0.0);
+    vec3 classic = vec3(0.0);
+    vec3 classicInv = vec3(0.0);
+    vec3 polarInv = vec3(0.0);
+
+    // ── Chapman mirrored ghosts (primary visibility) ───────────────────────
+    // Exact sample from john-chapman.github.io/2017/11/05/pseudo-lens-flare.html
+    if ((push.uRegularMul > 1e-5 || push.uReversedMul > 1e-5) && count > 0)
+    {
+        vec2 flipUv = vec2(1.0) - uv;
+        vec2 ghostVec = (vec2(0.5) - flipUv) * spacing;
+
+        for (int i = 0; i < count; ++i)
+        {
+            float t = float(i) / float(max(count, 1));
+            float sampleDim = pow(dimmer, float(i));
+            vec3 spectral = mix(vec3(1.0), SpectralLut(t), push.uSpectralStrength);
+
+            // Regular / Chapman path (mirrored)
+            if (push.uRegularMul > 1e-5)
+            {
+                vec2 suv = clamp(flipUv + ghostVec * float(i), vec2(0.0), vec2(1.0));
+                float w = EdgeWeight(suv) * (1.0 - t * 0.45);
+                chapman += SampleCA(suv, 1.0) * w * spectral * sampleDim * push.uRegularMul;
+            }
+
+            // Reversed: opposite side of the mirror axis
+            if (push.uReversedMul > 1e-5)
+            {
+                vec2 suv = clamp(uv + ghostVec * float(i), vec2(0.0), vec2(1.0));
+                float w = EdgeWeight(suv) * (1.0 - t * 0.45) * 0.85;
+                chapman += SampleCA(suv, -1.0) * w * spectral * sampleDim * push.uReversedMul;
+            }
+        }
+        chapman *= gain;
+    }
+
+    // ── HDRP scaleUV extras (additional ghost scales) ──────────────────────
+    for (int i = 0; i < count; ++i)
+    {
+        float scale = pow(abs(float(i) + start), scaleExp);
+        // Keep scales in a useful range for threshold buffers (HDRP bloom-mip scales get huge).
+        scale = clamp(scale, 0.85, 2.75);
+        float sampleDim = pow(dimmer, float(i));
+        float spectralT = float(i) / float(max(count, 1));
+        vec3 spectral = mix(vec3(1.0), SpectralLut(spectralT + 0.1), push.uSpectralStrength);
+        float hdrpGain = gain * 0.55; // secondary to Chapman
+
+        if (push.uReversedMul > 1e-5)
+        {
+            vec2 suv = ScaleUV(uv, scale, true);
+            classic += SampleCA(suv, -1.0) * spectral * (push.uReversedMul * hdrpGain * sampleDim);
+        }
+        if (push.uRegularMul > 1e-5)
+        {
+            vec2 suv = ScaleUV(uv, scale, false);
+            classicInv += SampleCA(suv, 1.0) * spectral * (push.uRegularMul * hdrpGain * sampleDim);
+        }
+        if (push.uWarpedMul > 1e-5)
+        {
+            vec2 suv = ScaleUVPolar(uv, scale, true);
+            polarInv += SampleCA(suv, -1.0) * spectral * (push.uWarpedMul * hdrpGain * sampleDim);
+        }
+    }
+
+    // ── Chapman halo ring ──────────────────────────────────────────────────
+    vec3 halo = vec3(0.0);
+    if (push.uWarpedMul > 1e-5)
+    {
+        float aspect = max(push.uAspect, 1e-3);
+        vec2 haloVec = vec2(0.5) - uv;
+        haloVec.x /= aspect;
+        float len = length(haloVec);
+        if (len > 1e-4)
+        {
+            haloVec = normalize(haloVec);
+            haloVec.x *= aspect;
+            haloVec *= push.uHaloRadius;
+
+            vec2 wuv = (uv - vec2(0.5, 0.0)) / vec2(aspect, 1.0) + vec2(0.5, 0.0);
+            float d = distance(wuv, vec2(0.5));
+            float hw = WindowCubic(d, push.uHaloRadius, max(push.uHaloThickness, 0.01));
+
+            vec2 haloUV = uv + haloVec;
+            if (haloUV.x > 0.0 && haloUV.x < 1.0 && haloUV.y > 0.0 && haloUV.y < 1.0)
+            {
+                vec3 spectral = mix(vec3(1.0), SpectralLut(d), push.uSpectralStrength * 0.6);
+                halo = SampleCA(haloUV, 1.0) * hw * spectral * (push.uWarpedMul * gain);
+            }
+        }
+    }
+
+    vec3 result = chapman * vignetteRound;
+    result += (classicInv + classic) * vignetteRound;
+    result += polarInv * vignetteX;
+    result += halo * vignetteRound;
+    result *= tint;
+
+    imageStore(uDst, dstPx, vec4(max(result, vec3(0.0)), 1.0));
+}

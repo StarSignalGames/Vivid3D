@@ -1,0 +1,75 @@
+#version 450
+
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+
+struct Cluster {
+    vec4 Min;
+    vec4 Max;
+};
+
+layout(std430, set = 0, binding = 1) buffer ClusterAABB {
+    Cluster clusters[];
+};
+
+layout(push_constant) uniform Constants {
+    mat4 uInverseProjection; // 0
+    mat4 uView;              // 64
+    mat4 uInverseView;       // 128
+    vec3 uCamPos;            // 192
+    float uNear;             // 204
+    float uFar;              // 208
+    int uLightCount;         // 212
+    vec2 uResolution;        // 216
+    vec2 uJitter;            // 224
+    ivec3 uGridSize;         // 240 (16-aligned)
+} push;
+
+vec4 screenToView(vec4 screen) {
+    // Un-jitter the screen coordinates to get stable, screen-aligned clusters
+    vec2 texCoord = (screen.xy - push.uJitter) / push.uResolution;
+    // Account for flipped viewport: top (y=0) is NDC 1.0
+    vec4 clip = vec4(texCoord.x * 2.0 - 1.0, 1.0 - texCoord.y * 2.0, screen.z, 1.0);
+    vec4 view = push.uInverseProjection * clip;
+    return view / view.w;
+}
+
+vec3 lineIntersectionToZPlane(vec3 A, vec3 B, float zDistance) {
+    vec3 normal = vec3(0.0, 0.0, 1.0);
+    vec3 ab = B - A;
+    float t = (zDistance - dot(normal, A)) / dot(normal, ab);
+    return A + t * ab;
+}
+
+void main() {
+    uint clusterIdx = gl_WorkGroupID.x + 
+                      gl_WorkGroupID.y * uint(push.uGridSize.x) + 
+                      gl_WorkGroupID.z * uint(push.uGridSize.x * push.uGridSize.y);
+
+    float tileSizeX = push.uResolution.x / float(push.uGridSize.x);
+    float tileSizeY = push.uResolution.y / float(push.uGridSize.y);
+
+    // 4 corner rays
+    vec3 rays[4];
+    rays[0] = screenToView(vec4(vec2(gl_WorkGroupID.xy) * vec2(tileSizeX, tileSizeY), 0.0, 1.0)).xyz;
+    rays[1] = screenToView(vec4(vec2(gl_WorkGroupID.x + 1u, gl_WorkGroupID.y) * vec2(tileSizeX, tileSizeY), 0.0, 1.0)).xyz;
+    rays[2] = screenToView(vec4(vec2(gl_WorkGroupID.x, gl_WorkGroupID.y + 1u) * vec2(tileSizeX, tileSizeY), 0.0, 1.0)).xyz;
+    rays[3] = screenToView(vec4(vec2(gl_WorkGroupID.xy + 1u) * vec2(tileSizeX, tileSizeY), 0.0, 1.0)).xyz;
+
+    float zNear = push.uNear;
+    float zFar = push.uFar;
+    float sliceNear = -zNear * pow(zFar / zNear, float(gl_WorkGroupID.z) / float(push.uGridSize.z));
+    float sliceFar  = -zNear * pow(zFar / zNear, float(gl_WorkGroupID.z + 1u) / float(push.uGridSize.z));
+
+    vec3 minBounds = vec3(1e30);
+    vec3 maxBounds = vec3(-1e30);
+
+    for (int i = 0; i < 4; i++) {
+        vec3 pNear = lineIntersectionToZPlane(vec3(0.0), rays[i], sliceNear);
+        vec3 pFar  = lineIntersectionToZPlane(vec3(0.0), rays[i], sliceFar);
+        minBounds = min(minBounds, min(pNear, pFar));
+        maxBounds = max(maxBounds, max(pNear, pFar));
+    }
+
+    clusters[clusterIdx].Min = vec4(minBounds, 0.0);
+    clusters[clusterIdx].Max = vec4(maxBounds, 0.0);
+}

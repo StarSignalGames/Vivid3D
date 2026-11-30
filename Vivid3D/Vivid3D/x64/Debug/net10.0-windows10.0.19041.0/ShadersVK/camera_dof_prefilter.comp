@@ -1,0 +1,60 @@
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform readonly image2D uSource;
+layout(set = 0, binding = 1) uniform sampler2D uLinearDepth;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D uHalfColorCoC;
+
+layout(push_constant) uniform Push {
+    vec2 uInvFullRes;
+    vec2 uInvHalfRes;
+    float uFocusDistance;
+    float uFocusRange;
+    float uMaxBlurSize;
+    float uIntensity;
+    float uNear;
+    float uFar;
+    int uSampleCount;
+    int uPad;
+} push;
+
+float computeCoC(float depthMeters) {
+    float diff = depthMeters - push.uFocusDistance;
+    return clamp(diff / max(push.uFocusRange, 1e-4), -1.0, 1.0) * push.uMaxBlurSize;
+}
+
+void main() {
+    ivec2 halfPx = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 halfSize = imageSize(uHalfColorCoC);
+    if (halfPx.x >= halfSize.x || halfPx.y >= halfSize.y) return;
+
+    ivec2 fullBase = halfPx * 2;
+    ivec2 fullSize = imageSize(uSource);
+
+    vec3 accum = vec3(0.0);
+    float weightSum = 0.0;
+    float centerDepth = 0.0;
+    float centerCoC = 0.0;
+
+    for (int oy = 0; oy < 2; ++oy) {
+        for (int ox = 0; ox < 2; ++ox) {
+            ivec2 fp = clamp(fullBase + ivec2(ox, oy), ivec2(0), fullSize - ivec2(1));
+            vec2 uv = (vec2(fp) + 0.5) * push.uInvFullRes;
+            float depth = texture(uLinearDepth, uv).r;
+            float coc = computeCoC(depth);
+            vec3 col = imageLoad(uSource, fp).rgb;
+
+            if (ox == 0 && oy == 0) {
+                centerDepth = depth;
+                centerCoC = coc;
+            }
+
+            float w = exp(-abs(coc - centerCoC) * 4.0);
+            accum += col * w;
+            weightSum += w;
+        }
+    }
+
+    vec3 color = accum / max(weightSum, 1e-4);
+    imageStore(uHalfColorCoC, halfPx, vec4(color, centerCoC));
+}

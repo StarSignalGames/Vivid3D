@@ -1,0 +1,554 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "volumetric_common.glsl"
+#include "vsm_shadow.glsl"
+#include "directional_csm.glsl"
+layout(location = 0) out vec4 outColor;
+
+float interleaved_gradient_noise(vec2 uv) {
+    vec3 magic = vec3(0.06711056, 0.00583715, 52.9829189);
+    return fract(magic.z * fract(dot(uv, magic.xy)));
+}
+
+struct ClusterLightList {
+    uint count;
+    uint offset;
+};
+
+layout(std430, set = 1, binding = 0) readonly buffer LightBuffer { RTLight lights[]; };
+layout(std430, set = 1, binding = 2) readonly buffer LightIndexList { uint indices[]; };
+layout(std430, set = 1, binding = 3) readonly buffer ClusterLightListBuffer { ClusterLightList item[]; };
+
+layout(set = 0, binding = 0) uniform sampler2D uGAlbedoRough;
+layout(set = 0, binding = 1) uniform sampler2D uGNormalMetallic;
+layout(set = 0, binding = 2) uniform sampler2D uGVelocityAO;
+layout(set = 0, binding = 3) uniform sampler2D uGDepth;
+// Split-sum IBL (Sketchfab / Epic / Filament): diffuse irradiance + roughness-mipped specular + BRDF LUT
+layout(set = 0, binding = 4) uniform samplerCube uIrradianceMap;
+layout(set = 0, binding = 5) uniform samplerCube uPrefilterMap;
+layout(set = 0, binding = 6) uniform sampler2D uBrdfLUT;
+layout(set = 0, binding = 7) uniform sampler3D uFroxelVolume;
+layout(set = 0, binding = 8) uniform sampler2D uGtao;
+// Clear-sky SH L2 (PBR sky). When useSkySh >= 0.5, diffuse uses this instead of uIrradianceMap.
+layout(std430, set = 0, binding = 9) readonly buffer SkyShBuffer {
+    vec4 coeffs[9];
+    float useSkySh;
+    float padA;
+    float padB;
+    float padC;
+} skySh;
+
+layout(push_constant) uniform Constants {
+    mat4 uInverseProjection;
+    mat4 uView;
+    mat4 uInverseView;
+    vec3 uCamPos;
+    float uNear;
+    float uFar;
+    // Offset 212: lighting pass stores EnvironmentIntensity (float);
+    // cluster cull/volumetric still write LightCount (int) into the same slot.
+    layout(offset = 212) float uEnvironmentIntensity;
+    vec2 uResolution;
+    vec2 uJitter;
+    layout(offset = 232) float uVolNear;
+    layout(offset = 236) float uVolFar;
+    layout(offset = 240) ivec3 uGridSize;
+    layout(offset = 252) int uFroxelGridZ;
+} push;
+
+// Set 2, binding 0: Point light cubemap shadow maps
+layout(set = 2, binding = 0) uniform samplerCube uShadowMaps[16];
+// Set 2, binding 1: Spot / Directional 2D shadow maps
+layout(set = 2, binding = 1) uniform sampler2D uShadowMaps2D[16];
+// Set 2, binding 8–9: volumetric cloud→ground transmittance cookie
+layout(set = 2, binding = 8) uniform sampler2D uCloudShadow;
+layout(std140, set = 2, binding = 9) uniform CloudShadowParams {
+    vec3 uCloudShadowCenter;
+    float uCloudShadowStrength;
+    vec3 uCloudShadowHalfExtents;
+    float uCloudShadowDeferredStrength;
+    vec3 uCloudShadowSunDir;
+    float uCloudShadowPad1;
+} cloudShadow;
+// Set 2, binding 10: Point light RGB transmittance cubemaps (opaque=1,1,1; transparent=tinted T)
+layout(set = 2, binding = 10) uniform samplerCube uShadowColorMaps[16];
+
+#include "cloud_shadow_cookie.glsl"
+
+mat4 csmSelectMatrix(DirectionalCsmEntry entry, int cascade) {
+    if (cascade == 0) return entry.cascadeViewProj0;
+    if (cascade == 1) return entry.cascadeViewProj1;
+    if (cascade == 2) return entry.cascadeViewProj2;
+    return entry.cascadeViewProj3;
+}
+
+int csmSelectCascade(float viewDepth, DirectionalCsmEntry entry) {
+    int count = int(entry.info.z + 0.5);
+    count = clamp(count, 1, 4);
+    if (count <= 1 || viewDepth <= entry.splits.x) return 0;
+    if (count <= 2 || viewDepth <= entry.splits.y) return 1;
+    if (count <= 3 || viewDepth <= entry.splits.z) return 2;
+    return 3;
+}
+
+vec2 csmAtlasOffset(int cascade) {
+    return vec2(float(cascade % 2), float(cascade / 2)) * 0.5;
+}
+
+bool csmProjectToCascade(int ci, DirectionalCsmEntry entry, vec3 worldPos, out vec2 atlasUv, out float receiverZ) {
+    mat4 lightSpaceMat = csmSelectMatrix(entry, ci);
+    vec4 lightSpace = lightSpaceMat * vec4(worldPos, 1.0);
+    vec3 projCoords = lightSpace.xyz / max(lightSpace.w, 0.00001);
+    projCoords.xy = projCoords.xy * 0.5 + 0.5;
+    projCoords.xy = projCoords.xy * entry.info.xy + csmAtlasOffset(ci);
+    receiverZ = clamp(projCoords.z, 0.0, 1.0);
+
+    vec2 tileMin = csmAtlasOffset(ci);
+    vec2 tileMax = tileMin + entry.info.xy;
+    if (projCoords.x < tileMin.x || projCoords.x > tileMax.x ||
+        projCoords.y < tileMin.y || projCoords.y > tileMax.y)
+        return false;
+    atlasUv = projCoords.xy;
+    return true;
+}
+
+float csmFetchBlockerDepth(int ci, DirectionalCsmEntry entry, RTLight light, vec3 worldPos, vec2 texelOffset, out float receiverZ, out bool valid) {
+    vec2 atlasUv;
+    valid = csmProjectToCascade(ci, entry, worldPos, atlasUv, receiverZ);
+    if (!valid)
+        return 1.0;
+    // Clamp PCF taps to the cascade tile — never bleed into adjacent atlas tiles.
+    vec2 tileMin = csmAtlasOffset(ci);
+    vec2 tileMax = tileMin + entry.info.xy;
+    vec2 sampleUv = clamp(atlasUv + texelOffset, tileMin, tileMax);
+    return texture(uShadowMaps2D[light.ShadowMapIdx], sampleUv).r;
+}
+
+float ShadowDirectionalCsm(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light, mat4 viewMat) {
+    if (light.ShadowMapIdx < 0 || light.ShadowMapIdx >= 16) return 1.0;
+
+    DirectionalCsmEntry entry = directionalCsm[light.ShadowMapIdx];
+    if (entry.info.w < 0.5) return 1.0;
+
+    int cascadeCount = clamp(int(entry.info.z + 0.5), 1, 4);
+
+    float cosTheta = clamp(dot(N, L_world), 0.0, 1.0);
+    float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
+    float tanTheta = min(sinTheta / max(cosTheta, 1e-3), 4.0);
+            vec2 cascadeTexel = vec2(light.ShadowTexelSizeX, light.ShadowTexelSizeY) * 2.0;
+    float normalOffset = max(cascadeTexel.x, cascadeTexel.y) * 2.5 * (1.0 + tanTheta * 0.5);
+    vec3 samplePos = fragWorldPos + N * normalOffset;
+
+    float viewDepth = -(viewMat * vec4(samplePos, 1.0)).z;
+    int cascade = csmSelectCascade(viewDepth, entry);
+
+    float slopeFactor = 1.0 - cosTheta;
+    float bias = max(0.0012 * slopeFactor + 0.00035 * tanTheta, max(cascadeTexel.x, cascadeTexel.y) * 1.5);
+
+    // Cross-cascade: compare depth within each cascade's own light-space (depth ranges differ).
+    // A nearer cascade may hold the mountain occluder even when the receiver uses a farther cascade.
+    float shadow = 0.0;
+    for (int x = -1; x <= 1; ++x) {
+        for (int y = -1; y <= 1; ++y) {
+            vec2 texelOffset = vec2(float(x), float(y)) * cascadeTexel;
+            float tapShadow = 0.0;
+            for (int ci = 0; ci <= cascade; ++ci) {
+                if (ci >= cascadeCount) break;
+                bool valid;
+                float recvZ;
+                float blockerDepth = csmFetchBlockerDepth(ci, entry, light, samplePos, texelOffset, recvZ, valid);
+                if (valid && (recvZ - bias > blockerDepth))
+                    tapShadow = 1.0;
+            }
+            shadow += tapShadow;
+        }
+    }
+
+    float result = 1.0 - (shadow / 9.0);
+
+    // Soft blend at cascade boundaries to reduce popping when moving toward shadows.
+    if (cascade > 0) {
+        float prevSplit = (cascade == 1) ? entry.splits.x : ((cascade == 2) ? entry.splits.y : entry.splits.z);
+        float blendStart = prevSplit * 0.92;
+        float blendEnd = prevSplit * 1.04;
+        float t = clamp((viewDepth - blendStart) / max(blendEnd - blendStart, 1e-3), 0.0, 1.0);
+        if (t > 0.0 && t < 1.0) {
+            float prevShadow = 0.0;
+            for (int x = -1; x <= 1; ++x) {
+                for (int y = -1; y <= 1; ++y) {
+                    vec2 texelOffset = vec2(float(x), float(y)) * cascadeTexel;
+                    float tapShadow = 0.0;
+                    for (int ci = 0; ci <= cascade - 1; ++ci) {
+                        if (ci >= cascadeCount) break;
+                        bool valid;
+                        float recvZ;
+                        float blockerDepth = csmFetchBlockerDepth(ci, entry, light, samplePos, texelOffset, recvZ, valid);
+                        if (valid && (recvZ - bias > blockerDepth))
+                            tapShadow = 1.0;
+                    }
+                    prevShadow += tapShadow;
+                }
+            }
+            result = mix(1.0 - (prevShadow / 9.0), result, t);
+        }
+    }
+
+    return result;
+}
+
+// VSM bindings 2-4 declared in vsm_shadow.glsl
+
+const float DEG2RAD = PI / 180.0;
+
+float DistributionGGX(vec3 N, vec3 H, float roughness) {
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float NdotH = max(dot(N, H), 0.0);
+    float NdotH2 = NdotH * NdotH;
+    float num = a2;
+    float denom = (NdotH2 * (a2 - 1.0) + 1.0);
+    denom = PI * denom * denom;
+    return num / max(denom, 0.0000001);
+}
+
+float GeometrySchlickGGX(float NdotV, float roughness) {
+    float r = (roughness + 1.0);
+    float k = (r * r) / 8.0;
+    return NdotV / (NdotV * (1.0 - k) + k);
+}
+
+float GeometrySmith(vec3 N, vec3 V, vec3 L, float roughness) {
+    float NdotV = max(dot(N, V), 0.0);
+    float NdotL = max(dot(N, L), 0.0);
+    return GeometrySchlickGGX(NdotV, roughness) * GeometrySchlickGGX(NdotL, roughness);
+}
+
+// Fresnel: (1-cosTheta)^5 expanded as c2*c2*c — avoids pow() transcendental
+vec3 fresnelSchlick(float cosTheta, vec3 F0) {
+    float c = clamp(1.0 - cosTheta, 0.0, 1.0);
+    float c2 = c * c;
+    return F0 + (1.0 - F0) * (c2 * c2 * c);
+}
+
+// Roughness-aware Fresnel for IBL (Epic / LearnOpenGL / Filament)
+vec3 fresnelSchlickRoughness(float cosTheta, vec3 F0, float roughness) {
+    float c = clamp(1.0 - cosTheta, 0.0, 1.0);
+    float c2 = c * c;
+    return F0 + (max(vec3(1.0 - roughness), F0) - F0) * (c2 * c2 * c);
+}
+
+// Ramamoorthi & Hanrahan irradiance from radiance SH L2 (PBR sky diffuse).
+vec3 skyShIrradiance(vec3 n) {
+    vec3 L00 = skySh.coeffs[0].rgb;
+    vec3 L1_1 = skySh.coeffs[1].rgb;
+    vec3 L10 = skySh.coeffs[2].rgb;
+    vec3 L11 = skySh.coeffs[3].rgb;
+    vec3 L2_2 = skySh.coeffs[4].rgb;
+    vec3 L2_1 = skySh.coeffs[5].rgb;
+    vec3 L20 = skySh.coeffs[6].rgb;
+    vec3 L21 = skySh.coeffs[7].rgb;
+    vec3 L22 = skySh.coeffs[8].rgb;
+
+    const float c1 = 0.429043;
+    const float c2 = 0.511664;
+    const float c3 = 0.743125;
+    const float c4 = 0.886227;
+    const float c5 = 0.247708;
+
+    float x = n.x, y = n.y, z = n.z;
+    return c1 * L22 * (x * x - y * y)
+         + c3 * L20 * z * z
+         + c4 * L00
+         - c5 * L20
+         + 2.0 * c1 * (L2_2 * x * y + L21 * x * z + L2_1 * y * z)
+         + 2.0 * c2 * (L11 * x + L1_1 * y + L10 * z);
+}
+
+vec3 ShadowPoint(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
+    if (light.ShadowMapIdx < 0 || light.ShadowMapIdx >= 16) return vec3(1.0);
+
+    float cosTheta = clamp(dot(N, L_world), 0.0, 1.0);
+    float bias_world = max(0.18 * (1.0 - cosTheta), 0.05);
+    float bias = max(bias_world / max(light.Range, 1.0), 0.0002);
+
+    vec3 fragToLight = fragWorldPos - light.Position;
+    float currentDepth = length(fragToLight) / max(light.Range, 0.01);
+    vec3 dir = normalize(fragToLight);
+
+    // Dual maps: opaque depth cube × translucent RGB transmittance.
+    float closestDepth = texture(uShadowMaps[light.ShadowMapIdx], dir).r;
+    float opaqueVis = (currentDepth - bias > closestDepth) ? 0.0 : 1.0;
+    if (opaqueVis <= 0.0)
+        return vec3(0.0);
+
+    vec3 T = texture(uShadowColorMaps[light.ShadowMapIdx], dir).rgb;
+    // Clear color is white (no glass). Lift midtones so caster hue stays readable.
+    float lum = max(dot(T, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+    vec3 chroma = T / lum;
+    float lifted = pow(lum, 0.55);
+    T = clamp(mix(vec3(lifted), chroma * max(lifted, 0.35), 0.9), 0.0, 1.5);
+    return opaqueVis * T;
+}
+
+float Shadow2D(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
+    if (light.ShadowMapIdx < 0 || light.ShadowMapIdx >= 16) return 1.0;
+
+    // Match shadow_bf_2d.vert / VSM: proj * view (matrices uploaded separately).
+    vec4 lightSpace = light.ShadowProj * light.ShadowView * vec4(fragWorldPos, 1.0);
+    vec3 projCoords = lightSpace.xyz / max(lightSpace.w, 0.00001);
+    projCoords.xy = projCoords.xy * 0.5 + 0.5;
+    projCoords.z = clamp(projCoords.z, 0.0, 1.0);
+    if (projCoords.x < 0.0 || projCoords.x > 1.0 || projCoords.y < 0.0 || projCoords.y > 1.0) return 1.0;
+
+    float cosTheta = clamp(dot(N, L_world), 0.0, 1.0);
+    float bias;
+    if (light.Type == 2) {
+        // Perspective depth is non-linear — fixed depth bias opens a growing contact gap.
+        const float spotNear = 0.1;
+        float viewDepth = max(abs(lightSpace.w), spotNear);
+        float worldBias = max(0.04 * (1.0 - cosTheta), 0.003);
+        bias = max(worldBias * spotNear / (viewDepth * viewDepth), 1e-7);
+    } else {
+        bias = max(0.002 * (1.0 - cosTheta), 0.0005);
+    }
+    float shadow = 0.0;
+    // Use CPU-precomputed texel size — avoids dynamic textureSize() query inside the per-light loop
+    vec2 texelSize = vec2(light.ShadowTexelSizeX, light.ShadowTexelSizeY);
+    for (int x = -1; x <= 1; ++x) {
+        for (int y = -1; y <= 1; ++y) {
+            float pcfDepth = texture(uShadowMaps2D[light.ShadowMapIdx], projCoords.xy + vec2(x, y) * texelSize).r;
+            shadow += (projCoords.z - bias > pcfDepth) ? 1.0 : 0.0;
+        }
+    }
+    return 1.0 - (shadow / 9.0);
+}
+
+vec3 ShadowForLight(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light, bool isPoint, mat4 viewMat) {
+    if (light.ShadowMapIdx < 0) return vec3(1.0);
+    if (light.Pad2 == 1) return vec3(ShadowVsm(fragWorldPos, N, L_world, light));
+    if (light.Pad2 == 2) return vec3(ShadowDirectionalCsm(fragWorldPos, N, L_world, light, viewMat));
+    if (isPoint)
+        return ShadowPoint(fragWorldPos, N, L_world, light);
+    return vec3(Shadow2D(fragWorldPos, N, L_world, light));
+}
+
+/// Deferred surface cloud attenuation (separate strength from froxel shafts).
+float SampleCloudShadow(vec3 worldPos) {
+    return SampleCloudShadowCookieDeferred(worldPos);
+}
+
+float SpotAttenuation(vec3 L_world, RTLight light) {
+    float cosOuter = cos(light.OuterAngle * DEG2RAD);
+    float cosInner = cos(light.InnerAngle * DEG2RAD);
+    float cosAngle = dot(-L_world, normalize(light.Direction));
+    return clamp((cosAngle - cosOuter) / max(cosInner - cosOuter, 0.001), 0.0, 1.0);
+}
+
+void main()
+{
+    vec2 shadingRes = max(push.uResolution, vec2(1.0));
+    // Avoid per-fragment textureSize() calls for uniform values — derive from push constants instead.
+    // When HalfResShading is off (the common path), depth and gbuf both equal shadingRes.
+    ivec2 depthSize = ivec2(shadingRes);
+    ivec2 gbufSize  = ivec2(shadingRes);
+    // Hardware depth is always full-res; G-buffer may be half-res when HalfResResolve is on.
+    ivec2 depthCoord = clamp(
+        ivec2((gl_FragCoord.xy + 0.5) * vec2(depthSize) / shadingRes - 0.5),
+        ivec2(0), depthSize - ivec2(1));
+    ivec2 gbufCoord = clamp(
+        ivec2((gl_FragCoord.xy + 0.5) * vec2(gbufSize) / shadingRes - 0.5),
+        ivec2(0), gbufSize - ivec2(1));
+    float fullResX = float(depthSize.x);
+    float fullResY = float(depthSize.y);
+    // Precompute cluster Z scale once — avoids a second log() per fragment
+    float clusterZScale = float(push.uGridSize.z) / log(push.uFar / push.uNear);
+    float depth = texelFetch(uGDepth, depthCoord, 0).r;
+    if (depth >= 1.0) {
+        outColor = vec4(0.0);
+        return;
+    }
+
+    vec2 snc = (vec2(depthCoord) + 0.5) / vec2(fullResX, fullResY) * 2.0 - 1.0;
+    snc.y = -snc.y;
+
+    vec4 albedoRough = texelFetch(uGAlbedoRough, gbufCoord, 0);
+    vec3 albedo = albedoRough.rgb;
+    float roughness = albedoRough.a;
+
+    vec4 normMet = texelFetch(uGNormalMetallic, gbufCoord, 0);
+    vec3 N_vs = normalize(normMet.xyz * 2.0 - 1.0);
+    float metallic = normMet.a;
+
+    bool isSkeletal  = metallic < 0.0 && metallic > -1.5;
+    bool skipLighting = metallic < -1.5;
+    if (isSkeletal || skipLighting) metallic = 0.0;
+
+    vec4 velAO = texelFetch(uGVelocityAO, gbufCoord, 0);
+    bool skipEnv = velAO.z < 0.0;
+
+    vec4 clip     = vec4(snc.x, snc.y, depth, 1.0);
+    vec4 viewPos  = push.uInverseProjection * clip;
+    vec3 vViewPos = viewPos.xyz / max(viewPos.w, 0.00001);
+    float zLinear = -vViewPos.z;
+    vec3 V_vs     = normalize(-vViewPos + vec3(0.00001));
+
+    vec3 vWorldPos = (push.uInverseView * vec4(vViewPos, 1.0)).xyz;
+    vec3 N = normalize((push.uInverseView * vec4(N_vs, 0.0)).xyz);
+    vec3 V = normalize((push.uInverseView * vec4(V_vs, 0.0)).xyz);
+
+    vec3 R = reflect(-V, N);
+
+    uint clusterX = uint(clamp((float(depthCoord.x) - push.uJitter.x * fullResX * 0.5) * float(push.uGridSize.x) / fullResX, 0.0, float(push.uGridSize.x - 1)));
+    uint clusterY = uint(clamp((float(depthCoord.y) - push.uJitter.y * fullResY * 0.5) * float(push.uGridSize.y) / fullResY, 0.0, float(push.uGridSize.y - 1)));
+    float stableZ = max(push.uNear + 0.01, zLinear);
+    uint clusterZ = uint(clamp(log(stableZ / push.uNear) * clusterZScale, 0.0, float(push.uGridSize.z - 1)));
+    uint clusterIdx = clusterX + clusterY * uint(push.uGridSize.x) + clusterZ * uint(push.uGridSize.x * push.uGridSize.y);
+
+    uint lightCount = min(item[clusterIdx].count, 16u);
+    uint listOffset = item[clusterIdx].offset;
+
+    vec3 F0 = mix(vec3(0.04), albedo, metallic);
+    vec3 totalLo = vec3(0.0);
+
+    for (uint i = 0; i < lightCount; i++) {
+        uint lightIdx = indices[listOffset + i];
+        RTLight light = lights[lightIdx];
+
+        vec3 radiance  = vec3(0.0);
+        vec3 L;
+        vec3 L_world;
+
+        if (light.Type == 1) {
+            L_world = normalize(-light.Direction);
+            L = normalize((push.uView * vec4(L_world, 0.0)).xyz);
+            // Skip shadow and PBR for backfacing geometry — NdotL will be 0 anyway
+            if (dot(N_vs, L) <= 0.0) continue;
+            vec3 shadow = ShadowForLight(vWorldPos, N, L_world, light, false, push.uView);
+            // Cloud cookies modulate direct sun only (same place as CSM)
+            shadow *= SampleCloudShadow(vWorldPos);
+            radiance = light.Color.rgb * light.Intensity * shadow;
+
+        } else if (light.Type == 2) {
+            vec3 lightViewPos = (push.uView * vec4(light.Position, 1.0)).xyz;
+            L = normalize(lightViewPos - vViewPos);
+            float dist = length(lightViewPos - vViewPos);
+
+            L_world = normalize(light.Position - vWorldPos);
+
+            float range = max(light.Range, 0.01);
+            float x = clamp(dist / range, 0.0, 1.0);
+            float distAtten = (1.0 - x * x);
+            distAtten *= distAtten;
+            if (distAtten <= 0.00001) continue;
+
+            float coneAtten = SpotAttenuation(L_world, light);
+            if (coneAtten <= 0.0) continue;
+
+            if (dot(N_vs, L) <= 0.0) continue;
+            vec3 shadow = ShadowForLight(vWorldPos, N, L_world, light, false, push.uView);
+            radiance = light.Color.rgb * light.Intensity * distAtten * coneAtten * shadow;
+
+        } else {
+            vec3 lightViewPos = (push.uView * vec4(light.Position, 1.0)).xyz;
+            L = normalize(lightViewPos - vViewPos);
+            float dist = length(lightViewPos - vViewPos);
+
+            float range = max(light.Range, 0.01);
+            float x = clamp(dist / range, 0.0, 1.0);
+            float attenuation = (1.0 - x * x);
+            attenuation *= attenuation;
+            if (attenuation <= 0.00001) continue;
+
+            if (dot(N_vs, L) <= 0.0) continue;
+            L_world = normalize(light.Position - vWorldPos);
+            vec3 shadow = ShadowForLight(vWorldPos, N, L_world, light, true, push.uView);
+            radiance = light.Color.rgb * light.Intensity * attenuation * shadow;
+        }
+
+        vec3 H = normalize(V_vs + L);
+
+        float NDF = DistributionGGX(N_vs, H, roughness);
+        float G   = GeometrySmith(N_vs, V_vs, L, roughness);
+        vec3  F   = fresnelSchlick(max(dot(H, V_vs), 0.0), F0);
+
+        vec3  numerator   = NDF * G * F;
+        float NdotV       = max(dot(N_vs, V_vs), 0.0);
+        float NdotL       = max(dot(N_vs, L), 0.0);
+        float denominator = 4.0 * NdotV * NdotL + 0.0001;
+        vec3  specular    = (light.HasSpecular != 0) ? (numerator / denominator) : vec3(0.0);
+
+        vec3 kS = F;
+        vec3 kD = (vec3(1.0) - kS) * (1.0 - metallic);
+        totalLo += (kD * albedo / PI + specular) * radiance * NdotL;
+    }
+
+    // Material AO preserves authored cavity detail. GTAO adds dynamic, screen-space
+    // contact occlusion and is intentionally applied to ambient/IBL only.
+    float gtao = texture(uGtao, (vec2(gbufCoord) + 0.5) / vec2(textureSize(uGAlbedoRough, 0))).r;
+    float ao = velAO.a * gtao;
+    metallic = clamp(metallic, 0.0, 1.0);
+    roughness = clamp(roughness, 0.04, 1.0);
+
+    // Hemisphere skylight fallback when IBL is off / empty. Scale by envIntensity so
+    // hemi-only paths match SceneView's 0.35 IBL exposure (unscaled hemi was ~2× on characters).
+    vec3 hemiSky = vec3(0.42, 0.52, 0.72);
+    vec3 hemiGnd = vec3(0.10, 0.09, 0.08);
+    float hemiT = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 hemiLight = mix(hemiGnd, hemiSky, hemiT);
+    vec3 hemiAmb = mix(albedo, F0, metallic) * hemiLight * ao;
+
+    // Split-sum IBL (Epic Karis / Filament): irradiance + prefilter × DFG LUT
+    // All 8 prefiltered roughness levels are now valid. Use the physically appropriate
+    // lobe width instead of forcing rough materials to mirror the HDR sun.
+    const float kPrefilterMaxLod = 7.0;
+    float envIntensity = max(push.uEnvironmentIntensity, 0.0);
+    // Intensity 0 (EnableIBL off) → no ambient fill. Non-zero scales hemi until IBL replaces it.
+    vec3 ambient = hemiAmb * envIntensity;
+
+    if (!skipLighting && !skipEnv && envIntensity > 1e-4) {
+        float NdotV = max(dot(N, V), 0.0);
+        vec3 F_ibl = fresnelSchlickRoughness(NdotV, F0, roughness);
+
+        // Diffuse: SH L2 (PBR sky) or cosine irradiance cube (HDR probes). No Fresnel kD (Filament).
+        vec3 irradiance = (skySh.useSkySh >= 0.5)
+            ? max(skyShIrradiance(N), vec3(0.0))
+            : texture(uIrradianceMap, N).rgb;
+        vec3 diffuseIBL = (1.0 - metallic) * irradiance * albedo;
+
+        // Specular: LD × (F0*scale + bias) + Turquin energy compensation on metals
+        vec3 prefilteredColor = textureLod(uPrefilterMap, R, roughness * kPrefilterMaxLod).rgb;
+        vec2 envBRDF = texture(uBrdfLUT, vec2(NdotV, roughness)).rg;
+        vec3 specularIBL = prefilteredColor * (F_ibl * envBRDF.x + envBRDF.y);
+        float ec = 1.0 + max(max(F0.x, F0.y), F0.z) * (1.0 / max(envBRDF.y, 1e-3) - 1.0);
+        specularIBL *= clamp(ec, 1.0, 4.0);
+
+        vec3 iblAmb = (diffuseIBL + specularIBL) * ao * envIntensity;
+        // Prefer IBL when the probe has content; otherwise keep hemisphere fill.
+        // Also keep a hemi floor so dark/metal materials aren't pure black under dim probes.
+        if (dot(iblAmb, iblAmb) > 1e-8)
+            ambient = max(iblAmb, hemiAmb * envIntensity * 0.25);
+    }
+
+    vec3 volumetricLight = vec3(0.0);
+    float transmittance = 1.0;
+
+    if (push.uFroxelGridZ > 0) {
+        vec2 froxelUV = vec2(depthCoord) / vec2(fullResX, fullResY);
+        float sliceZ  = froxelLinearDepthToSliceZ(stableZ, push.uVolNear, push.uVolFar);
+        vec4 froxelSample = texture(uFroxelVolume, vec3(froxelUV, clamp(sliceZ, 0.0, 1.0)));
+        volumetricLight = froxelSample.rgb;
+        transmittance   = froxelSample.a;
+    }
+
+    vec3 finalColor = volumetricLight;
+    if (skipLighting) {
+        finalColor = albedo;
+    } else {
+        // Direct local lighting (diffuse + specular) must not be scaled by camera-path
+        // volumetric transmittance — that incorrectly fades highlights with view depth
+        // even when the light is farther away than the shaded surface.
+        // Apply transmittance only to ambient/IBL for aerial perspective.
+        finalColor += totalLo + ambient * transmittance;
+    }
+    outColor = vec4(finalColor, 1.0);
+}

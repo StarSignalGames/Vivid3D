@@ -1,0 +1,74 @@
+{
+  "Root": {
+    "Type": "Splitter",
+    "Orientation": "Vertical",
+    "SplitPoint": 0.7,
+    "Control1": {
+      "Type": "Splitter",
+      "Orientation": "Horizontal",
+      "SplitPoint": 0.7,
+      "Control1": {
+        "Type": "TabGroup",
+        "Orientation": "",
+        "SplitPoint": 0,
+        "Control1": null,
+        "Control2": null,
+        "Title": "",
+        "Content": null,
+        "Tabs": [],
+        "TabEntries": [
+          {
+            "Title": "Game Viewport",
+            "Content": "Virtual3D.UI.IWindow"
+          }
+        ],
+        "ActiveTab": 0
+      },
+      "Control2": {
+        "Type": "TabGroup",
+        "Orientation": "",
+        "SplitPoint": 0,
+        "Control1": null,
+        "Control2": null,
+        "Title": "",
+        "Content": null,
+        "Tabs": [],
+        "TabEntries": [
+          {
+            "Title": "Scene Hierarchy",
+            "Content": "Virtual3D.UI.IWindow"
+          }
+        ],
+        "ActiveTab": 0
+      },
+      "Title": "",
+      "Content": null,
+      "Tabs": [],
+      "TabEntries": [],
+      "ActiveTab": 0
+    },
+    "Control2": {
+      "Type": "TabGroup",
+      "Orientation": "",
+      "SplitPoint": 0,
+      "Control1": null,
+      "Control2": null,
+      "Title": "",
+      "Content": null,
+      "Tabs": [],
+      "TabEntries": [
+        {
+          "Title": "Properties Inspector",
+          "Content": "Virtual3D.UI.IWindow"
+        }
+      ],
+      "ActiveTab": 0
+    },
+    "Title": "",
+    "Content": null,
+    "Tabs": [],
+    "TabEntries": [],
+    "ActiveTab": 0
+  },
+  "Floating": []
+}

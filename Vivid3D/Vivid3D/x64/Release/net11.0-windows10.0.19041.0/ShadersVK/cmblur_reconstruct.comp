@@ -1,0 +1,153 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16) in;
+
+// uColorMap    : RGBA16F color buffer
+// uDepthMap    : R32Sfloat LINEAR depth in meters
+// uVelocityMap : RG screen-space velocity in UV-space (currUV - prevUV)
+// uDilatedVelocityMap : RG dilated max-neighborhood velocity in UV-space
+layout(binding = 0) uniform sampler2D uColorMap;
+layout(binding = 1) uniform sampler2D uDepthMap;
+layout(binding = 2) uniform sampler2D uVelocityMap;
+layout(binding = 3) uniform sampler2D uDilatedVelocityMap;
+layout(binding = 4, rgba16f) uniform writeonly image2D uReconstructOutput;
+
+layout(push_constant) uniform Constants {
+    float uShutterAngle;
+    float uStrength;
+    int   uSampleCount;
+    float uNear;
+    float uFar;
+    float uFpsScale;
+    vec2  uTexelSize;
+    int   uDebugMode;
+} push;
+
+float getDepth(vec2 uv) {
+    return textureLod(uDepthMap, uv, 0.0).r;
+}
+
+float R2_noise(ivec2 p) {
+    return fract(float(p.x) * 0.7548776662466927 + float(p.y) * 0.5698402909980532);
+}
+
+float cone(float dist, float mag) {
+    return clamp(1.0 - dist / max(mag, 0.001), 0.0, 1.0);
+}
+
+void main()
+{
+    ivec2 coords = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uReconstructOutput);
+    if (coords.x >= size.x || coords.y >= size.y) return;
+
+    // Prefer the storage image extent for UVs/texels so dispatch always matches the
+    // buffer we write (avoids partial-screen blur when push texel size drifts).
+    vec2 texel = 1.0 / vec2(size);
+    vec2 uv = (vec2(coords) + 0.5) * texel;
+
+    float speedMult = max(push.uShutterAngle, 0.0) * max(push.uStrength, 0.0) * max(push.uFpsScale, 0.0) * 2.0;
+
+    vec2 vC   = textureLod(uVelocityMap, uv, 0.0).rg * speedMult;
+    vec2 vMax = textureLod(uDilatedVelocityMap, uv, 0.0).rg * speedMult;
+
+    vec2  vCPix   = vC / texel;
+    vec2  vMaxPix = vMax / texel;
+    float vCMag   = length(vCPix);
+    float vMaxMag = length(vMaxPix);
+
+    if (push.uDebugMode == 1) {
+        imageStore(uReconstructOutput, coords, vec4(abs(vCPix) / 20.0, 0.0, 1.0));
+        return;
+    }
+    if (push.uDebugMode == 2) {
+        imageStore(uReconstructOutput, coords, vec4(abs(vMaxPix) / 20.0, 0.0, 1.0));
+        return;
+    }
+    if (push.uDebugMode == 3) {
+        imageStore(uReconstructOutput, coords, textureLod(uColorMap, uv, 0.0));
+        return;
+    }
+    if (push.uDebugMode == 4) {
+        float d = getDepth(uv);
+        float vis = clamp(d / 50.0, 0.0, 1.0);
+        imageStore(uReconstructOutput, coords, vec4(vis, vis * 0.5, 0.0, 1.0));
+        return;
+    }
+    if (push.uDebugMode == 5) {
+        float vis = clamp(vMaxMag / 20.0, 0.0, 1.0);
+        imageStore(uReconstructOutput, coords, vec4(vis, 0.0, vis * 0.5, 1.0));
+        return;
+    }
+
+    vec4 colorC = textureLod(uColorMap, uv, 0.0);
+    if (any(isnan(colorC)) || any(isinf(colorC))) colorC = vec4(0.0);
+
+    if (vMaxMag < 0.35) {
+        imageStore(uReconstructOutput, coords, colorC);
+        return;
+    }
+
+    vec2 dirPix = vMaxPix / vMaxMag;
+    vec2 dirUV  = dirPix * texel;
+
+    float noise = R2_noise(coords);
+    // Cap radius so a bad velocity spike cannot paint half the screen.
+    int maxRadius = clamp(push.uSampleCount, 8, 48);
+    int radius = clamp(int(ceil(vMaxMag * 0.5)), 1, maxRadius);
+
+    vec4  totalColor  = colorC;
+    float totalWeight = 1.0;
+
+    float zC = getDepth(uv);
+    float skyZ = push.uFar * 0.95;
+    bool centerSky = zC > skyZ;
+    const float softZ = 3.0; // meters
+
+    for (int i = 1; i <= radius; i++)
+    {
+        float t = (float(i) - 0.5 + noise) / float(radius);
+        float distPix = t * float(radius);
+        float w = max(0.0, 1.0 - t);
+        w *= w;
+        if (w <= 0.001) continue;
+
+        // Weight by center velocity length so over-dilated neighbors don't dominate
+        float shutter = cone(distPix, max(vMaxMag, 1.0));
+
+        vec2 offsets[2] = vec2[2](uv + dirUV * distPix, uv - dirUV * distPix);
+        for (int s = 0; s < 2; s++)
+        {
+            vec2 uvS = offsets[s];
+            if (any(lessThan(uvS, vec2(0.0))) || any(greaterThan(uvS, vec2(1.0))))
+                continue;
+
+            float zS = getDepth(uvS);
+            bool sampleSky = zS > skyZ;
+
+            // Never pull sky color onto solid geometry (fixes sky flicker over meshes).
+            if (sampleSky && !centerSky)
+                continue;
+
+            // Soft depth separation: reject samples far behind the center surface.
+            if (!sampleSky && !centerSky && (zS - zC) > softZ)
+                continue;
+
+            float wS = w * shutter;
+            if (!centerSky && !sampleSky)
+            {
+                // Prefer samples near the same depth layer
+                float depthW = clamp(1.0 - abs(zS - zC) / softZ, 0.15, 1.0);
+                wS *= depthW;
+            }
+
+            vec4 sampleColor = textureLod(uColorMap, uvS, 0.0);
+            if (any(isnan(sampleColor)) || any(isinf(sampleColor)))
+                continue;
+
+            totalColor  += sampleColor * wS;
+            totalWeight += wS;
+        }
+    }
+
+    imageStore(uReconstructOutput, coords, totalColor / max(totalWeight, 1e-4));
+}

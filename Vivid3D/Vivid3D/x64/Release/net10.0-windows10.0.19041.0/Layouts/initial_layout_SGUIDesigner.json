@@ -1,0 +1,110 @@
+{
+  "Root": {
+    "Type": "Splitter",
+    "Orientation": "Vertical",
+    "SplitPoint": 0.78517723,
+    "Control1": {
+      "Type": "Splitter",
+      "Orientation": "Horizontal",
+      "SplitPoint": 0.13020833,
+      "Control1": {
+        "Type": "TabGroup",
+        "Orientation": "",
+        "SplitPoint": 0,
+        "Control1": null,
+        "Control2": null,
+        "Title": "",
+        "Content": null,
+        "Tabs": [],
+        "TabEntries": [
+          {
+            "Title": "UI Controls",
+            "Content": "VirtualEditor.UI.IUIControls",
+            "FilePath": null
+          },
+          {
+            "Title": "UI Tree",
+            "Content": "VirtualEditor.UI.IGameUITree",
+            "FilePath": null
+          }
+        ],
+        "ActiveTab": 1
+      },
+      "Control2": {
+        "Type": "Splitter",
+        "Orientation": "Horizontal",
+        "SplitPoint": 0.8333333,
+        "Control1": {
+          "Type": "TabGroup",
+          "Orientation": "",
+          "SplitPoint": 0,
+          "Control1": null,
+          "Control2": null,
+          "Title": "",
+          "Content": null,
+          "Tabs": [],
+          "TabEntries": [
+            {
+              "Title": "GUI Viewport",
+              "Content": "VirtualEditor.UI.IGUIViewport",
+              "FilePath": null
+            }
+          ],
+          "ActiveTab": 0
+        },
+        "Control2": {
+          "Type": "TabGroup",
+          "Orientation": "",
+          "SplitPoint": 0,
+          "Control1": null,
+          "Control2": null,
+          "Title": "",
+          "Content": null,
+          "Tabs": [],
+          "TabEntries": [
+            {
+              "Title": "UI Properties",
+              "Content": "VirtualEditor.UI.IUIProperties",
+              "FilePath": null
+            }
+          ],
+          "ActiveTab": 0
+        },
+        "Title": "",
+        "Content": null,
+        "Tabs": [],
+        "TabEntries": [],
+        "ActiveTab": 0
+      },
+      "Title": "",
+      "Content": null,
+      "Tabs": [],
+      "TabEntries": [],
+      "ActiveTab": 0
+    },
+    "Control2": {
+      "Type": "TabGroup",
+      "Orientation": "",
+      "SplitPoint": 0,
+      "Control1": null,
+      "Control2": null,
+      "Title": "",
+      "Content": null,
+      "Tabs": [],
+      "TabEntries": [
+        {
+          "Title": "Content Browser",
+          "Content": "VirtualEditor.UI.IContent",
+          "FilePath": null
+        }
+      ],
+      "ActiveTab": 0
+    },
+    "Title": "",
+    "Content": null,
+    "Tabs": [],
+    "TabEntries": [],
+    "ActiveTab": 0
+  },
+  "Floating": []
+}

@@ -1,1 +1,0 @@
-A real-time video of the navigation system working in the editor.

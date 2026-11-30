@@ -1,0 +1,38 @@
+#version 450
+
+// KinoStreak horizontal downsample — exact keijiro math:
+// Graphics.Blit UV (dest 0..1 → source 0..1), 6-tap box, hscale = 1.25,
+// _MainTex_TexelSize = 1 / *source* width.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSrc;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D uDst;
+
+layout(push_constant) uniform Push {
+    ivec2 uDstSize;
+    float uSrcTexelX; // 1 / source width
+    float uPad0;
+} push;
+
+void main()
+{
+    ivec2 dstPx = ivec2(gl_GlobalInvocationID.xy);
+    if (dstPx.x >= push.uDstSize.x || dstPx.y >= push.uDstSize.y)
+        return;
+
+    // Unity v2f_img UV for Graphics.Blit
+    vec2 uv = (vec2(dstPx) + 0.5) / vec2(push.uDstSize);
+
+    const float hscale = 1.25;
+    float dx = push.uSrcTexelX * hscale;
+
+    vec3 c0 = texture(uSrc, vec2(uv.x - dx * 5.0, uv.y)).rgb;
+    vec3 c1 = texture(uSrc, vec2(uv.x - dx * 3.0, uv.y)).rgb;
+    vec3 c2 = texture(uSrc, vec2(uv.x - dx * 1.0, uv.y)).rgb;
+    vec3 c3 = texture(uSrc, vec2(uv.x + dx * 1.0, uv.y)).rgb;
+    vec3 c4 = texture(uSrc, vec2(uv.x + dx * 3.0, uv.y)).rgb;
+    vec3 c5 = texture(uSrc, vec2(uv.x + dx * 5.0, uv.y)).rgb;
+
+    imageStore(uDst, dstPx, vec4((c0 + c1 + c2 + c3 + c4 + c5) / 6.0, 1.0));
+}

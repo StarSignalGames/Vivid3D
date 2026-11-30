@@ -1,0 +1,78 @@
+=== Editor Profiler Capture (5s average) ===
+Time: 2026-11-20 07:35:03
+Project: C:\GameProjects\DestinyEmpire
+Mode: Editor | PlaySession=True | RunMode=Playing
+Duration: 5.00s | Frames: 808
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-11-20 07:35:03.977
+CONFIG: FileLogs=off ConsoleProf=off LastRenderSecAgo=0.0 SceneView=active Mode=Playing
+SCENE:
+ODO:
+FRAMES: 808 sampled over 1s | Avg frame: 6.190ms (161.6 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+CPU: BakeToECS                  :    0.187ms (  3.0%)
+CPU: ECSWorld.Render            :    0.061ms (  1.0%)
+CPU: GraphNode.Update           :    1.220ms ( 19.7%)
+CPU: NodeInteractions           :    0.014ms (  0.2%)
+CPU: NodeLogics                 :    0.007ms (  0.1%)
+CPU: Physics                    :    0.004ms (  0.1%)
+CPU: Prewarm/BakeGpu            :    0.011ms (  0.2%)
+CPU: PrewarmRenderGpu           :    0.003ms (  0.1%)
+CPU: UpdateAnimationMatrices    :    0.119ms (  1.9%)
+CPU: UpdateBoneMatrices         :    0.002ms (  0.0%)
+CPU: UpdateWorldTransform       :    0.053ms (  0.9%)
+CPU: WaitGpuSlot                :    0.042ms (  0.7%)
+CPU: WaitPrevRenderTask         :    0.000ms (  0.0%)
+Window: Acquire                 :    0.038ms (  0.6%)
+Window: Pace                    :    0.000ms (  0.0%)
+Window: Present                 :    0.157ms (  2.5%)
+Window: RenderState             :    0.926ms ( 15.0%)
+Window: TransitionToColor       :    0.048ms (  0.8%)
+Window: TransitionToPresent     :    2.091ms ( 33.8%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+VK: ExecuteRenderPipeline       :    2.775ms ( 44.8%)
+VK: Submit                      :    0.060ms (  1.0%)
+VK: WaitForPresentation         :    2.032ms ( 32.8%)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+VK: RecordPass                  :    2.712ms ( 43.8%)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second — Scene View must be visible and rendering)
+
+--- CALL PROFILES (aggregated over window) ---
+(no ProfileCall samples)
+
+--- OTHER (present, upscaling, misc) ---
+Bake: clear moved               :    0.026ms (  0.4%)
+Bake: ensure entities           :    0.000ms (  0.0%)
+Bake: lights                    :    0.001ms (  0.0%)
+Bake: live set                  :    0.005ms (  0.1%)
+Bake: refresh                   :    0.145ms (  2.3%)
+Bake: snapshot                  :    0.003ms (  0.1%)
+Bake: sweep                     :    0.001ms (  0.0%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :   12.745ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    6.190ms
+====================================
+
+
+How to read:
+  Frame Time ≈ total frame. Large CPU:* / VK:* lines are the bottleneck.
+  High unprofiled remainder → GPU wait / present / code without sample hooks.
+  Compare Play (F9 in fullscreen) vs idle edit to see sim vs render cost.

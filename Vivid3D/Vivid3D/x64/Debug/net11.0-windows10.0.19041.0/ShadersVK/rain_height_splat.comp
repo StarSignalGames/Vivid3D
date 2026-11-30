@@ -1,0 +1,42 @@
+#version 460
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(r32ui, set = 0, binding = 0) uniform uimage2D uHeightBits;
+layout(set = 0, binding = 1) uniform sampler2D uDepth;
+
+layout(push_constant) uniform PC
+{
+    mat4 uInvViewProj;    // unused (kept for layout compatibility)
+    vec4 uOriginSize;     // xy origin XZ, z worldSize, w map dim
+    vec4 uYNearFar;       // x = capture eye Y, y = near, z = far, w = sky depth
+    vec2 uMapPixels;
+    float _pad0;
+    float _pad1;
+} pc;
+
+uint PackHeight(float h)
+{
+    return uint(clamp(h + 2000.0, 0.0, 8000.0) * 50.0);
+}
+
+void main()
+{
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    int dim = int(pc.uOriginSize.w);
+    if (p.x >= dim || p.y >= dim)
+        return;
+
+    float depth = texelFetch(uDepth, p, 0).r;
+    // Skip empty sky and near-plane hits (the latter decode as the capture eye Y
+    // and were treated as a roof that recycled every drop to the box lid).
+    if (depth < 0.008 || depth >= pc.uYNearFar.w)
+        return;
+
+    // Downward ortho + Vulkan 0=near/1=far + zRemap: view distance is linear in depth.
+    float dist = mix(pc.uYNearFar.y, pc.uYNearFar.z, depth);
+    float worldY = pc.uYNearFar.x - dist;
+    if (worldY > pc.uYNearFar.x - 4.0 || worldY < pc.uYNearFar.x - pc.uYNearFar.z + 1.0)
+        return;
+
+    imageStore(uHeightBits, p, uvec4(PackHeight(worldY)));
+}

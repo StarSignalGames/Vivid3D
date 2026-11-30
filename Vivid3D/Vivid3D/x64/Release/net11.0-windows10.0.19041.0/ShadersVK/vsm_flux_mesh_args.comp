@@ -1,0 +1,38 @@
+#version 450
+
+// One mesh-task command per chunk of the compact (cluster, page) list.
+// fluxWins == 0 leaves the list empty, so the indexed full mesh still casts.
+
+layout(local_size_x = 32) in;
+
+struct Cmd {
+    uint x;
+    uint y;
+    uint z;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer Cut {
+    uint count;
+};
+layout(std430, set = 0, binding = 3) buffer OutCmds { Cmd outCmds[]; };
+
+layout(push_constant) uniform Push {
+    uint dynamicPass;
+    uint outBase;
+    uint maxPages;
+} pc;
+
+const uint Chunk = 65535u;
+const uint Chunks = 4u;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= Chunks || pc.dynamicPass != 0u)
+        return;
+    uint clusters = count;
+    uint base = i * Chunk;
+    uint x = 0u;
+    if (clusters > base)
+        x = min(clusters - base, Chunk);
+    outCmds[pc.outBase + i] = Cmd(x, x > 0u ? 1u : 0u, x > 0u ? 1u : 0u);
+}

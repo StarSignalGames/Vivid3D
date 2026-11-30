@@ -1,0 +1,849 @@
+﻿#version 460
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uColor;
+layout(set = 0, binding = 1) uniform sampler2D uDepth;
+layout(set = 0, binding = 2) uniform sampler2D uHeight;
+layout(set = 0, binding = 3) uniform sampler2D uPuddle; // R wetness 0-1, G persistent ground Y
+layout(set = 0, binding = 4) uniform sampler2D uWave;
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D uOut;
+layout(set = 0, binding = 6) uniform sampler2D uReflect; // HDR before particles (rain must not appear in the mirror)
+
+layout(push_constant) uniform PC
+{
+    mat4 uInvViewProj;
+    mat4 uViewProj;
+    vec4 uOriginSize;   // xy origin XZ, z worldSize, w intensity
+    vec4 uCamPos;       // xyz cam, w time
+    vec2 uScreenSize;
+    float uDepthSky;
+    float uPuddleAmount;
+    float uIndoor;
+    float uWetness;
+    float uHasSsr;
+    float uSplashes;
+    vec4 uWetOriginSize; // xy wet origin XZ, z wet worldSize, w unused
+} pc;
+
+float Hash11(vec2 p)
+{
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+
+float ValueNoise(vec2 p)
+{
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float a = Hash11(i);
+    float b = Hash11(i + vec2(1.0, 0.0));
+    float c = Hash11(i + vec2(0.0, 1.0));
+    float d = Hash11(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float PuddleNoise(vec2 xz)
+{
+    vec2 warp = vec2(ValueNoise(xz * 0.12 + 4.2), ValueNoise(xz * 0.12 + 19.7));
+    xz += (warp - 0.5) * 4.2;
+    float macro = ValueNoise(xz * 0.09);
+    float meso  = ValueNoise(xz * 0.21 + 17.2);
+    float micro = ValueNoise(xz * 0.38 + 31.4);
+    return macro * 0.52 + meso * 0.30 + micro * 0.18;
+}
+
+vec3 ReconstructWorld(vec2 uv, float depth)
+{
+    vec2 ndc = uv * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+    vec4 world4 = pc.uInvViewProj * vec4(ndc, depth, 1.0);
+    return world4.xyz / max(abs(world4.w), 1e-8);
+}
+
+vec3 ClipToScreen(vec4 clip)
+{
+    float w = max(abs(clip.w), 1e-5);
+    vec2 uv = (clip.xy / w) * 0.5 + 0.5;
+    uv.y = 1.0 - uv.y;
+    return vec3(uv, clip.z / w);
+}
+
+vec3 FetchColor(vec2 suv)
+{
+    // Depth-aware: never average fog/sky into dark metal (cyan silhouette fringe).
+    vec3 s = textureLod(uReflect, suv, 0.0).rgb;
+    float d0 = textureLod(uDepth, suv, 0.0).r;
+    if (d0 >= pc.uDepthSky)
+        return clamp(s, vec3(0.0), vec3(16.0));
+
+    vec2 texel = 1.0 / max(pc.uScreenSize, vec2(1.0));
+    vec2 offs[4] = vec2[](vec2(texel.x, 0.0), vec2(-texel.x, 0.0), vec2(0.0, texel.y), vec2(0.0, -texel.y));
+    vec3 geoAcc = s;
+    int geoN = 1;
+    int skyN = 0;
+    for (int i = 0; i < 4; i++)
+    {
+        vec2 u = suv + offs[i];
+        float d = textureLod(uDepth, u, 0.0).r;
+        if (d >= pc.uDepthSky)
+        {
+            skyN++;
+            continue;
+        }
+        geoAcc += textureLod(uReflect, u, 0.0).rgb;
+        geoN++;
+    }
+    if (skyN > 0)
+        return clamp(geoAcc / float(geoN), vec3(0.0), vec3(16.0));
+    return clamp(s, vec3(0.0), vec3(16.0));
+}
+
+bool ReflectHitClean(vec2 suv)
+{
+    float d0 = textureLod(uDepth, suv, 0.0).r;
+    if (d0 >= pc.uDepthSky)
+        return false;
+    // Any sky neighbor ⇒ silhouette edge; accepting it paints cyan fog into the mirror.
+    vec2 t = 1.5 / max(pc.uScreenSize, vec2(1.0));
+    if (textureLod(uDepth, suv + vec2(t.x, 0.0), 0.0).r >= pc.uDepthSky) return false;
+    if (textureLod(uDepth, suv - vec2(t.x, 0.0), 0.0).r >= pc.uDepthSky) return false;
+    if (textureLod(uDepth, suv + vec2(0.0, t.y), 0.0).r >= pc.uDepthSky) return false;
+    if (textureLod(uDepth, suv - vec2(0.0, t.y), 0.0).r >= pc.uDepthSky) return false;
+    return true;
+}
+
+// Billboard / ribbon / flare live in uColor (after overlay) but not in the
+// pre-particle grab. Wet ground used to replace the pixel with that grab,
+// so FX vanished everywhere rain reached and only survived under cover.
+vec3 CompositeWetKeepFx(vec2 suv, vec3 sceneCol, vec3 wetCol, float wetAmt)
+{
+    vec3 grab = clamp(textureLod(uReflect, suv, 0.0).rgb, vec3(0.0), vec3(16.0));
+    vec3 fx = max(sceneCol - grab, vec3(0.0));
+    return mix(sceneCol, wetCol, wetAmt) + fx * wetAmt;
+}
+
+vec3 ReconstructNormal(vec2 suv)
+{
+    vec2 texel = 1.0 / max(pc.uScreenSize, vec2(1.0));
+    float d = textureLod(uDepth, suv, 0.0).r;
+    if (d >= pc.uDepthSky)
+        return vec3(0.0, 1.0, 0.0);
+    vec3 p = ReconstructWorld(suv, d);
+    vec3 bestN = vec3(0.0);
+    float best = 0.0;
+    // Close-up pixels often share the same quantized depth at 1px;
+    // try wider taps so a wall in your face is not a zero-length cross.
+    for (int s = 1; s <= 4; s *= 2)
+    {
+        vec2 t = texel * float(s);
+        float dR = textureLod(uDepth, suv + vec2(t.x, 0.0), 0.0).r;
+        float dL = textureLod(uDepth, suv - vec2(t.x, 0.0), 0.0).r;
+        float dU = textureLod(uDepth, suv + vec2(0.0, t.y), 0.0).r;
+        float dDn = textureLod(uDepth, suv - vec2(0.0, t.y), 0.0).r;
+        vec3 h = vec3(0.0);
+        bool rOk = dR < pc.uDepthSky;
+        bool lOk = dL < pc.uDepthSky;
+        if (rOk && (!lOk || abs(dR - d) <= abs(dL - d)))
+            h = ReconstructWorld(suv + vec2(t.x, 0.0), dR) - p;
+        else if (lOk)
+            h = p - ReconstructWorld(suv - vec2(t.x, 0.0), dL);
+        vec3 v = vec3(0.0);
+        bool uOk = dU < pc.uDepthSky;
+        bool dnOk = dDn < pc.uDepthSky;
+        if (uOk && (!dnOk || abs(dU - d) <= abs(dDn - d)))
+            v = ReconstructWorld(suv + vec2(0.0, t.y), dU) - p;
+        else if (dnOk)
+            v = p - ReconstructWorld(suv - vec2(0.0, t.y), dDn);
+        vec3 n = cross(h, v);
+        float n2 = dot(n, n);
+        if (n2 > best)
+        {
+            best = n2;
+            bestN = n;
+        }
+    }
+    return best > 1e-16 ? bestN * inversesqrt(best) : vec3(0.0);
+}
+
+vec3 HitNormal(vec2 suv)
+{
+    vec3 n = ReconstructNormal(suv);
+    if (dot(n, n) < 0.01)
+        return vec3(0.0, 1.0, 0.0);
+    if (n.y < 0.0)
+        n = -n;
+    return n;
+}
+
+// Camera-facing geometric normal. Do not force n.y >= 0 â€” that flips walls.
+vec3 GeoNormal(vec2 suv, vec3 V)
+{
+    vec3 n = ReconstructNormal(suv);
+    if (dot(n, n) < 0.01)
+        n = normalize(vec3(V.x, 0.0, V.z) + vec3(1e-5, 0.0, 0.0));
+    if (dot(n, V) < 0.0)
+        n = -n;
+    return n;
+}
+
+bool CameraSheltered()
+{
+    float mapSize = max(1.0, pc.uOriginSize.z);
+    vec2 xz = pc.uCamPos.xz;
+    vec2 offs[5] = vec2[](vec2(0.0), vec2(2.2, 0.0), vec2(-2.2, 0.0), vec2(0.0, 2.2), vec2(0.0, -2.2));
+    int hits = 0;
+    for (int i = 0; i < 5; i++)
+    {
+        vec2 hUv = (xz + offs[i] - pc.uOriginSize.xy) / mapSize + 0.5;
+        hUv.x = 1.0 - hUv.x;
+        if (hUv.x <= 0.0 || hUv.x >= 1.0 || hUv.y <= 0.0 || hUv.y >= 1.0)
+            continue;
+        vec4 h = textureLod(uHeight, hUv, 0.0);
+        float y = h.r;
+        float ny = h.b * 2.0 - 1.0;
+        if (y <= -500.0 || y >= 4000.0 || ny <= 0.42)
+            continue;
+        if (pc.uCamPos.y < y - 0.55)
+            hits++;
+    }
+    return hits >= 3;
+}
+
+// World-aligned vertical planes (Taizyd / UE rain streaks). Do not build U from
+// the geometric normal: at a crease n.xz swings and the drop ID resets.
+// Y-up: X-facing walls use (z,y), Z-facing walls use (x,y). Blend the *samples*,
+// never the UVs. Pan / slide in world Y so a bead continues over a ridge.
+vec2 StreakWeights(vec3 n)
+{
+    vec2 w = pow(max(abs(n.xz), vec2(0.0)), vec2(6.0));
+    float s = w.x + w.y;
+    return s > 1e-5 ? w / s : vec2(0.5);
+}
+
+vec3 StreakAcross(vec3 n)
+{
+    vec2 w = StreakWeights(n);
+    return normalize(w.x * vec3(0.0, 0.0, 1.0) + w.y * vec3(1.0, 0.0, 0.0) + vec3(1e-5, 0.0, 0.0));
+}
+
+vec3 N13(float p)
+{
+    vec3 p3 = fract(vec3(p) * vec3(0.1031, 0.11369, 0.13787));
+    p3 += dot(p3, p3.yzx + 19.19);
+    return fract(vec3((p3.x + p3.y) * p3.z, (p3.x + p3.z) * p3.y, (p3.y + p3.z) * p3.x));
+}
+
+float N1(float t)
+{
+    return fract(sin(t * 12345.564) * 7658.76);
+}
+
+float Saw(float b, float t)
+{
+    return smoothstep(0.0, b, t) * smoothstep(1.0, b, t);
+}
+
+// Heartfelt-style column drops, gravity only (âˆ’world Y). The original Saw
+// rose then fell inside the cell (up then down); we stick, then slide down,
+// and fade across the wrap so the reset is a new drop, not a climb.
+vec2 DropLayer(vec2 uvM, float t, float colsPerMeter)
+{
+    float cellX = 1.0 / max(colsPerMeter, 1.0);
+    float L = 3.2;
+    float col = floor(uvM.x / cellX);
+    float stX = uvM.x / cellX - col - 0.5;
+
+    vec2 acc = vec2(0.0);
+    for (int k = 0; k < 3; k++)
+    {
+        vec3 n = N13(col * 35.2 + float(k) * 91.7 + 11.0);
+        float x = (n.x - 0.5) * 0.5;
+        float yg = uvM.y * 8.0;
+        x += sin(yg + sin(yg)) * (0.5 - abs(x)) * (n.z - 0.5) * 0.55;
+
+        float ti = fract(t * 0.16 + n.z + float(k) * 0.37);
+        float sit = mix(0.32, 0.58, n.y);
+        float slide = clamp((ti - sit) / max(1.0 - sit, 0.08), 0.0, 1.0);
+        slide *= slide;
+        float yH = mix(0.94, 0.04, slide);
+        float alive = smoothstep(0.0, 0.02, ti) * (1.0 - smoothstep(0.96, 1.0, ti));
+
+        float stY = fract(uvM.y / L + n.y * 0.65);
+        float dX = (stX - x) * cellX;
+        float dY = (stY - yH) * L;
+        float d = length(vec2(dX / 0.011, dY / 0.020));
+        float mainDrop = smoothstep(1.0, 0.0, d) * alive;
+
+        float above = stY - yH;
+        float trailM = above * L;
+        float trail = smoothstep(0.010, 0.0025, abs(dX)) * step(0.0, above) * alive;
+        trail *= (1.0 - smoothstep(0.04, L * 0.92, trailM));
+        trail *= smoothstep(0.0, 0.025, trailM);
+
+        acc.x = max(acc.x, mainDrop);
+        acc.y = max(acc.y, trail);
+    }
+    return acc;
+}
+
+float StaticDrops(vec2 uvM, float t)
+{
+    vec2 uv = uvM * 22.0;
+    vec2 id = floor(uv);
+    uv = fract(uv) - 0.5;
+    vec3 n = N13(id.x * 107.45 + id.y * 3543.654);
+    vec2 p = (n.xy - 0.5) * 0.7;
+    float d = length(uv - p);
+    float fade = Saw(0.025, fract(t + n.z));
+    return smoothstep(0.18, 0.0, d) * fract(n.z * 10.0) * fade;
+}
+
+// Taizyd-style world-Y alpha erosion: a continuous drip line that does not
+// reset at a mesh crease because V is world height, not a face UV.
+float StreakErosion(vec2 uvM, float t, float colsPerMeter)
+{
+    float cellX = 1.0 / max(colsPerMeter, 1.0);
+    float col = floor(uvM.x / cellX);
+    float h = N1(col + 4.2);
+    float fx = fract(uvM.x / cellX) - 0.5;
+    fx -= (h - 0.5) * 0.18;
+    float line = 1.0 - smoothstep(0.10, 0.38, abs(fx));
+    float g = fract(uvM.y * 0.28 + t * 0.22 + h);
+    float head = smoothstep(0.14, 0.0, abs(g - 0.10));
+    float trail = (1.0 - smoothstep(0.10, 0.78, g)) * step(0.10, g);
+    return line * max(head, trail * 0.62);
+}
+
+vec2 WallDrops(vec2 uvM, float t, float intensity)
+{
+    float rain = clamp(intensity, 0.0, 1.0);
+    float staticAmt = smoothstep(-0.2, 1.0, rain) * 1.2;
+    float layer1 = smoothstep(0.12, 0.70, rain);
+    float layer2 = smoothstep(0.0, 0.45, rain);
+    float spd = mix(0.32, 0.72, rain);
+    float s = StaticDrops(uvM, t * 0.2) * staticAmt;
+    vec2 m1 = DropLayer(uvM, t * spd, 14.0) * layer1;
+    vec2 m2 = DropLayer(uvM * 1.85, t * spd, 14.0) * layer2;
+    float er = max(StreakErosion(uvM, t * spd, 9.0), StreakErosion(uvM * 1.6 + 2.7, t * spd * 1.1, 13.0));
+    er *= mix(0.45, 1.0, rain);
+    float c = s + m1.x + m2.x + er * 0.85;
+    c = smoothstep(0.16, 0.78, c);
+    return vec2(c, max(m1.y, max(m2.y, er * 0.70)));
+}
+
+vec2 SampleWallDrops(vec3 world, vec3 n, float t, float intensity)
+{
+    vec2 w = StreakWeights(n);
+    vec2 a = WallDrops(vec2(world.z, world.y), t, intensity);
+    vec2 b = WallDrops(vec2(world.x, world.y), t, intensity);
+    return a * w.x + b * w.y;
+}
+
+// Standing meshes only. Same-plane terrain must not count as a reflection.
+bool IsStandingGeo(vec2 suv, float waterY)
+{
+    float d = textureLod(uDepth, suv, 0.0).r;
+    if (d >= pc.uDepthSky)
+        return false;
+    vec3 p = ReconstructWorld(suv, d);
+    if (p.y > waterY + 0.12)
+        return true;
+    if (p.y < waterY + 0.04)
+        return false;
+    return HitNormal(suv).y < 0.55;
+}
+
+// March the 3D reflection ray. Screen DDA was accepting the truck silhouette
+// on any water pixel whose UV-line crossed it, which slides the image down
+// toward the camera when the truck is near the middle of the frame.
+vec4 SampleReflectedColor(vec3 world, vec3 n, vec3 V, vec2 uv, float waterY)
+{
+    vec3 R = reflect(-V, n);
+    if (R.y < 0.02)
+        return vec4(0.0);
+
+    float t = 0.10;
+    vec3 prevSs = ClipToScreen(pc.uViewProj * vec4(world + R * t, 1.0));
+    // Local march only when cinematic SSR is off (otherwise puddle runs after SSR
+    // and a second march only adds cost + fog fringes).
+    int maxSteps = pc.uHasSsr > 0.5 ? 0 : 56;
+
+    for (int i = 0; i < maxSteps; i++)
+    {
+        vec3 probe = world + R * (t + 0.20);
+        vec4 probeClip = pc.uViewProj * vec4(probe, 1.0);
+        if (probeClip.w < 0.08)
+            break;
+        vec3 ssProbe = ClipToScreen(probeClip);
+        float pix = length((ssProbe.xy - prevSs.xy) * pc.uScreenSize);
+        float dt = pix > 0.05 ? (0.20 * 1.6 / max(pix, 0.4)) : 0.45;
+        dt = clamp(dt, 0.10, 0.85);
+        t += dt;
+        if (t > 55.0)
+            break;
+
+        vec3 p = world + R * t;
+        vec4 clip = pc.uViewProj * vec4(p, 1.0);
+        if (clip.w < 0.08)
+            break;
+        vec3 ss = ClipToScreen(clip);
+        if (ss.x < 0.0 || ss.x > 1.0 || ss.y < 0.0 || ss.y > 1.0 ||
+            ss.z < 0.0 || ss.z > 1.0)
+            break;
+        prevSs = ss;
+
+        if (length((ss.xy - uv) * pc.uScreenSize) < 14.0)
+            continue;
+
+        float sampledDepth = textureLod(uDepth, ss.xy, 0.0).r;
+        if (sampledDepth >= pc.uDepthSky)
+            continue;
+        if (ss.z <= sampledDepth)
+            continue;
+        if (!IsStandingGeo(ss.xy, waterY))
+            continue;
+
+        vec3 hitW = ReconstructWorld(ss.xy, sampledDepth);
+        float along = dot(hitW - world, R);
+        if (along < 0.08)
+            continue;
+        vec3 closest = world + R * along;
+        float rad = 0.16 + along * 0.008;
+        if (length(hitW - closest) > rad)
+            continue;
+        if (length(p - hitW) > 0.40 + along * 0.012)
+            continue;
+        if (!ReflectHitClean(ss.xy))
+            continue;
+
+        vec3 c = FetchColor(ss.xy);
+        float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        // Overcast fog is bright + slightly blue — never accept as metal/building.
+        if (lum > 1.15 && c.b > c.r * 1.06)
+            continue;
+        return vec4(c, 1.0);
+    }
+
+    return vec4(0.0);
+}
+
+// Walls reflect sideways (and sometimes down at the wet floor). Do not require R.y > 0.
+vec4 SampleReflectedColorFree(vec3 world, vec3 n, vec3 V, vec2 uv)
+{
+    vec3 R = reflect(-V, n);
+    float away = dot(R, n);
+    if (away < 0.02)
+        R = normalize(R + n * 0.12);
+    world += n * 0.04;
+
+    float t = 0.12;
+    vec3 prevSs = ClipToScreen(pc.uViewProj * vec4(world + R * t, 1.0));
+    int maxSteps = pc.uHasSsr > 0.5 ? 0 : 48;
+
+    for (int i = 0; i < maxSteps; i++)
+    {
+        vec3 probe = world + R * (t + 0.22);
+        vec4 probeClip = pc.uViewProj * vec4(probe, 1.0);
+        if (probeClip.w < 0.08)
+            break;
+        vec3 ssProbe = ClipToScreen(probeClip);
+        float pix = length((ssProbe.xy - prevSs.xy) * pc.uScreenSize);
+        float dt = pix > 0.05 ? (0.22 * 1.6 / max(pix, 0.4)) : 0.50;
+        dt = clamp(dt, 0.10, 0.90);
+        t += dt;
+        if (t > 48.0)
+            break;
+
+        vec3 p = world + R * t;
+        vec4 clip = pc.uViewProj * vec4(p, 1.0);
+        if (clip.w < 0.08)
+            break;
+        vec3 ss = ClipToScreen(clip);
+        if (ss.x < 0.0 || ss.x > 1.0 || ss.y < 0.0 || ss.y > 1.0 ||
+            ss.z < 0.0 || ss.z > 1.0)
+            break;
+        prevSs = ss;
+
+        if (length((ss.xy - uv) * pc.uScreenSize) < 16.0)
+            continue;
+
+        float sampledDepth = textureLod(uDepth, ss.xy, 0.0).r;
+        if (sampledDepth >= pc.uDepthSky)
+            continue;
+        if (ss.z <= sampledDepth)
+            continue;
+
+        vec3 hitW = ReconstructWorld(ss.xy, sampledDepth);
+        float along = dot(hitW - world, R);
+        if (along < 0.18)
+            continue;
+        vec3 hitN = ReconstructNormal(ss.xy);
+        if (abs(dot(hitN, n)) > 0.92 && along < 1.35)
+            continue;
+        vec3 closest = world + R * along;
+        float rad = 0.18 + along * 0.010;
+        if (length(hitW - closest) > rad)
+            continue;
+        if (length(p - hitW) > 0.45 + along * 0.014)
+            continue;
+        if (!ReflectHitClean(ss.xy))
+            continue;
+        vec3 c = FetchColor(ss.xy);
+        float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        if (lum > 1.15 && c.b > c.r * 1.06)
+            continue;
+        return vec4(c, 1.0);
+    }
+
+    return vec4(0.0);
+}
+
+// Circular rain hits. Each cell cycle hashes a new drop (position, size, whether
+// it fires) so the field does not loop a short fixed pattern.
+vec3 RippleGrad(vec2 xz, float time, float intensity, float viewDist)
+{
+    vec3 acc = vec3(0.0);
+    float cellSize[3] = float[](1.65, 2.85, 4.55);
+    float rate[3] = float[](0.47, 0.29, 0.17);
+    float envDecay = 4.5;
+    float spawn = mix(0.22, 0.58, intensity);
+    int layerCount = 2;
+    for (int layer = 0; layer < layerCount; layer++)
+    {
+        float cs = cellSize[layer];
+        vec2 g = xz / cs;
+        vec2 id = floor(g);
+        vec2 f = fract(g);
+        for (int j = -1; j <= 1; j++)
+        for (int i = -1; i <= 1; i++)
+        {
+            vec2 cell = id + vec2(float(i), float(j));
+            vec2 local = f - vec2(float(i), float(j));
+            for (int hit = 0; hit < 2; hit++)
+            {
+                float hs = float(hit) * 37.0 + float(layer) * 13.0;
+                float rateMul = mix(0.42, 1.65, Hash11(cell + vec2(3.7 + hs, 8.1)));
+                float period = 1.0 / max(rate[layer] * rateMul, 0.06);
+                float tShift = Hash11(cell + vec2(12.0 + hs, 4.4)) * 40.0;
+                float t = time / period + tShift;
+                float cycle = floor(t);
+                float age = fract(t);
+                float hCycle = Hash11(cell + vec2(cycle + 17.0 + hs, cycle * 0.13 + 9.1));
+                if (hCycle > spawn)
+                    continue;
+                float h1 = Hash11(cell + vec2(cycle + 91.0 + hs, 3.7));
+                float h2 = Hash11(cell + vec2(cycle * 1.7 + 5.2 + hs, 13.0));
+                vec2 center = vec2(0.07 + 0.86 * h1, 0.07 + 0.86 * h2);
+                vec2 d = local - center;
+                float r = length(d) * cs;
+                float maxR = mix(0.42, 1.42, h2 * h2);
+                if (r > maxR)
+                    continue;
+                float envR = exp(-r * envDecay);
+                float envT = exp(-age * mix(3.4, 5.2, h1)) * smoothstep(0.0, 0.05, age)
+                    * (1.0 - smoothstep(0.50, 1.0, age));
+                float k = mix(22.0, 41.0, h2);
+                float omega = mix(24.0, 46.0, h1);
+                float phase = k * r - age * omega;
+                float amp = 0.11 * (0.55 + intensity * 0.6) * mix(0.55, 1.25, hCycle);
+                float s = sin(phase);
+                float c = cos(phase);
+                if (r > 1e-4)
+                {
+                    float dHdr = (k * c - envDecay * s) * envR * envT * amp;
+                    vec2 dir = d / max(length(d), 1e-5);
+                    acc.x += dHdr * dir.x;
+                    acc.y += dHdr * dir.y;
+                }
+                acc.z += s * envR * envT * amp;
+            }
+        }
+    }
+    acc.xy *= 1.0 / (1.0 + 0.22 * length(acc.xy));
+    acc.z = tanh(acc.z * 2.8);
+    return acc;
+}
+
+// Lagarde / Skyrim / Godot raindrop film: expanding rings as surface slope.
+// Refraction of the real ground (not an unlit sprite) is what reads as water.
+vec4 RaindropFilm(vec2 xz, float time, float intensity)
+{
+    vec2 grad = vec2(0.0);
+    float hgt = 0.0;
+    float wet = 0.0;
+    float cell = mix(0.50, 0.38, intensity);
+    vec2 g = xz / cell;
+    vec2 id = floor(g);
+    vec2 f = fract(g);
+    float chance = mix(0.28, 0.55, intensity);
+    for (int j = -1; j <= 1; j++)
+    for (int i = -1; i <= 1; i++)
+    {
+        vec2 cellId = id + vec2(float(i), float(j));
+        float life = mix(0.26, 0.64, Hash11(cellId + vec2(5.5, 0.7)));
+        float t = time / life + Hash11(cellId + vec2(1.1, 2.2)) * 11.0;
+        float cycle = floor(t);
+        float age = fract(t);
+        float h0 = Hash11(cellId + vec2(cycle + 3.1, cycle * 0.19 + 7.9));
+        if (h0 > chance || age > 0.90)
+            continue;
+        vec2 center = vec2(
+            Hash11(cellId + vec2(cycle + 8.7, 1.4)),
+            Hash11(cellId + vec2(cycle * 1.3 + 19.4, 4.2)));
+        vec2 local = f - vec2(float(i), float(j)) - center;
+        local.x *= mix(0.82, 1.22, Hash11(cellId + vec2(cycle + 41.0, 2.8)));
+        float r = length(local) * cell;
+        float maxR = mix(0.05, 0.19, Hash11(cellId + vec2(cycle + 2.2, 9.1)));
+        float envT = exp(-age * 3.2) * smoothstep(0.0, 0.06, age);
+        float front = age * maxR * 1.12;
+        float width = mix(0.008, 0.018, Hash11(cellId + vec2(cycle + 11.0, 6.3)));
+        float ring = exp(-((r - front) * (r - front)) / max(width * width, 1e-6)) * envT * (1.0 - age);
+        float craterR = mix(0.012, 0.026, Hash11(cellId + vec2(cycle + 13.0, 1.1)));
+        float crater = exp(-(r * r) / max(craterR * craterR, 1e-6)) * exp(-age * 7.5);
+        float amp = 0.085 * (0.55 + intensity * 0.55) * mix(0.65, 1.20, h0);
+        if (r > 1e-5)
+        {
+            vec2 dir = local / max(length(local), 1e-5);
+            float dRing = -2.0 * (r - front) / max(width * width, 1e-6) * ring * amp;
+            float dCrat = crater * amp * 0.50 * (-2.0 * r / max(craterR * craterR, 1e-6));
+            grad += dir * (dRing + dCrat);
+        }
+        hgt += (crater * 0.50 - ring) * amp;
+        wet += crater * 0.70 + ring * 0.22;
+    }
+    grad /= (1.0 + 0.40 * length(grad));
+    return vec4(grad, tanh(hgt * 3.0), clamp(wet, 0.0, 1.0));
+}
+
+void main()
+{
+    ivec2 sp = ivec2(gl_GlobalInvocationID.xy);
+    if (sp.x >= int(pc.uScreenSize.x) || sp.y >= int(pc.uScreenSize.y))
+        return;
+
+    vec2 uv = (vec2(sp) + 0.5) / pc.uScreenSize;
+    vec3 scene = textureLod(uColor, uv, 0.0).rgb;
+    float depth = textureLod(uDepth, uv, 0.0).r;
+    // Shape uses Puddle Amount immediately - wetness must not grow puddles after load.
+    float cover = clamp(pc.uPuddleAmount, 0.0, 1.0);
+    float intensityEarly = clamp(pc.uOriginSize.w, 0.0, 1.0);
+    if (depth >= pc.uDepthSky || (cover < 0.02 && intensityEarly < 0.02))
+    {
+        imageStore(uOut, sp, vec4(0.0));
+        return;
+    }
+
+    vec3 world = ReconstructWorld(uv, depth);
+
+    float mapSize = max(1.0, pc.uOriginSize.z);
+    vec2 hUv = (world.xz - pc.uOriginSize.xy) / mapSize + 0.5;
+    hUv.x = 1.0 - hUv.x;
+    if (hUv.x < 0.0 || hUv.x > 1.0 || hUv.y < 0.0 || hUv.y > 1.0)
+    {
+        imageStore(uOut, sp, vec4(0.0));
+        return;
+    }
+
+    ivec2 hSize = textureSize(uHeight, 0);
+    ivec2 hPx = ivec2(clamp(hUv * vec2(hSize), vec2(0.0), vec2(hSize) - 1.0));
+    vec4 hn = texelFetch(uHeight, hPx, 0);
+    float coverY = hn.r;
+    bool validH = coverY > -500.0 && coverY < 4000.0;
+    ivec2 wSize = textureSize(uPuddle, 0);
+    ivec2 wPx = (wSize == hSize)
+        ? hPx
+        : ivec2(clamp(hUv * vec2(wSize), vec2(0.0), vec2(wSize) - 1.0));
+    vec2 wetHist = texelFetch(uPuddle, wPx, 0).rg;
+    float colWet = clamp(wetHist.r, 0.0, 1.0);
+    float persistY = wetHist.g;
+    bool persistOk = persistY > -500.0 && persistY < 4000.0;
+    float intensity = clamp(pc.uOriginSize.w, 0.0, 1.0);
+    vec3 V = normalize(pc.uCamPos.xyz - world);
+    float distXz = length(world.xz - pc.uCamPos.xz);
+    float dist = length(world - pc.uCamPos.xyz);
+    float rad = pc.uOriginSize.z * 0.46;
+    float radiusFade = 1.0 - smoothstep(rad * 0.78, rad, distXz);
+
+    vec3 geoN = GeoNormal(uv, V);
+    // Live height is the rain roof (player). Shape must match that silhouette
+    // (it was correct before wet ease). colWet only fades 0.8s on that mask —
+    // it must not dry floor pixels the live height map does not cover.
+    bool storedIsLiveRoof = persistOk && validH && abs(persistY - coverY) < 0.12;
+    bool onPersist = persistOk && abs(world.y - persistY) < 1.20;
+    bool underActor = validH && world.y < coverY - 0.08 && geoN.y > 0.28 && !storedIsLiveRoof;
+    bool rainHitFloor = radiusFade > 0.04 && geoN.y > 0.28
+        && (onPersist || underActor || (!persistOk && geoN.y > 0.50));
+    // Outside the live roof, stay wet even if the wet-sim mask is shifted.
+    float visWet = underActor ? colWet : 1.0;
+    if (rainHitFloor && (cover > 0.02 || intensity > 0.02) && visWet > 0.01)
+    {
+        float thresh = mix(0.60, 0.44, cover);
+        float blob = 0.0;
+        if (cover > 0.02 && geoN.y > 0.40)
+            blob = smoothstep(thresh - 0.06, thresh + 0.14, PuddleNoise(world.xz));
+        // 100% = puddle basins. 50% = wet film (more ground shows through).
+        float deep = smoothstep(0.12, 0.48, blob);
+        float wetMix = mix(0.50, 1.0, deep);
+        // Film water is half as mirror-like; HDR hits otherwise clip to the same white.
+        float reflScale = mix(0.50, 1.0, deep);
+
+        float facing = clamp(V.y, 0.0, 1.0);
+        float graze = 1.0 - smoothstep(0.06, 0.32, facing);
+        float distRip = 1.0 - smoothstep(8.0, 20.0, dist);
+        float waveFade = 1.0 - smoothstep(8.0, 22.0, dist);
+
+        vec3 rip = RippleGrad(world.xz, pc.uCamPos.w, intensity, dist);
+        // Close-range film only — mid/far water still has ripples + reflections.
+        vec4 drop = dist > 16.0
+            ? vec4(0.0)
+            : RaindropFilm(world.xz, pc.uCamPos.w, intensity);
+        vec2 wTexel = 1.0 / vec2(max(textureSize(uWave, 0), ivec2(1)));
+        float wh = clamp(textureLod(uWave, hUv, 0.0).r, -0.18, 0.18);
+        float whx = clamp(textureLod(uWave, hUv + vec2(wTexel.x, 0.0), 0.0).r, -0.18, 0.18);
+        float whz = clamp(textureLod(uWave, hUv + vec2(0.0, wTexel.y), 0.0).r, -0.18, 0.18);
+        vec2 waveG = clamp(vec2(wh - whx, wh - whz) * 18.0, vec2(-0.45), vec2(0.45)) * waveFade;
+        vec3 n = normalize(vec3(
+            -rip.x * 0.28 - waveG.x - drop.x * 0.50,
+            1.0,
+            -rip.y * 0.28 - waveG.y - drop.y * 0.50));
+        float ndv = clamp(dot(n, V), 0.0, 1.0);
+        float fres = pow(1.0 - ndv, 3.2);
+
+        float localRip = clamp(length(rip.xy) * 3.2 + abs(rip.z) * 3.6 + length(drop.xy) * 2.2 + length(waveG) * 1.4, 0.0, 1.0);
+        float floorAmt = smoothstep(0.20, 0.55, geoN.y);
+        float refrStr = 0.11 * localRip * floorAmt;
+        vec2 refrUv = uv;
+        if (refrStr > 0.002)
+        {
+            vec3 pOff = world + vec3(n.x, 0.0, n.z) * refrStr;
+            vec3 ssUnder = ClipToScreen(pc.uViewProj * vec4(pOff, 1.0));
+            if (ssUnder.x > 0.001 && ssUnder.x < 0.999 && ssUnder.y > 0.001 && ssUnder.y < 0.999)
+                refrUv = ssUnder.xy;
+            else
+                refrUv = clamp(uv + vec2(n.x, n.z) * (0.018 * localRip), vec2(0.001), vec2(0.999));
+            float dRefr = textureLod(uDepth, refrUv, 0.0).r;
+            if (dRefr >= pc.uDepthSky)
+                refrUv = uv;
+            else
+            {
+                vec3 wRefr = ReconstructWorld(refrUv, dRefr);
+                float distRefr = length(wRefr - pc.uCamPos.xyz);
+                float maxDelta = mix(0.035, 0.14, localRip);
+                // In front, above the water, or a different surface (truck vs ground).
+                if (distRefr + 0.04 < dist || wRefr.y > world.y + 0.06 || abs(distRefr - dist) > maxDelta)
+                    refrUv = uv;
+            }
+        }
+        vec3 under = clamp(textureLod(uReflect, refrUv, 0.0).rgb, vec3(0.0), vec3(16.0));
+        float ringVis = (1.0 - graze * 0.45) * mix(0.55, 1.0, distRip);
+
+        vec3 wetAlbedo = under * vec3(0.16, 0.20, 0.24);
+        float ring = (abs(rip.z) * 0.70 + length(rip.xy) * 0.06 + drop.w * 0.18) * ringVis;
+        wetAlbedo *= 1.0 - ring * 0.50;
+        wetAlbedo += vec3(0.05, 0.055, 0.06) * ring;
+
+        vec3 waterCol;
+        if (pc.uHasSsr > 0.5)
+        {
+            // Puddle runs after cinematic SSR — keep those mirrors, skip a second march.
+            float keep = mix(0.18, 0.72, fres) * reflScale;
+            waterCol = mix(wetAlbedo, scene, keep);
+        }
+        else
+        {
+            vec4 traced = vec4(0.0);
+            if (fres > 0.12 || localRip > 0.08)
+                traced = SampleReflectedColor(world, n, V, uv, world.y);
+            float reflAmt = mix(0.16, 0.84, fres) * traced.a * reflScale;
+            waterCol = mix(wetAlbedo, traced.rgb, reflAmt);
+        }
+        float sheen = fres * 0.55 * (1.0 - graze * 0.55) * reflScale;
+        waterCol += vec3(0.13, 0.15, 0.16) * sheen;
+        waterCol += vec3(0.10, 0.11, 0.12) * mix(0.55, 1.0, fres) * ring * reflScale;
+
+        float mixAmt = clamp(wetMix * radiusFade * visWet, 0.0, 1.0);
+        // RGB = wet color, A = mix — full-res resolve composites against scene (half-res path).
+        imageStore(uOut, sp, vec4(waterCol, mixAmt));
+        return;
+    }
+
+    // Indoor camera-under-roof must not kill close-up streaks: a plane next to
+    // the camera fills the height map and looks like a ceiling.
+    if (radiusFade < 0.04)
+    {
+        imageStore(uOut, sp, vec4(0.0));
+        return;
+    }
+
+    if (geoN.y < -0.50)
+    {
+        imageStore(uOut, sp, vec4(0.0));
+        return;
+    }
+    // Keep streaks through shallow tops and crease bevels. Only skip true floors.
+    float vert = 1.0 - smoothstep(0.70, 0.96, abs(geoN.y));
+    if (vert < 0.04)
+    {
+        imageStore(uOut, sp, vec4(0.0));
+        return;
+    }
+
+    // Far walls / cinematic SSR: cheap wet darken (streaks+SSR dominate the rain GPU cost).
+    if (dist > 22.0 || intensity < 0.04 || pc.uHasSsr > 0.5)
+    {
+        float farAmt = smoothstep(0.08, 0.38, vert * radiusFade) * (pc.uHasSsr > 0.5 ? 0.42 : 0.35);
+        vec3 farCol = scene * vec3(0.46, 0.50, 0.54);
+        imageStore(uOut, sp, vec4(farCol, farAmt));
+        return;
+    }
+
+    vec3 across = StreakAcross(geoN);
+    vec3 up = vec3(0.0, 1.0, 0.0);
+    vec3 upOnSurf = up - geoN * dot(up, geoN);
+    float ul = length(upOnSurf);
+    if (ul > 1e-4)
+        up = upOnSurf / ul;
+    float wetAmt = vert * radiusFade;
+    float tWall = pc.uCamPos.w;
+    vec2 drops = SampleWallDrops(world, geoN, tWall, intensity);
+    float dropMask = max(drops.x, drops.y * 0.72);
+
+    vec3 nW = geoN;
+    vec2 gn = vec2(0.0);
+    // Finite-difference normals only when beads are visible (3× SampleWallDrops).
+    if (dropMask > 0.06 && dist < 18.0)
+    {
+        float e = 0.0035;
+        float cx = SampleWallDrops(world + across * e, geoN, tWall, intensity).x;
+        float cy = SampleWallDrops(world + vec3(0.0, e, 0.0), geoN, tWall, intensity).x;
+        gn = vec2(cx - drops.x, cy - drops.x);
+        nW = normalize(geoN - across * gn.x * 2.2 - up * gn.y * 1.8);
+    }
+    float ndvW = clamp(dot(nW, V), 0.0, 1.0);
+    float fresW = pow(1.0 - ndvW, 2.2);
+
+    // Walls: skip local SSR when cinematic SSR is on, or when the surface barely mirrors.
+    vec4 tracedW = vec4(0.0);
+    bool wantWallSsr = pc.uHasSsr < 0.5 && (dropMask > 0.06 || fresW > 0.42);
+    if (wantWallSsr)
+        tracedW = SampleReflectedColorFree(world, nW, V, uv);
+    vec3 wetAlbedoW = scene * vec3(0.46, 0.50, 0.54);
+    wetAlbedoW *= 1.0 - dropMask * 0.18;
+    float reflAmtW = mix(0.24, 0.80, fresW) * tracedW.a;
+    vec3 wetCol = mix(wetAlbedoW, tracedW.rgb, reflAmtW);
+    wetCol += vec3(0.09, 0.10, 0.115) * fresW * 0.55;
+    if (dropMask > 0.02)
+    {
+        vec3 sampleW = world + across * gn.x * 0.22 + up * gn.y * 0.22 + geoN * (0.004 * drops.x);
+        vec3 ss = ClipToScreen(pc.uViewProj * vec4(sampleW, 1.0));
+        vec2 suv = clamp(ss.xy, vec2(0.0), vec2(1.0));
+        // No R/G/B split — chromatic offsets pulled fog into cyan beads on silhouettes.
+        vec3 bead = textureLod(uReflect, suv, 0.0).rgb;
+        wetCol = mix(wetCol, bead, drops.x * 0.82);
+        wetCol = mix(wetCol, wetCol * vec3(0.78, 0.82, 0.86), drops.y * 0.45);
+        wetCol += vec3(0.08, 0.09, 0.10) * drops.x * fresW * 0.28;
+    }
+
+    float wallAmt = smoothstep(0.08, 0.38, wetAmt);
+    imageStore(uOut, sp, vec4(wetCol, wallAmt));
+}

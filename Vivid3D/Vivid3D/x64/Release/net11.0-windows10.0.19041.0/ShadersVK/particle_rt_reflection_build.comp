@@ -1,0 +1,228 @@
+#version 460
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+layout(local_size_x = 256) in;
+
+struct ParticleFull
+{
+    vec4 Position;
+    vec4 Velocity;
+    vec4 Color;
+    float Age;
+    float MaxAge;
+    float Size;
+    uint TypeFlags;
+    uint ParentIndex;
+    uint SegmentIndex;
+    uint EmitterId;
+    uint TextureIndex;
+    vec4 Extra;
+};
+
+struct RTVertex
+{
+    float posX, posY, posZ;
+    uint normal;
+    float uvX, uvY;
+    uint tangent;
+    uint color;
+    uvec4 boneIndices;
+    vec4 boneWeights;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer Particles
+{
+    ParticleFull Particles[];
+} gParticles;
+
+layout(std430, set = 0, binding = 11) readonly buffer AliveQuads
+{
+    uint Indices[];
+} gAliveQuads;
+
+layout(std430, set = 0, binding = 4) readonly buffer CounterBlock
+{
+    uint AliveQuadCount;
+    uint AliveRibbonCount;
+    uint AliveLightningCount;
+    uint AliveTotalCount;
+    uint PrevAliveQuadCount;
+    uint AllocCursor;
+    uint DeadCount;
+    uint AliveForceFieldCount;
+    uint AliveAfterburnerCount;
+} gCounters;
+
+layout(std140, set = 0, binding = 8) uniform SimParams
+{
+    float uDeltaTime;
+    float uTime;
+    uint  uFrameIndex;
+    uint  uRandomSeed;
+    vec4  uGravityDrag;
+    vec4  uCameraPosition;
+    vec4  uCameraRight;
+    vec4  uCameraUp;
+    mat4  uViewProj;
+    uint  uActiveEmitterCount;
+    uint  uTotalParticleCapacity;
+    uint  uParticleTextureIndex;
+    uint  _pad1;
+} uSim;
+
+layout(std430, set = 0, binding = 16) writeonly buffer OutVertices
+{
+    RTVertex Vertices[];
+} gOutVertices;
+
+layout(std430, set = 0, binding = 17) writeonly buffer OutIndices
+{
+    uint Indices[];
+} gOutIndices;
+
+layout(push_constant) uniform Push
+{
+    uint maxQuads;
+    uint quadCount;
+} push;
+
+vec3 unpackEndRgb(uint packed)
+{
+    return vec3(
+        float((packed >> 16) & 255u) / 255.0,
+        float((packed >> 8) & 255u) / 255.0,
+        float(packed & 255u) / 255.0);
+}
+
+void basisFromEulerDegrees(float pitchDeg, float yawDeg, float rollDeg, out vec3 right, out vec3 up)
+{
+    float pitch = radians(pitchDeg);
+    float yaw = radians(yawDeg);
+    float roll = radians(rollDeg);
+    float cp = cos(pitch), sp = sin(pitch);
+    float cy = cos(yaw), sy = sin(yaw);
+    float cr = cos(roll), sr = sin(roll);
+    vec3 col0 = vec3(cy * cr + sy * sp * sr, cp * sr, -sy * cr + cy * sp * sr);
+    vec3 col1 = vec3(-cy * sr + sy * sp * cr, cp * cr, sy * sr + cy * sp * cr);
+    right = normalize(col0);
+    up = normalize(col1);
+}
+
+void basisForward(vec3 vel, out vec3 right, out vec3 up)
+{
+    vec3 fwd = vel;
+    float len2 = dot(fwd, fwd);
+    if (len2 < 1e-8)
+        fwd = vec3(0.0, 0.0, 1.0);
+    else
+        fwd *= inversesqrt(len2);
+    vec3 worldUp = (abs(fwd.y) > 0.99) ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+    right = normalize(cross(worldUp, fwd));
+    up = cross(fwd, right);
+}
+
+void basisFaceCameraDirection(vec3 vel, vec3 camRight, vec3 camUp, out vec3 right, out vec3 up)
+{
+    vec3 camFwd = cross(camRight, camUp);
+    float cfLen2 = dot(camFwd, camFwd);
+    if (cfLen2 > 1e-8)
+        camFwd *= inversesqrt(cfLen2);
+    vec3 projected = vel - camFwd * dot(vel, camFwd);
+    float pLen2 = dot(projected, projected);
+    if (pLen2 < 1e-8)
+    {
+        right = camRight;
+        up = camUp;
+        return;
+    }
+    up = projected * inversesqrt(pLen2);
+    right = normalize(cross(camFwd, up));
+    up = cross(right, camFwd);
+}
+
+uint packNormal(vec3 n)
+{
+    n = normalize(n);
+    uvec3 q = uvec3(clamp(n * 0.5 + 0.5, 0.0, 1.0) * 1023.0);
+    return q.x | (q.y << 10u) | (q.z << 20u);
+}
+
+uint packColorRgba(vec4 c)
+{
+    uvec4 b = uvec4(clamp(c, 0.0, 1.0) * 255.0);
+    return b.x | (b.y << 8u) | (b.z << 16u) | (b.w << 24u);
+}
+
+void main()
+{
+    uint quadIdx = gl_GlobalInvocationID.x;
+    uint count = min(push.quadCount, push.maxQuads);
+    if (quadIdx >= count)
+        return;
+
+    uint aliveIndex = gAliveQuads.Indices[quadIdx];
+    ParticleFull p = gParticles.Particles[aliveIndex];
+
+    float sizeStart = max(0.0001, p.Size);
+    float sizeEnd = max(0.0001, p.Extra.w);
+    float lifeT = (p.MaxAge > 1e-5) ? clamp(p.Age / p.MaxAge, 0.0, 1.0) : 1.0;
+    float sizeInertia = unpackHalf2x16((p.TextureIndex >> 16) & 0xFFFFu).x;
+    if (sizeInertia < 1e-4)
+        sizeInertia = 1.0;
+    float size = mix(sizeStart, sizeEnd, pow(lifeT, sizeInertia));
+
+    uint texIndex = p.TextureIndex & 0xFFFFu;
+
+    vec3 endRgb = unpackEndRgb(p.ParentIndex);
+    float endA = float(p.SegmentIndex & 255u) / 255.0;
+    vec4 rgba = vec4(mix(p.Color.rgb, endRgb, lifeT), mix(p.Color.a, endA, lifeT));
+    uint packedColor = packColorRgba(rgba);
+
+    // Cube proxy large enough to bound the view-facing billboard from any direction.
+    // rt_particle.rchit shades on the reflection-view plane, not the proxy surface.
+    const float kProxyScale = 1.41421356; // sqrt(2)
+    float proxyHalf = size * kProxyScale;
+    vec3 center = p.Position.xyz;
+
+    uint baseVert = quadIdx * 8u;
+    uint baseIndex = quadIdx * 36u;
+
+    const vec3 cornerSigns[8] = vec3[](
+        vec3(-1.0, -1.0, -1.0),
+        vec3( 1.0, -1.0, -1.0),
+        vec3( 1.0,  1.0, -1.0),
+        vec3(-1.0,  1.0, -1.0),
+        vec3(-1.0, -1.0,  1.0),
+        vec3( 1.0, -1.0,  1.0),
+        vec3( 1.0,  1.0,  1.0),
+        vec3(-1.0,  1.0,  1.0));
+
+    uint packedNormal = packNormal(vec3(0.0, 0.0, 1.0));
+    for (uint corner = 0u; corner < 8u; ++corner)
+    {
+        vec3 worldPos = center + cornerSigns[corner] * proxyHalf;
+        RTVertex v;
+        v.posX = worldPos.x;
+        v.posY = worldPos.y;
+        v.posZ = worldPos.z;
+        v.normal = packedNormal;
+        v.uvX = size;
+        v.uvY = proxyHalf;
+        v.tangent = texIndex;
+        v.color = packedColor;
+        v.boneIndices = uvec4(0u);
+        v.boneWeights = vec4(0.0);
+        gOutVertices.Vertices[baseVert + corner] = v;
+    }
+
+    const uint cubeTri[36] = uint[](
+        0u, 1u, 2u,  0u, 2u, 3u,
+        4u, 6u, 5u,  4u, 7u, 6u,
+        0u, 4u, 7u,  0u, 7u, 3u,
+        1u, 6u, 5u,  1u, 2u, 6u,
+        3u, 7u, 6u,  3u, 6u, 2u,
+        0u, 5u, 4u,  0u, 1u, 5u);
+
+    for (uint tri = 0u; tri < 36u; ++tri)
+        gOutIndices.Indices[baseIndex + tri] = baseVert + cubeTri[tri];
+}

@@ -1,0 +1,54 @@
+#version 450
+
+// Chapman composite starburst MASK only (not a light-drawing ray pass).
+// Multiplying flare by this adds diffraction detail without painting sun spokes.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSrc; // unused; kept for layout parity
+layout(set = 0, binding = 1, rgba16f) uniform image2D uFlare;
+
+layout(push_constant) uniform Push {
+    ivec2 uDstSize;
+    int uSamples;      // unused
+    int uIrisType;     // unused (kept for push size parity with host)
+    float uSpacing;    // unused
+    float uAspect;
+    float uFanSpread;  // unused
+    float uPhase;
+    vec3 uIrisColor;   // used as strength rgb * intensity
+    float uPad1;
+    vec2 uCenter;
+    vec2 uPad2;
+} push;
+
+void main()
+{
+    ivec2 dstPx = ivec2(gl_GlobalInvocationID.xy);
+    if (dstPx.x >= push.uDstSize.x || dstPx.y >= push.uDstSize.y)
+        return;
+
+    vec2 uv = (vec2(dstPx) + 0.5) / vec2(push.uDstSize);
+    vec2 c = uv - push.uCenter;
+    c.x *= max(push.uAspect, 1e-3);
+    float d = length(c);
+
+    float mask = 1.0;
+    if (d > 1e-4)
+    {
+        float radial = atan(c.y, c.x);
+        // Chapman: dual counter-rotating 1D "starburst LUT" lobes
+        float m1 = 0.5 + 0.5 * cos(radial * 8.0 + push.uPhase);
+        float m2 = 0.5 + 0.5 * cos(radial * 12.0 - push.uPhase * 0.5);
+        mask = m1 * m2;
+        // Fade mask toward center (Chapman: saturate(mask + (1 - smoothstep(0,0.3,d))))
+        mask = clamp(mask + (1.0 - smoothstep(0.0, 0.3, d)), 0.0, 1.0);
+    }
+
+    // Strength from iris color magnitude — additive thin spike residual only at edges.
+    float strength = length(push.uIrisColor);
+    vec3 existing = imageLoad(uFlare, dstPx).rgb;
+    // Multiply existing flare by mask blend (detail), do NOT accumulate bright rays from uSrc.
+    vec3 modulated = existing * mix(vec3(1.0), vec3(mask), clamp(strength, 0.0, 1.0));
+    imageStore(uFlare, dstPx, vec4(modulated, 1.0));
+}

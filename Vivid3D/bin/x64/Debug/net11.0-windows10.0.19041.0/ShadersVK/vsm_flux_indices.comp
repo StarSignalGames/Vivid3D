@@ -1,0 +1,192 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+// Builds the directional-shadow index buffer for the camera Flux cut.
+// The distance test already ran in cluster_lod_cull (camera, not the light).
+// Mode 0 copies the mesh index buffer so casters that stay on the full mesh
+// keep their firstIndex. Modes 1-4 turn the selected clusters into mesh vertex
+// ids. Mode 5/6 point those casters at the new range.
+
+layout(local_size_x = 128) in;
+
+struct ClusterGpu {
+    vec4 sphere;
+    vec4 cone;
+    vec4 apex;
+    float selfError;
+    float parentError;
+    uint vertexOffset;
+    uint vertexCount;
+    uint triOffset;
+    uint triCount;
+    uint pad0;
+    uint pad1;
+};
+
+struct VSMInstance {
+    vec4 boundsMin;
+    vec4 boundsMax;
+    mat4 model;
+    uint64_t vertexAddress;
+    uint indexCount;
+    uint firstIndex;
+    uint pad0, pad1, pad2, pad3;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer Clusters { ClusterGpu clusters[]; };
+layout(std430, set = 0, binding = 1) readonly buffer VertexIds { uint vertexIds[]; };
+layout(std430, set = 0, binding = 2) readonly buffer PackedTris { uint packedTris[]; };
+layout(std430, set = 0, binding = 3) readonly buffer Visible { uvec2 visible[]; };
+layout(std430, set = 0, binding = 4) readonly buffer Indirect { uint ind[]; };
+layout(std430, set = 0, binding = 5) buffer Indices { uint indices[]; };
+layout(std430, set = 0, binding = 6) buffer Ranges { uvec2 ranges[]; };
+layout(std430, set = 0, binding = 7) buffer Cursors { uint cursors[]; };
+layout(std430, set = 0, binding = 8) readonly buffer GlobalIndices { uint globalIndices[]; };
+layout(std430, set = 0, binding = 9) buffer StaticInstances { VSMInstance staticInstances[]; };
+layout(std430, set = 0, binding = 10) buffer DynamicInstances { VSMInstance dynamicInstances[]; };
+
+layout(push_constant) uniform Push {
+    uint mode;
+    uint count;
+    uint indexBase;
+    uint maxIndices;
+    uint originalTris;
+    uint rangeBase;
+} pc;
+
+const uint KeepSlot = 16384u;
+const uint MaxVisible = 1048576u;
+
+uint ThreadId() {
+    return gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * 65535u * 128u;
+}
+
+void CopyPrefix() {
+    uint i = ThreadId();
+    if (i < pc.count)
+        indices[i] = globalIndices[i];
+}
+
+void Decide() {
+    if (gl_GlobalInvocationID.x != 0u)
+        return;
+    uint tris = ind[96];
+    uint64_t selected = uint64_t(tris);
+    bool cutWins = selected > 0ul && pc.originalTris > 0u && selected * 2ul <= uint64_t(pc.originalTris);
+    cursors[KeepSlot] = cutWins ? 1u : 0u;
+}
+
+void Count() {
+    uint slot = ThreadId();
+    uint n = min(ind[0], MaxVisible);
+    if (slot >= n)
+        return;
+    uvec2 vis = visible[slot];
+    if (vis.x >= pc.count || vis.x >= KeepSlot)
+        return;
+    ClusterGpu cluster = clusters[vis.y];
+    uint tris = min(cluster.triCount, 126u);
+    if (tris == 0u)
+        return;
+    atomicAdd(cursors[vis.x], tris);
+}
+
+void Prefix() {
+    if (gl_GlobalInvocationID.x != 0u)
+        return;
+    uint slots = pc.count;
+    if (cursors[KeepSlot] == 0u) {
+        for (uint i = 0u; i < slots; i++)
+            ranges[i] = uvec2(0u);
+        return;
+    }
+    uint cursor = 0u;
+    bool overflow = false;
+    for (uint i = 0u; i < slots; i++) {
+        uint tris = cursors[i];
+        uint n = tris * 3u;
+        if (!overflow && tris > 0u && cursor + n <= pc.maxIndices) {
+            ranges[i] = uvec2(pc.indexBase + cursor, n);
+            cursor += n;
+        } else if (tris > 0u) {
+            overflow = true;
+            ranges[i] = uvec2(0u);
+        } else {
+            ranges[i] = uvec2(0u);
+        }
+    }
+    if (overflow) {
+        for (uint i = 0u; i < slots; i++)
+            ranges[i] = uvec2(0u);
+    }
+}
+
+void Fill() {
+    uint slot = ThreadId();
+    uint n = min(ind[0], MaxVisible);
+    if (slot >= n)
+        return;
+    uvec2 vis = visible[slot];
+    if (vis.x >= pc.count || vis.x >= KeepSlot)
+        return;
+    uvec2 range = ranges[vis.x];
+    if (range.y == 0u)
+        return;
+    ClusterGpu cluster = clusters[vis.y];
+    uint tris = min(cluster.triCount, 126u);
+    if (tris == 0u)
+        return;
+    uint dst = atomicAdd(cursors[vis.x], tris);
+    if (dst + tris > range.y / 3u)
+        return;
+    uint base = range.x + dst * 3u;
+    for (uint t = 0u; t < tris; t++) {
+        uint packed = packedTris[cluster.triOffset + t];
+        uint l0 = packed & 255u;
+        uint l1 = (packed >> 8u) & 255u;
+        uint l2 = (packed >> 16u) & 255u;
+        uint at = base + t * 3u;
+        indices[at] = vertexIds[cluster.vertexOffset + l0];
+        indices[at + 1u] = vertexIds[cluster.vertexOffset + l1];
+        indices[at + 2u] = vertexIds[cluster.vertexOffset + l2];
+    }
+}
+
+void PatchStatic() {
+    uint i = ThreadId();
+    if (i >= pc.count)
+        return;
+    uvec2 range = ranges[i];
+    if (range.y == 0u)
+        return;
+    staticInstances[i].indexCount = range.y;
+    staticInstances[i].firstIndex = range.x;
+}
+
+void PatchDynamic() {
+    uint i = ThreadId();
+    if (i >= pc.count)
+        return;
+    uvec2 range = ranges[pc.rangeBase + i];
+    if (range.y == 0u)
+        return;
+    dynamicInstances[i].indexCount = range.y;
+    dynamicInstances[i].firstIndex = range.x;
+}
+
+void main() {
+    if (pc.mode == 0u)
+        CopyPrefix();
+    else if (pc.mode == 1u)
+        Decide();
+    else if (pc.mode == 2u)
+        Count();
+    else if (pc.mode == 3u)
+        Prefix();
+    else if (pc.mode == 4u)
+        Fill();
+    else if (pc.mode == 5u)
+        PatchStatic();
+    else
+        PatchDynamic();
+}

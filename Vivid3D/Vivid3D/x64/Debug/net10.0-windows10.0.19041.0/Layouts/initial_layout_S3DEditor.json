@@ -1,0 +1,76 @@
+{
+  "Root": {
+    "Type": "Splitter",
+    "Orientation": "Vertical",
+    "SplitPoint": 0.7,
+    "Control1": {
+      "Type": "Splitter",
+      "Orientation": "Horizontal",
+      "SplitPoint": 0.2,
+      "Control1": {
+        "Type": "TabGroup",
+        "Orientation": "",
+        "SplitPoint": 0,
+        "Control1": null,
+        "Control2": null,
+        "Title": "",
+        "Tabs": [
+          "Scene Graph"
+        ],
+        "ActiveTab": 0
+      },
+      "Control2": {
+        "Type": "Splitter",
+        "Orientation": "Horizontal",
+        "SplitPoint": 0.7,
+        "Control1": {
+          "Type": "TabGroup",
+          "Orientation": "",
+          "SplitPoint": 0,
+          "Control1": null,
+          "Control2": null,
+          "Title": "",
+          "Tabs": [
+            "3D Scene View"
+          ],
+          "ActiveTab": 0
+        },
+        "Control2": {
+          "Type": "TabGroup",
+          "Orientation": "",
+          "SplitPoint": 0,
+          "Control1": null,
+          "Control2": null,
+          "Title": "",
+          "Tabs": [
+            "Properties"
+          ],
+          "ActiveTab": 0
+        },
+        "Title": "",
+        "Tabs": [],
+        "ActiveTab": 0
+      },
+      "Title": "",
+      "Tabs": [],
+      "ActiveTab": 0
+    },
+    "Control2": {
+      "Type": "TabGroup",
+      "Orientation": "",
+      "SplitPoint": 0,
+      "Control1": null,
+      "Control2": null,
+      "Title": "",
+      "Tabs": [
+        "Content Browser",
+        "Console Output"
+      ],
+      "ActiveTab": 1
+    },
+    "Title": "",
+    "Tabs": [],
+    "ActiveTab": 0
+  },
+  "Floating": []
+}

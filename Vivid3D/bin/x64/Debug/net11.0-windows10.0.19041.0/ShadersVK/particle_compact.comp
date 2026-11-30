@@ -1,0 +1,120 @@
+#version 460
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+struct ParticleFull
+{
+    vec4 Position;
+    vec4 Velocity;
+    vec4 Color;
+    float Age;
+    float MaxAge;
+    float Size;
+    uint TypeFlags;
+    uint ParentIndex;
+    uint SegmentIndex;
+    uint EmitterId;
+    uint TextureIndex;
+    vec4 Extra;
+};
+
+// Compact reads + patches the simulated output pool (binding 1).
+// We clear the Dead flag after recycling so we don't re-push the same particle forever.
+layout(std430, set = 0, binding = 1) buffer ParticlesRW
+{
+    ParticleFull Particles[];
+} gParticles;
+
+layout(std430, set = 0, binding = 4) buffer CounterBlock
+{
+    uint AliveQuadCount;
+    uint AliveRibbonCount;
+    uint AliveLightningCount;
+    uint SpawnedThisFrame;
+    uint AllocCursor;
+    int  DeadCount;
+    uint Pad0;
+} gCnt;
+
+layout(std430, set = 0, binding = 5) buffer AliveQuads
+{
+    uint Indices[];
+} gAliveQuads;
+
+layout(std430, set = 0, binding = 6) buffer AliveRibbons
+{
+    uint Indices[];
+} gAliveRibbons;
+
+layout(std430, set = 0, binding = 7) buffer AliveLightning
+{
+    uint Indices[];
+} gAliveLightning;
+
+layout(std430, set = 0, binding = 9) buffer DeadIndices
+{
+    uint Indices[];
+} gDead;
+
+layout(std140, set = 0, binding = 8) uniform SimParams
+{
+    float uDeltaTime;
+    float uTime;
+    uint  uFrameIndex;
+    uint  uRandomSeed;
+    vec4  uGravityDrag; // xyz gravity, w drag
+    vec4  uCameraPosition;
+    vec4  uCameraRight;
+    vec4  uCameraUp;
+    mat4  uViewProj;
+    uint  uActiveEmitterCount;
+    uint  uTotalParticleCapacity;
+    uint  uParticleTextureIndex;
+    uint  _pad1;
+} uSim;
+
+void main()
+{
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= uSim.uTotalParticleCapacity)
+        return;
+
+    ParticleFull p = gParticles.Particles[idx];
+    bool alive = (p.TypeFlags & (1u << 3)) != 0u;
+    if (!alive)
+    {
+        // Recycle dead particles into dead stack.
+        bool dead = (p.TypeFlags & (1u << 4)) != 0u;
+        if (dead)
+        {
+            int deadSlot = atomicAdd(gCnt.DeadCount, 1);
+            if (deadSlot >= 0 && uint(deadSlot) < uSim.uTotalParticleCapacity)
+            {
+                gDead.Indices[deadSlot] = idx;
+            }
+
+            // Clear dead bit so we don't enqueue it again next frame.
+            p.TypeFlags &= ~(1u << 4);
+            gParticles.Particles[idx] = p;
+        }
+        return;
+    }
+
+    // Bucket to alive lists by visual type.
+    if ((p.TypeFlags & 1u) != 0u) // Quad
+    {
+        uint slot = atomicAdd(gCnt.AliveQuadCount, 1u);
+        gAliveQuads.Indices[slot] = idx;
+    }
+    else if ((p.TypeFlags & 2u) != 0u) // Ribbon
+    {
+        uint slot = atomicAdd(gCnt.AliveRibbonCount, 1u);
+        gAliveRibbons.Indices[slot] = idx;
+    }
+    else if ((p.TypeFlags & 4u) != 0u) // Lightning
+    {
+        uint slot = atomicAdd(gCnt.AliveLightningCount, 1u);
+        gAliveLightning.Indices[slot] = idx;
+    }
+}
+

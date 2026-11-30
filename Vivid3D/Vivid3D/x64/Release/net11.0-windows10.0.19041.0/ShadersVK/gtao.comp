@@ -1,0 +1,103 @@
+#version 450
+
+// Half-resolution, view-space GTAO. The deferred pass bilinearly upsamples this
+// factor and combines it only with authored ambient/IBL occlusion.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uDepth;
+layout(set = 0, binding = 1) uniform sampler2D uNormal;
+layout(set = 0, binding = 2, r16f) uniform writeonly image2D uOutput;
+
+layout(push_constant) uniform GtaoConstants {
+    mat4 invProjection;
+    vec2 fullResolution;
+    float radius;
+    float intensity;
+    int quality;
+    uint frameIndex;
+} push;
+
+vec3 reconstructViewPosition(vec2 uv, float depth)
+{
+    vec2 ndc = uv * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+    vec4 position = push.invProjection * vec4(ndc, depth, 1.0);
+    return position.xyz / max(position.w, 1e-5);
+}
+
+float interleavedGradientNoise(ivec2 pixel)
+{
+    return fract(52.9829189 * fract(dot(vec2(pixel), vec2(0.06711056, 0.00583715))));
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 outputSize = imageSize(uOutput);
+    if (any(greaterThanEqual(pixel, outputSize)))
+        return;
+
+    if (push.intensity <= 0.0)
+    {
+        imageStore(uOutput, pixel, vec4(1.0));
+        return;
+    }
+
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(outputSize);
+    float depth = textureLod(uDepth, uv, 0.0).r;
+    if (depth >= 0.9999)
+    {
+        imageStore(uOutput, pixel, vec4(1.0));
+        return;
+    }
+
+    vec3 position = reconstructViewPosition(uv, depth);
+    vec3 normal = normalize(textureLod(uNormal, uv, 0.0).xyz * 2.0 - 1.0);
+    int directions = push.quality == 0 ? 4 : (push.quality == 1 ? 6 : 8);
+    int steps = push.quality == 0 ? 2 : (push.quality == 1 ? 3 : 4);
+    // Spatio-temporal amortize (Activision GTAO): rotate the direction set each frame
+    // so successive frames fill in the horizon integral without raising sample count.
+    float rotation = interleavedGradientNoise(pixel) * 6.2831853
+        + float(push.frameIndex % 6u) * 1.04719755;
+    float occlusion = 0.0;
+    // Every tap counts. Sky, a miss, and the surface itself add nothing.
+    // Dividing only by the hits that landed turned a thin cable against the
+    // sky into a black band: the cable's own samples were the whole average,
+    // and the per-frame rotation made those bands crawl with the camera.
+    float sampleCount = float(directions * steps);
+
+    // Project a world-space radius into pixels at the current view depth.
+    float pixelRadius = clamp(push.radius / max(-position.z, 0.05) * push.fullResolution.y * 0.5, 2.0, 96.0);
+    for (int d = 0; d < directions; ++d)
+    {
+        float angle = rotation + 6.2831853 * (float(d) / float(directions));
+        vec2 direction = vec2(cos(angle), sin(angle));
+        for (int s = 1; s <= steps; ++s)
+        {
+            float distancePixels = pixelRadius * (float(s) / float(steps));
+            vec2 sampleUv = uv + direction * distancePixels / push.fullResolution;
+            if (any(lessThan(sampleUv, vec2(0.0))) || any(greaterThan(sampleUv, vec2(1.0))))
+                continue;
+
+            float sampleDepth = textureLod(uDepth, sampleUv, 0.0).r;
+            if (sampleDepth >= 0.9999)
+                continue;
+
+            vec3 samplePosition = reconstructViewPosition(sampleUv, sampleDepth);
+            vec3 horizonVector = samplePosition - position;
+            float horizonLength = length(horizonVector);
+            if (horizonLength < 1e-4 || horizonLength > push.radius)
+                continue;
+
+            float horizon = dot(normal, horizonVector / horizonLength);
+            // Coplanar: this tap is the same surface (a cable, a deck), not a corner.
+            if (horizon < 0.05)
+                continue;
+            float attenuation = 1.0 - horizonLength / push.radius;
+            occlusion += horizon * attenuation;
+        }
+    }
+
+    float ao = 1.0 - (occlusion / sampleCount) * push.intensity * 2.0;
+    imageStore(uOutput, pixel, vec4(clamp(ao, 0.0, 1.0)));
+}

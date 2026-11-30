@@ -1,0 +1,140 @@
+{
+  "Parent": "SGUIDesigner",
+  "LayoutRevision": 2,
+  "Editor": {
+    "EditMode": "Translate",
+    "GizmoSpace": "Local",
+    "SelectMode": "Node",
+    "EditorMode": "Scene",
+    "TerrainBrushMode": "Paint",
+    "TerrainBrushRadius": 1,
+    "TerrainBrushStrength": 0.3,
+    "TerrainActivePaintLayer": 0,
+    "TranslateStepMode": false,
+    "RotateStepMode": false,
+    "TranslateStep": 5,
+    "RotateStep": 5,
+    "AlignToNormal": true,
+    "SmartAlign": true
+  },
+  "Root": {
+    "Type": "Splitter",
+    "Orientation": "Vertical",
+    "SplitPoint": 0.7,
+    "Control1": {
+      "Type": "Splitter",
+      "Orientation": "Horizontal",
+      "SplitPoint": 0.83177084,
+      "Control1": {
+        "Type": "TabGroup",
+        "Orientation": "",
+        "SplitPoint": 0,
+        "Control1": null,
+        "Control2": null,
+        "Title": "",
+        "Content": null,
+        "Tabs": [],
+        "TabEntries": [
+          {
+            "Title": "GUI Viewport",
+            "Content": "VirtualEditor.UI.IGUIViewport",
+            "FilePath": null,
+            "Pinned": false
+          }
+        ],
+        "ActiveTab": 0,
+        "AutoHideBottom": false
+      },
+      "Control2": {
+        "Type": "Splitter",
+        "Orientation": "Vertical",
+        "SplitPoint": 0.55,
+        "Control1": {
+          "Type": "TabGroup",
+          "Orientation": "",
+          "SplitPoint": 0,
+          "Control1": null,
+          "Control2": null,
+          "Title": "",
+          "Content": null,
+          "Tabs": [],
+          "TabEntries": [
+            {
+              "Title": "UI Properties",
+              "Content": "VirtualEditor.UI.IUIProperties",
+              "FilePath": null,
+              "Pinned": false
+            }
+          ],
+          "ActiveTab": 0,
+          "AutoHideBottom": false
+        },
+        "Control2": {
+          "Type": "TabGroup",
+          "Orientation": "",
+          "SplitPoint": 0,
+          "Control1": null,
+          "Control2": null,
+          "Title": "",
+          "Content": null,
+          "Tabs": [],
+          "TabEntries": [
+            {
+              "Title": "UI Controls",
+              "Content": "VirtualEditor.UI.IUIControls",
+              "FilePath": null,
+              "Pinned": false
+            },
+            {
+              "Title": "UI Tree",
+              "Content": "VirtualEditor.UI.IGameUITree",
+              "FilePath": null,
+              "Pinned": false
+            }
+          ],
+          "ActiveTab": 1,
+          "AutoHideBottom": false
+        },
+        "Title": "",
+        "Content": null,
+        "Tabs": [],
+        "TabEntries": [],
+        "ActiveTab": 0,
+        "AutoHideBottom": false
+      },
+      "Title": "",
+      "Content": null,
+      "Tabs": [],
+      "TabEntries": [],
+      "ActiveTab": 0,
+      "AutoHideBottom": false
+    },
+    "Control2": {
+      "Type": "TabGroup",
+      "Orientation": "",
+      "SplitPoint": 0,
+      "Control1": null,
+      "Control2": null,
+      "Title": "",
+      "Content": null,
+      "Tabs": [],
+      "TabEntries": [
+        {
+          "Title": "Content Browser",
+          "Content": "VirtualEditor.UI.IContent",
+          "FilePath": null,
+          "Pinned": false
+        }
+      ],
+      "ActiveTab": 0,
+      "AutoHideBottom": true
+    },
+    "Title": "",
+    "Content": null,
+    "Tabs": [],
+    "TabEntries": [],
+    "ActiveTab": 0,
+    "AutoHideBottom": false
+  },
+  "Floating": []
+}

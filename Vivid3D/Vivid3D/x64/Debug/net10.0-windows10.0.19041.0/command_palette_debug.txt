@@ -1,0 +1,4 @@
+Time: 13:37:16.956
+Palette: Pos=(760, 50), Size=(400, 300)
+SearchBar: Pos=(10, 10), Parent=ICommandPalette
+Scroller: Pos=(0, 45), ContentSize=(375, 474)

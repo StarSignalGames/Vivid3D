@@ -1,0 +1,42 @@
+#version 450
+
+// Wider separable Gaussian for a finishing soft pass after the dual-filter pyramid.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform readonly image2D uSrc;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D uDst;
+
+layout(push_constant) uniform Push {
+    ivec2 uSize;
+    int uHorizontal;
+    float uRadius;
+} push;
+
+// 9-tap (center + 4 each side), normalized.
+const float kWeights[5] = float[5](0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);
+
+void main()
+{
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= push.uSize.x || px.y >= push.uSize.y)
+        return;
+
+    float step = max(push.uRadius, 1.0);
+    ivec2 axis = (push.uHorizontal != 0) ? ivec2(1, 0) : ivec2(0, 1);
+
+    vec3 sum = imageLoad(uSrc, px).rgb * kWeights[0];
+    float wsum = kWeights[0];
+
+    for (int i = 1; i <= 4; ++i) {
+        float w = kWeights[i];
+        ivec2 off = axis * int(round(step * float(i)));
+        ivec2 p0 = clamp(px + off, ivec2(0), push.uSize - ivec2(1));
+        ivec2 p1 = clamp(px - off, ivec2(0), push.uSize - ivec2(1));
+        sum += imageLoad(uSrc, p0).rgb * w;
+        sum += imageLoad(uSrc, p1).rgb * w;
+        wsum += 2.0 * w;
+    }
+
+    imageStore(uDst, px, vec4(sum / max(wsum, 1e-5), 1.0));
+}

@@ -1,0 +1,77 @@
+{
+  "Root": {
+    "Type": "Splitter",
+    "Orientation": "Vertical",
+    "SplitPoint": 0.7,
+    "Control1": {
+      "Type": "Splitter",
+      "Orientation": "Horizontal",
+      "SplitPoint": 0.75,
+      "Control1": {
+        "Type": "TabGroup",
+        "Orientation": "",
+        "SplitPoint": 0,
+        "Control1": null,
+        "Control2": null,
+        "Title": "",
+        "Content": null,
+        "Tabs": [],
+        "TabEntries": [
+          {
+            "Title": "new file.cs",
+            "Content": "VirtualEditor.States.CodeWindow",
+            "FilePath": null
+          }
+        ],
+        "ActiveTab": 0
+      },
+      "Control2": {
+        "Type": "TabGroup",
+        "Orientation": "",
+        "SplitPoint": 0,
+        "Control1": null,
+        "Control2": null,
+        "Title": "",
+        "Content": null,
+        "Tabs": [],
+        "TabEntries": [
+          {
+            "Title": "Project Tree",
+            "Content": "Virtual3D.UI.IWindow",
+            "FilePath": null
+          }
+        ],
+        "ActiveTab": 0
+      },
+      "Title": "",
+      "Content": null,
+      "Tabs": [],
+      "TabEntries": [],
+      "ActiveTab": 0
+    },
+    "Control2": {
+      "Type": "TabGroup",
+      "Orientation": "",
+      "SplitPoint": 0,
+      "Control1": null,
+      "Control2": null,
+      "Title": "",
+      "Content": null,
+      "Tabs": [],
+      "TabEntries": [
+        {
+          "Title": "Console Output",
+          "Content": "Virtual3D.UI.IWindow",
+          "FilePath": null
+        }
+      ],
+      "ActiveTab": 0
+    },
+    "Title": "",
+    "Content": null,
+    "Tabs": [],
+    "TabEntries": [],
+    "ActiveTab": 0
+  },
+  "Floating": []
+}

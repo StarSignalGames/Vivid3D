@@ -1,0 +1,24 @@
+{
+  "Overrides": {
+    "Virtual3D.World.GameLight3D.Range": {
+      "Min": 0,
+      "Max": 55
+    },
+    "FanInteraction.FanSpeed": {
+      "Min": 0,
+      "Max": 222
+    },
+    "Virtual3D.World.GameAction.FontSize": {
+      "Min": 0,
+      "Max": 255
+    },
+    "Virtual3D.World.GameLight3D.OuterAngle": {
+      "Min": 0,
+      "Max": 111
+    },
+    "Virtual3D.World.CinematicMotionBlur.Strength": {
+      "Min": 0,
+      "Max": 101
+    }
+  }
+}

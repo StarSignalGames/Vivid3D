@@ -3,12 +3,9 @@
 # ==========================================
 
 # --- Build results & Compiled code ---
-[Bb]in/
 [Oo]bj/
-[Dd]ebug/
-[Rr]elease/
-x64/
-x86/
+
+
 [Ww][Ii][Nn]32/
 [Aa][Rr][Mm]/
 [Aa][Rr][Mm]64/
@@ -76,61 +73,8 @@ appsettings.local.json
 # The "!" operator ensures these files are NOT ignored 
 # and will be committed to your repository.
 
-# --- Images ---
-!*.png
-!*.jpg
-!*.jpeg
-!*.gif
-!*.bmp
-!*.tga
-!*.tiff
 
-# --- Audio / Music ---
-!*.mp3
-!*.wav
-!*.ogg
-!*.flac
 
-# --- Shaders ---
-!*.glsl
-!*.hlsl
-!*.cginc
-!*.shader
-!*.fx
-!*.vert
-!*.frag
-YGame/Assets/Weapons/Rifle/futuristic+assault+rifle+3d+model.fbx
-*.fbx
-Assets/Objects/misc/ComputerDesk/Computer_Desk3.blend@
-YProject/maps/rt2.tiles
-YProject/test/cache/test_env.bin
-YProject/test/video1.mp4
-Design/VirtualWar-20260517T144108Z-3-001.zip
-Design/Virtual3D-20260517T144131Z-3-001.zip
-YGame/LightFolds/Native/third_party/meshoptimizer/
-YGame/rust/VirtualRust/
-VirtualWar/data/data.content
-VirtualWar/Test/level1.fbx.lfm
-Virtual3D/VirtualEngine/Native/third_party/meshoptimizer/
-Virtual3D/rust/VirtualRust/
-Virtual3D/AppInstaller/payload/Virtual3DAppInstaller.zip
-Virtual3D/VirtualEngine/data/engine.index
-Virtual3D/VirtualEngine/data/engine.content
-Virtual3D/VirtualEngine/data/engine.index
-Virtual3D/VirtualEngine/data/engine.content
-Virtual3D/VirtualEngine/data/engine.content
-HWScene/3D/Bed1.fbx.lfm
-HWScene/3D/Couch.fbx.lfm
-HWScene/3D/Fire.fbx.lfm
-HWScene/3D/KitchenUnit.fbx.lfm
-HWScene/3D/Mirror1.fbx.lfm
-HWScene/3D/Picture.fbx.lfm
-HWScene/3D/Walldrobe.fbx.lfm
-HWScene/3D/Room7.fbx.lfm
-HWScene/3D/Room7.fbx.lfm
-HWScene/3D/Room7.fbx.lfm
-HWScene/data/data.content
-HWScene/data/data.index
-Virtual3D/Models/LLM/Qwen3-8B-Q4_K_M.gguf
-Virtual3D/Models/LLM/DreamShaper_8_pruned.safetensors
-Vivid3D/VividEngine/Native/third_party/meshoptimizer/
+
+
+

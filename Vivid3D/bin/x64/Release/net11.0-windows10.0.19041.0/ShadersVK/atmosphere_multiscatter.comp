@@ -1,0 +1,55 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "atmosphere_common.glsl"
+
+layout(set = 0, binding = 0) uniform sampler2D uTransmittance;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D oMultiScatter;
+
+void main() {
+    ivec2 coords = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(oMultiScatter);
+    if (coords.x >= size.x || coords.y >= size.y) return;
+
+    vec2 uv = (vec2(coords) + 0.5) / vec2(size);
+    float sunCos = uv.x * 2.0 - 1.0;
+    float height = uv.y * (ATM_TOP_RADIUS - ATM_BOTTOM_RADIUS);
+
+    vec3 worldPos = vec3(0.0, ATM_BOTTOM_RADIUS + height, 0.0);
+    float sinZen = atmSafeSqrt(max(1.0 - sunCos * sunCos, 0.0));
+    vec3 sunDir = vec3(0.0, sunCos, sinZen);
+
+    // Approximate isotropic multi-scatter transfer (Hillaire-inspired, low sample count).
+    const int SQRT_SAMPLES = 8;
+    vec3 multi = vec3(0.0);
+    float weightSum = 0.0;
+    for (int i = 0; i < SQRT_SAMPLES; i++) {
+        for (int j = 0; j < SQRT_SAMPLES; j++) {
+            float u = (float(i) + 0.5) / float(SQRT_SAMPLES);
+            float v = (float(j) + 0.5) / float(SQRT_SAMPLES);
+            float phi = u * 2.0 * PI_ATM;
+            float cosTheta = 1.0 - 2.0 * v;
+            float sinTheta = atmSafeSqrt(max(1.0 - cosTheta * cosTheta, 0.0));
+            vec3 omega = vec3(cos(phi) * sinTheta, cosTheta, sin(phi) * sinTheta);
+
+            float tMax = atmDistanceToSphere(worldPos, omega, ATM_TOP_RADIUS);
+            if (tMax < 0.0) continue;
+            // Single sample along ray for transfer
+            vec3 p = worldPos + omega * (tMax * 0.5);
+            float h = length(p) - ATM_BOTTOM_RADIUS;
+            vec3 dens = atmDensity(h);
+            vec3 scat = atmScatteringRayleigh(dens) + atmScatteringMie(dens);
+            float sunC = clamp(dot(normalize(p), sunDir), -1.0, 1.0);
+            vec3 tSun = textureLod(uTransmittance, atmTransmittanceUv(ATM_BOTTOM_RADIUS + h, sunC), 0.0).rgb;
+            float tPlanet = atmDistanceToSphere(p, sunDir, ATM_BOTTOM_RADIUS);
+            if (tPlanet > 0.0) tSun = vec3(0.0);
+            multi += scat * tSun * ATM_SOLAR_IRRADIANCE;
+            weightSum += 1.0;
+        }
+    }
+    if (weightSum > 0.0) multi /= weightSum;
+    // Scale down — multi-scatter is a soft fill
+    multi *= 0.35;
+    imageStore(oMultiScatter, coords, vec4(multi, 1.0));
+}

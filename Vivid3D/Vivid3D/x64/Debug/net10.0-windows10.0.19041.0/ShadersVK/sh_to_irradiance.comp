@@ -1,0 +1,57 @@
+#version 460
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer ShIn {
+    vec4 coeffs[9];
+} shIn;
+
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2DArray oIrradiance;
+
+// Ramamoorthi & Hanrahan irradiance from radiance SH L2.
+vec3 shIrradiance(vec3 n) {
+    vec3 L00 = shIn.coeffs[0].rgb;
+    vec3 L1_1 = shIn.coeffs[1].rgb;
+    vec3 L10 = shIn.coeffs[2].rgb;
+    vec3 L11 = shIn.coeffs[3].rgb;
+    vec3 L2_2 = shIn.coeffs[4].rgb;
+    vec3 L2_1 = shIn.coeffs[5].rgb;
+    vec3 L20 = shIn.coeffs[6].rgb;
+    vec3 L21 = shIn.coeffs[7].rgb;
+    vec3 L22 = shIn.coeffs[8].rgb;
+
+    const float c1 = 0.429043;
+    const float c2 = 0.511664;
+    const float c3 = 0.743125;
+    const float c4 = 0.886227;
+    const float c5 = 0.247708;
+
+    float x = n.x, y = n.y, z = n.z;
+    return c1 * L22 * (x * x - y * y)
+         + c3 * L20 * z * z
+         + c4 * L00
+         - c5 * L20
+         + 2.0 * c1 * (L2_2 * x * y + L21 * x * z + L2_1 * y * z)
+         + 2.0 * c2 * (L11 * x + L1_1 * y + L10 * z);
+}
+
+vec3 cubeDir(vec2 uv, int face) {
+    vec2 tex = uv * 2.0 - 1.0;
+    if (face == 0) return normalize(vec3( 1.0, -tex.y, -tex.x));
+    if (face == 1) return normalize(vec3(-1.0, -tex.y,  tex.x));
+    if (face == 2) return normalize(vec3( tex.x,  1.0,  tex.y));
+    if (face == 3) return normalize(vec3( tex.x, -1.0, -tex.y));
+    if (face == 4) return normalize(vec3( tex.x, -tex.y,  1.0));
+    return normalize(vec3(-tex.x, -tex.y, -1.0));
+}
+
+void main() {
+    ivec3 coords = ivec3(gl_GlobalInvocationID.xyz);
+    ivec2 size = imageSize(oIrradiance).xy;
+    if (coords.x >= size.x || coords.y >= size.y || coords.z >= 6) return;
+
+    vec2 uv = (vec2(coords.xy) + 0.5) / vec2(size);
+    vec3 n = cubeDir(uv, coords.z);
+    vec3 e = max(shIrradiance(n), vec3(0.0));
+    if (any(isnan(e)) || any(isinf(e))) e = vec3(0.0);
+    imageStore(oIrradiance, coords, vec4(e, 1.0));
+}

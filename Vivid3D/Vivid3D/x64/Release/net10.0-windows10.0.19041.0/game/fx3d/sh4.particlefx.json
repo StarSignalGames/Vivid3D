@@ -1,0 +1,414 @@
+{
+  "Version": 1,
+  "Name": "sh4",
+  "Effects": [
+    {
+      "TemplateId": "forcefield.hex_hit",
+      "Name": "Force Field (Hex Hit)",
+      "PlaybackMode": "loop",
+      "SceneBeginMode": "begin",
+      "LocalPosition": [
+        0,
+        0,
+        0
+      ],
+      "EulerRotation": [
+        0,
+        0,
+        0
+      ],
+      "LocalScale": [
+        1,
+        1,
+        1
+      ],
+      "Layers": [
+        {
+          "Id": "",
+          "Name": "Shield",
+          "Category": "Misc",
+          "VisualType": "forceField",
+          "IsHiddenFromBrowser": false,
+          "Layers": [],
+          "SpawnMode": "burst",
+          "SpawnDurationSeconds": 0,
+          "BurstSpawnCount": 1,
+          "SpawnRate": 32,
+          "Lifetime": 3.8,
+          "Size": 2.75,
+          "MaxParticles": 32,
+          "TexturePath": "game/particle.png",
+          "StartColor": [
+            1,
+            1,
+            1,
+            0.9
+          ],
+          "EndColor": [
+            1,
+            1,
+            1,
+            0
+          ],
+          "InitialVelocity": [
+            0,
+            1.25,
+            0
+          ],
+          "VelocityVariance": 0.5,
+          "RibbonWidth": 0.12,
+          "NodeSpacing": 0.08,
+          "Stiffness": 0.85,
+          "TrailDrag": 2.5,
+          "BranchCount": 3,
+          "BranchGrowDuration": 0.06,
+          "HoldDuration": 0.35,
+          "FadeOutDuration": 0.5,
+          "DisplacementScale": 0.35,
+          "Chaos": 4.5,
+          "SegmentLength": 0.25,
+          "TargetOffset": [
+            0,
+            4,
+            0
+          ],
+          "CoreColor": [
+            0.7,
+            0.9,
+            1,
+            1
+          ],
+          "GlowColor": [
+            0.2,
+            0.5,
+            1,
+            0.35
+          ],
+          "DirectionSpreadDegrees": 0,
+          "FollowShieldRippleFront": false,
+          "RippleFollowReach": 1,
+          "HexSize": 0.42,
+          "LineWidth": 0.027357638,
+          "RippleSpeed": 4.021252,
+          "RippleWidth": 0.22,
+          "ImpactIntensity": 1.15,
+          "IdleShell": false,
+          "ShellColor": [
+            0.25,
+            0.78,
+            1,
+            0.55
+          ],
+          "RippleColor": [
+            0.75,
+            0.98,
+            1,
+            1
+          ],
+          "InternalHexStrength": 0,
+          "InternalHexColor": [
+            0.25,
+            0.78,
+            1
+          ],
+          "MeshPath": "shield1.fbx",
+          "LocalOffset": [
+            0,
+            0,
+            0
+          ],
+          "RadiusScaleReference": 0
+        },
+        {
+          "Id": "",
+          "Name": "Impact Sparks",
+          "Category": "Misc",
+          "VisualType": "quad",
+          "IsHiddenFromBrowser": false,
+          "Layers": [],
+          "SpawnMode": "burst",
+          "SpawnDurationSeconds": 0,
+          "BurstSpawnCount": 55,
+          "SpawnRate": 140,
+          "Lifetime": 0.45,
+          "Size": 0.09,
+          "MaxParticles": 128,
+          "TexturePath": "game/particle.png",
+          "StartColor": [
+            0.85,
+            0.98,
+            1,
+            1
+          ],
+          "EndColor": [
+            0.25,
+            0.78,
+            1,
+            0
+          ],
+          "InitialVelocity": [
+            0,
+            0,
+            3.4
+          ],
+          "VelocityVariance": 2.4,
+          "RibbonWidth": 0.12,
+          "NodeSpacing": 0.08,
+          "Stiffness": 0.85,
+          "TrailDrag": 2.5,
+          "BranchCount": 3,
+          "BranchGrowDuration": 0.06,
+          "HoldDuration": 0.35,
+          "FadeOutDuration": 0.5,
+          "DisplacementScale": 0.35,
+          "Chaos": 4.5,
+          "SegmentLength": 0.25,
+          "TargetOffset": [
+            0,
+            4,
+            0
+          ],
+          "CoreColor": [
+            0.7,
+            0.9,
+            1,
+            1
+          ],
+          "GlowColor": [
+            0.2,
+            0.5,
+            1,
+            0.35
+          ],
+          "DirectionSpreadDegrees": 0,
+          "FollowShieldRippleFront": false,
+          "RippleFollowReach": 1,
+          "HexSize": 0.35,
+          "LineWidth": 0.12,
+          "RippleSpeed": 2.5,
+          "RippleWidth": 0.18,
+          "ImpactIntensity": 1,
+          "IdleShell": false,
+          "ShellColor": [
+            0.25,
+            0.75,
+            1,
+            0.22
+          ],
+          "RippleColor": [
+            0.55,
+            0.95,
+            1,
+            1
+          ],
+          "InternalHexStrength": 0,
+          "InternalHexColor": [
+            0.25,
+            0.78,
+            1
+          ],
+          "MeshPath": "",
+          "LocalOffset": [
+            0,
+            0,
+            0.2159245
+          ],
+          "RadiusScaleReference": 2.75
+        },
+        {
+          "Id": "",
+          "Name": "Ember Trails",
+          "Category": "Misc",
+          "VisualType": "ribbon",
+          "IsHiddenFromBrowser": false,
+          "Layers": [],
+          "SpawnMode": "burst",
+          "SpawnDurationSeconds": 0,
+          "BurstSpawnCount": 40,
+          "SpawnRate": 120,
+          "Lifetime": 0.7,
+          "Size": 0.028,
+          "MaxParticles": 128,
+          "TexturePath": "game/particle.png",
+          "StartColor": [
+            1,
+            0.78,
+            0.28,
+            0.95
+          ],
+          "EndColor": [
+            1,
+            0.22,
+            0.04,
+            0
+          ],
+          "InitialVelocity": [
+            0,
+            0,
+            4.2
+          ],
+          "VelocityVariance": 3.2,
+          "RibbonWidth": 0.028,
+          "NodeSpacing": 0.028,
+          "Stiffness": 0.82,
+          "TrailDrag": 3.6,
+          "BranchCount": 3,
+          "BranchGrowDuration": 0.06,
+          "HoldDuration": 0.35,
+          "FadeOutDuration": 0.5,
+          "DisplacementScale": 0.35,
+          "Chaos": 4.5,
+          "SegmentLength": 0.25,
+          "TargetOffset": [
+            0,
+            4,
+            0
+          ],
+          "CoreColor": [
+            0.7,
+            0.9,
+            1,
+            1
+          ],
+          "GlowColor": [
+            0.2,
+            0.5,
+            1,
+            0.35
+          ],
+          "DirectionSpreadDegrees": 0,
+          "FollowShieldRippleFront": false,
+          "RippleFollowReach": 1,
+          "HexSize": 0.35,
+          "LineWidth": 0.12,
+          "RippleSpeed": 2.5,
+          "RippleWidth": 0.18,
+          "ImpactIntensity": 1,
+          "IdleShell": false,
+          "ShellColor": [
+            0.25,
+            0.75,
+            1,
+            0.22
+          ],
+          "RippleColor": [
+            0.55,
+            0.95,
+            1,
+            1
+          ],
+          "InternalHexStrength": 0,
+          "InternalHexColor": [
+            0.25,
+            0.78,
+            1
+          ],
+          "MeshPath": "",
+          "LocalOffset": [
+            0,
+            0,
+            0.2159245
+          ],
+          "RadiusScaleReference": 2.75
+        },
+        {
+          "Id": "",
+          "Name": "Electric Static",
+          "Category": "Misc",
+          "VisualType": "lightning",
+          "IsHiddenFromBrowser": false,
+          "Layers": [],
+          "SpawnMode": "timed",
+          "SpawnDurationSeconds": 0.94497925,
+          "BurstSpawnCount": 0,
+          "SpawnRate": 5,
+          "Lifetime": 0.32999998,
+          "Size": 0.17,
+          "MaxParticles": 256,
+          "TexturePath": "game/particle.png",
+          "StartColor": [
+            1,
+            1,
+            1,
+            0.9
+          ],
+          "EndColor": [
+            1,
+            1,
+            1,
+            0
+          ],
+          "InitialVelocity": [
+            0,
+            1.25,
+            0
+          ],
+          "VelocityVariance": 0.5,
+          "RibbonWidth": 0.12,
+          "NodeSpacing": 0.08,
+          "Stiffness": 0.85,
+          "TrailDrag": 2.5,
+          "BranchCount": 1,
+          "BranchGrowDuration": 0.03,
+          "HoldDuration": 0.12,
+          "FadeOutDuration": 0.18,
+          "DisplacementScale": 0.22,
+          "Chaos": 4,
+          "SegmentLength": 0.26,
+          "TargetOffset": [
+            0.19156414,
+            0.5220951,
+            -0.12712309
+          ],
+          "CoreColor": [
+            0.047631532,
+            0.09136313,
+            0.106339,
+            0.05
+          ],
+          "GlowColor": [
+            0.61,
+            0.924,
+            1,
+            0.021
+          ],
+          "DirectionSpreadDegrees": 8,
+          "FollowShieldRippleFront": true,
+          "RippleFollowReach": 0.95,
+          "HexSize": 0.35,
+          "LineWidth": 0.12,
+          "RippleSpeed": 2.5,
+          "RippleWidth": 0.18,
+          "ImpactIntensity": 1,
+          "IdleShell": false,
+          "ShellColor": [
+            0.25,
+            0.75,
+            1,
+            0.22
+          ],
+          "RippleColor": [
+            0.55,
+            0.95,
+            1,
+            1
+          ],
+          "InternalHexStrength": 0,
+          "InternalHexColor": [
+            0.25,
+            0.78,
+            1
+          ],
+          "MeshPath": "",
+          "LocalOffset": [
+            0.30122584,
+            0.8209706,
+            -0.19989523
+          ],
+          "RadiusScaleReference": 2.75
+        }
+      ],
+      "Children": []
+    }
+  ]
+}

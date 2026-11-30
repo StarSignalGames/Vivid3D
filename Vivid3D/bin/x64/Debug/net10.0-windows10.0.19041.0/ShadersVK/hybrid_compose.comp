@@ -1,0 +1,39 @@
+#version 450
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 0) uniform sampler2D rasterColor;
+layout(binding = 1) uniform sampler2D rasterLinearDepth; // Sampled from R32Sfloat LinearDepth
+layout(binding = 2) uniform sampler2D rayColor; // Alpha contains ray distance
+layout(binding = 3, rgba16f) uniform writeonly image2D finalOutput;
+
+layout(push_constant) uniform Push {
+    mat4 invProj;
+} push;
+
+void main() {
+    ivec2 coords = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(finalOutput);
+    if (coords.x >= size.x || coords.y >= size.y) return;
+
+    vec2 uv = (vec2(coords) + 0.5) / vec2(size);
+
+    // 1. Fetch Raster Data (1:1 Texel Fetch for bit-perfect alignment)
+    vec4 rasterRGBA = texelFetch(rasterColor, coords, 0);
+    float rDepth = texelFetch(rasterLinearDepth, coords, 0).r;
+    
+    // 2. Fetch Ray Data
+    vec4 rayRGBA = texelFetch(rayColor, coords, 0);
+    float rayDepth = rayRGBA.a; // Alpha contains ray distance
+    
+    float rayLinearDepth = rayDepth;
+    
+    // 3. Compare depths and composite
+    vec4 finalColor = rasterRGBA;
+    if (rayDepth > 0.0 && rayDepth < 9999.0 && (rayLinearDepth < rDepth + 0.1 || rDepth >= 9999.0)) {
+        finalColor = vec4(rayRGBA.rgb, 1.0);
+    }
+    
+    finalColor.a = 1.0;
+    imageStore(finalOutput, coords, finalColor);
+}

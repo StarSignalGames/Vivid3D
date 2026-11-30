@@ -1,0 +1,8 @@
+{
+  "Overrides": {
+    "VirtualEditor.UI.MeshletsSettingsSheet.TriangleThreshold": {
+      "Min": 0,
+      "Max": 2222
+    }
+  }
+}

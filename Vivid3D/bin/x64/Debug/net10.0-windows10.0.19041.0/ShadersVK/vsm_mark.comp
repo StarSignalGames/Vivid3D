@@ -1,0 +1,115 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "volumetric_common.glsl"
+#include "vsm_common.glsl"
+#include "vsm_coords.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 3) uniform sampler2D uGDepth;
+
+layout(std430, set = 1, binding = 0) readonly buffer LightBuffer { RTLight lights[]; };
+layout(std430, set = 1, binding = 2) readonly buffer LightIndexList { uint indices[]; };
+
+struct ClusterLightList {
+    uint count;
+    uint offset;
+};
+
+layout(std430, set = 1, binding = 3) readonly buffer ClusterLightListBuffer { ClusterLightList item[]; };
+
+layout(std430, set = 2, binding = 0) buffer VsmPageTable { VsmPageEntry pages[]; };
+layout(std430, set = 2, binding = 1) readonly buffer VsmLightDescBuffer { VsmLightDesc vsmLights[]; };
+layout(std430, set = 2, binding = 2) readonly buffer VsmGlobalsBuffer { VsmGlobals vsmGlobals; };
+layout(std430, set = 2, binding = 3) readonly buffer VsmPointFaceBuffer { VsmPointFace pointFaces[]; };
+layout(std430, set = 2, binding = 4) buffer PageDemandBuffer { uint demand[]; };
+
+layout(push_constant) uniform MarkPC {
+    mat4  uInverseProjection;
+    mat4  uInverseView;
+    float uNear;
+    float uFar;
+    ivec3 uGridSize;
+    int   uFroxelGridZ;
+    vec2  uResolution;
+    vec2  uJitter;
+    uint  uDownsample;
+    uint  uFrameIndex;
+    uint  uShadowLightCount;
+    uint  uPad1;
+} push;
+
+void markPage(uint pageIdx) {
+    if (pageIdx >= vsmGlobals.pageTableCapacity) return;
+    VsmPageEntry e = pages[pageIdx];
+    // Flags live at absolute bit positions in `packed`; set the bit directly.
+    e.packed = e.packed | VSM_FLAG_REQUEST;
+    e.lastFrame = vsmGlobals.frameIndex;
+    pages[pageIdx] = e;
+    if (pageIdx < vsmGlobals.demandBitsCapacity * 32u)
+        atomicOr(demand[pageIdx >> 5u], 1u << (pageIdx & 31u));
+}
+
+void markPointPages(uint face, uvec2 vt, VsmLightDesc ld) {
+    uint tilesXY = ld.virtualTilesXY;
+    markPage(vsmPageIndexPoint(ld, face, vt));
+    if (vt.x > 0u) markPage(vsmPageIndexPoint(ld, face, vt - uvec2(1u, 0u)));
+    if (vt.y > 0u) markPage(vsmPageIndexPoint(ld, face, vt - uvec2(0u, 1u)));
+    if (vt.x + 1u < tilesXY) markPage(vsmPageIndexPoint(ld, face, vt + uvec2(1u, 0u)));
+    if (vt.y + 1u < tilesXY) markPage(vsmPageIndexPoint(ld, face, vt + uvec2(0u, 1u)));
+}
+
+void mark2D(vec3 worldPos, VsmLightDesc ld) {
+    uint virtualRes = ld.virtualTilesXY * vsmGlobals.tileSize;
+    if (!vsmWorldToVirtualTileVisible2D(worldPos, ld)) return;
+    uvec2 vt = vsmWorldToVirtualTile2D(worldPos, ld, virtualRes, vsmGlobals.tileSize);
+    uint tilesXY = ld.virtualTilesXY;
+    markPage(vsmPageIndex2D(ld, vt));
+    if (vt.x > 0u) markPage(vsmPageIndex2D(ld, vt - uvec2(1u, 0u)));
+    if (vt.y > 0u) markPage(vsmPageIndex2D(ld, vt - uvec2(0u, 1u)));
+    if (vt.x + 1u < tilesXY) markPage(vsmPageIndex2D(ld, vt + uvec2(1u, 0u)));
+    if (vt.y + 1u < tilesXY) markPage(vsmPageIndex2D(ld, vt + uvec2(0u, 1u)));
+}
+
+void markPoint(vec3 worldPos, VsmLightDesc ld) {
+    vec3 toFrag = worldPos - ld.lightPos;
+    float dist = length(toFrag);
+    if (dist > ld.range) return;
+    vec3 dir = normalize(toFrag);
+    int face = vsmSelectCubeFace(dir);
+    VsmPointFace pf = pointFaces[ld.pointFaceBase + uint(face)];
+    vec2 uv;
+    if (!vsmPointFaceUv(worldPos, pf, uv))
+        return;
+    uint virtualRes = ld.virtualTilesXY * vsmGlobals.tileSize;
+    uvec2 vt = vsmVirtTileFromNdc(uv, virtualRes, vsmGlobals.tileSize, ld);
+    markPointPages(uint(face), vt, ld);
+}
+
+void main() {
+    ivec2 pix = ivec2(gl_GlobalInvocationID.xy) * int(push.uDownsample);
+    if (pix.x >= int(push.uResolution.x) || pix.y >= int(push.uResolution.y))
+        return;
+
+    float depth = texelFetch(uGDepth, pix, 0).r;
+    if (depth >= 1.0) return;
+
+    vec2 snc = (vec2(pix) + 0.5) / push.uResolution * 2.0 - 1.0;
+    snc.y = -snc.y;
+    vec4 clip = vec4(snc, depth, 1.0);
+    vec4 viewPos = push.uInverseProjection * clip;
+    vec3 vView = viewPos.xyz / max(viewPos.w, 1e-6);
+    float zLinear = -vView.z;
+    vec3 worldPos = (push.uInverseView * vec4(vView, 1.0)).xyz;
+
+    // Mark active VSM lights only (slots 0..shadowLightCount-1).
+    uint lightCount = min(push.uShadowLightCount, vsmGlobals.maxLights);
+    for (uint slot = 0u; slot < lightCount; ++slot) {
+        VsmLightDesc ld = vsmLights[slot];
+        if (ld.pageCount == 0u) continue;
+        if (ld.lightType == VSM_LIGHT_POINT)
+            markPoint(worldPos, ld);
+        else
+            mark2D(worldPos, ld);
+    }
+}

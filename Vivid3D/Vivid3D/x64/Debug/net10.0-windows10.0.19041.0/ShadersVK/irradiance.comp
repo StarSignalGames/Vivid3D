@@ -1,0 +1,70 @@
+#version 460
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(set = 0, binding = 0) uniform samplerCube uEnvironmentMap;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2DArray oIrradianceMap;
+
+const float PI = 3.14159265359;
+
+float RadicalInverse_VdC(uint bits) {
+    bits = (bits << 16u) | (bits >> 16u);
+    bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
+    bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
+    bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
+    bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
+    return float(bits) * 2.3283064365386963e-10;
+}
+
+vec2 Hammersley(uint i, uint N) {
+    return vec2(float(i)/float(N), RadicalInverse_VdC(i));
+}
+
+vec3 ImportanceSampleDiffuse(vec2 Xi, vec3 N) {
+    float phi = 2.0 * PI * Xi.x;
+    float cosTheta = sqrt(1.0 - Xi.y);
+    float sinTheta = sqrt(Xi.y);
+    
+    vec3 H;
+    H.x = cos(phi) * sinTheta;
+    H.y = sin(phi) * sinTheta;
+    H.z = cosTheta;
+    
+    vec3 up          = abs(N.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    vec3 tangent   = normalize(cross(up, N));
+    vec3 bitangent = cross(N, tangent);
+    
+    vec3 sampleVec = tangent * H.x + bitangent * H.y + N * H.z;
+    return normalize(sampleVec);
+}
+
+vec3 get_cube_direction(vec2 uv, int face) {
+    vec2 tex = uv * 2.0 - 1.0;
+    vec3 dir;
+    if (face == 0) dir = vec3( 1.0, -tex.y, -tex.x); // +X
+    if (face == 1) dir = vec3(-1.0, -tex.y,  tex.x); // -X
+    if (face == 2) dir = vec3( tex.x,  1.0,  tex.y); // +Y
+    if (face == 3) dir = vec3( tex.x, -1.0, -tex.y); // -Y
+    if (face == 4) dir = vec3( tex.x, -tex.y,  1.0); // +Z
+    if (face == 5) dir = vec3(-tex.x, -tex.y, -1.0); // -Z
+    return normalize(dir);
+}
+
+void main() {
+    ivec3 coords = ivec3(gl_GlobalInvocationID.xyz);
+    ivec2 size = imageSize(oIrradianceMap).xy;
+    if (coords.x >= size.x || coords.y >= size.y) return;
+
+    vec2 uv = vec2(coords.xy) / vec2(size);
+    vec3 N = get_cube_direction(uv, coords.z);
+    vec3 irradiance = vec3(0.0);
+    
+    const uint SAMPLE_COUNT = 1024u; // Balanced for compute performance
+    for(uint i = 0u; i < SAMPLE_COUNT; i++)
+    {
+        vec2 Xi = Hammersley(i, SAMPLE_COUNT);
+        vec3 L  = ImportanceSampleDiffuse(Xi, N);
+        irradiance += texture(uEnvironmentMap, L).rgb;
+    }
+    irradiance = irradiance / float(SAMPLE_COUNT);
+    imageStore(oIrradianceMap, coords, vec4(irradiance, 1.0));
+}

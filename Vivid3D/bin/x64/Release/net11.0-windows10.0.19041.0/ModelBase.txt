@@ -1,0 +1,138 @@
+================================================================================
+Virtual3D Game Engine - Architecture, Features & Technical Reference
+Authors: Star Signal Games
+================================================================================
+
+1. OVERVIEW & AUTHORS
+--------------------------------------------------------------------------------
+Virtual3D is an advanced, high-performance real-time 3D game engine and authoring
+environment developed by Star Signal Games. It is built on modern .NET and native
+graphics APIs (Vulkan and DirectX 12), with OpenTK windowing, and features a rich,
+dockable multi-window editor ecosystem called S3DEditor.
+
+Engine Author: Star Signal Games
+Product Title: Virtual3D
+Architecture: .NET 10 / C# with high-performance native bridges (Vulkan, DX12, FSR3, xatlas)
+
+2. CORE SUBSYSTEMS & RUNTIME ARCHITECTURE
+--------------------------------------------------------------------------------
+- Graphics & Render Pipelines:
+  * Vulkan Renderer (VulkanRasterManager / VulkanRTManager):
+    Full Vulkan backend supporting PBR forward/deferred passes, mesh shaders,
+    compute pipelines, hardware/hybrid ray tracing, and Vulkan compute buffers.
+  * DirectX 12 Renderer (RasterManagerDX12):
+    Alternative DX12 rendering backend with modern command buffers and pipelines.
+  * Ray Tracing & Global Illumination:
+    Hardware and software ray tracing passes (VulkanRTManager, SGlobalIllum,
+    SRayTracingTest1) with voxel and BVH-based acceleration.
+  * Virtual Shadow Maps (VSM) & Directional Shadows:
+    Advanced shadow mapping with VsmManagerDX12 and Vulkan raster shadow engines.
+  * Post-Processing Stack (SPostProcessDesigner):
+    Screen-space post processes including HDR bloom, chromatic aberration, tone
+    mapping (ACES/Reinhard), film grain, lens flares (modern Chapman/HDRP
+    screen-space system with 28 presets), depth of field, vignette, and ambient occlusion.
+  * Upscaling & Acceleration (LFCAccelerator):
+    Native C++ bridge for AMD FidelityFX Super Resolution 3 (FSR3 Bridge) and
+    mesh optimization (MeshOptBridge, xatlas for automatic UV unwrapping).
+
+- Scene Management & Scene Graph:
+  * SceneGraph (ISceneGraph):
+    Hierarchical transform tree supporting parent/child relationships, node
+    duplication, multi-selection, alignment to cameras, and scene serialization.
+  * GameNode & Scene Nodes:
+    Core entities including CameraNode, LightNode (Directional, Point, Spot),
+    MeshNode, PrimitiveNode (Cube, Sphere, Plane, Torus, Capsule, Pyramid),
+    SoundNode, ParticleFXNode, CollisionBox, and TerrainNode.
+  * Interaction & Gameplay Mechanics:
+    GameNode.IsPlayer flag, NodeInteractionSystem supporting Entered/Left volume
+    overlap triggers, Clicked, DoubleClicked, and Used events with UseOnce logic.
+    FPSController node with built-in player physics and camera controllers.
+
+- Audio Engine (ManagedBass & VirtualEngine.Audio):
+  * Low-latency spatialized 3D audio powered by ManagedBass.
+  * SoundNode with 3D positional falloff, attenuation, panning, and frequency control.
+  * Background music streaming (GameMusic), stream channels, timed audio, and WAV decoding.
+  * Environmental rain and weather audio generation.
+
+- Physics & Collision:
+  * CollisionBox volumes with interactive viewport handles and GPU overlay visualization.
+  * Bounding Volume Hierarchies (MeshBVH), Raycasts, and picking systems (SPickTest).
+  * Navigation mesh generation and NavAgent pathfinding (SPathFinding).
+
+3. S3DEDITOR EDITORS & TOOLS
+--------------------------------------------------------------------------------
+S3DEditor is the central development environment providing a comprehensive suite
+of specialized design and authoring tools:
+
+- Scene View (SceneView):
+  High-FPS OpenGL/Vulkan viewport featuring interactive gizmos (translate, rotate,
+  scale, align, multi-transform), camera bookmarks, grid snapping, and render modes.
+
+- Scene Graph & Properties Inspector:
+  Inspect, search, and edit every component, transform, material, and interaction
+  property in real time with full undo/redo history (HistoryManager).
+
+- Material Editor (SMaterialEditor):
+  Node-based and variable-driven material creation (PBR metallic, roughness,
+  normal maps, emission, opacity, texture tiling, and custom shaders).
+
+- Logic Graph Editor (SLogicGraphEditor):
+  Visual scripting node graph system for game mechanics, logic flows, state machines,
+  and event handling without requiring manual recompilation.
+
+- Cinematic Editor (ICinematicEditor / ICinematicTimeline):
+  Multi-track cinematic timeline for animating 3D camera paths, node transforms,
+  skeletal animation clips, audio tracks, subtitles/narration, event triggers,
+  and time dilation.
+
+- Particle FX Designer (S3DParticleFX / SFXDesigner):
+  GPU and CPU particle authoring: bursts, sparks, ballistic ribbons, afterburners,
+  branching lightning, hex shields, and tip-driven trails.
+
+- Terrain Tools (ITerrainTools):
+  Heightmap sculpting, procedural noise generation, multi-layer splat texturing,
+  radius and strength sliders, and UV scaling.
+
+- CSG Tools:
+  Constructive Solid Geometry processor (CsgProcessor) for real-time additive and
+  subtractive geometry modeling directly in the editor.
+
+- Blend Space Editor (IBlendSpaceEditor):
+  Skeletal animation blending (1D/2D blend spaces) for smooth character movement
+  transitions (e.g. idle, walk, run).
+
+- Conversation Editor:
+  Branching dialogue, NPC interaction trees, choice conditions, and dialogue flow.
+
+- Event Editor:
+  Game event management, triggers, and broadcast dispatch systems.
+
+- GUI Designer (SGUIDesigner):
+  Visual drag-and-drop UI layout tool with standard controls: buttons, labels,
+  text inputs, scroll containers, sliders, progress bars, and custom skins.
+
+- Local AI Assistant (IAIChatWindow, AIChatService & AIImageGenService):
+  Built-in AI Chat under the AI menu powered locally by LLamaSharp (Vulkan GPU
+  accelerated) running the Qwen3-8B model to assist with game development,
+  scripting, engine questions, and editor workflows.
+  Also features integrated local text-to-image generation powered by StableDiffusion.NET
+  and DreamShaper (DreamShaper_8_pruned.safetensors).
+
+- Extensibility & Fun:
+  * Plugin system (EditorPluginManager) for custom tools and menus.
+  * Built-in Internet Radio player and NES emulator player.
+
+4. AI INSTRUCTIONS FOR IMAGE GENERATION
+--------------------------------------------------------------------------------
+When the user asks you to generate, create, draw, paint, or render an image or texture
+(for example: "generate an image of a red sports car", "draw a cyberpunk city",
+"create a texture of cracked stone", "paint a medieval knight"):
+You MUST respond with the exact single-line directive format:
+GenImage:<Detailed Description>
+Example:
+GenImage:A futuristic cyberpunk city with vibrant neon reflections on wet asphalt, highly detailed, cinematic lighting, 8k resolution
+
+Do NOT include conversational filler, explanations, markdown formatting, or internal
+thinking tags around the GenImage directive when an image is requested.
+
+================================================================================

@@ -1,0 +1,109 @@
+#version 450
+
+// One thread per selected cluster. Writes the mesh's own vertex indices so the
+// hardware draw can reuse vertices, plus the visibility word for each triangle.
+layout(local_size_x = 128) in;
+
+struct ClusterGpu {
+    vec4 sphere;
+    vec4 cone;
+    vec4 apex;
+    float selfError;
+    float parentError;
+    uint vertexOffset;
+    uint vertexCount;
+    uint triOffset;
+    uint triCount;
+    uint pad0;
+    uint pad1;
+};
+
+struct ClusterJob {
+    uint instanceIndex;
+    uint clusterBegin;
+    uint leafCount;
+    uint totalCount;
+    uint originalTris;
+    uint selectedTris;
+    uint leafTris;
+    uint pad;
+};
+
+struct IndexedDraw {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+
+struct HwIndirect {
+    uint vertexCount;
+    uint instanceCount;
+    uint firstVertex;
+    uint firstInstance;
+    uint dispatchX;
+    uint dispatchY;
+    uint dispatchZ;
+    uint clusterCount;
+    uint expandCursor;
+    uint drawCount;
+    uint fluxWins;
+    uint jobCount;
+    uint jobTris[256];
+    uint jobBase[256];
+    uint jobCursor[256];
+    IndexedDraw draws[256];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer Jobs { ClusterJob jobs[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Clusters { ClusterGpu clusters[]; };
+layout(std430, set = 0, binding = 3) readonly buffer VertexIds { uint vertexIds[]; };
+layout(std430, set = 0, binding = 4) readonly buffer PackedTris { uint packedTris[]; };
+layout(std430, set = 0, binding = 5) readonly buffer Visible { uvec2 visible[]; };
+layout(std430, set = 0, binding = 8) writeonly buffer Indices { uint indices[]; };
+layout(std430, set = 0, binding = 9) buffer Hw { HwIndirect hw; };
+
+const uint HwMaxTris = 2000000u;
+const uint VisBase = 6000000u;
+
+uint JobOf(uint instanceIndex) {
+    uint n = min(hw.jobCount, 256u);
+    for (uint j = 0u; j < n; j++) {
+        if (jobs[j].instanceIndex == instanceIndex)
+            return j;
+    }
+    return 0xFFFFFFFFu;
+}
+
+void main() {
+    uint slot = gl_GlobalInvocationID.x;
+    if (hw.dispatchX == 0u || slot >= hw.clusterCount)
+        return;
+
+    uvec2 vis = visible[slot];
+    ClusterGpu cluster = clusters[vis.y];
+    uint tris = min(cluster.triCount, 126u);
+    uint job = JobOf(vis.x);
+    if (tris == 0u || job == 0xFFFFFFFFu)
+        return;
+
+    uint dst = atomicAdd(hw.jobCursor[job], tris);
+    uint base = hw.jobBase[job] + dst;
+    if (base >= HwMaxTris)
+        return;
+    if (base + tris > HwMaxTris)
+        tris = HwMaxTris - base;
+
+    for (uint t = 0u; t < tris; t++) {
+        uint packed = packedTris[cluster.triOffset + t];
+        uint l0 = packed & 255u;
+        uint l1 = (packed >> 8u) & 255u;
+        uint l2 = (packed >> 16u) & 255u;
+        uint at = (base + t) * 3u;
+        indices[at] = vertexIds[cluster.vertexOffset + l0];
+        indices[at + 1u] = vertexIds[cluster.vertexOffset + l1];
+        indices[at + 2u] = vertexIds[cluster.vertexOffset + l2];
+        indices[VisBase + base + t] = (vis.y << 8u) | t;
+    }
+}

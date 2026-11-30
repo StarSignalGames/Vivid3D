@@ -1,0 +1,25 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform image2D uSceneColor;
+layout(set = 0, binding = 1) uniform sampler2D uBloomTexture;
+
+layout(push_constant) uniform Push {
+    vec2 uSceneResolution;
+    float uIntensity;
+    float uPad0;
+} push;
+
+void main()
+{
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= int(push.uSceneResolution.x) || px.y >= int(push.uSceneResolution.y))
+        return;
+
+    vec3 scene = imageLoad(uSceneColor, px).rgb;
+    // Normalized UV matches full-res pixel grid (half-res bloom covers the same screen area).
+    vec2 bloomUv = (vec2(px) + 0.5) / push.uSceneResolution;
+    vec3 bloom = texture(uBloomTexture, bloomUv).rgb;
+    imageStore(uSceneColor, px, vec4(scene + bloom * push.uIntensity, 1.0));
+}

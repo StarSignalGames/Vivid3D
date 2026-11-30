@@ -1,0 +1,262 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+struct VSMPage {
+    uint physical;
+    uint state;
+    int worldX;
+    int worldY;
+};
+
+struct VSMRequest {
+    int worldX;
+    int worldY;
+    float centerR;
+    float centerU;
+    float halfExtent;
+    float pageWorld;
+    uint level;
+    uint pad;
+};
+
+struct VSMInstance {
+    vec4 boundsMin;
+    vec4 boundsMax;
+    mat4 model;
+    uint64_t vertexAddress;
+    uint indexCount;
+    uint firstIndex;
+    uint pad0, pad1, pad2, pad3;
+};
+
+layout(std430, set = 0, binding = 0) buffer Pages { VSMPage pages[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Requests { VSMRequest requests[]; };
+layout(std430, set = 0, binding = 2) buffer FreeList {
+    uint freeList[1024];
+    int freeCount;
+};
+layout(std430, set = 0, binding = 3) buffer Counters {
+    uint staticPageCount;
+    uint dynamicPageCount;
+    uint staticCmdCount;
+    uint dynamicCmdCount;
+};
+layout(std430, set = 0, binding = 4) buffer StaticPages { uint staticPages[]; };
+layout(std430, set = 0, binding = 5) buffer DynamicPages { uint dynamicPages[]; };
+layout(std430, set = 0, binding = 6) readonly buffer Dynamics { VSMInstance dynamics[]; };
+layout(std430, set = 0, binding = 7) buffer ClearCmds { uvec4 clearCmds[]; };
+layout(std430, set = 0, binding = 8) readonly buffer DirtyVolumes { VSMInstance dirties[]; };
+struct DirtyBox { vec4 bmin; vec4 bmax; };
+layout(std430, set = 0, binding = 9) readonly buffer FluxDirty {
+    uint fluxDirtyCount;
+    uint fluxPad0;
+    uint fluxPad1;
+    uint fluxPad2;
+    DirtyBox fluxBoxes[];
+};
+layout(std430, set = 0, binding = 10) readonly buffer Marks { uint marks[]; };
+
+layout(push_constant) uniform Push {
+    vec4 orientation;
+    vec4 right;
+    vec4 up;
+    uint dynamicCount;
+    uint dynamicMoved;
+    uint pageCount;
+    uint forceStatic;
+    uint dirtyCount;
+    uint pageBudget;
+    uint padDirty1;
+    uint padDirty2;
+} push;
+
+layout(local_size_x = 256) in;
+
+shared uint sNeedAlloc[256];
+shared uint sNeedStatic[256];
+shared uint sNeedDynamic[256];
+
+void LightBounds(vec3 bmin, vec3 bmax, out float rMin, out float rMax, out float uMin, out float uMax) {
+    vec3 right = push.right.xyz;
+    vec3 upv = push.up.xyz;
+    rMin = 1e20; rMax = -1e20; uMin = 1e20; uMax = -1e20;
+    for (int i = 0; i < 8; i++) {
+        vec3 p = vec3(
+            (i & 1) != 0 ? bmax.x : bmin.x,
+            (i & 2) != 0 ? bmax.y : bmin.y,
+            (i & 4) != 0 ? bmax.z : bmin.z);
+        float pr = dot(p, right);
+        float pu = dot(p, upv);
+        rMin = min(rMin, pr); rMax = max(rMax, pr);
+        uMin = min(uMin, pu); uMax = max(uMax, pu);
+    }
+}
+
+float PageMargin() {
+    return max(requests[0].pageWorld, 1e-4) * (4.0 / 128.0);
+}
+
+bool OverlapsRect(float rMin, float rMax, float uMin, float uMax, VSMRequest req, float margin) {
+    float loR = req.centerR - req.halfExtent - margin;
+    float hiR = req.centerR + req.halfExtent + margin;
+    float loU = req.centerU - req.halfExtent - margin;
+    float hiU = req.centerU + req.halfExtent + margin;
+    return rMax >= loR && rMin <= hiR && uMax >= loU && uMin <= hiU;
+}
+
+bool FinerLevelOwns(VSMRequest req, float rMin, float rMax, float uMin, float uMax, float margin) {
+    if (req.level == 0u)
+        return false;
+    float pw = req.pageWorld;
+    float ir0 = max(rMin - margin, float(req.worldX) * pw);
+    float ir1 = min(rMax + margin, float(req.worldX) * pw + pw);
+    float iu0 = max(uMin - margin, float(req.worldY) * pw);
+    float iu1 = min(uMax + margin, float(req.worldY) * pw + pw);
+    if (ir0 > ir1 || iu0 > iu1)
+        return false;
+    for (uint level = 0u; level < req.level; ++level) {
+        VSMRequest origin = requests[level * 64u];
+        float fw = origin.pageWorld;
+        if (fw <= 0.0)
+            continue;
+        float fr0 = float(origin.worldX) * fw;
+        float fu0 = float(origin.worldY) * fw;
+        float fr1 = fr0 + 8.0 * fw;
+        float fu1 = fu0 + 8.0 * fw;
+        if (ir0 >= fr0 && ir1 <= fr1 - 1e-3 && iu0 >= fu0 && iu1 <= fu1 - 1e-3)
+            return true;
+    }
+    return false;
+}
+
+bool OverlapsLightPlane(vec3 bmin, vec3 bmax, VSMRequest req) {
+    float rMin, rMax, uMin, uMax;
+    LightBounds(bmin, bmax, rMin, rMax, uMin, uMax);
+    float margin = PageMargin();
+    if (!OverlapsRect(rMin, rMax, uMin, uMax, req, margin))
+        return false;
+    // Same rule as the draw cull: a volume already inside a finer window does
+    // not dirty the coarser page. Sampling never reads that page there.
+    return !FinerLevelOwns(req, rMin, rMax, uMin, uMax, margin);
+}
+
+bool Overlaps(VSMInstance inst, VSMRequest req) {
+    return OverlapsLightPlane(inst.boundsMin.xyz, inst.boundsMax.xyz, req);
+}
+
+bool OverlapsBox(vec3 bmin, vec3 bmax, VSMRequest req) {
+    return OverlapsLightPlane(bmin, bmax, req);
+}
+
+void main() {
+    uint i = gl_LocalInvocationID.x;
+    VSMPage page = pages[i];
+    VSMRequest req = requests[i];
+    bool idMatch = page.physical != 0xFFFFFFFFu && page.worldX == req.worldX && page.worldY == req.worldY;
+    bool alloc = !idMatch;
+    bool dirtyHit = false;
+    if (idMatch && push.forceStatic == 0u && push.dirtyCount > 0u) {
+        for (uint d = 0u; d < push.dirtyCount && !dirtyHit; d++)
+            dirtyHit = Overlaps(dirties[d], req);
+    }
+    // Flux cut changes are a handful of casters. Overflow means the list was
+    // truncated, so the resident pages redraw instead of keeping a stale cut.
+    if (!dirtyHit && idMatch && push.forceStatic == 0u && fluxDirtyCount > 0u) {
+        if (fluxDirtyCount > 4096u)
+            dirtyHit = true;
+        else {
+            for (uint d = 0u; d < fluxDirtyCount && !dirtyHit; d++)
+                dirtyHit = OverlapsBox(fluxBoxes[d].bmin.xyz, fluxBoxes[d].bmax.xyz, req);
+        }
+    }
+    // forceStatic = full window wipe. Otherwise dirty volumes (prev+curr dynamic AABBs,
+    // plus any static set changes) mark only overlapped pages for clear+redraw.
+    bool rebuild = alloc || push.forceStatic != 0u || dirtyHit;
+    sNeedAlloc[i] = alloc ? 1u : 0u;
+    sNeedStatic[i] = (!alloc && rebuild) ? 1u : 0u;
+
+    bool hit = false;
+    if (rebuild && push.dynamicCount > 0u) {
+        for (uint d = 0u; d < push.dynamicCount && !hit; d++)
+            hit = Overlaps(dynamics[d], req);
+    }
+    // dynamicMoved with no dirty volumes: still refresh pages that current dynamics cover.
+    if (!rebuild && push.dynamicMoved != 0u && idMatch && push.dynamicCount > 0u) {
+        for (uint d = 0u; d < push.dynamicCount && !hit; d++)
+            hit = Overlaps(dynamics[d], req);
+        if (hit) {
+            rebuild = true;
+            sNeedStatic[i] = 1u;
+        }
+    }
+    sNeedDynamic[i] = hit ? 1u : 0u;
+    // Off-screen pages are not drawn. A page that still needs a redraw keeps state 2
+    // so the frame it becomes visible fills it, instead of showing a stale depth.
+    bool want = sNeedAlloc[i] != 0u || sNeedStatic[i] != 0u || sNeedDynamic[i] != 0u;
+    bool resident = page.physical != 0xFFFFFFFFu && page.worldX == req.worldX && page.worldY == req.worldY;
+    if (marks[i] == 0u) {
+        if (want && resident)
+            page.state = 2u;
+        sNeedAlloc[i] = 0u;
+        sNeedStatic[i] = 0u;
+        sNeedDynamic[i] = 0u;
+    } else if (page.state == 2u && resident) {
+        sNeedStatic[i] = 1u;
+    }
+    pages[i] = page;
+
+    barrier();
+
+    if (i != 0u) return;
+    uint accepted = 0u;
+    // Coarse pages first so the budget keeps a fallback resident while fine pages catch up.
+    for (int level = 3; level >= 0; level--) {
+        uint begin = uint(level) * 64u;
+        uint end = begin + 64u;
+        for (uint p = begin; p < end; p++) {
+            if (sNeedAlloc[p] == 0u) continue;
+            if (accepted >= push.pageBudget) continue;
+            accepted++;
+            VSMPage cur = pages[p];
+            if (cur.physical == 0xFFFFFFFFu) {
+                int slot = atomicAdd(freeCount, -1) - 1;
+                if (slot < 0) continue;
+                cur.physical = freeList[uint(slot)];
+            }
+            cur.worldX = requests[p].worldX;
+            cur.worldY = requests[p].worldY;
+            cur.state = 0u;
+            pages[p] = cur;
+            uint dst = atomicAdd(staticPageCount, 1u);
+            if (dst < 256u) {
+                staticPages[dst] = p;
+                clearCmds[dst] = uvec4(6u, 1u, 0u, p);
+            }
+            if (sNeedDynamic[p] != 0u && pages[p].physical != 0xFFFFFFFFu) {
+                pages[p].state = 2u;
+                uint dyn = atomicAdd(dynamicPageCount, 1u);
+                if (dyn < 256u) dynamicPages[dyn] = p;
+            }
+        }
+    }
+    for (int level = 3; level >= 0; level--) {
+        uint begin = uint(level) * 64u;
+        uint end = begin + 64u;
+        for (uint p = begin; p < end; p++) {
+            if (sNeedAlloc[p] != 0u || sNeedStatic[p] == 0u) continue;
+            if (accepted >= push.pageBudget) continue;
+            accepted++;
+            uint dst = atomicAdd(staticPageCount, 1u);
+            if (dst < 256u) {
+                staticPages[dst] = p;
+                clearCmds[dst] = uvec4(6u, 1u, 0u, p);
+            }
+            pages[p].state = 0u;
+            if (sNeedDynamic[p] != 0u && pages[p].physical != 0xFFFFFFFFu) {
+                pages[p].state = 2u;
+                uint dyn = atomicAdd(dynamicPageCount, 1u);
+                if (dyn < 256u) dynamicPages[dyn] = p;
+            }
+        }
+    }
+}

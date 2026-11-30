@@ -1,0 +1,201 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+struct InstanceData {
+    mat4 model;
+    mat4 normalMatrix;
+    mat4 prevModel;
+    uint meshIndex;
+    uint materialIndex;
+    uint64_t vertexAddress;
+    uint64_t prevVertexAddress;
+    uint64_t padding0;
+};
+
+// Local-space AABB — must match Virtual3D.Draw.MeshGroupBounds (48 bytes).
+// Frustum/Hi-Z use LocalAABB.Transform(model) (8 corners), same as GPU BVH leaves.
+struct MeshBounds {
+    vec4 aabbMin; // xyz = local min
+    vec4 aabbMax; // xyz = local max
+    uint groupIndex;
+    uint meshletCount;
+    uint meshletOffset;
+    uint pad;
+};
+
+struct DrawCommand {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int  vertexOffset;
+    uint firstInstance;
+};
+
+struct CulledInstanceData {
+    mat4 model;
+    uint instanceID;
+    uint pad0, pad1, pad2;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer InstanceBuffer { InstanceData instances[]; };
+layout(std430, set = 0, binding = 1) readonly buffer BoundsBuffer { MeshBounds bounds[]; };
+layout(std430, set = 0, binding = 2) buffer CommandBuffer { DrawCommand commands[]; };
+layout(std430, set = 0, binding = 3) writeonly buffer CulledInstanceBuffer { CulledInstanceData culledInstances[]; };
+layout(std430, set = 0, binding = 4) buffer CullCounterBuffer { uint visibleCount; };
+layout(set = 0, binding = 5) uniform sampler2D uHiZPyramid;
+// Soft two-pass: instances visible last frame skip Hi-Z (always draw if in frustum).
+layout(std430, set = 0, binding = 6) buffer VisibilityHistory { uint visHistory[]; };
+layout(std430, set = 0, binding = 7) readonly buffer MeshletSphereBuffer { vec4 meshletSpheres[]; };
+
+layout(push_constant) uniform Constants {
+    // CPU Frustum.Extract planes — same source as bvh_frustum_cull (no GPU matrix decode).
+    vec4 uPlanes[6];
+    mat4 uPrevViewProj;
+    vec2 uScreenSize;
+    float uMaxMip;
+    uint uInstanceCount;
+    uint uBypassDepthFilter;
+} push;
+
+layout(local_size_x = 64) in;
+
+void LocalAabbToWorld(mat4 model, vec3 bmin, vec3 bmax, out vec3 wmin, out vec3 wmax)
+{
+    wmin = vec3( 1e30);
+    wmax = vec3(-1e30);
+    for (int i = 0; i < 8; i++)
+    {
+        vec3 lp = vec3(
+            (i & 1) == 0 ? bmin.x : bmax.x,
+            (i & 2) == 0 ? bmin.y : bmax.y,
+            (i & 4) == 0 ? bmin.z : bmax.z);
+        vec3 wp = (model * vec4(lp, 1.0)).xyz;
+        wmin = min(wmin, wp);
+        wmax = max(wmax, wp);
+    }
+}
+
+bool FrustumCheckAabb(vec3 bmin, vec3 bmax)
+{
+    for (int i = 0; i < 6; i++)
+    {
+        vec4 p = push.uPlanes[i];
+        float px = p.x > 0.0 ? bmax.x : bmin.x;
+        float py = p.y > 0.0 ? bmax.y : bmin.y;
+        float pz = p.z > 0.0 ? bmax.z : bmin.z;
+        if (p.x * px + p.y * py + p.z * pz + p.w < 0.0)
+            return false;
+    }
+    return true;
+}
+
+bool IsAabbOccluded(vec3 wmin, vec3 wmax)
+{
+    bool allInFront = true;
+    vec2 minUV = vec2(1.0);
+    vec2 maxUV = vec2(0.0);
+    float minLinearDepth = 100000.0;
+
+    for (int i = 0; i < 8; i++)
+    {
+        vec3 corner = vec3(
+            (i & 1) == 0 ? wmin.x : wmax.x,
+            (i & 2) == 0 ? wmin.y : wmax.y,
+            (i & 4) == 0 ? wmin.z : wmax.z);
+        vec4 clip = push.uPrevViewProj * vec4(corner, 1.0);
+        if (clip.w <= 0.1)
+        {
+            allInFront = false;
+            break;
+        }
+        vec3 ndc = clip.xyz / clip.w;
+        vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+        minUV = min(minUV, uv);
+        maxUV = max(maxUV, uv);
+        minLinearDepth = min(minLinearDepth, clip.w);
+    }
+
+    if (!allInFront)
+        return false;
+
+    minUV = clamp(minUV, vec2(0.0), vec2(1.0));
+    maxUV = clamp(maxUV, vec2(0.0), vec2(1.0));
+
+    vec2 size = (maxUV - minUV) * push.uScreenSize;
+    float maxDim = max(size.x, size.y);
+    if (maxDim <= 0.0)
+        return false;
+
+    float mip = ceil(log2(maxDim));
+    mip = clamp(mip, 0.0, push.uMaxMip);
+
+    ivec2 mipSize = textureSize(uHiZPyramid, int(mip));
+    ivec2 p00 = ivec2(clamp(minUV * vec2(mipSize), vec2(0.0), vec2(mipSize - 1)));
+    ivec2 p11 = ivec2(clamp(maxUV * vec2(mipSize), vec2(0.0), vec2(mipSize - 1)));
+    ivec2 p10 = ivec2(p11.x, p00.y);
+    ivec2 p01 = ivec2(p00.x, p11.y);
+
+    // Min-depth pyramid: each texel is the closest occluder. Take the MAX of
+    // the four samples so we only cull when every corner still occludes.
+    float d00 = texelFetch(uHiZPyramid, p00, int(mip)).r;
+    float d10 = texelFetch(uHiZPyramid, p10, int(mip)).r;
+    float d01 = texelFetch(uHiZPyramid, p01, int(mip)).r;
+    float d11 = texelFetch(uHiZPyramid, p11, int(mip)).r;
+    float conservativeOccluder = max(max(d00, d10), max(d01, d11));
+
+    // Small bias avoids self-occlusion / depth precision pop.
+    return minLinearDepth > conservativeOccluder + 0.05;
+}
+
+void main() {
+    uint gIdx = gl_GlobalInvocationID.x;
+    if (gIdx >= push.uInstanceCount) return;
+
+    InstanceData instance = instances[gIdx];
+    MeshBounds b = bounds[gIdx];
+
+    vec3 localMin = b.aabbMin.xyz;
+    vec3 localMax = b.aabbMax.xyz;
+
+    vec3 worldMin, worldMax;
+    LocalAabbToWorld(instance.model, localMin, localMax, worldMin, worldMax);
+
+    // Always test the full mesh LocalAABB (world). Meshlet spheres are a subsample —
+    // using them alone for frustum rejected clear-view bridge pieces.
+    if (!FrustumCheckAabb(worldMin, worldMax))
+    {
+        visHistory[gIdx] = 0u;
+        return;
+    }
+
+    bool wasVisible = visHistory[gIdx] != 0u;
+    bool isOccluded = false;
+
+    // Soft two-pass (Bevy/Nanite-style): last-frame visibles skip Hi-Z so disocclusions
+    // still draw; only frustum-new candidates test against the previous-frame pyramid.
+    if (!wasVisible && push.uBypassDepthFilter == 0)
+    {
+        vec3 prevMin, prevMax;
+        LocalAabbToWorld(instance.prevModel, localMin, localMax, prevMin, prevMax);
+        isOccluded = IsAabbOccluded(prevMin, prevMax);
+    }
+
+    if (isOccluded)
+    {
+        visHistory[gIdx] = 0u;
+        return;
+    }
+
+    visHistory[gIdx] = 1u;
+    atomicAdd(visibleCount, 1);
+    uint drawIdx = b.groupIndex;
+    uint localIdx = atomicAdd(commands[drawIdx].instanceCount, 1);
+    uint outIdx = commands[drawIdx].firstInstance + localIdx;
+
+    culledInstances[outIdx].model = instance.model;
+    uint originalID = (drawIdx << 20) | (gIdx & 0xFFFFF);
+    culledInstances[outIdx].instanceID = originalID;
+}

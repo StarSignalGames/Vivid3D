@@ -1,0 +1,55 @@
+#version 460
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// GPU Gems 3 — Pass 3: additive shafts with hard blowout protection.
+layout(set = 0, binding = 0, rgba16f) uniform image2D ioHdr;
+layout(set = 0, binding = 1) uniform sampler2D uShafts;
+layout(set = 0, binding = 2) uniform sampler2D uLinearDepth;
+layout(set = 0, binding = 3) uniform sampler2D uCloudAccum;
+
+layout(push_constant) uniform Constants {
+    vec3 uSunColor;
+    float uNear;
+    float uFar;
+    float uAspect;
+    vec2 uSunUv;
+} push;
+
+void main()
+{
+    ivec2 coords = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(ioHdr);
+    if (coords.x >= size.x || coords.y >= size.y) return;
+
+    vec2 uv = (vec2(coords) + 0.5) / vec2(size);
+    float shaft = textureLod(uShafts, uv, 0.0).r;
+    if (shaft < 1e-5) return;
+
+    vec2 d = (uv - push.uSunUv) * vec2(push.uAspect, 1.0);
+    float r = length(d);
+
+    // Don't enlarge the sun disc itself
+    shaft *= smoothstep(0.03, 0.11, r);
+
+    // Prefer streaky energy away from a solid fill
+    shaft = pow(max(shaft, 0.0), 1.15);
+
+    // Reinhard — stops the centered-sun whiteout no matter how many samples land
+    shaft = shaft / (1.0 + shaft * 4.0);
+
+    float cloud = textureLod(uCloudAccum, uv, 0.0).a;
+    shaft *= 1.0 - smoothstep(0.25, 0.7, cloud);
+
+    float depth = textureLod(uLinearDepth, uv, 0.0).r;
+    bool sky = !(depth > push.uNear * 1.01 && depth < push.uFar * 0.98)
+               || isnan(depth) || isinf(depth);
+    shaft *= sky ? 1.0 : 0.12;
+    if (shaft < 1e-5) return;
+
+    // Hard cap on additive HDR so one frame can't flash the whole view
+    shaft = min(shaft, 0.35);
+
+    vec4 hdr = imageLoad(ioHdr, coords);
+    hdr.rgb += push.uSunColor * shaft;
+    imageStore(ioHdr, coords, hdr);
+}

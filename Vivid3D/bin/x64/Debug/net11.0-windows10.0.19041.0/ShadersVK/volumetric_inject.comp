@@ -1,0 +1,81 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Per-froxel UNSHADOWED in-scatter (Frostbite / Hillaire inject field).
+// Shadows are applied at full pixel XY during deferred composite march —
+// froxel-baked umbras are always Nyquist-limited and look blocky.
+#include "volumetric_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer LightBuffer { RTLight lights[]; };
+layout(set = 1, binding = 0, rgba16f) uniform image3D uInjectVolume;
+
+#include "volumetric_scatter.glsl"
+
+// Shadow set still bound by RasterManager (unused — kept for pipeline layout stability).
+layout(set = 2, binding = 0) uniform samplerCube uShadowMaps[16];
+layout(set = 2, binding = 1) uniform sampler2D uShadowMaps2D[16];
+layout(set = 2, binding = 8) uniform sampler2D uCloudShadow;
+layout(std140, set = 2, binding = 9) uniform CloudShadowParams {
+    vec3 uCloudShadowCenter;
+    float uCloudShadowStrength;
+    vec3 uCloudShadowHalfExtents;
+    float uCloudShadowDeferredStrength;
+    vec3 uCloudShadowSunDir;
+    float uCloudShadowPad1;
+} cloudShadow;
+
+layout(push_constant) uniform Constants {
+    mat4 uInverseProjection;
+    mat4 uView;
+    mat4 uInverseView;
+    vec3 uCamPos;
+    float uNear;
+    float uFar;
+    int uLightCount;
+    vec2 uResolution;
+    vec2 uJitter; // .x = temporal history valid (Godot: only then Halton-jitter)
+    layout(offset = 232) float uVolNear;
+    layout(offset = 236) float uVolFar;
+    layout(offset = 240) ivec3 uGridSize; // .x=frame
+    layout(offset = 252) int uFroxelGridZ;
+} push;
+
+void froxelCellSample(ivec3 coord, ivec2 grid, uint frameIndex, bool allowJitter, out vec3 worldPos) {
+    // Godot: only Halton-jitter when temporal history can absorb it.
+    float jx = 0.0;
+    float jy = 0.0;
+    float jz = 0.5;
+    if (allowJitter) {
+        jx = volumetricHalton((frameIndex % 16u) + 1u, 3u) - 0.5;
+        jy = volumetricHalton((frameIndex % 16u) + 1u, 5u) - 0.5;
+        jz = volumetricFroxelZJitter(frameIndex);
+    }
+    vec2 uv = (vec2(coord.xy) + vec2(0.5) + vec2(jx, jy) * 0.85) / vec2(grid);
+    float zNear, zFar;
+    froxelSliceLinearDepths(coord.z, push.uFroxelGridZ, push.uVolNear, push.uVolFar, zNear, zFar);
+    float linearZ = mix(zNear, zFar, jz);
+    worldPos = froxelViewToWorld(push.uInverseProjection, push.uInverseView, uv, linearZ);
+}
+
+void main() {
+    ivec3 coord = ivec3(gl_GlobalInvocationID.xyz);
+    ivec3 volSize = imageSize(uInjectVolume);
+    ivec2 grid = volSize.xy;
+    if (coord.x >= grid.x || coord.y >= grid.y || coord.z >= push.uFroxelGridZ || coord.z >= volSize.z) return;
+
+    uint frameIndex = uint(max(push.uGridSize.x, 0));
+    bool allowJitter = push.uJitter.x > 0.5;
+    vec3 worldPos;
+    froxelCellSample(coord, grid, frameIndex, allowJitter, worldPos);
+
+    vec3 scatterSource = vec3(0.0);
+    for (int i = 0; i < push.uLightCount; i++) {
+        RTLight light = lights[i];
+        if (light.IsVolumetric == 0) continue;
+        scatterSource += evalVolumetricScatter(worldPos, push.uCamPos, push.uLightCount, push.uVolFar, i);
+    }
+
+    imageStore(uInjectVolume, coord, vec4(scatterSource, VOLUMETRIC_EXTINCTION));
+}

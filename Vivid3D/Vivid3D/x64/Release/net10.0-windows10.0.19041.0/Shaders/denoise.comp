@@ -1,0 +1,145 @@
+#version 460
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 1, rgba16f) uniform image2D image;      // Input: Noisy RT result
+layout(binding = 2) uniform sampler2D depthSampler;      // Guide: Linear Depth
+layout(binding = 3) uniform sampler2D normalSampler;     // Guide: World Normals
+layout(set = 0, binding = 6, rgba16f) uniform image2D normalImage;
+layout(set = 0, binding = 7, rgba16f) uniform image2D albedoImage;
+layout(set = 0, binding = 10, rg16f) uniform image2D varianceImage;
+layout(binding = 5, rgba16f) uniform image2D outputImage; // Output: Denoised result
+
+layout(push_constant) uniform DenoiseConstants {
+    int stepSize;
+    int debugMode;
+} push;
+
+// Edge-Avoiding Weights
+float computeWeight(float d1, float d2, vec3 n1, vec3 n2, float l1, float l2, float pD, float pN, float pL) {
+    float dotNormal = dot(n1, n2);
+    float wNormal = exp(-max(0.0, 1.0 - dotNormal) * pN);
+    float wDepth = exp(-abs(d1 - d2) * pD);
+    float wLuma = exp(-abs(l1 - l2) * pL);
+    return wNormal * wDepth * wLuma;
+}
+
+float getLuma(vec3 rgb) {
+    return dot(rgb, vec3(0.299, 0.587, 0.114));
+}
+
+void main() {
+    ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(image);
+    if (pix.x >= size.x || pix.y >= size.y) return;
+
+    vec2 uv = (vec2(pix) + 0.5) / vec2(size);
+    
+    vec4 centerColor = imageLoad(image, pix);
+    vec4 albedoData = imageLoad(albedoImage, pix);
+    vec3 centerAlbedo = albedoData.rgb;
+    float centerRoughness = albedoData.a;
+    
+    // Variance-Guided Blur Strength: 3x3 Pre-filter to stabilize noise estimates
+    vec2 sumMoments = vec2(0.0);
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            sumMoments += imageLoad(varianceImage, pix + ivec2(x, y)).xy;
+        }
+    }
+    vec2 moments = sumMoments / 9.0;
+    float variance = max(0.0, moments.y - moments.x * moments.x); 
+    
+    // Firefly suppression in the first pass
+    if (push.stepSize == 1) {
+        vec3 m1 = vec3(0.0);
+        vec3 m2 = vec3(0.0);
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                vec3 val = imageLoad(image, pix + ivec2(x, y)).rgb;
+                m1 += val;
+                m2 += val * val;
+            }
+        }
+        vec3 mean = m1 / 9.0;
+        vec3 stddev = sqrt(max(vec3(0.0), (m2 / 9.0) - (mean * mean)));
+        float meanLuma = getLuma(mean);
+        float clampScale = 3.0 + clamp(meanLuma * 5.0, 0.0, 10.0); 
+        centerColor.rgb = clamp(centerColor.rgb, mean - stddev * clampScale, mean + stddev * clampScale);
+    }
+
+    float centerLuma = getLuma(centerColor.rgb);
+    vec4 centerData = texture(normalSampler, uv);
+    float centerDepth = centerData.a;
+    vec3 centerNormal = centerData.xyz * 2.0 - 1.0;
+
+    if (centerDepth >= 9999.0) {
+        imageStore(outputImage, pix, centerColor);
+        return;
+    }
+
+    // A-Trous Kernel (5x5)
+    float kernel[25] = float[](
+        1.0/256.0,  4.0/256.0,  6.0/256.0,  4.0/256.0, 1.0/256.0,
+        4.0/256.0, 16.0/256.0, 24.0/256.0, 16.0/256.0, 4.0/256.0,
+        6.0/256.0, 24.0/256.0, 36.0/256.0, 24.0/256.0, 6.0/256.0,
+        4.0/256.0, 16.0/256.0, 24.0/256.0, 16.0/256.0, 4.0/256.0,
+        1.0/256.0,  4.0/256.0,  6.0/256.0,  4.0/256.0, 1.0/256.0
+    );
+
+    vec4 sumColor = vec4(0.0);
+    float sumWeight = 0.0;
+
+    float depthScale = max(centerDepth, 1.0);
+    float phiDepth  = mix(30.0, 10.0, centerRoughness) / depthScale;
+    float phiNormal = mix(16.0, 4.0, centerRoughness);
+    
+    float sigmaLuma = sqrt(max(0.0, variance));
+    float phiLuma = mix(1.2, 0.3, centerRoughness) / max(sigmaLuma, 0.001); 
+
+    float adaptiveStep = max(1.0, float(push.stepSize) * mix(0.5, 3.5, centerRoughness));
+
+    for (int y = -2; y <= 2; y++) {
+        for (int x = -2; x <= 2; x++) {
+            ivec2 samplePix = pix + ivec2(vec2(x, y) * adaptiveStep);
+            if (samplePix.x < 0 || samplePix.x >= size.x || samplePix.y < 0 || samplePix.y >= size.y) continue;
+
+            vec2 sampleUV = (vec2(samplePix) + 0.5) / vec2(size);
+            vec4 sampleData = texture(normalSampler, sampleUV);
+            float sampleDepth = sampleData.a;
+            
+            float relDepthDiff = abs(centerDepth - sampleDepth) / max(centerDepth, 0.1);
+            float depthThreshold = 0.1 * max(1.0, centerDepth * 0.02); 
+            if (relDepthDiff > depthThreshold) continue;
+            
+            vec4 sampleColor = imageLoad(image, samplePix);
+            vec3 sampleNormal = sampleData.xyz * 2.0 - 1.0;
+            float sampleLuma = getLuma(sampleColor.rgb);
+
+            float w = computeWeight(centerDepth, sampleDepth, centerNormal, sampleNormal, centerLuma, sampleLuma, phiDepth, phiNormal, phiLuma);
+            float k = kernel[(y + 2) * 5 + (x + 2)];
+            
+            sumColor.rgb += sampleColor.rgb * k * w;
+            sumWeight += k * w;
+        }
+    }
+
+    vec3 finalColor = centerColor.rgb;
+    if (sumWeight > 0.0) {
+        finalColor = sumColor.rgb / sumWeight;
+    }
+
+    if (push.stepSize == 8) {
+        float albedoLuma = getLuma(centerAlbedo) + 0.1;
+        finalColor *= albedoLuma;
+    }
+
+    // Debug Modes
+    if (push.debugMode == 1) finalColor = centerNormal * 0.5 + 0.5;
+    else if (push.debugMode == 2) finalColor = vec3(centerDepth / 50.0);
+    else if (push.debugMode == 3) finalColor = centerAlbedo;
+    else if (push.debugMode == 4) finalColor = vec3(centerRoughness);
+    else if (push.debugMode == 5) finalColor = vec3(variance * 100.0); // Variance Map (Amplified)
+    else if (push.debugMode == 6) finalColor = vec3(sumWeight); // Confidence View
+
+    imageStore(outputImage, pix, vec4(finalColor, centerDepth));
+}

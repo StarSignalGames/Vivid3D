@@ -1,0 +1,335 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "atmosphere_common.glsl"
+
+layout(set = 0, binding = 0) uniform sampler3D uDensity;
+layout(set = 0, binding = 1) uniform sampler2D uBlueNoise;
+layout(set = 0, binding = 2) uniform sampler2D uLinearDepth;
+layout(set = 0, binding = 3) uniform sampler2D uTransmittance;
+layout(set = 0, binding = 4) uniform sampler2D uMultiScatter;
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D oCloud;
+layout(set = 0, binding = 6, r16f) uniform writeonly image2D oCloudDepth;
+
+float saturate(float x) { return clamp(x, 0.0, 1.0); }
+
+layout(push_constant) uniform Constants {
+    mat4 uInvView;
+    mat4 uInvProj;
+    vec3 uCamPos;
+    float uNear;
+    vec3 uCenter;
+    float uFar;
+    vec3 uHalfExtents;
+    float uAbsorption;
+    vec3 uSunDir;
+    float uScattering;
+    vec3 uWindOffset;
+    float uPhaseG;
+    vec2 uResolution;
+    float uDensityScale;
+    float uMaxSteps;
+    vec3 uMoonDir;
+    float uNightFactor;
+    vec3 uMoonRadiance;
+    float uSunIntensity;
+} push;
+
+bool intersectAabb(vec3 ro, vec3 rd, vec3 bmin, vec3 bmax, out float t0, out float t1)
+{
+    vec3 inv = 1.0 / rd;
+    vec3 t0s = (bmin - ro) * inv;
+    vec3 t1s = (bmax - ro) * inv;
+    vec3 tsmaller = min(t0s, t1s);
+    vec3 tbigger = max(t0s, t1s);
+    t0 = max(max(tsmaller.x, tsmaller.y), tsmaller.z);
+    t1 = min(min(tbigger.x, tbigger.y), tbigger.z);
+    return t1 > max(t0, 0.0);
+}
+
+float hash13(vec3 p)
+{
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+
+float valueNoise(vec3 p)
+{
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = hash13(i + vec3(0, 0, 0));
+    float n100 = hash13(i + vec3(1, 0, 0));
+    float n010 = hash13(i + vec3(0, 1, 0));
+    float n110 = hash13(i + vec3(1, 1, 0));
+    float n001 = hash13(i + vec3(0, 0, 1));
+    float n101 = hash13(i + vec3(1, 0, 1));
+    float n011 = hash13(i + vec3(0, 1, 1));
+    float n111 = hash13(i + vec3(1, 1, 1));
+    float nx00 = mix(n000, n100, f.x);
+    float nx10 = mix(n010, n110, f.x);
+    float nx01 = mix(n001, n101, f.x);
+    float nx11 = mix(n011, n111, f.x);
+    float nxy0 = mix(nx00, nx10, f.y);
+    float nxy1 = mix(nx01, nx11, f.y);
+    return mix(nxy0, nxy1, f.z);
+}
+
+// Cheap Worley for fluffy edge erosion
+float worley(vec3 p)
+{
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    float d = 1.0;
+    for (int z = -1; z <= 1; z++) {
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                vec3 g = vec3(x, y, z);
+                vec3 o = vec3(
+                    hash13(i + g + vec3(0.1, 0.2, 0.3)),
+                    hash13(i + g + vec3(0.4, 0.5, 0.6)),
+                    hash13(i + g + vec3(0.7, 0.8, 0.9)));
+                vec3 r = g + o - f;
+                d = min(d, dot(r, r));
+            }
+        }
+    }
+    return 1.0 - saturate(sqrt(d));
+}
+
+float remap(float v, float a, float b, float c, float d)
+{
+    return saturate((v - a) / max(b - a, 1e-4)) * (d - c) + c;
+}
+
+// Curl of a scalar potential → divergence-free advection field
+vec3 curlNoise(vec3 p)
+{
+    const float e = 0.55;
+    float n1 = valueNoise(p + vec3(0.0, e, 0.0));
+    float n2 = valueNoise(p - vec3(0.0, e, 0.0));
+    float n3 = valueNoise(p + vec3(0.0, 0.0, e));
+    float n4 = valueNoise(p - vec3(0.0, 0.0, e));
+    float n5 = valueNoise(p + vec3(e, 0.0, 0.0));
+    float n6 = valueNoise(p - vec3(e, 0.0, 0.0));
+    float x = (n1 - n2) - (n3 - n4);
+    float y = (n3 - n4) - (n5 - n6);
+    float z = (n5 - n6) - (n1 - n2);
+    return vec3(x, y, z) / (2.0 * e);
+}
+
+float sampleDensityRaw(vec3 worldPos)
+{
+    vec3 local = (worldPos - push.uCenter) / push.uHalfExtents;
+    vec3 uvw = local * 0.5 + 0.5;
+    vec3 windUv = vec3(
+        push.uWindOffset.x / max(push.uHalfExtents.x * 2.0, 1.0),
+        push.uWindOffset.y / max(push.uHalfExtents.y * 2.0, 1.0),
+        push.uWindOffset.z / max(push.uHalfExtents.z * 2.0, 1.0));
+
+    // Curl advection — organic billowing instead of rigid wind scroll
+    vec3 curlP = worldPos * 0.0012 + push.uWindOffset * 0.00035;
+    vec3 curl = curlNoise(curlP) * 0.028;
+    uvw = fract(uvw + windUv + curl + vec3(1.0));
+
+    float shape = textureLod(uDensity, uvw, 0.0).r;
+
+    // Detail erosion (Worley) — carve soft edges / break sheet look
+    float height01 = saturate(local.y * 0.5 + 0.5);
+    float erosion = worley(worldPos * 0.011 + push.uWindOffset * 0.0018);
+    float erodeAmt = mix(0.06, 0.32, height01) * (1.0 - saturate(shape * 1.35));
+    shape = remap(shape, erosion * erodeAmt, 1.0, 0.0, 1.0);
+
+    return max(shape * push.uDensityScale, 0.0);
+}
+
+float sampleDensity(vec3 worldPos)
+{
+    return sampleDensityRaw(worldPos);
+}
+
+float henyeyGreenstein(float cosTheta, float g)
+{
+    float g2 = g * g;
+    float denom = max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4);
+    return (1.0 - g2) / (4.0 * 3.14159265 * pow(denom, 1.5));
+}
+
+float dualLobePhase(float cosTheta, float g)
+{
+    return mix(henyeyGreenstein(cosTheta, g), henyeyGreenstein(cosTheta, -g * 0.5), 0.3);
+}
+
+// Beer-Powder (HZD): beer handles thickness, powder brightens thin lit edges
+float beerPowder(float opticalDepth)
+{
+    float beer = exp(-opticalDepth);
+    float powder = 1.0 - exp(-opticalDepth * 2.0);
+    return 2.0 * beer * powder;
+}
+
+float lightMarch(vec3 p, vec3 toSun)
+{
+    float thickness = max(min(push.uHalfExtents.y, 220.0), 40.0);
+    float stepLen = clamp(thickness / 7.0, 10.0, 45.0);
+    float optical = 0.0;
+    for (int i = 0; i < 6; i++) {
+        float t = (float(i) + 0.5) * stepLen;
+        float d = sampleDensity(p + toSun * t);
+        optical += d * (push.uAbsorption * 0.6 + push.uScattering * 0.25) * stepLen;
+    }
+    return max(beerPowder(optical), 0.10);
+}
+
+// View-ray AO: density between sample and camera darkens the scatter (HZD-style)
+float viewRayAo(vec3 p, vec3 rd)
+{
+    float optical = 0.0;
+    float stepLen = 14.0;
+    for (int i = 1; i <= 4; i++) {
+        float d = sampleDensity(p - rd * (float(i) * stepLen));
+        optical += d * stepLen;
+    }
+    float sigma = push.uAbsorption + push.uScattering * 0.5;
+    return mix(0.55, 1.0, exp(-optical * sigma * 0.4));
+}
+
+vec3 reconstructRay(vec2 ndc)
+{
+    vec4 viewRay = push.uInvProj * vec4(ndc, 1.0, 1.0);
+    vec3 rdView = normalize(viewRay.xyz / viewRay.w);
+    return normalize((push.uInvView * vec4(rdView, 0.0)).xyz);
+}
+
+void main()
+{
+    ivec2 coords = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(oCloud);
+    if (coords.x >= size.x || coords.y >= size.y) return;
+
+    vec2 uv = (vec2(coords) + 0.5) / vec2(size);
+    vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+
+    vec3 rd = reconstructRay(ndc);
+    vec3 ro = push.uCamPos;
+
+    float sceneDepth = textureLod(uLinearDepth, uv, 0.0).r;
+    if (sceneDepth <= push.uNear || isnan(sceneDepth) || isinf(sceneDepth))
+        sceneDepth = push.uFar;
+
+    vec3 bmin = push.uCenter - push.uHalfExtents;
+    vec3 bmax = push.uCenter + push.uHalfExtents;
+    float tEnter, tExit;
+    if (!intersectAabb(ro, rd, bmin, bmax, tEnter, tExit)) {
+        imageStore(oCloud, coords, vec4(0.0));
+        imageStore(oCloudDepth, coords, vec4(0.0));
+        return;
+    }
+
+    tEnter = max(tEnter, 0.0);
+    tExit = min(tExit, sceneDepth);
+    if (tExit <= tEnter + 1e-2) {
+        imageStore(oCloud, coords, vec4(0.0));
+        imageStore(oCloudDepth, coords, vec4(0.0));
+        return;
+    }
+
+    float bn = texelFetch(uBlueNoise, coords & 63, 0).r;
+    bn = fract(bn + push.uWindOffset.x * 0.002 + push.uWindOffset.z * 0.0017);
+
+    int steps = max(int(push.uMaxSteps + 0.5), 8);
+    float marchLen = tExit - tEnter;
+    // Open-sky rays (look-up): depth ≈ far → long marches. Halve step budget and allow
+    // larger stepSize so GPU cost stays stable; ground-occluded rays keep full quality.
+    bool openSky = sceneDepth >= push.uFar * 0.98;
+    if (openSky)
+        steps = max(steps / 2, 8);
+    float maxStep = openSky ? 55.0 : 40.0;
+    float stepSize = min(marchLen / float(steps), maxStep);
+    int actualSteps = int(clamp(ceil(marchLen / stepSize), 8.0, float(steps)));
+    stepSize = marchLen / float(actualSteps);
+    float t = tEnter + bn * stepSize;
+
+    vec3 toSun = normalize(push.uSunDir);
+    vec3 toMoon = normalize(push.uMoonDir);
+    float cosSun = dot(rd, toSun);
+    float cosMoon = dot(rd, toMoon);
+    float phaseSun = dualLobePhase(cosSun, clamp(push.uPhaseG, 0.0, 0.9));
+    float phaseMoon = dualLobePhase(cosMoon, clamp(push.uPhaseG * 0.85, 0.0, 0.9));
+    float silverSun = pow(saturate(cosSun), 8.0) * 0.65;
+    float silverMoon = pow(saturate(cosMoon), 6.0) * 0.35;
+
+    float sigmaScale = push.uAbsorption + push.uScattering;
+    float albedo = push.uScattering / max(sigmaScale, 1e-4);
+
+    vec3 L = vec3(0.0);
+    float T = 1.0;
+    float meanDepth = 0.0;
+    float meanW = 0.0;
+
+    float sunElev = clamp(toSun.y, 0.0, 1.0);
+    float dayFactor = smoothstep(-0.05, 0.25, toSun.y);
+    float nightFactor = clamp(push.uNightFactor, 0.0, 1.0);
+    nightFactor = max(nightFactor, saturate(1.0 - dayFactor));
+    nightFactor = pow(nightFactor, 1.65);
+
+    for (int i = 0; i < 160; i++) {
+        if (i >= actualSteps || t >= tExit || T < 0.015) break;
+        vec3 p = ro + rd * t;
+        float dens = sampleDensity(p);
+        if (dens > 5e-5) {
+            float sigmaT = dens * sigmaScale;
+            float ds = stepSize;
+
+            float height = max(p.y, 1.0);
+            vec3 tSun = atmSampleTransmittanceLUT(uTransmittance, height, clamp(toSun.y, -1.0, 1.0));
+            vec3 tMoon = atmSampleTransmittanceLUT(uTransmittance, height, clamp(toMoon.y, -1.0, 1.0));
+            vec3 multi = atmSampleMultiScatterLUT(uMultiScatter, height, clamp(toSun.y, -1.0, 1.0));
+            float lightSun = lightMarch(p, toSun);
+            float lightMoon = lightMarch(p, toMoon);
+
+            // Local powder: thin regions scatter brighter (HZD)
+            float localTau = dens * ds * sigmaScale * 8.0;
+            float powder = beerPowder(localTau);
+            float ao = viewRayAo(p, rd);
+
+            vec3 sunLi = tSun * ATM_SOLAR_IRRADIANCE * push.uSunIntensity * lightSun * dayFactor;
+            vec3 ambDay = multi * (0.4 + 0.9 * sunElev) + vec3(0.35, 0.40, 0.48) * sunElev * 0.55;
+
+            vec3 moonLi = tMoon * push.uMoonRadiance * lightMoon * 0.85 * nightFactor;
+            vec3 ambNight = push.uMoonRadiance * 0.12 * nightFactor
+                          + vec3(0.008, 0.01, 0.02) * nightFactor;
+
+            vec3 Li = (sunLi * (1.0 + silverSun) + ambDay * dayFactor
+                    + moonLi * (1.0 + silverMoon * 0.5) + ambNight) * powder * ao;
+
+            float phase = mix(phaseMoon, phaseSun, dayFactor);
+            L += T * Li * (phase + silverSun * dayFactor + silverMoon * nightFactor * 0.25)
+               * albedo * dens * ds * mix(1.15, 2.2, dayFactor);
+            T *= exp(-sigmaT * ds);
+
+            float w = dens * ds;
+            meanDepth += t * w;
+            meanW += w;
+        }
+        // Fixed step always — empty 1.85× skips made wavefront cost (and FPS) swing every frame
+        // as blue-noise/wind shifted which pixels marched dense vs empty.
+        t += stepSize;
+    }
+
+    float opacity = clamp(1.0 - T, 0.0, 1.0);
+    if (meanW > 1e-4 && nightFactor > 0.15)
+        opacity = max(opacity, saturate(meanW * 0.12) * 0.12 * nightFactor);
+
+    float lum = dot(L, vec3(0.299, 0.587, 0.114));
+    if (opacity > 0.12 && lum < 0.025 * opacity && nightFactor > 0.35)
+        L += push.uMoonRadiance * (0.03 * opacity - lum) * nightFactor;
+    if (opacity > 0.15 && lum < 0.35 * opacity)
+        L += vec3(0.55, 0.60, 0.68) * (0.35 * opacity - lum) * dayFactor;
+
+    float outDepth = meanW > 1e-5 ? (meanDepth / meanW) : (0.5 * (tEnter + tExit));
+    imageStore(oCloud, coords, vec4(max(L, vec3(0.0)), opacity));
+    imageStore(oCloudDepth, coords, vec4(outDepth, 0.0, 0.0, 0.0));
+}

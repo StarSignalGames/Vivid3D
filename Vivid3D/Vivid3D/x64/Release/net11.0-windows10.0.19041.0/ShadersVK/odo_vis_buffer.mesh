@@ -1,0 +1,98 @@
+#version 460
+#extension GL_EXT_mesh_shader : require
+#extension GL_EXT_scalar_block_layout : require
+
+layout(local_size_x = 64) in;
+layout(triangles) out;
+layout(max_vertices = 64, max_primitives = 64) out;
+
+struct OdoVisibleClusterInstance {
+    mat4 model;
+    uint taggedInstanceId;
+    float morphFactor;
+    uint materialIndex;
+    uint clusterIndex;
+    mat4 normalMatrix;
+    mat4 prevModel;
+    uint flags;
+};
+
+struct OdoClusterData {
+    uint firstIndex;
+    uint indexCount;
+    uint vertexStart;
+    uint vertexCount;
+    int groupIndex;
+    int refinedGroupIndex;
+    float padding0;
+    float padding1;
+    vec4 localSphere;
+};
+
+struct OdoClusterVertexData {
+    uint sourceVertexIndex;
+    vec3 position;
+    vec3 morphTargetPosition;
+    uint packedNormal;
+    vec2 uv;
+    uint packedTangent;
+    uint packedColor;
+    vec2 lightmapUV;
+};
+
+layout(std430, scalar, set = 0, binding = 0) readonly buffer OdoVisibleClusterBuffer {
+    OdoVisibleClusterInstance visibleClusters[];
+};
+layout(std430, scalar, set = 0, binding = 5) readonly buffer OdoClusterBuffer {
+    OdoClusterData clusters[];
+};
+layout(std430, scalar, set = 0, binding = 7) readonly buffer OdoIndexBuffer {
+    uint odoIndices[];
+};
+layout(std430, scalar, set = 0, binding = 8) readonly buffer OdoClusterVertexBuffer {
+    OdoClusterVertexData clusterVertices[];
+};
+
+layout(push_constant) uniform Constants {
+    mat4 uViewProj;
+    mat4 uView;
+    mat4 uPrevViewProj;
+} push;
+
+layout(location = 0) flat out uint vInstanceID[];
+layout(location = 1) out vec2 vUV[];
+
+// Mesh-shader-only draw (no task stage): the compute cull pass already writes an exact,
+// contiguous list of visible clusters and the indirect dispatch count matches it exactly,
+// so every workgroup here corresponds to a valid visible cluster with no need for a task
+// shader to filter or amplify anything.
+void main() {
+    uint visibleClusterIndex = gl_WorkGroupID.x;
+    OdoVisibleClusterInstance clusterInstance = visibleClusters[visibleClusterIndex];
+    OdoClusterData cluster = clusters[clusterInstance.clusterIndex];
+
+    uint vertexCount = min(cluster.vertexCount, 64u);
+    uint primitiveCount = min(cluster.indexCount / 3u, 64u);
+    SetMeshOutputsEXT(vertexCount, primitiveCount);
+
+    if (vertexCount == 0u || primitiveCount == 0u)
+        return;
+
+    for (uint i = gl_LocalInvocationIndex; i < vertexCount; i += gl_WorkGroupSize.x) {
+        OdoClusterVertexData clusterVertex = clusterVertices[cluster.vertexStart + i];
+        vec3 pos = mix(clusterVertex.position, clusterVertex.morphTargetPosition, clusterInstance.morphFactor);
+        vec4 worldPos = clusterInstance.model * vec4(pos, 1.0);
+        gl_MeshVerticesEXT[i].gl_Position = push.uViewProj * worldPos;
+        vInstanceID[i] = clusterInstance.taggedInstanceId;
+        vUV[i] = clusterVertex.uv;
+    }
+
+    for (uint i = gl_LocalInvocationIndex; i < primitiveCount; i += gl_WorkGroupSize.x) {
+        uint triBase = cluster.firstIndex + i * 3u;
+        gl_PrimitiveTriangleIndicesEXT[i] = uvec3(
+            odoIndices[triBase + 0u],
+            odoIndices[triBase + 1u],
+            odoIndices[triBase + 2u]);
+        gl_MeshPrimitivesEXT[i].gl_PrimitiveID = int(i);
+    }
+}

@@ -1,0 +1,115 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// MUST match RTLight in C# / volumetric_common.glsl (224 bytes, std430).
+// Type: 0=Point, 1=Directional, 2=Spot
+// A shorter stride mis-indexes lights[1+] so only the first (often directional) culls correctly.
+struct RTLight {
+    mat4  ShadowView;   // 64
+    mat4  ShadowProj;   // 64
+    vec3  Position;     // 12
+    float Intensity;    // 4
+    vec3  Color;        // 12
+    float Range;        // 4
+    vec3  Direction;    // 12
+    int   Type;         // 4
+    float InnerAngle;   // 4
+    float OuterAngle;   // 4
+    int   ShadowMapIdx; // 4
+    int   IsVolumetric; // 4
+    int   HasSpecular;  // 4
+    float ShadowTexelSizeX;
+    float ShadowTexelSizeY;
+    int   Pad2;
+    float SourceRadius; // offset 208
+    float _padRadius0;
+    float _padRadius1;
+    float _padRadius2;
+};
+
+struct Cluster {
+    vec4 Min;
+    vec4 Max;
+};
+
+struct ClusterLightList {
+    uint count;
+    uint offset;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer LightBuffer { RTLight lights[]; };
+layout(std430, set = 0, binding = 1) readonly buffer ClusterAABB { Cluster clusters[]; };
+layout(std430, set = 0, binding = 2) buffer LightIndexList { uint indices[]; };
+layout(std430, set = 0, binding = 3) buffer ClusterLightListBuffer { ClusterLightList item[]; };
+layout(std430, set = 0, binding = 4) buffer GlobalCounter { uint globalIndex; };
+
+layout(push_constant) uniform Constants {
+    mat4 uInverseProjection; // 0
+    mat4 uView;              // 64
+    mat4 uInverseView;       // 128
+    vec3 uCamPos;            // 192
+    float uNear;             // 204
+    float uFar;              // 208
+    int uLightCount;         // 212
+    vec2 uResolution;        // 216
+    vec2 uJitter;            // 224
+    ivec3 uGridSize;         // 240
+} push;
+
+bool sphereAABBIntersection(vec3 center, float radius, vec3 aabbMin, vec3 aabbMax) {
+    vec3 closest = max(aabbMin, min(center, aabbMax));
+    vec3 diff = center - closest;
+    return dot(diff, diff) <= (radius * radius);
+}
+
+// Returns true if this light affects the given cluster AABB (view-space)
+bool lightAffectsCluster(int lightIdx, vec3 clusterMin, vec3 clusterMax) {
+    // Type 1 = Directional: infinite range, always affects every cluster
+    if (lights[lightIdx].Type == 1) return true;
+
+    // Point (0) and Spot (2): test against the full depth column for this screen
+    // tile so punctual lights are not dropped from far depth slices when they still
+    // illuminate surfaces in front of the light along the same view column.
+    vec3 columnMin = vec3(clusterMin.x, clusterMin.y, -push.uFar);
+    vec3 columnMax = vec3(clusterMax.x, clusterMax.y, -push.uNear);
+
+    vec3 lightPosVS = (push.uView * vec4(lights[lightIdx].Position, 1.0)).xyz;
+    return sphereAABBIntersection(lightPosVS, lights[lightIdx].Range, columnMin, columnMax);
+}
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID.xyz);
+    if (id.x >= push.uGridSize.x || id.y >= push.uGridSize.y || id.z >= push.uGridSize.z) return;
+
+    uint clusterIdx = uint(id.x + id.y * push.uGridSize.x + id.z * push.uGridSize.x * push.uGridSize.y);
+    
+    vec3 clusterMin = clusters[clusterIdx].Min.xyz;
+    vec3 clusterMax = clusters[clusterIdx].Max.xyz;
+
+    // Count phase
+    uint localCount = 0;
+    for (int i = 0; i < push.uLightCount; i++) {
+        if (lightAffectsCluster(i, clusterMin, clusterMax)) {
+            localCount++;
+        }
+    }
+
+    // Reserve phase
+    uint offset = atomicAdd(globalIndex, localCount);
+    item[clusterIdx].offset = offset;
+    item[clusterIdx].count = 0;
+
+    // Write phase
+    // Must match VulkanRasterManager.ClusterMaxLightsPerCluster.
+    uint maxAssignments = uint(push.uGridSize.x * push.uGridSize.y * push.uGridSize.z * 32);
+    for (int i = 0; i < push.uLightCount; i++) {
+        if (lightAffectsCluster(i, clusterMin, clusterMax)) {
+            uint slot = atomicAdd(item[clusterIdx].count, 1);
+            if (offset + slot < maxAssignments) {
+                indices[offset + slot] = uint(i);
+            }
+        }
+    }
+}
+
+

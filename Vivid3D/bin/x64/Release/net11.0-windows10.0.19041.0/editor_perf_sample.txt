@@ -1,0 +1,27 @@
+=== Editor Perf Sample ===
+Time: 2026-10-03 09:18:57
+Project: C:\GameProjects\NegativePlus
+Mode: Editor
+Duration: 5.00s | Frames: 1368
+
+--- FPS / frame ---
+Avg FPS (from dt): 273.4
+Avg FPS (overlay): 273.7 (min 264, max 283)
+Frame ms: avg 3.658 | min 1.048 | max 10.689
+
+--- GC ---
+Gen0 collections: 7 (1.4/s)
+Gen1 collections: 1 (0.20/s)
+Gen2 collections: 0 (0.00/s)
+GC pause time % (process lifetime window): 0.43%
+Managed heap: 341.9MB → 340.3MB (GC info heap 449.4MB)
+Total available memory (GC): 47.74GB
+Working set: 1.42GB → 1.42GB
+
+--- Verdict ---
+Managed GC looks healthy at this FPS — next gains are likely GPU/present or a specific CPU hotspot (profile if needed).
+
+How to read:
+  Gen0/s high + pause% climbing → keep cutting managed allocs (inspector/bake/UI).
+  Gen0/s low, frame ms stable, FPS high → CPU managed path is healthy; next wins are GPU or specific hotspots.
+  Max frame ms spikes with low Gen0 → hitch elsewhere (GPU wait, IO, sync).

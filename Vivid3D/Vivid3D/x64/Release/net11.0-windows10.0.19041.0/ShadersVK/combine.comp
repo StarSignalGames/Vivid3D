@@ -1,0 +1,17 @@
+#version 460
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(binding = 1, rgba16f) uniform image2D diffuseImage;
+layout(binding = 9, rgba16f) uniform image2D specularImage;
+
+void main() {
+    ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(diffuseImage);
+    if (pix.x >= size.x || pix.y >= size.y) return;
+
+    ivec2 glPix = ivec2(pix.x, size.y - pix.y - 1);
+    vec4 diff = imageLoad(diffuseImage, glPix);
+    vec4 spec = imageLoad(specularImage, glPix);
+    
+    // Simple additive combination
+    imageStore(diffuseImage, glPix, vec4(diff.rgb + spec.rgb, 1.0));
+}

@@ -1,0 +1,18 @@
+#version 460
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(r32ui, set = 0, binding = 0) uniform uimage2D uHeightBits;
+
+layout(push_constant) uniform PC
+{
+    uint uMode; // 0 = clear, 1 unused
+    uint uMapSize;
+} pc;
+
+void main()
+{
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= int(pc.uMapSize) || p.y >= int(pc.uMapSize))
+        return;
+    imageStore(uHeightBits, p, uvec4(0u));
+}

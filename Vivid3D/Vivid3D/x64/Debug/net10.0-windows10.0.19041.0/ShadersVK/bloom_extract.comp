@@ -1,0 +1,30 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform readonly image2D uSrcColor;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D uBloomDst;
+
+layout(push_constant) uniform Push {
+    ivec2 uSrcSize;
+    float uBoost;
+    float uThreshold;
+} push;
+
+void main()
+{
+    ivec2 dstPx = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 bloomSize = imageSize(uBloomDst);
+    if (dstPx.x >= bloomSize.x || dstPx.y >= bloomSize.y)
+        return;
+
+    ivec2 p0 = clamp(dstPx * 2, ivec2(0), push.uSrcSize - ivec2(1));
+    vec3 c = imageLoad(uSrcColor, p0).rgb;
+    if (p0.x + 1 < push.uSrcSize.x) c += imageLoad(uSrcColor, p0 + ivec2(1, 0)).rgb;
+    if (p0.y + 1 < push.uSrcSize.y) c += imageLoad(uSrcColor, p0 + ivec2(0, 1)).rgb;
+    if (p0.x + 1 < push.uSrcSize.x && p0.y + 1 < push.uSrcSize.y) c += imageLoad(uSrcColor, p0 + ivec2(1, 1)).rgb;
+    c *= 0.25;
+
+    // Debug: no threshold — pass full scene color into bloom buffer.
+    imageStore(uBloomDst, dstPx, vec4(c * push.uBoost, 1.0));
+}

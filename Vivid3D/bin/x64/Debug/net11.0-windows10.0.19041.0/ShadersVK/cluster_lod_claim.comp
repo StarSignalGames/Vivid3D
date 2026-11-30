@@ -1,0 +1,73 @@
+#version 450
+
+// Flux meshes are marked with the high bit of vertexOffset and still hold their
+// real index count. Drop that draw only when the cut is worth taking.
+layout(local_size_x = 256) in;
+
+struct DrawCommand {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+
+struct IndexedDraw {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+
+struct HwIndirect {
+    uint vertexCount;
+    uint instanceCount;
+    uint firstVertex;
+    uint firstInstance;
+    uint dispatchX;
+    uint dispatchY;
+    uint dispatchZ;
+    uint clusterCount;
+    uint expandCursor;
+    uint drawCount;
+    uint fluxWins;
+    uint jobCount;
+    uint jobTris[256];
+    uint jobBase[256];
+    uint jobCursor[256];
+    IndexedDraw draws[256];
+};
+
+layout(std430, set = 0, binding = 9) readonly buffer Hw { HwIndirect hw; };
+layout(std430, set = 0, binding = 10) buffer BvhCmds { DrawCommand cmds[]; };
+
+struct LodStamp {
+    uint hash;
+    uint seen;
+    vec4 bmin;
+    vec4 bmax;
+    uint win;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+};
+
+layout(std430, set = 0, binding = 12) readonly buffer Stamps { LodStamp stamps[]; };
+
+layout(push_constant) uniform ClaimPush { uint cmdCount; } pc;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= pc.cmdCount)
+        return;
+    int vo = cmds[i].vertexOffset;
+    uint packed = uint(vo);
+    if ((packed & 0x80000000u) == 0u)
+        return;
+    uint instance = packed & 0x7FFFFFFFu;
+    cmds[i].vertexOffset = 0;
+    // 1: every Flux mesh took a coarser cut. 2: only the meshes marked on the stamp.
+    if (hw.fluxWins == 1u || (hw.fluxWins == 2u && stamps[instance].win != 0u))
+        cmds[i].indexCount = 0u;
+}

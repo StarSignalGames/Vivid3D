@@ -1,0 +1,140 @@
+{
+  "Parent": "S3DParticleFX",
+  "LayoutRevision": 1,
+  "Editor": {
+    "EditMode": "Translate",
+    "GizmoSpace": "Local",
+    "SelectMode": "Node",
+    "EditorMode": "Scene",
+    "TerrainBrushMode": "Paint",
+    "TerrainBrushRadius": 1,
+    "TerrainBrushStrength": 0.3,
+    "TerrainActivePaintLayer": 0,
+    "TranslateStepMode": false,
+    "RotateStepMode": true,
+    "TranslateStep": 5,
+    "RotateStep": 5,
+    "AlignToNormal": true,
+    "SmartAlign": true
+  },
+  "Root": {
+    "Type": "Splitter",
+    "Orientation": "Vertical",
+    "SplitPoint": 0.7045798,
+    "Control1": {
+      "Type": "Splitter",
+      "Orientation": "Horizontal",
+      "SplitPoint": 0.19503564,
+      "Control1": {
+        "Type": "TabGroup",
+        "Orientation": "",
+        "SplitPoint": 0,
+        "Control1": null,
+        "Control2": null,
+        "Title": "",
+        "Content": null,
+        "Tabs": [],
+        "TabEntries": [
+          {
+            "Title": "Templates",
+            "Content": "VirtualEditor.UI.I3DParticleTemplateBrowser",
+            "FilePath": null,
+            "Pinned": false
+          },
+          {
+            "Title": "FX Scene Graph",
+            "Content": "VirtualEditor.UI.IFxSceneGraph",
+            "FilePath": null,
+            "Pinned": false
+          }
+        ],
+        "ActiveTab": 1,
+        "AutoHideBottom": false
+      },
+      "Control2": {
+        "Type": "Splitter",
+        "Orientation": "Horizontal",
+        "SplitPoint": 0.7,
+        "Control1": {
+          "Type": "TabGroup",
+          "Orientation": "",
+          "SplitPoint": 0,
+          "Control1": null,
+          "Control2": null,
+          "Title": "",
+          "Content": null,
+          "Tabs": [],
+          "TabEntries": [
+            {
+              "Title": "Preview",
+              "Content": "VirtualEditor.UI.I3DParticleFXPreview",
+              "FilePath": null,
+              "Pinned": false
+            }
+          ],
+          "ActiveTab": 0,
+          "AutoHideBottom": false
+        },
+        "Control2": {
+          "Type": "TabGroup",
+          "Orientation": "",
+          "SplitPoint": 0,
+          "Control1": null,
+          "Control2": null,
+          "Title": "",
+          "Content": null,
+          "Tabs": [],
+          "TabEntries": [
+            {
+              "Title": "Properties",
+              "Content": "VirtualEditor.UI.IProperties",
+              "FilePath": null,
+              "Pinned": false
+            }
+          ],
+          "ActiveTab": 0,
+          "AutoHideBottom": false
+        },
+        "Title": "",
+        "Content": null,
+        "Tabs": [],
+        "TabEntries": [],
+        "ActiveTab": 0,
+        "AutoHideBottom": false
+      },
+      "Title": "",
+      "Content": null,
+      "Tabs": [],
+      "TabEntries": [],
+      "ActiveTab": 0,
+      "AutoHideBottom": false
+    },
+    "Control2": {
+      "Type": "TabGroup",
+      "Orientation": "",
+      "SplitPoint": 0,
+      "Control1": null,
+      "Control2": null,
+      "Title": "",
+      "Content": null,
+      "Tabs": [],
+      "TabEntries": [
+        {
+          "Title": "Content Browser",
+          "Content": "VirtualEditor.UI.IContent",
+          "FilePath": null,
+          "Pinned": false
+        }
+      ],
+      "ActiveTab": 0,
+      "AutoHideBottom": false
+    },
+    "Title": "",
+    "Content": null,
+    "Tabs": [],
+    "TabEntries": [],
+    "ActiveTab": 0,
+    "AutoHideBottom": false
+  },
+  "Floating": []
+}

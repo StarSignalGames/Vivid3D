@@ -1,0 +1,139 @@
+#version 460
+#extension GL_EXT_mesh_shader : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_ARB_shader_draw_parameters : require
+
+// One workgroup is one cluster from the camera's Flux cut, drawn into the one
+// page that list entry names. The cut matches the view, so a coarse sphere
+// does not catch the full-mesh shadow.
+
+layout(local_size_x = 128) in;
+layout(triangles, max_vertices = 64, max_primitives = 126) out;
+
+struct InstanceData {
+    mat4 model;
+    mat4 normalMatrix;
+    mat4 prevModel;
+    uint meshIndex;
+    uint materialIndex;
+    uint64_t vertexAddress;
+    uint64_t prevVertexAddress;
+    uint64_t flags;
+};
+
+struct ClusterGpu {
+    vec4 sphere;
+    vec4 cone;
+    vec4 apex;
+    float selfError;
+    float parentError;
+    uint vertexOffset;
+    uint vertexCount;
+    uint triOffset;
+    uint triCount;
+    uint pad0;
+    uint pad1;
+};
+
+struct VSMPage {
+    uint physical;
+    uint state;
+    int worldX;
+    int worldY;
+};
+
+struct VSMRequest {
+    int worldX;
+    int worldY;
+    float centerR;
+    float centerU;
+    float halfExtent;
+    float pageWorld;
+    uint level;
+    uint pad;
+};
+
+struct Pair {
+    uint instance;
+    uint cluster;
+    uint page;
+    uint pad;
+};
+
+layout(buffer_reference, scalar) readonly buffer VertexBuffer {
+    vec3 pos;
+    uint packedNormal;
+    vec2 uv;
+    uint packedTangent;
+    uint packedColor;
+    ivec4 boneIndices;
+    vec4 boneWeights;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer Instances { InstanceData instances[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Clusters { ClusterGpu clusters[]; };
+layout(std430, set = 0, binding = 3) readonly buffer VertexIds { uint vertexIds[]; };
+layout(std430, set = 0, binding = 4) readonly buffer PackedTris { uint packedTris[]; };
+
+layout(std430, set = 1, binding = 0) readonly buffer Pages { VSMPage pages[]; };
+layout(std430, set = 1, binding = 1) readonly buffer Requests { VSMRequest requests[]; };
+layout(std430, set = 1, binding = 3) readonly buffer Cut {
+    uint count;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+    Pair items[];
+} cut;
+
+layout(push_constant) uniform Push {
+    vec4 orientation;
+    vec4 right;
+    vec4 up;
+    vec4 depthInfo;
+} pc;
+
+layout(location = 0) out vec2 vPageUv[];
+
+const uint ClusterChunk = 65535u;
+
+void main() {
+    uint slot = gl_WorkGroupID.x + uint(gl_DrawID) * ClusterChunk;
+    Pair item = cut.items[slot];
+    uint pageIndex = item.page;
+    InstanceData inst = instances[item.instance];
+    ClusterGpu cluster = clusters[item.cluster];
+    VSMRequest req = requests[pageIndex];
+    VSMPage page = pages[pageIndex];
+
+    bool hit = (inst.flags & 16ul) != 0ul && page.physical != 0xFFFFFFFFu;
+    uint vertexCount = hit ? min(cluster.vertexCount, 64u) : 0u;
+    uint primitiveCount = hit ? min(cluster.triCount, 126u) : 0u;
+    SetMeshOutputsEXT(vertexCount, primitiveCount);
+    if (vertexCount == 0u || primitiveCount == 0u)
+        return;
+
+    VertexBuffer vbuf = VertexBuffer(inst.vertexAddress);
+    mat4 model = inst.model;
+    uint i = gl_LocalInvocationIndex;
+    if (i < vertexCount) {
+        uint src = vertexIds[cluster.vertexOffset + i];
+        vec3 world = (model * vec4(vbuf[src].pos, 1.0)).xyz;
+        float lx = dot(world, pc.right.xyz) - req.centerR;
+        float ly = dot(world, pc.up.xyz) - req.centerU;
+        float lz = dot(world, pc.orientation.xyz);
+        float pu = lx / max(req.halfExtent, 0.001) * 0.5 + 0.5;
+        float pv = ly / max(req.halfExtent, 0.001) * 0.5 + 0.5;
+        vPageUv[i] = vec2(pu, pv);
+        float nz = (lz - pc.depthInfo.x) / max(pc.depthInfo.y, 0.001);
+        vec2 tile = vec2(float(page.physical % 32u), float(page.physical / 32u));
+        vec2 ndc = (tile + vec2(pu, pv)) / 32.0 * 2.0 - 1.0;
+        gl_MeshVerticesEXT[i].gl_Position = vec4(ndc, nz, 1.0);
+    }
+    if (i < primitiveCount) {
+        uint packed = packedTris[cluster.triOffset + i];
+        gl_PrimitiveTriangleIndicesEXT[i] = uvec3(packed & 255u, (packed >> 8u) & 255u, (packed >> 16u) & 255u);
+    }
+}

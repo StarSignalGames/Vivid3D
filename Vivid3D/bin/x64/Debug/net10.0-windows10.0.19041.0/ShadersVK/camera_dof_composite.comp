@@ -1,0 +1,42 @@
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform readonly image2D uSource;
+layout(set = 0, binding = 1) uniform sampler2D uLinearDepth;
+layout(set = 0, binding = 2) uniform sampler2D uBlurHalf;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D uDst;
+
+layout(push_constant) uniform Push {
+    vec2 uInvFullRes;
+    vec2 uInvHalfRes;
+    float uFocusDistance;
+    float uFocusRange;
+    float uMaxBlurSize;
+    float uIntensity;
+    float uNear;
+    float uFar;
+    int uSampleCount;
+    int uPad;
+} push;
+
+float computeCoC(float depthMeters) {
+    float diff = depthMeters - push.uFocusDistance;
+    return clamp(diff / max(push.uFocusRange, 1e-4), -1.0, 1.0) * push.uMaxBlurSize;
+}
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uDst);
+    if (px.x >= size.x || px.y >= size.y) return;
+
+    vec2 uv = (vec2(px) + 0.5) * push.uInvFullRes;
+    float depth = texture(uLinearDepth, uv).r;
+    float coc = computeCoC(depth);
+
+    vec3 sharp = imageLoad(uSource, px).rgb;
+    vec3 blurred = texture(uBlurHalf, uv).rgb;
+
+    float blurAmt = clamp(abs(coc) / max(push.uMaxBlurSize, 1e-4), 0.0, 1.0) * push.uIntensity;
+    vec3 outCol = mix(sharp, blurred, blurAmt);
+    imageStore(uDst, px, vec4(outCol, 1.0));
+}

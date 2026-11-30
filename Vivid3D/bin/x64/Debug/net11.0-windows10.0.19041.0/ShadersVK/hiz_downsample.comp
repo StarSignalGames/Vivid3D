@@ -1,0 +1,33 @@
+#version 450
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uInputMip;
+layout(r32f, set = 0, binding = 1) uniform writeonly image2D uOutputMip;
+
+layout(push_constant) uniform Constants {
+    vec2 uInvSize; // 1.0 / inputMipSize
+} push;
+
+void main() {
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 outSize = imageSize(uOutputMip);
+    if (pos.x >= outSize.x || pos.y >= outSize.y) return;
+
+    // Closest-depth (min) pyramid for occlusion: an object is occluded only if it
+    // sits behind the nearest surface covering its screen AABB.
+    ivec2 srcPos = pos * 2;
+    float d0 = texelFetch(uInputMip, srcPos + ivec2(0, 0), 0).r;
+    float d1 = texelFetch(uInputMip, srcPos + ivec2(1, 0), 0).r;
+    float d2 = texelFetch(uInputMip, srcPos + ivec2(0, 1), 0).r;
+    float d3 = texelFetch(uInputMip, srcPos + ivec2(1, 1), 0).r;
+
+    // Filter skybox sentinel (>= 9999) out of the min.
+    float minDepth = 10000.0;
+    if (d0 < 9999.0) minDepth = min(minDepth, d0);
+    if (d1 < 9999.0) minDepth = min(minDepth, d1);
+    if (d2 < 9999.0) minDepth = min(minDepth, d2);
+    if (d3 < 9999.0) minDepth = min(minDepth, d3);
+
+    imageStore(uOutputMip, pos, vec4(minDepth, 0.0, 0.0, 0.0));
+}

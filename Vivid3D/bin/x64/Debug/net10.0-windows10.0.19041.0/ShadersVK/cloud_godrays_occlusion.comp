@@ -1,0 +1,53 @@
+#version 460
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// GPU Gems 3 — Pass 1: occlusion mask (Mitchell).
+// ONLY the sun disc is emissive. Clouds + geometry + clear sky are black.
+// A bright open-sky halo is what caused the "look left = off, look at sun = whiteout" pop.
+layout(set = 0, binding = 0) uniform sampler2D uCloudAccum;
+layout(set = 0, binding = 1) uniform sampler2D uCloudCurrent;
+layout(set = 0, binding = 2) uniform sampler2D uLinearDepth;
+layout(set = 0, binding = 3, r16f) uniform writeonly image2D oOcclusion;
+
+layout(push_constant) uniform Constants {
+    vec2 uSunUv;
+    float uNear;
+    float uFar;
+    float uSunRadius;
+    float uAspect;
+    float uPad0;
+    float uPad1;
+} push;
+
+float saturate(float x) { return clamp(x, 0.0, 1.0); }
+
+float cloudAlpha(vec2 uv)
+{
+    return max(textureLod(uCloudAccum, uv, 0.0).a, textureLod(uCloudCurrent, uv, 0.0).a);
+}
+
+void main()
+{
+    ivec2 coords = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(oOcclusion);
+    if (coords.x >= size.x || coords.y >= size.y) return;
+
+    vec2 uv = (vec2(coords) + 0.5) / vec2(size);
+
+    float depth = textureLod(uLinearDepth, uv, 0.0).r;
+    bool sky = !(depth > push.uNear * 1.01 && depth < push.uFar * 0.98)
+               || isnan(depth) || isinf(depth);
+
+    float mask = 0.0;
+    if (sky) {
+        vec2 d = (uv - push.uSunUv) * vec2(push.uAspect, 1.0);
+        float r = length(d);
+        // Small soft disc only — no sky-filling halo
+        float sun = saturate(1.0 - smoothstep(push.uSunRadius * 0.4, push.uSunRadius, r));
+        float cloud = cloudAlpha(uv);
+        float blocked = smoothstep(0.05, 0.35, cloud);
+        mask = sun * (1.0 - blocked);
+    }
+
+    imageStore(oOcclusion, coords, vec4(mask, 0.0, 0.0, 0.0));
+}

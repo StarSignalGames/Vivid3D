@@ -1,0 +1,55 @@
+{
+  "Root": {
+    "Type": "Splitter",
+    "Orientation": "Vertical",
+    "SplitPoint": 0.7,
+    "Control1": {
+      "Type": "Splitter",
+      "Orientation": "Horizontal",
+      "SplitPoint": 0.75,
+      "Control1": {
+        "Type": "TabGroup",
+        "Orientation": "",
+        "SplitPoint": 0,
+        "Control1": null,
+        "Control2": null,
+        "Title": "",
+        "Tabs": [
+          "new file.cs"
+        ],
+        "ActiveTab": 0
+      },
+      "Control2": {
+        "Type": "TabGroup",
+        "Orientation": "",
+        "SplitPoint": 0,
+        "Control1": null,
+        "Control2": null,
+        "Title": "",
+        "Tabs": [
+          "Project Tree"
+        ],
+        "ActiveTab": 0
+      },
+      "Title": "",
+      "Tabs": [],
+      "ActiveTab": 0
+    },
+    "Control2": {
+      "Type": "TabGroup",
+      "Orientation": "",
+      "SplitPoint": 0,
+      "Control1": null,
+      "Control2": null,
+      "Title": "",
+      "Tabs": [
+        "Console Output"
+      ],
+      "ActiveTab": 0
+    },
+    "Title": "",
+    "Tabs": [],
+    "ActiveTab": 0
+  },
+  "Floating": []
+}

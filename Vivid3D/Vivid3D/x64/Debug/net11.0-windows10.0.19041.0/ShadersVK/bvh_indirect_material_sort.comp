@@ -1,0 +1,99 @@
+#version 450
+// Group visible draws by material/mesh so the merge can collapse a run into one
+// instanced draw. Each workgroup reserves its bins with one atomic, then scatters
+// locally. One workgroup atomic-ing every draw serialized a 10k-instance scene.
+
+layout(local_size_x = 256) in;
+
+struct DrawCommand {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int  vertexOffset;
+    uint firstInstance;
+};
+
+struct CulledInstance {
+    mat4 model;
+    uint instanceID;
+    uint materialKey;
+    uint pad1;
+    uint pad2;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer InCmds { DrawCommand inCmds[]; };
+layout(std430, set = 0, binding = 1) readonly buffer InCulled { CulledInstance inCulled[]; };
+layout(std430, set = 0, binding = 2) buffer OutCmds { DrawCommand outCmds[]; };
+layout(std430, set = 0, binding = 3) buffer OutCulled { CulledInstance outCulled[]; };
+layout(std430, set = 0, binding = 4) readonly buffer Meta { uint drawCount; uint pad0; uint pad1; uint pad2; };
+layout(std430, set = 0, binding = 5) buffer Hist {
+    uint globalHist[256];
+    uint globalBase[256];
+};
+
+layout(push_constant) uniform P {
+    uint digit;   // low 8 = radix digit, high 8 = phase (0 hist, 1 prefix, 2 scatter)
+    uint maxCmds;
+} pc;
+
+shared uint localHist[256];
+shared uint localBase[256];
+
+const uint CHUNK = 512u;
+
+void main() {
+    uint phase = pc.digit >> 8u;
+    uint digit = pc.digit & 255u;
+    uint n = min(drawCount, pc.maxCmds);
+    uint lid = gl_LocalInvocationID.x;
+
+    if (phase == 1u) {
+        if (gl_GlobalInvocationID.x == 0u) {
+            uint sum = 0u;
+            for (uint i = 0u; i < 256u; i++) {
+                uint c = globalHist[i];
+                globalBase[i] = sum;
+                sum += c;
+            }
+        }
+        return;
+    }
+
+    uint begin = gl_WorkGroupID.x * CHUNK;
+    uint end = min(begin + CHUNK, n);
+
+    if (lid < 256u)
+        localHist[lid] = 0u;
+    barrier();
+
+    for (uint id = begin + lid; id < end; id += 256u) {
+        uint key = inCulled[id].materialKey;
+        uint bin = (key >> (digit * 8u)) & 255u;
+        atomicAdd(localHist[bin], 1u);
+    }
+    barrier();
+
+    if (phase == 0u) {
+        if (lid < 256u)
+            atomicAdd(globalHist[lid], localHist[lid]);
+        return;
+    }
+
+    if (lid == 0u) {
+        for (uint b = 0u; b < 256u; b++)
+            localBase[b] = localHist[b] > 0u ? atomicAdd(globalBase[b], localHist[b]) : 0u;
+    }
+    barrier();
+
+    for (uint id = begin + lid; id < end; id += 256u) {
+        uint key = inCulled[id].materialKey;
+        uint bin = (key >> (digit * 8u)) & 255u;
+        uint dst = atomicAdd(localBase[bin], 1u);
+        if (dst < n) {
+            DrawCommand cmd = inCmds[id];
+            cmd.firstInstance = dst;
+            outCmds[dst] = cmd;
+            outCulled[dst] = inCulled[id];
+        }
+    }
+}

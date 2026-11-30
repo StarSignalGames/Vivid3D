@@ -1,0 +1,49 @@
+#version 450
+
+// Dense anamorphic streak (three.js AnamorphicNode style).
+// Input MUST be the bloom bright-pass (already thresholded + sky-excluded).
+// Sample spacing is a few texels — never sparse screen-wide taps (those cause
+// "string of pearls" / random bands).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uBright; // bloom mip0
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D uDst;
+
+layout(push_constant) uniform Push {
+    ivec2 uSize;
+    float uTexelX;   // 1 / width
+    float uScale;    // texels between taps (2..8)
+    float uIntensity;
+    float uPad0;
+} push;
+
+void main()
+{
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= push.uSize.x || px.y >= push.uSize.y)
+        return;
+
+    vec2 uv = (vec2(px) + 0.5) / vec2(push.uSize);
+    float scale = max(push.uScale, 1.0);
+    const int HALF = 40; // 81 taps, dense
+
+    vec3 accum = vec3(0.0);
+    float wsum = 0.0;
+    for (int i = -HALF; i <= HALF; ++i)
+    {
+        float t = abs(float(i)) / float(HALF);
+        float w = (1.0 - t);
+        w *= w; // soft core, longer wings
+        vec2 sampleUv = vec2(uv.x + float(i) * scale * push.uTexelX, uv.y);
+        sampleUv.x = clamp(sampleUv.x, 0.0, 1.0);
+        accum += texture(uBright, sampleUv).rgb * w;
+        wsum += w;
+    }
+
+    vec3 streak = (accum / max(wsum, 1e-4)) * push.uIntensity;
+    // Mild vertical soft is free via bilinear when composited at full res;
+    // keep buffer clean (no firefly boost).
+    streak = min(streak, vec3(16.0));
+    imageStore(uDst, px, vec4(streak, 1.0));
+}

@@ -1,0 +1,146 @@
+#version 460
+#extension GL_EXT_mesh_shader : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_ARB_shader_draw_parameters : require
+
+// Wireframe mesh shader. Edge positions are recomputed from the vertex buffer.
+// Mesh outputs cannot be read back, and shared clip data was not reliable
+// across the workgroup (most triangles collapsed).
+layout(local_size_x = 128) in;
+layout(triangles, max_vertices = 64, max_primitives = 126) out;
+
+struct InstanceData {
+    mat4 model;
+    mat4 normalMatrix;
+    mat4 prevModel;
+    uint meshIndex;
+    uint materialIndex;
+    uint64_t vertexAddress;
+    uint64_t prevVertexAddress;
+    uint64_t flags;
+};
+
+struct ClusterGpu {
+    vec4 sphere;
+    vec4 cone;
+    vec4 apex;
+    float selfError;
+    float parentError;
+    uint vertexOffset;
+    uint vertexCount;
+    uint triOffset;
+    uint triCount;
+    uint pad0;
+    uint pad1;
+};
+
+layout(buffer_reference, scalar) readonly buffer VertexBuffer {
+    vec3 pos;
+    uint packedNormal;
+    vec2 uv;
+    uint packedTangent;
+    uint packedColor;
+    ivec4 boneIndices;
+    vec4 boneWeights;
+};
+
+layout(std430, set = 2, binding = 0) readonly buffer Instances { InstanceData instances[]; };
+layout(std430, set = 2, binding = 2) readonly buffer Clusters { ClusterGpu clusters[]; };
+layout(std430, set = 2, binding = 3) readonly buffer VertexIds { uint vertexIds[]; };
+layout(std430, set = 2, binding = 4) readonly buffer PackedTris { uint packedTris[]; };
+layout(std430, set = 2, binding = 5) readonly buffer Visible { uvec2 visible[]; };
+
+struct MeshTaskIndirect {
+    uint groupCountX;
+    uint groupCountY;
+    uint groupCountZ;
+};
+
+layout(std430, set = 2, binding = 7) readonly buffer ListInfo {
+    MeshTaskIndirect cmds[32];
+    uint visibleTris;
+    uint listBase;
+};
+
+struct CullParams {
+    vec4 planes[6];
+    vec4 camera;
+    float focalPx;
+    float pixelTarget;
+    uint flux;
+    uint jobCount;
+    uint maxVisible;
+    uint pad;
+    vec2 screenSize;
+};
+layout(std430, set = 2, binding = 6) readonly buffer Params { CullParams params; };
+
+layout(push_constant) uniform Constants {
+    mat4 uViewProj;
+    mat4 uView;
+    mat4 uPrevViewProj;
+    vec4 uClipPlane;
+} push;
+
+layout(location = 0) flat out uint vInstanceID[];
+layout(location = 1) out vec2 vUV[];
+layout(location = 2) flat out uint vClusterIndex[];
+layout(location = 8) out float vPlaneClip[];
+layout(location = 3) perprimitiveEXT out vec2 vS0[];
+layout(location = 4) perprimitiveEXT out vec2 vS1[];
+layout(location = 5) perprimitiveEXT out vec2 vS2[];
+
+vec2 ClipToFrag(vec4 clip) {
+    vec2 screen = max(params.screenSize, vec2(1.0));
+    float w = abs(clip.w) < 1e-6 ? 1e-6 : clip.w;
+    vec2 ndc = clip.xy / w;
+    return vec2((ndc.x * 0.5 + 0.5) * screen.x, (0.5 - ndc.y * 0.5) * screen.y);
+}
+
+vec4 ClipAt(VertexBuffer vbuf, InstanceData inst, ClusterGpu cluster, uint localIndex) {
+    uint src = vertexIds[cluster.vertexOffset + localIndex];
+    return push.uViewProj * (inst.model * vec4(vbuf[src].pos, 1.0));
+}
+
+const uint ClusterChunk = 65535u;
+
+void main() {
+    uint slot = listBase + gl_WorkGroupID.x + uint(gl_DrawID) * ClusterChunk;
+    uvec2 vis = visible[slot];
+    InstanceData inst = instances[vis.x];
+    ClusterGpu cluster = clusters[vis.y];
+    uint vertexCount = min(cluster.vertexCount, 64u);
+    uint primitiveCount = min(cluster.triCount, 126u);
+    SetMeshOutputsEXT(vertexCount, primitiveCount);
+    if (vertexCount == 0u || primitiveCount == 0u)
+        return;
+
+    VertexBuffer vbuf = VertexBuffer(inst.vertexAddress);
+    bool clip = dot(push.uClipPlane.xyz, push.uClipPlane.xyz) > 1e-8;
+
+    uint i = gl_LocalInvocationIndex;
+    if (i < vertexCount) {
+        uint src = vertexIds[cluster.vertexOffset + i];
+        vec3 pos = vbuf[src].pos;
+        vec4 worldPos = inst.model * vec4(pos, 1.0);
+        gl_MeshVerticesEXT[i].gl_Position = push.uViewProj * worldPos;
+        vInstanceID[i] = vis.x | 0x40000000u;
+        vClusterIndex[i] = vis.y;
+        vUV[i] = vbuf[src].uv;
+        vPlaneClip[i] = clip ? dot(worldPos, push.uClipPlane) : 1.0;
+    }
+
+    if (i < primitiveCount) {
+        uint packed = packedTris[cluster.triOffset + i];
+        uvec3 tri = uvec3(packed & 255u, (packed >> 8u) & 255u, (packed >> 16u) & 255u);
+        tri = min(tri, uvec3(vertexCount - 1u));
+        gl_PrimitiveTriangleIndicesEXT[i] = tri;
+        gl_MeshPrimitivesEXT[i].gl_PrimitiveID = int(i);
+        vS0[i] = ClipToFrag(ClipAt(vbuf, inst, cluster, tri.x));
+        vS1[i] = ClipToFrag(ClipAt(vbuf, inst, cluster, tri.y));
+        vS2[i] = ClipToFrag(ClipAt(vbuf, inst, cluster, tri.z));
+    }
+}

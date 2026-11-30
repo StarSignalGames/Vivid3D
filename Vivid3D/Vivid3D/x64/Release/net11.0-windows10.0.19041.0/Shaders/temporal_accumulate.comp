@@ -1,0 +1,119 @@
+#version 460
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 1, rgba16f) uniform image2D image;      // Current Noisy Color (Read/Write)
+layout(binding = 2) uniform sampler2D depthSampler;      // Guide: Current Depth
+layout(binding = 3) uniform sampler2D normalSampler;     // Guide: Current Normal
+layout(binding = 7, rgba16f) uniform image2D albedoImage; // Guide: Current Albedo + Roughness
+layout(binding = 8, rgba16f) uniform image2D historyImage; // Previous Color + Depth
+layout(binding = 9, rgba16f) uniform image2D historyNormalImage; // Previous Normal
+layout(binding = 10, rg16f) uniform image2D varianceImage; // Previous Variance (R=MeanLuma, G=MeanLuma2)
+
+layout(push_constant) uniform TemporalConstants {
+    mat4 prevViewProj;
+    mat4 invView;
+    mat4 invProj;
+    vec3 prevCamPos;
+    float padding;
+    vec3 prevCamForward;
+    int frameCount;
+} push;
+
+vec3 worldFromDepth(vec2 uv, float depth) {
+    vec4 clipPos = vec4(uv * 2.0 - 1.0, depth, 1.0);
+    vec4 viewPos = push.invProj * clipPos;
+    viewPos /= viewPos.w;
+    vec4 worldPos = push.invView * viewPos;
+    return worldPos.xyz;
+}
+
+float getLuma(vec3 rgb) {
+    return dot(rgb, vec3(0.299, 0.587, 0.114));
+}
+
+void main() {
+    ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(image);
+    if (pix.x >= size.x || pix.y >= size.y) return;
+
+    vec2 uv = (vec2(pix) + 0.5) / vec2(size);
+    vec4 centerColor = imageLoad(image, pix);
+
+    vec4 currentData = texture(normalSampler, uv);
+    float currentDepth = currentData.a;
+    vec3 currentNormal = currentData.xyz * 2.0 - 1.0;
+    float currentRoughness = imageLoad(albedoImage, pix).a;
+
+    if (currentDepth >= 9999.0) return;
+    
+    vec3 centerAlbedo = imageLoad(albedoImage, pix).rgb;
+    float centerAlbedoLuma = getLuma(centerAlbedo) + 0.1;
+    vec3 centerLighting = centerColor.rgb / centerAlbedoLuma;
+    float currentLuma = getLuma(centerLighting);
+
+    if (push.frameCount == 0) {
+        imageStore(image, pix, vec4(centerLighting, 1.0));
+        imageStore(varianceImage, pix, vec4(currentLuma, currentLuma * currentLuma, 0.0, 0.0));
+        return;
+    }
+
+    vec3 worldPos = worldFromDepth(uv, currentDepth);
+    vec4 prevClipPos = push.prevViewProj * vec4(worldPos, 1.0);
+    prevClipPos /= prevClipPos.w;
+    vec2 prevUV = prevClipPos.xy * 0.5 + 0.5;
+
+    if (prevUV.x < 0.0 || prevUV.x > 1.0 || prevUV.y < 0.0 || prevUV.y > 1.0) {
+        imageStore(image, pix, vec4(centerLighting, 1.0));
+        imageStore(varianceImage, pix, vec4(currentLuma, currentLuma * currentLuma, 0.0, 0.0));
+        return;
+    }
+
+    ivec2 prevPix = ivec2(prevUV * vec2(size));
+    vec4 historyColor = imageLoad(historyImage, prevPix);
+    vec3 historyNormal = imageLoad(historyNormalImage, prevPix).xyz * 2.0 - 1.0;
+    vec2 historyVar = imageLoad(varianceImage, prevPix).xy;
+    float prevDepth = historyColor.a;
+
+    float expectedPrevDepth = dot(worldPos - push.prevCamPos, push.prevCamForward);
+    float depthDiff = abs(expectedPrevDepth - prevDepth) / max(currentDepth, 0.1);
+    float normalDiff = dot(currentNormal, historyNormal);
+
+    // Color Alpha (Standard)
+    float alpha = mix(0.92, 0.75, currentRoughness);
+    if (depthDiff > 0.02 || normalDiff < 0.9) alpha = 0.0;
+
+    // Neighborhood Clamping
+    vec3 m1 = vec3(0.0);
+    vec3 m2 = vec3(0.0);
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            ivec2 p = pix + ivec2(x, y);
+            vec3 alb = imageLoad(albedoImage, p).rgb;
+            float albLuma = getLuma(alb) + 0.1;
+            vec3 val = imageLoad(image, p).rgb / albLuma;
+            m1 += val;
+            m2 += val * val;
+        }
+    }
+    vec3 mean = m1 / 9.0;
+    vec3 stddev = sqrt(max(vec3(0.0), (m2 / 9.0) - (mean * mean)));
+    float meanLuma = getLuma(mean);
+    float clampScale = 2.0 + clamp(meanLuma * 3.0, 0.0, 6.0); 
+
+    vec3 minLighting = mean - stddev * clampScale;
+    vec3 maxLighting = mean + stddev * clampScale;
+    historyColor.rgb = clamp(historyColor.rgb, minLighting, maxLighting);
+
+    vec3 clampedCenter = clamp(centerLighting, mean - stddev * 8.0, mean + stddev * 8.0);
+    vec3 blendedLighting = mix(clampedCenter, historyColor.rgb, alpha);
+    
+    // Variance Estimation (SVGF): Use a very long history for variance to keep it stable
+    float varAlpha = mix(0.98, 0.9, currentRoughness);
+    if (depthDiff > 0.02 || normalDiff < 0.9) varAlpha = 0.0;
+
+    float blendedLuma = mix(currentLuma, historyVar.x, varAlpha);
+    float blendedLuma2 = mix(currentLuma * currentLuma, historyVar.y, varAlpha);
+
+    imageStore(image, pix, vec4(blendedLighting, 1.0));
+    imageStore(varianceImage, pix, vec4(blendedLuma, blendedLuma2, 0.0, 0.0));
+}

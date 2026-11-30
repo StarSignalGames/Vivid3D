@@ -1,0 +1,94 @@
+{
+  "Parent": "SBeingEditor",
+  "Editor": {
+    "EditMode": "Translate",
+    "GizmoSpace": "Local",
+    "SelectMode": "Node",
+    "EditorMode": "Scene",
+    "TerrainBrushMode": "Paint",
+    "TerrainBrushRadius": 1,
+    "TerrainBrushStrength": 0.3,
+    "TerrainActivePaintLayer": 0,
+    "TranslateStepMode": false,
+    "RotateStepMode": false,
+    "TranslateStep": 5,
+    "RotateStep": 5,
+    "AlignToNormal": true,
+    "SmartAlign": true
+  },
+  "Root": {
+    "Type": "Splitter",
+    "Orientation": "Horizontal",
+    "SplitPoint": 0.13541667,
+    "Control1": {
+      "Type": "TabGroup",
+      "Orientation": "",
+      "SplitPoint": 0,
+      "Control1": null,
+      "Control2": null,
+      "Title": "",
+      "Content": null,
+      "Tabs": [],
+      "TabEntries": [
+        {
+          "Title": "Tree",
+          "Content": "VirtualEditor.UI.IBeingTree",
+          "FilePath": null
+        }
+      ],
+      "ActiveTab": 0
+    },
+    "Control2": {
+      "Type": "Splitter",
+      "Orientation": "Horizontal",
+      "SplitPoint": 0.8333333,
+      "Control1": {
+        "Type": "TabGroup",
+        "Orientation": "",
+        "SplitPoint": 0,
+        "Control1": null,
+        "Control2": null,
+        "Title": "",
+        "Content": null,
+        "Tabs": [],
+        "TabEntries": [
+          {
+            "Title": "View",
+            "Content": "VirtualEditor.UI.IBeingView",
+            "FilePath": null
+          }
+        ],
+        "ActiveTab": 0
+      },
+      "Control2": {
+        "Type": "TabGroup",
+        "Orientation": "",
+        "SplitPoint": 0,
+        "Control1": null,
+        "Control2": null,
+        "Title": "",
+        "Content": null,
+        "Tabs": [],
+        "TabEntries": [
+          {
+            "Title": "Generation",
+            "Content": "VirtualEditor.UI.IBeingGeneration",
+            "FilePath": null
+          }
+        ],
+        "ActiveTab": 0
+      },
+      "Title": "",
+      "Content": null,
+      "Tabs": [],
+      "TabEntries": [],
+      "ActiveTab": 0
+    },
+    "Title": "",
+    "Content": null,
+    "Tabs": [],
+    "TabEntries": [],
+    "ActiveTab": 0
+  },
+  "Floating": []
+}

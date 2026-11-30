@@ -1,0 +1,84 @@
+#version 460
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uCurrent;
+layout(set = 0, binding = 1) uniform sampler2D uHistory;
+layout(set = 0, binding = 2) uniform sampler2D uCurrentDepth;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D oAccum;
+
+layout(push_constant) uniform Constants {
+    mat4 uInvView;
+    mat4 uInvProj;
+    mat4 uPrevViewProj;
+    vec3 uCamPos;
+    float uHistoryWeight;
+    vec2 uQuarterResolution;
+    int uResetHistory;
+    float uPad0;
+} push;
+
+vec4 neighborhoodClamp(vec2 uv, vec4 history)
+{
+    vec3 minC = vec3(1e10);
+    vec3 maxC = vec3(-1e10);
+    float minA = 1.0;
+    float maxA = 0.0;
+    vec2 texel = 1.0 / push.uQuarterResolution;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            vec4 c = textureLod(uCurrent, uv + vec2(x, y) * texel, 0.0);
+            minC = min(minC, c.rgb);
+            maxC = max(maxC, c.rgb);
+            minA = min(minA, c.a);
+            maxA = max(maxA, c.a);
+        }
+    }
+    history.rgb = clamp(history.rgb, minC, maxC);
+    history.a = clamp(history.a, minA, maxA);
+    return history;
+}
+
+void main()
+{
+    ivec2 coords = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 qSize = imageSize(oAccum);
+    if (coords.x >= qSize.x || coords.y >= qSize.y) return;
+
+    vec2 uv = (vec2(coords) + 0.5) / vec2(qSize);
+    vec4 current = textureLod(uCurrent, uv, 0.0);
+    float depth = textureLod(uCurrentDepth, uv, 0.0).r;
+
+    float alpha = push.uHistoryWeight;
+    if (push.uResetHistory != 0)
+        alpha = 0.0;
+
+    vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    vec4 viewRay = push.uInvProj * vec4(ndc, 1.0, 1.0);
+    vec3 rdView = normalize(viewRay.xyz / viewRay.w);
+    vec3 rd = normalize((push.uInvView * vec4(rdView, 0.0)).xyz);
+    vec3 worldPos = push.uCamPos + rd * max(depth, 0.0);
+
+    vec2 prevUv = uv;
+    if (depth > 1e-3) {
+        vec4 prevClip = push.uPrevViewProj * vec4(worldPos, 1.0);
+        if (prevClip.w > 1e-4) {
+            vec3 prevNdc = prevClip.xyz / prevClip.w;
+            prevUv = vec2(prevNdc.x * 0.5 + 0.5, 1.0 - (prevNdc.y * 0.5 + 0.5));
+            if (any(lessThan(prevUv, vec2(0.0))) || any(greaterThan(prevUv, vec2(1.0)))
+                || prevNdc.z < 0.0 || prevNdc.z > 1.0)
+                alpha = 0.0;
+            // Large reprojection offset → trust current (kills screen-stuck ghosts)
+            if (length(prevUv - uv) > 0.08)
+                alpha *= 0.25;
+        } else {
+            alpha = 0.0;
+        }
+    } else {
+        alpha = 0.0;
+    }
+
+    vec4 history = textureLod(uHistory, prevUv, 0.0);
+    history = neighborhoodClamp(uv, history);
+    vec4 accum = mix(current, history, alpha);
+    imageStore(oAccum, coords, accum);
+}

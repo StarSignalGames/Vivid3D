@@ -1,0 +1,132 @@
+#version 460
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
+
+// Procedural cloud density bake (HZD-inspired multi-scale noise).
+// Output is shape density in [0,1]; optical scale applied in raymarch.
+layout(set = 0, binding = 0, r16f) uniform writeonly image3D oDensity;
+
+layout(push_constant) uniform Constants {
+    vec3 uCenter;
+    float uCoverage;
+    vec3 uHalfExtents;
+    float uDensityScale;
+    uint uSeed;
+    float uPad0;
+    float uPad1;
+    float uPad2;
+} push;
+
+float saturate(float x) { return clamp(x, 0.0, 1.0); }
+
+float hash13(vec3 p)
+{
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+
+float valueNoise(vec3 p)
+{
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = hash13(i + vec3(0, 0, 0));
+    float n100 = hash13(i + vec3(1, 0, 0));
+    float n010 = hash13(i + vec3(0, 1, 0));
+    float n110 = hash13(i + vec3(1, 1, 0));
+    float n001 = hash13(i + vec3(0, 0, 1));
+    float n101 = hash13(i + vec3(1, 0, 1));
+    float n011 = hash13(i + vec3(0, 1, 1));
+    float n111 = hash13(i + vec3(1, 1, 1));
+    float nx00 = mix(n000, n100, f.x);
+    float nx10 = mix(n010, n110, f.x);
+    float nx01 = mix(n001, n101, f.x);
+    float nx11 = mix(n011, n111, f.x);
+    float nxy0 = mix(nx00, nx10, f.y);
+    float nxy1 = mix(nx01, nx11, f.y);
+    return mix(nxy0, nxy1, f.z);
+}
+
+float fbm(vec3 p)
+{
+    float a = 0.5;
+    float s = 0.0;
+    float w = 0.0;
+    for (int i = 0; i < 5; i++) {
+        s += a * valueNoise(p);
+        w += a;
+        p = p * 2.02 + 17.3;
+        a *= 0.5;
+    }
+    return s / max(w, 1e-4);
+}
+
+float worleyF1(vec3 p)
+{
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    float d = 1.0;
+    for (int z = -1; z <= 1; z++)
+    for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++) {
+        vec3 g = vec3(x, y, z);
+        vec3 o = vec3(
+            hash13(i + g + vec3(0.11, 0.22, 0.33)),
+            hash13(i + g + vec3(0.44, 0.55, 0.66)),
+            hash13(i + g + vec3(0.77, 0.88, 0.99)));
+        vec3 r = g + o - f;
+        d = min(d, dot(r, r));
+    }
+    return sqrt(max(d, 0.0));
+}
+
+float remap(float x, float a, float b, float c, float d)
+{
+    return (((x - a) / max(b - a, 1e-4)) * (d - c)) + c;
+}
+
+void main()
+{
+    ivec3 coords = ivec3(gl_GlobalInvocationID.xyz);
+    ivec3 size = imageSize(oDensity);
+    if (any(greaterThanEqual(coords, size))) return;
+
+    vec3 uvw = (vec3(coords) + 0.5) / vec3(size);
+    float seedOff = float(push.uSeed) * 0.019;
+
+    // --- Weather / coverage map (XZ) ---
+    vec2 wUv = uvw.xz * vec2(5.5, 5.5) + vec2(seedOff, seedOff * 1.31);
+    float w0 = 1.0 - saturate(worleyF1(vec3(wUv, 0.2 + seedOff)));
+    float w1 = 1.0 - saturate(worleyF1(vec3(wUv * 1.7 + 2.3, 1.1)));
+    float w2 = fbm(vec3(wUv * 0.85, 4.0 + seedOff));
+    float weather = saturate(w0 * 0.55 + w1 * 0.30 + w2 * 0.35);
+    weather = pow(weather, 0.85);
+
+    // Per-column cloud top height (0.35..0.95 of volume) — taller towers, not a flat slab
+    float topH = mix(0.42, 0.92, saturate(weather * 1.15 + fbm(vec3(wUv * 0.4, 9.0)) * 0.25));
+    float botH = mix(0.02, 0.18, fbm(vec3(wUv * 0.55, 2.2)));
+
+    // --- 3D base shape with stronger vertical detail (billowy tops) ---
+    vec3 np = uvw * vec3(5.5, 4.2, 5.5) + vec3(seedOff, seedOff * 1.4, seedOff * 0.6);
+    float perlin = fbm(np);
+    float worleyDetail = worleyF1(np * 2.4 + 3.7);
+    float shape = saturate(remap(perlin, worleyDetail * 0.4, 1.0, 0.0, 1.0));
+    shape = saturate(shape * 0.55 + fbm(np * 0.5 + 8.1) * 0.5);
+    // Extra vertical carve so edges aren't sheet-like
+    float vertDetail = fbm(uvw * vec3(3.0, 6.5, 3.0) + seedOff);
+    shape *= mix(0.75, 1.15, vertDetail);
+
+    float h = uvw.y;
+    // Soft base → dense core → fluffy top that reaches topH
+    float heightSignal = smoothstep(botH, botH + 0.12, h) * smoothstep(topH, topH - 0.22, h);
+    // Slight density increase mid-cloud
+    heightSignal *= mix(0.85, 1.1, smoothstep(botH, mix(botH, topH, 0.45), h));
+
+    float cov = clamp(push.uCoverage, 0.05, 0.95);
+    float localCov = saturate(weather * mix(0.55, 1.15, cov));
+    float d = remap(shape, 1.0 - localCov, 1.0, 0.0, 1.0);
+    d = saturate(d) * heightSignal;
+    d *= smoothstep(0.12, 0.38, weather);
+
+    imageStore(oDensity, coords, vec4(saturate(d), 0.0, 0.0, 0.0));
+}

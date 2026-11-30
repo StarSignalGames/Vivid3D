@@ -1,0 +1,139 @@
+#version 460
+#extension GL_EXT_ray_tracing : require
+#extension GL_EXT_shader_invocation_reorder : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+layout(binding = 0) uniform accelerationStructureEXT topLevelAS;
+layout(binding = 1, rgba16f) uniform image2D image;
+layout(binding = 2) uniform sampler2D depthSampler;
+layout(binding = 3) uniform sampler2D normalSampler;
+layout(set = 0, binding = 6, rgba16f) uniform image2D normalImage;
+layout(set = 0, binding = 7, rgba16f) uniform image2D albedoImage;
+
+layout(push_constant) uniform RTConstants
+{
+    mat4 invView;
+    mat4 invProj;
+    vec3 camPos;
+    int lightCount;
+    uint64_t lightBufferAddress;
+    uint64_t materialBufferAddress;
+    uint64_t geometryBufferAddress;
+    uint64_t boneBufferAddress;
+} push;
+
+struct HitPayload {
+    vec3 color;
+    vec3 nextOrigin;
+    vec3 nextDir;
+    vec3 attenuation;
+    int depth;
+    int stop;
+    float hitT;
+    float rasterDistance;
+    int useRaster;
+    vec3 normal;
+    vec3 albedo;
+    float roughness;
+};
+
+layout(location = 0) rayPayloadEXT HitPayload payload;
+
+void main() 
+{
+    uint rayFlags = gl_RayFlagsOpaqueEXT | gl_RayFlagsCullBackFacingTrianglesEXT;
+    float tMin = 0.001;
+    float tMax = 10000.0;
+
+    ivec2 launchID = ivec2(gl_LaunchIDEXT.xy);
+    ivec2 launchSize = ivec2(gl_LaunchSizeEXT.xy);
+    
+    // 1. Load existing Rasterized color and depth
+    // Note: OpenGL coordinates are bottom-up, Vulkan are top-down. 
+    // We handle the flip here to match OpenGL's shared buffer.
+    ivec2 glCoords = ivec2(launchID.x, launchSize.y - launchID.y - 1);
+    vec3 rasterColor = imageLoad(image, glCoords).rgb;
+    
+    vec2 uv = (vec2(launchID) + vec2(0.5)) / vec2(launchSize);
+    // Flip UV.y for sampling depth if depth is also flipped or if we want to match launchID
+    float glDepth = texture(depthSampler, vec2(uv.x, 1.0 - uv.y)).r;
+
+    // Reconstruct world position of the rasterized pixel to find its distance
+    vec4 ndc = vec4(uv.x * 2.0 - 1.0, (1.0 - uv.y) * 2.0 - 1.0, glDepth * 2.0 - 1.0, 1.0);
+    vec4 worldPos = push.invView * push.invProj * ndc;
+    worldPos /= worldPos.w;
+    float glDistance = distance(push.camPos, worldPos.xyz);
+    if (glDepth >= 1.0) glDistance = tMax;
+
+    // 2. Setup Primary Ray
+    // In OpenGL NDC, Y+ is up. Vulkan launchID.y=0 is top.
+    // So we need to map uv.y [0, 1] to NDC.y [1, -1]
+    vec2 d = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    vec4 target = push.invProj * vec4(d.x, d.y, 1.0, 1.0);
+
+    // SER: Reorder threads by tiles to improve memory coherence before tracing
+    uint tileX = gl_LaunchIDEXT.x / 16;
+    uint tileY = gl_LaunchIDEXT.y / 16;
+    uint hint = (tileY << 16) | tileX;
+    reorderThreadEXT(hint, 32);
+
+    vec3 rayDir = normalize((push.invView * vec4(normalize(target.xyz), 0.0)).xyz);
+    vec3 rayOrigin = push.camPos;
+
+    vec3 finalColor = vec3(0.0);
+    vec3 currentAttenuation = vec3(1.0);
+    bool useRaytracer = false;
+    payload.rasterDistance = glDistance;
+    payload.useRaster = 1;
+    payload.normal = vec3(0);
+
+    // 3. Trace Ray (with reflections)
+    for (int i = 0; i <= 2; i++) {
+        payload.depth = i;
+        payload.stop = 0;
+        payload.hitT = tMax;
+
+        traceRayEXT(topLevelAS, 
+                    rayFlags, 
+                    (i == 0) ? 0x01 : 0xFF, // Primary ray ignores RasterizerRT (0x02), reflections hit it
+                    0, 0, 0, 
+                    rayOrigin, tMin, rayDir, tMax, 
+                    0
+        );
+
+        if (i == 0) {
+            if (payload.useRaster == 0) {
+                useRaytracer = true;
+                // Store raytraced G-Buffer for denoiser
+                imageStore(normalImage, glCoords, vec4(payload.normal * 0.5 + 0.5, payload.hitT));
+                imageStore(albedoImage, glCoords, vec4(payload.albedo, payload.roughness));
+            } else {
+                // If it's a total miss (no raster, no RT), write background values to prevent smearing
+                if (payload.hitT >= tMax - 0.1) {
+                    imageStore(normalImage, glCoords, vec4(0, 0, 0, tMax));
+                    imageStore(albedoImage, glCoords, vec4(0, 0, 0, 1));
+                }
+                break; // Occluded by raster or missed, no need for reflections
+            }
+        }
+
+        finalColor += currentAttenuation * payload.color;
+
+        if (payload.stop == 1) break;
+
+        currentAttenuation *= payload.attenuation;
+        if (dot(currentAttenuation, currentAttenuation) < 0.001) break;
+        
+        rayOrigin = payload.nextOrigin;
+        rayDir = payload.nextDir;
+    }
+
+    // 4. Hybrid Composition
+    if (useRaytracer) {
+        if (launchID.x < launchSize.x && launchID.y < launchSize.y) {
+            imageStore(image, glCoords, vec4(finalColor, 1.0));
+        }
+    } else {
+        imageStore(image, glCoords, vec4(rasterColor, 1.0));
+    }
+}

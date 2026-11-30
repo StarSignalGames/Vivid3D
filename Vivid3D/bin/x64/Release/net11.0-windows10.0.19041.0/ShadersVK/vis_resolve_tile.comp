@@ -1,0 +1,51 @@
+#version 450
+// Phase 4 — 8×8 tile compute resolve (OPT-IN). Frag resolve remains the production path
+// until MSAA / ODO / custom-material / lit attachment parity is complete.
+// When EnableComputeTileResolve is on, host must bind matching storage images.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rg32ui) readonly uniform uimage2D uVis;
+layout(set = 0, binding = 1, rgba16) writeonly uniform image2D uAlbedo;
+layout(set = 0, binding = 2, rgba16) writeonly uniform image2D uNormal;
+layout(set = 0, binding = 3, rg16f) writeonly uniform image2D uVelocity;
+layout(set = 0, binding = 4, r32f) writeonly uniform image2D uLinearDepth;
+
+layout(std140, set = 0, binding = 5) uniform ResolveUBO {
+    mat4 uView;
+    mat4 uProj;
+    mat4 uInvProj;
+    mat4 uPrevViewProj;
+    mat4 uViewProj;
+    vec2 uScreenSize;
+    uint uVisScale;
+    uint uPad;
+} ubo;
+
+layout(push_constant) uniform Push {
+    uint width;
+    uint height;
+} pc;
+
+void main()
+{
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= int(pc.width) || px.y >= int(pc.height))
+        return;
+
+    uvec2 vis = imageLoad(uVis, px).rg;
+    if (vis.x == 0u)
+    {
+        imageStore(uAlbedo, px, vec4(0));
+        imageStore(uNormal, px, vec4(0));
+        imageStore(uVelocity, px, vec4(0));
+        imageStore(uLinearDepth, px, vec4(1e4));
+        return;
+    }
+
+    // Placeholder until full BDA attribute fetch lands — keep flag off in production.
+    imageStore(uAlbedo, px, vec4(0.5, 0.5, 0.5, 1.0));
+    imageStore(uNormal, px, vec4(0.5, 0.5, 1.0, 1.0));
+    imageStore(uVelocity, px, vec4(0.0));
+    imageStore(uLinearDepth, px, vec4(1.0));
+}

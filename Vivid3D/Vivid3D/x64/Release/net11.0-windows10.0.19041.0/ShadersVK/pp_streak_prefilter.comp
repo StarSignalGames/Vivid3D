@@ -1,0 +1,66 @@
+#version 450
+
+// KinoStreak prefilter — line-for-line with keijiro/KinoStreak frag_prefilter,
+// using Unity Graphics.Blit UV convention when dest is (fullW, fullH/2):
+//   uv = (dstPx + 0.5) / dstSize   // maps onto full-res source 0..1
+//   dy = srcTexel.y * vscale / 2   with vscale = 1.5
+// plus sky reject + isolated-firefly reject (keeps thruster clusters).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSrc;
+layout(set = 0, binding = 1) uniform sampler2D uDepth;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D uDst;
+
+layout(push_constant) uniform Push {
+    ivec2 uDstSize;     // (fullW, fullH/2)
+    vec2 uSrcTexel;     // 1 / full resolution (source being sampled)
+    float uThreshold;
+    float uSkyDepthMax;
+} push;
+
+float Max3(vec3 c) { return max(c.r, max(c.g, c.b)); }
+
+void main()
+{
+    ivec2 dstPx = ivec2(gl_GlobalInvocationID.xy);
+    if (dstPx.x >= push.uDstSize.x || dstPx.y >= push.uDstSize.y)
+        return;
+
+    // Unity v2f_img / Graphics.Blit UV (NOT dstPx.y*2 — that was a half-texel alias bug)
+    vec2 uv = (vec2(dstPx) + 0.5) / vec2(push.uDstSize);
+
+    float d = texture(uDepth, uv).r;
+    if (d >= push.uSkyDepthMax || d <= 1e-5)
+    {
+        imageStore(uDst, dstPx, vec4(0.0));
+        return;
+    }
+
+    const float vscale = 1.5;
+    float dy = push.uSrcTexel.y * vscale * 0.5;
+    vec3 c0 = texture(uSrc, vec2(uv.x, uv.y - dy)).rgb;
+    vec3 c1 = texture(uSrc, vec2(uv.x, uv.y + dy)).rgb;
+    vec3 c = (c0 + c1) * 0.5;
+
+    float br = Max3(c);
+    float thr = push.uThreshold;
+    c *= max(0.0, br - thr) / max(br, 1e-5);
+
+    // Isolated firefly kill: a lone specular spark becomes a full-width 1px streak
+    // under the pyramid. Real lights have bright neighbours. (Not a "peak gate" —
+    // we only discard when neighbours are dark.)
+    if (Max3(c) > 1e-4)
+    {
+        float dx = push.uSrcTexel.x;
+        float nL = Max3(texture(uSrc, vec2(uv.x - dx, uv.y)).rgb);
+        float nR = Max3(texture(uSrc, vec2(uv.x + dx, uv.y)).rgb);
+        float nU = Max3(texture(uSrc, vec2(uv.x, uv.y - dy * 2.0)).rgb);
+        float nD = Max3(texture(uSrc, vec2(uv.x, uv.y + dy * 2.0)).rgb);
+        float nMax = max(max(nL, nR), max(nU, nD));
+        if (nMax < thr)
+            c = vec3(0.0);
+    }
+
+    imageStore(uDst, dstPx, vec4(c, 1.0));
+}

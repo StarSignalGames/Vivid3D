@@ -1,0 +1,83 @@
+#version 430 core
+
+layout (local_size_x = 8, local_size_y = 8) in;
+
+layout (binding = 0) uniform sampler2D uCurrentColor;
+layout (binding = 1) uniform sampler2D uVelocityMap;
+layout (binding = 2) uniform sampler2D uDepthMap;
+layout (binding = 3) uniform sampler2D uHistoryMap;
+
+layout (rgba16f, binding = 0) uniform image2D uOutputImage;
+
+uniform vec2 uRenderSize;
+uniform vec2 uDisplaySize;
+uniform vec2 uJitterOffset;
+uniform float uTemporalWeight; // Usually 0.9 - 0.95
+
+vec3 RGBToYCoCg(vec3 rgb) {
+    float Y  = 0.25 * rgb.r + 0.5 * rgb.g + 0.25 * rgb.b;
+    float Co = 0.5 * rgb.r - 0.5 * rgb.b;
+    float Cg = -0.25 * rgb.r + 0.5 * rgb.g - 0.25 * rgb.b;
+    return vec3(Y, Co, Cg);
+}
+
+vec3 YCoCgToRGB(vec3 ycocg) {
+    float r = ycocg.x + ycocg.y - ycocg.z;
+    float g = ycocg.x + ycocg.z;
+    float b = ycocg.x - ycocg.y - ycocg.z;
+    return vec3(r, g, b);
+}
+
+void main() {
+    ivec2 dtid = ivec2(gl_GlobalInvocationID.xy);
+    if (dtid.x >= uDisplaySize.x || dtid.y >= uDisplaySize.y) return;
+
+    vec2 uv = (vec2(dtid) + 0.5) / uDisplaySize;
+    
+    // 1. Sample Velocity and Reproject
+    vec2 velocity = texture(uVelocityMap, uv).rg;
+    vec2 historyUV = uv - velocity;
+
+    // 2. Sample Current Color (Upsampled via bilinear)
+    vec3 currentColor = texture(uCurrentColor, uv - uJitterOffset).rgb;
+    vec3 currentYCoCg = RGBToYCoCg(currentColor);
+
+    // 3. Neighborhood Clamping (Anti-Ghosting)
+    // Sample a 3x3 neighborhood in the current frame to find the min/max range
+    vec2 texelSize = 1.0 / uDisplaySize;
+    vec3 m1 = vec3(0.0), m2 = vec3(0.0);
+    
+    for(int x = -1; x <= 1; ++x) {
+        for(int y = -1; y <= 1; ++y) {
+            vec3 neighbor = RGBToYCoCg(texture(uCurrentColor, uv + vec2(x, y) * texelSize - uJitterOffset).rgb);
+            m1 += neighbor;
+            m2 += neighbor * neighbor;
+        }
+    }
+    
+    vec3 mean = m1 / 9.0;
+    vec3 stddev = sqrt(max(vec3(0.0), (m2 / 9.0) - (mean * mean)));
+    
+    // Use 1.5 * stddev for the box (adjustable for sharpness vs stability)
+    vec3 minColor = mean - 1.5 * stddev;
+    vec3 maxColor = mean + 1.5 * stddev;
+
+    // 4. Sample History
+    vec3 historyColor = texture(uHistoryMap, historyUV).rgb;
+    vec3 historyYCoCg = RGBToYCoCg(historyColor);
+
+    // Clamp history to the neighborhood of the current frame
+    historyYCoCg = clamp(historyYCoCg, minColor, maxColor);
+
+    // 5. Accumulate
+    // Reduce weight if history is out of bounds
+    float weight = uTemporalWeight;
+    if (historyUV.x < 0.0 || historyUV.x > 1.0 || historyUV.y < 0.0 || historyUV.y > 1.0) {
+        weight = 0.0;
+    }
+
+    vec3 finalYCoCg = mix(currentYCoCg, historyYCoCg, weight);
+    vec3 finalRGB = YCoCgToRGB(finalYCoCg);
+
+    imageStore(uOutputImage, dtid, vec4(finalRGB, 1.0));
+}

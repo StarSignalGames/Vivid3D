@@ -1,0 +1,164 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+struct InstanceData {
+    mat4 model;
+    mat4 normalMatrix;
+    mat4 prevModel;
+    uint meshIndex;
+    uint materialIndex;
+    uint64_t vertexAddress;
+    uint64_t prevVertexAddress;
+    uint64_t padding0; 
+};
+
+struct MeshBounds {
+    vec4 sphere;       
+    uint groupIndex;   
+    uint pad0, pad1, pad2;
+};
+
+struct DrawCommand {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int  vertexOffset;
+    uint firstInstance;
+};
+
+struct CulledInstanceData {
+    mat4 model;       
+    uint instanceID;  
+    uint pad0, pad1, pad2;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer InstanceBuffer { InstanceData instances[]; };
+layout(std430, set = 0, binding = 1) readonly buffer BoundsBuffer { MeshBounds bounds[]; };
+layout(std430, set = 0, binding = 2) buffer CommandBuffer { DrawCommand commands[]; };
+layout(std430, set = 0, binding = 3) writeonly buffer CulledInstanceBuffer { CulledInstanceData culledInstances[]; };
+layout(std430, set = 0, binding = 4) buffer CullCounterBuffer { uint visibleCount; };
+layout(set = 0, binding = 5) uniform sampler2D uHiZPyramid;
+
+layout(push_constant) uniform Constants {
+    mat4 uViewProj;
+    mat4 uPrevViewProj;
+    vec2 uScreenSize;
+    float uMaxMip;
+    uint uInstanceCount;
+    uint uBypassDepthFilter;
+} push;
+
+layout(local_size_x = 64) in;
+
+bool FrustumCheck(vec3 center, float radius) {
+    vec4 planes[6];
+    mat4 m = push.uViewProj;
+    
+    // Left/Right
+    planes[0] = vec4(m[0][3] + m[0][0], m[1][3] + m[1][0], m[2][3] + m[2][0], m[3][3] + m[3][0]); 
+    planes[1] = vec4(m[0][3] - m[0][0], m[1][3] - m[1][0], m[2][3] - m[2][0], m[3][3] - m[3][0]); 
+    // Bottom/Top
+    planes[2] = vec4(m[0][3] + m[0][1], m[1][3] + m[1][1], m[2][3] + m[2][1], m[3][3] + m[3][1]); 
+    planes[3] = vec4(m[0][3] - m[0][1], m[1][3] - m[1][1], m[2][3] - m[2][1], m[3][3] - m[3][1]); 
+    // Near/Far
+    planes[4] = vec4(m[0][2], m[1][2], m[2][2], m[3][2]); 
+    planes[5] = vec4(m[0][3] - m[0][2], m[1][3] - m[1][2], m[2][3] - m[2][2], m[3][3] - m[3][2]); 
+
+    for (int i = 0; i < 6; i++) {
+        // MUST normalize plane normals for correct radius-based culling
+        float len = length(planes[i].xyz);
+        planes[i] /= len;
+        
+        if (dot(planes[i], vec4(center, 1.0)) < -radius) return false;
+    }
+    return true;
+}
+
+void main() {
+    uint gIdx = gl_GlobalInvocationID.x;
+    if (gIdx >= push.uInstanceCount) return;
+
+    InstanceData instance = instances[gIdx];
+    MeshBounds b = bounds[gIdx];
+
+    vec3 worldCenter = (instance.model * vec4(b.sphere.xyz, 1.0)).xyz;
+    float s = max(length(instance.model[0].xyz), max(length(instance.model[1].xyz), length(instance.model[2].xyz)));
+    float worldRadius = b.sphere.w * s;
+
+    if (FrustumCheck(worldCenter, worldRadius)) {
+        bool isOccluded = false;
+        
+        // Hi-Z Occlusion Culling using the previous frame's depth buffer
+        bool allInFront = true;
+        vec2 minUV = vec2(1.0);
+        vec2 maxUV = vec2(0.0);
+        float minLinearDepth = 100000.0;
+
+        vec3 offsets[8] = vec3[8](
+            vec3(-1,-1,-1), vec3(1,-1,-1), vec3(-1,1,-1), vec3(1,1,-1),
+            vec3(-1,-1,1), vec3(1,-1,1), vec3(-1,1,1), vec3(1,1,1)
+        );
+
+        vec3 prevWorldCenter = (instance.prevModel * vec4(b.sphere.xyz, 1.0)).xyz;
+        float prevS = max(length(instance.prevModel[0].xyz), max(length(instance.prevModel[1].xyz), length(instance.prevModel[2].xyz)));
+        float prevWorldRadius = b.sphere.w * prevS;
+
+        for (int i = 0; i < 8; i++) {
+            vec3 corner = prevWorldCenter + offsets[i] * prevWorldRadius;
+            vec4 clip = push.uPrevViewProj * vec4(corner, 1.0);
+            if (clip.w <= 0.1) {
+                allInFront = false;
+                break;
+            }
+            vec3 ndc = clip.xyz / clip.w;
+            vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+            minUV = min(minUV, uv);
+            maxUV = max(maxUV, uv);
+            minLinearDepth = min(minLinearDepth, clip.w);
+        }
+
+        if (allInFront && push.uBypassDepthFilter == 0) {
+            minUV = clamp(minUV, vec2(0.0), vec2(1.0));
+            maxUV = clamp(maxUV, vec2(0.0), vec2(1.0));
+            
+            vec2 size = (maxUV - minUV) * push.uScreenSize;
+            float maxDim = max(size.x, size.y);
+            if (maxDim > 0.0) {
+                float mip = ceil(log2(maxDim));
+                mip = clamp(mip, 0.0, push.uMaxMip);
+                
+                ivec2 mipSize = textureSize(uHiZPyramid, int(mip));
+                ivec2 p00 = ivec2(clamp(minUV * vec2(mipSize), vec2(0.0), vec2(mipSize - 1)));
+                ivec2 p11 = ivec2(clamp(maxUV * vec2(mipSize), vec2(0.0), vec2(mipSize - 1)));
+                ivec2 p10 = ivec2(p11.x, p00.y);
+                ivec2 p01 = ivec2(p00.x, p11.y);
+                
+                float d00 = texelFetch(uHiZPyramid, p00, int(mip)).r;
+                float d10 = texelFetch(uHiZPyramid, p10, int(mip)).r;
+                float d01 = texelFetch(uHiZPyramid, p01, int(mip)).r;
+                float d11 = texelFetch(uHiZPyramid, p11, int(mip)).r;
+                
+                float maxOccluderDepth = max(max(d00, d10), max(d01, d11));
+                
+                // If our closest point is further away than the furthest occluder depth, it is occluded!
+                if (minLinearDepth > maxOccluderDepth) {
+                    isOccluded = true;
+                }
+            }
+        }
+
+        if (!isOccluded) {
+            atomicAdd(visibleCount, 1);
+            uint drawIdx = b.groupIndex;
+            uint localIdx = atomicAdd(commands[drawIdx].instanceCount, 1);
+            uint outIdx = commands[drawIdx].firstInstance + localIdx;
+            
+            culledInstances[outIdx].model = instance.model;
+            uint originalID = (drawIdx << 20) | (gIdx & 0xFFFFF);
+            culledInstances[outIdx].instanceID = originalID;
+        }
+    }
+}

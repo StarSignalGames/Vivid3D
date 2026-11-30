@@ -1,0 +1,110 @@
+{
+  "Root": {
+    "Type": "Splitter",
+    "Orientation": "Vertical",
+    "SplitPoint": 0.7,
+    "Control1": {
+      "Type": "Splitter",
+      "Orientation": "Horizontal",
+      "SplitPoint": 0.2,
+      "Control1": {
+        "Type": "TabGroup",
+        "Orientation": "",
+        "SplitPoint": 0,
+        "Control1": null,
+        "Control2": null,
+        "Title": "",
+        "Content": null,
+        "Tabs": [],
+        "TabEntries": [
+          {
+            "Title": "Scene Graph",
+            "Content": "VirtualEditor.UI.ISceneGraph",
+            "FilePath": null
+          }
+        ],
+        "ActiveTab": 0
+      },
+      "Control2": {
+        "Type": "Splitter",
+        "Orientation": "Horizontal",
+        "SplitPoint": 0.7,
+        "Control1": {
+          "Type": "TabGroup",
+          "Orientation": "",
+          "SplitPoint": 0,
+          "Control1": null,
+          "Control2": null,
+          "Title": "",
+          "Content": null,
+          "Tabs": [],
+          "TabEntries": [
+            {
+              "Title": "3D Scene View",
+              "Content": "VirtualEditor.UI.SceneView",
+              "FilePath": null
+            }
+          ],
+          "ActiveTab": 0
+        },
+        "Control2": {
+          "Type": "TabGroup",
+          "Orientation": "",
+          "SplitPoint": 0,
+          "Control1": null,
+          "Control2": null,
+          "Title": "",
+          "Content": null,
+          "Tabs": [],
+          "TabEntries": [
+            {
+              "Title": "Properties",
+              "Content": "VirtualEditor.UI.IProperties",
+              "FilePath": null
+            }
+          ],
+          "ActiveTab": 0
+        },
+        "Title": "",
+        "Content": null,
+        "Tabs": [],
+        "TabEntries": [],
+        "ActiveTab": 0
+      },
+      "Title": "",
+      "Content": null,
+      "Tabs": [],
+      "TabEntries": [],
+      "ActiveTab": 0
+    },
+    "Control2": {
+      "Type": "TabGroup",
+      "Orientation": "",
+      "SplitPoint": 0,
+      "Control1": null,
+      "Control2": null,
+      "Title": "",
+      "Content": null,
+      "Tabs": [],
+      "TabEntries": [
+        {
+          "Title": "Content Browser",
+          "Content": "VirtualEditor.UI.IContent",
+          "FilePath": null
+        },
+        {
+          "Title": "Console Output",
+          "Content": "VirtualEditor.UI.IConsoleWindow",
+          "FilePath": null
+        }
+      ],
+      "ActiveTab": 1
+    },
+    "Title": "",
+    "Content": null,
+    "Tabs": [],
+    "TabEntries": [],
+    "ActiveTab": 0
+  },
+  "Floating": []
+}

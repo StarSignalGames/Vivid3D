@@ -1,0 +1,77 @@
+#version 450
+
+// Full-res composite: dirt + subtle starburst mask. No heavy Reinhard (was killing visibility).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uScene;
+layout(set = 0, binding = 1) uniform sampler2D uFlare;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D uDst;
+
+layout(push_constant) uniform Push {
+    ivec2 uDstSize;
+    float uIntensity;
+    float uDirtIntensity;
+    float uStarburstIntensity;
+    float uStarburstPhase;
+    float uAspect;
+    float uPad0;
+} push;
+
+float Hash21(vec2 p)
+{
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float DirtMask(vec2 uv)
+{
+    float edge = length((uv - vec2(0.5)) * vec2(push.uAspect, 1.0));
+    edge = smoothstep(0.25, 0.85, edge);
+
+    vec2 p = uv * vec2(push.uAspect, 1.0);
+    float n = Hash21(floor(p * 90.0)) * 0.5
+            + Hash21(floor(p * 180.0 + 11.0)) * 0.35
+            + Hash21(floor(p * 360.0 - 7.0)) * 0.15;
+
+    float scratch = abs(sin((p.x * 55.0 + p.y * 3.0) * 6.28318 + Hash21(floor(p * 10.0)) * 6.0));
+    scratch = pow(1.0 - scratch, 12.0);
+
+    return mix(1.0, 0.55 + n * 1.1 + scratch * 0.9, edge * clamp(push.uDirtIntensity, 0.0, 1.0));
+}
+
+float StarburstMask(vec2 uv)
+{
+    vec2 c = uv - vec2(0.5);
+    c.x *= max(push.uAspect, 1e-3);
+    float d = length(c);
+    if (d < 1e-4) return 1.0;
+    float radial = atan(c.y, c.x);
+    float m1 = 0.5 + 0.5 * cos(radial * 10.0 + push.uStarburstPhase);
+    float m2 = 0.5 + 0.5 * cos(radial * 16.0 - push.uStarburstPhase * 0.65);
+    float mask = m1 * m2;
+    mask = clamp(mask + (1.0 - smoothstep(0.0, 0.3, d)), 0.0, 1.0);
+    return mix(1.0, mask, clamp(push.uStarburstIntensity, 0.0, 1.0));
+}
+
+void main()
+{
+    ivec2 dstPx = ivec2(gl_GlobalInvocationID.xy);
+    if (dstPx.x >= push.uDstSize.x || dstPx.y >= push.uDstSize.y)
+        return;
+
+    vec2 uv = (vec2(dstPx) + 0.5) / vec2(push.uDstSize);
+    vec3 sceneColor = texture(uScene, uv).rgb;
+    vec3 flareColor = max(texture(uFlare, uv).rgb, vec3(0.0));
+
+    flareColor *= DirtMask(uv) * StarburstMask(uv);
+    flareColor *= push.uIntensity;
+
+    // Mild soft-knee only on extreme peaks (not a full Reinhard wash).
+    float peak = max(flareColor.r, max(flareColor.g, flareColor.b));
+    if (peak > 2.5)
+        flareColor *= 2.5 / peak;
+
+    imageStore(uDst, dstPx, vec4(sceneColor + flareColor, 1.0));
+}

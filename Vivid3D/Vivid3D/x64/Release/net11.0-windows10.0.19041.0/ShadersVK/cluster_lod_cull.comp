@@ -1,0 +1,226 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+// One workgroup per rigid instance. Threads stride that instance's clusters.
+// A single thread walking a whole bridge is slower than drawing every triangle.
+// Flux off: every leaf meshlet (full detail, still clustered). The CPU writes that list.
+// Flux on: parentError > target && selfError <= target (coarser clusters when far).
+// The CPU omits off-screen instances. This test is the same planes, so a job
+// whose box misses the view does not walk or emit clusters.
+
+struct InstanceData {
+    mat4 model;
+    mat4 normalMatrix;
+    mat4 prevModel;
+    uint meshIndex;
+    uint materialIndex;
+    uint64_t vertexAddress;
+    uint64_t prevVertexAddress;
+    uint64_t flags;
+};
+
+struct ClusterJob {
+    uint instanceIndex;
+    uint clusterBegin;
+    uint leafCount;
+    uint totalCount;
+    uint originalTris;
+    uint selectedTris;
+    uint leafTris;
+    uint pad;
+};
+
+struct LodStamp {
+    uint hash;
+    uint seen;
+    vec4 bmin;
+    vec4 bmax;
+    uint win;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+};
+
+struct DirtyBox {
+    vec4 bmin;
+    vec4 bmax;
+};
+
+struct ClusterGpu {
+    vec4 sphere;
+    vec4 cone;
+    vec4 apex;
+    float selfError;
+    float parentError;
+    uint vertexOffset;
+    uint vertexCount;
+    uint triOffset;
+    uint triCount;
+    uint pad0;
+    uint pad1;
+};
+
+struct ClusterCullParams {
+    vec4 planes[6];
+    vec4 camera;
+    float focalPx;
+    float pixelTarget;
+    uint flux;
+    uint jobCount;
+    uint maxVisible;
+    uint pad;
+};
+
+struct MeshTaskIndirect {
+    uint groupCountX;
+    uint groupCountY;
+    uint groupCountZ;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer Instances { InstanceData instances[]; };
+layout(std430, set = 0, binding = 1) buffer Jobs { ClusterJob jobs[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Clusters { ClusterGpu clusters[]; };
+layout(std430, set = 0, binding = 5) writeonly buffer Visible { uvec2 visible[]; };
+layout(std430, set = 0, binding = 6) readonly buffer Params { ClusterCullParams params; };
+layout(std430, set = 0, binding = 7) buffer Indirect {
+    MeshTaskIndirect cmds[32];
+    uint visibleTris;
+    uint visiblePad;
+};
+layout(std430, set = 0, binding = 11) readonly buffer JobBounds { vec4 jobBounds[]; };
+layout(std430, set = 0, binding = 12) buffer Stamps { LodStamp stamps[]; };
+layout(std430, set = 0, binding = 13) buffer Dirty {
+    uint dirtyCount;
+    uint dirtyPad0;
+    uint dirtyPad1;
+    uint dirtyPad2;
+    DirtyBox dirtyBoxes[];
+};
+
+layout(local_size_x = 128) in;
+
+shared uint shXor;
+shared uint shCount;
+shared uint shTris;
+shared uint shBase;
+shared uint shCursor;
+shared uint shOutside;
+
+bool AabbOutsideFrustum(vec3 bmin, vec3 bmax)
+{
+    for (int i = 0; i < 6; i++)
+    {
+        vec4 p = params.planes[i];
+        vec3 c = vec3(p.x > 0.0 ? bmax.x : bmin.x, p.y > 0.0 ? bmax.y : bmin.y, p.z > 0.0 ? bmax.z : bmin.z);
+        if (dot(p.xyz, c) + p.w < 0.0)
+            return true;
+    }
+    return false;
+}
+
+void EmitDirty(vec4 bmin, vec4 bmax) {
+    uint slot = atomicAdd(dirtyCount, 1u);
+    if (slot < 4096u)
+        dirtyBoxes[slot] = DirtyBox(bmin, bmax);
+}
+
+float Pixels(float error, float dist, float radius) {
+    // Hold the cut inside a small distance step. Without this, a cluster sitting
+    // on the pixel threshold swaps every frame as the camera eases back, and a
+    // light on that surface blinks.
+    dist = max(dist, 1e-3);
+    dist = exp2(floor(log2(dist) * 48.0) / 48.0);
+    float denom = max(dist - radius, max(params.camera.w, 1e-3));
+    return error / denom * params.focalPx;
+}
+
+void main() {
+    // Dispatch Y holds the next block of instances. X stops at the device workgroup limit.
+    uint jobIndex = gl_WorkGroupID.x + gl_WorkGroupID.y * 65535u;
+    if (jobIndex >= params.jobCount)
+        return;
+
+    ClusterJob job = jobs[jobIndex];
+    bool flux = params.flux != 0u;
+    uint count = flux ? job.totalCount : job.leafCount;
+    float target = params.pixelTarget;
+    InstanceData inst = instances[job.instanceIndex];
+    mat4 model = inst.model;
+    float scale = max(length(model[0].xyz), max(length(model[1].xyz), length(model[2].xyz)));
+    vec3 cam = params.camera.xyz;
+    if (gl_LocalInvocationID.x == 0u) {
+        shXor = 0u;
+        shCount = 0u;
+        shTris = 0u;
+        shCursor = 0u;
+        vec3 bmin = jobBounds[jobIndex * 2u].xyz;
+        vec3 bmax = jobBounds[jobIndex * 2u + 1u].xyz;
+        shOutside = AabbOutsideFrustum(bmin, bmax) ? 1u : 0u;
+    }
+    barrier();
+    if (shOutside != 0u) {
+        if (gl_LocalInvocationID.x == 0u) {
+            jobs[jobIndex].selectedTris = 0u;
+            jobs[jobIndex].pad = 1u;
+        }
+        return;
+    }
+
+    // Count first. One global add per sphere, not one per cluster: 10k spheres
+    // were all hitting the same counter and the node walk could not hide it.
+    for (uint i = gl_LocalInvocationID.x; i < count; i += 128u) {
+        ClusterGpu c = clusters[job.clusterBegin + i];
+        if (flux) {
+            vec3 selfCenter = (model * vec4(c.sphere.xyz, 1.0)).xyz;
+            float selfPx = Pixels(c.selfError * scale, length(selfCenter - cam), c.sphere.w * scale);
+            vec3 parentCenter = (model * vec4(c.apex.xyz, 1.0)).xyz;
+            float parentPx = Pixels(c.parentError * scale, length(parentCenter - cam), c.apex.w * scale);
+            if (!(parentPx > target && selfPx <= target))
+                continue;
+        }
+        atomicXor(shXor, (job.clusterBegin + i) * 0x9E3779B9u);
+        atomicAdd(shCount, 1u);
+    }
+    barrier();
+    if (gl_LocalInvocationID.x == 0u)
+        shBase = shCount > 0u ? atomicAdd(cmds[0].groupCountX, shCount) : 0u;
+    barrier();
+
+    for (uint i = gl_LocalInvocationID.x; i < count; i += 128u) {
+        ClusterGpu c = clusters[job.clusterBegin + i];
+        if (flux) {
+            vec3 selfCenter = (model * vec4(c.sphere.xyz, 1.0)).xyz;
+            float selfPx = Pixels(c.selfError * scale, length(selfCenter - cam), c.sphere.w * scale);
+            vec3 parentCenter = (model * vec4(c.apex.xyz, 1.0)).xyz;
+            float parentPx = Pixels(c.parentError * scale, length(parentCenter - cam), c.apex.w * scale);
+            if (!(parentPx > target && selfPx <= target))
+                continue;
+        }
+        uint local = atomicAdd(shCursor, 1u);
+        uint slot = shBase + local;
+        if (slot < params.maxVisible) {
+            visible[slot] = uvec2(job.instanceIndex, job.clusterBegin + i);
+            atomicAdd(shTris, c.triCount);
+        }
+    }
+    barrier();
+    if (gl_LocalInvocationID.x == 0u) {
+        if (shTris > 0u)
+            atomicAdd(visibleTris, shTris);
+        jobs[jobIndex].selectedTris = shTris;
+    }
+    // A caster whose cut changed only redraws the pages it covers. The whole
+    // atlas stays put while the camera is still, and while other casters do not flip.
+    if (gl_LocalInvocationID.x != 0u || !flux || (inst.flags & 16ul) == 0ul)
+        return;
+    uint hash = shXor ^ (shCount * 0x85ebca6bu);
+    vec4 bmin = jobBounds[jobIndex * 2u];
+    vec4 bmax = jobBounds[jobIndex * 2u + 1u];
+    LodStamp prev = stamps[job.instanceIndex];
+    if (prev.seen != 0u && prev.hash == hash)
+        return;
+    if (prev.seen != 0u && (any(notEqual(prev.bmin, bmin)) || any(notEqual(prev.bmax, bmax))))
+        EmitDirty(prev.bmin, prev.bmax);
+    EmitDirty(bmin, bmax);
+    stamps[job.instanceIndex] = LodStamp(hash, 1u, bmin, bmax, 0u, 0u, 0u, 0u);
+}

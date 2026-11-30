@@ -1,0 +1,37 @@
+#version 460
+
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 3) buffer IndirectCommands
+{
+    // VkDrawIndirectCommand: {vertexCount, instanceCount, firstVertex, firstInstance}
+    uvec4 Cmds[5];
+} gIndirect;
+
+layout(std430, set = 0, binding = 4) buffer CounterBlock
+{
+    uint AliveQuadCount;
+    uint AliveRibbonCount;
+    uint AliveLightningCount;
+    uint AliveTotalCount;
+    uint PrevAliveQuadCount; // now: PrevAliveTotalCount
+    uint AllocCursor;
+    int  DeadCount;
+    uint AliveForceFieldCount;
+    uint AliveAfterburnerCount;
+} gCnt;
+
+void main()
+{
+    // Keep CPU-written vertexCount/firstVertex/firstInstance; patch only InstanceCount.
+    gIndirect.Cmds[0].y = gCnt.AliveQuadCount;
+    gIndirect.Cmds[1].y = gCnt.AliveRibbonCount;
+    // One GPU instance = one branch strip; up to 16 branches per lightning particle.
+    const uint LIGHTNING_MAX_BRANCHES = 16u;
+    gIndirect.Cmds[2].y = gCnt.AliveLightningCount * LIGHTNING_MAX_BRANCHES;
+    gIndirect.Cmds[3].y = gCnt.AliveForceFieldCount;
+    gIndirect.Cmds[4].y = gCnt.AliveAfterburnerCount;
+
+    // Persist for next frame's unified alive-list simulation.
+    gCnt.PrevAliveQuadCount = gCnt.AliveTotalCount;
+}

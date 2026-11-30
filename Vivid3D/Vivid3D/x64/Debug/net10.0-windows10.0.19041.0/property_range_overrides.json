@@ -1,0 +1,16 @@
+{
+  "Overrides": {
+    "Virtual3D.World.GameLight3D.Intensity": {
+      "Min": 1,
+      "Max": 20
+    },
+    "Virtual3D.World.GameLight3D.Range": {
+      "Min": 20,
+      "Max": 200
+    },
+    "Virtual3D.World.CameraComponent.FocusRange": {
+      "Min": 1,
+      "Max": 100
+    }
+  }
+}

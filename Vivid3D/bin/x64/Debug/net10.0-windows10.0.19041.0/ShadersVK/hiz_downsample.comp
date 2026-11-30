@@ -1,0 +1,36 @@
+#version 450
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uInputMip;
+layout(r32f, set = 0, binding = 1) uniform writeonly image2D uOutputMip;
+
+layout(push_constant) uniform Constants {
+    vec2 uInvSize; // 1.0 / inputMipSize
+} push;
+
+void main() {
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 outSize = imageSize(uOutputMip);
+    if (pos.x >= outSize.x || pos.y >= outSize.y) return;
+
+    // We sample the 4 parent texels from the previous mip level using texelFetch
+    ivec2 srcPos = pos * 2;
+    float d0 = texelFetch(uInputMip, srcPos + ivec2(0, 0), 0).r;
+    float d1 = texelFetch(uInputMip, srcPos + ivec2(1, 0), 0).r;
+    float d2 = texelFetch(uInputMip, srcPos + ivec2(0, 1), 0).r;
+    float d3 = texelFetch(uInputMip, srcPos + ivec2(1, 1), 0).r;
+
+    // Filter out skybox depth (values >= 9999.0) when calculating the max occluder depth
+    float v0 = (d0 < 9999.0) ? d0 : 0.0;
+    float v1 = (d1 < 9999.0) ? d1 : 0.0;
+    float v2 = (d2 < 9999.0) ? d2 : 0.0;
+    float v3 = (d3 < 9999.0) ? d3 : 0.0;
+
+    float maxDepth = max(max(v0, v1), max(v2, v3));
+    if (maxDepth == 0.0) {
+        maxDepth = 10000.0; // All 4 pixels were skybox
+    }
+
+    imageStore(uOutputMip, pos, vec4(maxDepth, 0.0, 0.0, 0.0));
+}

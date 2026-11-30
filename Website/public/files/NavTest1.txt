@@ -1,2 +1,0 @@
-A real-time demo of the Engine's 3D Navigation system.
-

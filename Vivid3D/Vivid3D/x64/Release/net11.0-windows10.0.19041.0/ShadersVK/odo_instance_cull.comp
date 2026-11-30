@@ -1,0 +1,404 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+struct OdoGroupData {
+    float error;
+    uint depth;
+    uint clusterStart;
+    uint clusterCount;
+};
+
+struct OdoClusterData {
+    uint firstIndex;
+    uint indexCount;
+    uint vertexStart;
+    uint vertexCount;
+    int groupIndex;
+    int refinedGroupIndex;
+    float padding0;
+    float padding1;
+    vec4 localSphere;
+};
+
+struct OdoInstanceRef {
+    mat4 model;
+    mat4 normalMatrix;
+    mat4 prevModel;
+    uint materialIndex;
+    int groupIndex;
+    uint instanceKey;
+    uint flags;
+};
+
+struct DrawCommand {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int  vertexOffset;
+    uint firstInstance;
+};
+
+struct OdoVisibleClusterInstance {
+    mat4 model;
+    uint taggedInstanceId;
+    float morphFactor;
+    uint materialIndex;
+    uint clusterIndex;
+    mat4 normalMatrix;
+    mat4 prevModel;
+    uint flags;
+};
+
+layout(std430, scalar, set = 0, binding = 0) readonly buffer OdoCandidateBuffer { OdoInstanceRef candidates[]; };
+layout(std430, scalar, set = 0, binding = 1) readonly buffer OdoClusterBuffer { OdoClusterData clusters[]; };
+layout(std430, scalar, set = 0, binding = 2) readonly buffer OdoGroupBuffer { OdoGroupData groups[]; };
+layout(std430, scalar, set = 0, binding = 3) writeonly buffer OdoDrawBuffer { DrawCommand draws[]; };
+layout(std430, scalar, set = 0, binding = 4) writeonly buffer OdoVisibleBuffer { OdoVisibleClusterInstance visibleClusters[]; };
+layout(std430, scalar, set = 0, binding = 5) buffer OdoCounterBuffer { uint visibleCount; };
+layout(set = 0, binding = 6) uniform sampler2D uHiZPyramid;
+
+layout(push_constant) uniform Constants {
+    mat4 uViewProj;
+    mat4 uPrevViewProj;
+    vec4 uCameraPos;
+    vec2 uScreenSize;
+    float uMaxMip;
+    uint uCandidateCount;
+    uint uBypassDepthFilter;
+    uint uMaxVisibleClusters;
+    float uTargetErrorPixels;
+    float uRefineHysteresisPixels;
+} push;
+
+layout(local_size_x = 64) in;
+
+void BuildFrustumPlanes(out vec4 planes[6]) {
+    mat4 m = push.uViewProj;
+
+    planes[0] = vec4(m[0][3] + m[0][0], m[1][3] + m[1][0], m[2][3] + m[2][0], m[3][3] + m[3][0]);
+    planes[1] = vec4(m[0][3] - m[0][0], m[1][3] - m[1][0], m[2][3] - m[2][0], m[3][3] - m[3][0]);
+    planes[2] = vec4(m[0][3] + m[0][1], m[1][3] + m[1][1], m[2][3] + m[2][1], m[3][3] + m[3][1]);
+    planes[3] = vec4(m[0][3] - m[0][1], m[1][3] - m[1][1], m[2][3] - m[2][1], m[3][3] - m[3][1]);
+    planes[4] = vec4(m[0][2], m[1][2], m[2][2], m[3][2]);
+    planes[5] = vec4(m[0][3] - m[0][2], m[1][3] - m[1][2], m[2][3] - m[2][2], m[3][3] - m[3][2]);
+
+    for (int i = 0; i < 6; i++) {
+        float len = length(planes[i].xyz);
+        planes[i] /= max(len, 1e-5);
+    }
+}
+
+bool FrustumCheck(vec3 center, float radius, vec4 planes[6]) {
+    for (int i = 0; i < 6; i++) {
+        if (dot(planes[i], vec4(center, 1.0)) < -radius)
+            return false;
+    }
+
+    return true;
+}
+
+float MaxScale(mat4 m) {
+    return max(length(m[0].xyz), max(length(m[1].xyz), length(m[2].xyz)));
+}
+
+float ComputeProjectedRadiusPixels(float worldRadius, float distance, float screenMax) {
+    return worldRadius * screenMax / distance;
+}
+
+float ComputeProjectedError(float geometricError, float worldScale, float distance, float screenMax) {
+    if (geometricError >= 3.4e38)
+        return 3.4e38;
+
+    return (geometricError * worldScale * screenMax) / distance;
+}
+
+void GetAdaptiveThresholds(float worldRadius, float distance, float screenMax, out float targetErrorPixels, out float refineHysteresisPixels) {
+    float baseTarget = clamp(push.uTargetErrorPixels, 0.1, 1.0);
+    float baseHysteresis = clamp(push.uRefineHysteresisPixels, 0.05, max(baseTarget * 0.5, 0.05));
+    float projectedRadiusPixels = ComputeProjectedRadiusPixels(worldRadius, distance, screenMax);
+
+    float farTarget = min(max(baseTarget * 8.0, 2.0), 8.0);
+    float nearTarget = max(baseTarget * 0.02, 0.02);
+    float farHysteresis = min(max(baseHysteresis * 8.0, 0.5), 2.0);
+    float nearHysteresis = max(baseHysteresis * 0.25, 0.05);
+
+    const float farRadiusPixels = 48.0;
+    const float nearRadiusPixels = 192.0;
+    float t = clamp((projectedRadiusPixels - farRadiusPixels) / (nearRadiusPixels - farRadiusPixels), 0.0, 1.0);
+    float smoothT = t * t * (3.0 - 2.0 * t);
+
+    targetErrorPixels = farTarget + (nearTarget - farTarget) * smoothT;
+    refineHysteresisPixels = farHysteresis + (nearHysteresis - farHysteresis) * smoothT;
+    // Keep a dead band at least half the target wide so refine/collapse does not flip on
+    // sub-pixel floating-point noise when the camera is close and nearly static.
+    refineHysteresisPixels = max(refineHysteresisPixels, max(targetErrorPixels * 0.5, 0.05));
+}
+
+bool IsOccluded(OdoInstanceRef candidate, OdoClusterData cluster, float prevWorldScale) {
+    if (push.uBypassDepthFilter != 0u)
+        return false;
+
+    vec3 prevWorldCenter = (candidate.prevModel * vec4(cluster.localSphere.xyz, 1.0)).xyz;
+    float prevWorldRadius = cluster.localSphere.w * prevWorldScale;
+
+    vec3 offsets[8] = vec3[8](
+        vec3(-1,-1,-1), vec3(1,-1,-1), vec3(-1,1,-1), vec3(1,1,-1),
+        vec3(-1,-1,1), vec3(1,-1,1), vec3(-1,1,1), vec3(1,1,1)
+    );
+
+    bool allInFront = true;
+    vec2 minUV = vec2(1.0);
+    vec2 maxUV = vec2(0.0);
+    float minLinearDepth = 100000.0;
+
+    for (int i = 0; i < 8; i++) {
+        vec3 corner = prevWorldCenter + offsets[i] * prevWorldRadius;
+        vec4 clip = push.uPrevViewProj * vec4(corner, 1.0);
+        if (clip.w <= 0.1) {
+            allInFront = false;
+            break;
+        }
+
+        vec3 ndc = clip.xyz / clip.w;
+        vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+        minUV = min(minUV, uv);
+        maxUV = max(maxUV, uv);
+        minLinearDepth = min(minLinearDepth, clip.w);
+    }
+
+    if (!allInFront)
+        return false;
+
+    minUV = clamp(minUV, vec2(0.0), vec2(1.0));
+    maxUV = clamp(maxUV, vec2(0.0), vec2(1.0));
+
+    vec2 size = (maxUV - minUV) * push.uScreenSize;
+    float maxDim = max(size.x, size.y);
+    if (maxDim <= 0.0)
+        return false;
+
+    float mip = ceil(log2(maxDim));
+    mip = clamp(mip, 0.0, push.uMaxMip);
+
+    ivec2 mipSize = textureSize(uHiZPyramid, int(mip));
+    ivec2 p00 = ivec2(clamp(minUV * vec2(mipSize), vec2(0.0), vec2(mipSize - 1)));
+    ivec2 p11 = ivec2(clamp(maxUV * vec2(mipSize), vec2(0.0), vec2(mipSize - 1)));
+    ivec2 p10 = ivec2(p11.x, p00.y);
+    ivec2 p01 = ivec2(p00.x, p11.y);
+
+    float d00 = texelFetch(uHiZPyramid, p00, int(mip)).r;
+    float d10 = texelFetch(uHiZPyramid, p10, int(mip)).r;
+    float d01 = texelFetch(uHiZPyramid, p01, int(mip)).r;
+    float d11 = texelFetch(uHiZPyramid, p11, int(mip)).r;
+    float maxOccluderDepth = max(max(d00, d10), max(d01, d11));
+    return minLinearDepth > maxOccluderDepth;
+}
+
+const int MAX_ODO_TRAVERSAL_GROUPS = 256;
+const int MAX_ODO_GROUP_CLUSTERS = 64;
+
+shared int sGroupStack[MAX_ODO_TRAVERSAL_GROUPS];
+shared int sProcessedGroups[MAX_ODO_TRAVERSAL_GROUPS];
+shared int sExpandedGroups[MAX_ODO_TRAVERSAL_GROUPS];
+shared int sChildGroups[MAX_ODO_TRAVERSAL_GROUPS];
+shared int sClusterChildGroup[MAX_ODO_GROUP_CLUSTERS];
+shared int sVisible[MAX_ODO_GROUP_CLUSTERS];
+shared int sExpandFlags[MAX_ODO_GROUP_CLUSTERS];
+shared float sRefinedErrors[MAX_ODO_GROUP_CLUSTERS];
+shared float sTargetErrors[MAX_ODO_GROUP_CLUSTERS];
+shared float sHysteresisPixels[MAX_ODO_GROUP_CLUSTERS];
+shared int sStackCount;
+shared int sProcessedCount;
+shared int sExpandedCount;
+shared int sChildCount;
+shared int sCurrentGroupIndex;
+shared int sClusterCount;
+shared int sSkipGroup;
+shared int sGroupRefineFiner;
+shared float sWorldScale;
+shared float sScreenMax;
+shared vec4 sFrustumPlanes[6];
+
+bool ContainsGroup(in int items[MAX_ODO_TRAVERSAL_GROUPS], int count, int value) {
+    for (int i = 0; i < count; ++i) {
+        if (items[i] == value)
+            return true;
+    }
+    return false;
+}
+
+bool PushUniqueGroup(inout int items[MAX_ODO_TRAVERSAL_GROUPS], inout int count, int value) {
+    if (value < 0 || count >= MAX_ODO_TRAVERSAL_GROUPS || ContainsGroup(items, count, value))
+        return false;
+
+    items[count++] = value;
+    return true;
+}
+
+void EmitVisibleCluster(OdoInstanceRef candidate, OdoClusterData cluster, uint clusterIndex, float morphFactor) {
+    uint outIdx = atomicAdd(visibleCount, 1u);
+    if (outIdx >= push.uMaxVisibleClusters)
+        return;
+
+    draws[outIdx].indexCount = cluster.indexCount;
+    draws[outIdx].instanceCount = 1u;
+    draws[outIdx].firstIndex = cluster.firstIndex;
+    draws[outIdx].vertexOffset = 0;
+    draws[outIdx].firstInstance = outIdx;
+
+    visibleClusters[outIdx].model = candidate.model;
+    visibleClusters[outIdx].taggedInstanceId = 0x80000000u | (outIdx + 1u);
+    visibleClusters[outIdx].morphFactor = morphFactor;
+    visibleClusters[outIdx].materialIndex = candidate.materialIndex;
+    visibleClusters[outIdx].clusterIndex = clusterIndex;
+    visibleClusters[outIdx].normalMatrix = candidate.normalMatrix;
+    visibleClusters[outIdx].prevModel = candidate.prevModel;
+    visibleClusters[outIdx].flags = candidate.flags;
+}
+
+void main() {
+    uint candidateIndex = gl_WorkGroupID.x;
+    if (candidateIndex >= push.uCandidateCount)
+        return;
+
+    OdoInstanceRef candidate = candidates[candidateIndex];
+    if (candidate.groupIndex < 0)
+        return;
+
+    // These are identical for every lane in the workgroup (same candidate), so compute them
+    // once on lane 0 instead of redundantly on all 64 lanes.
+    if (gl_LocalInvocationIndex == 0u) {
+        sWorldScale = MaxScale(candidate.model);
+        sScreenMax = max(push.uScreenSize.x, push.uScreenSize.y);
+        BuildFrustumPlanes(sFrustumPlanes);
+
+        sStackCount = 1;
+        sProcessedCount = 0;
+        sExpandedCount = 0;
+        sChildCount = 0;
+        sCurrentGroupIndex = candidate.groupIndex;
+        sClusterCount = 0;
+        sSkipGroup = 0;
+        sGroupStack[0] = candidate.groupIndex;
+    }
+    barrier();
+
+    float worldScale = sWorldScale;
+    float screenMax = sScreenMax;
+
+    while (true) {
+        if (gl_LocalInvocationIndex == 0u) {
+            sCurrentGroupIndex = -1;
+            sClusterCount = 0;
+            sChildCount = 0;
+            sSkipGroup = 0;
+
+            if (sStackCount > 0) {
+                int groupIndex = sGroupStack[--sStackCount];
+                sCurrentGroupIndex = groupIndex;
+                if (groupIndex < 0 || ContainsGroup(sProcessedGroups, sProcessedCount, groupIndex) || sProcessedCount >= MAX_ODO_TRAVERSAL_GROUPS) {
+                    sSkipGroup = 1;
+                } else {
+                    sProcessedGroups[sProcessedCount++] = groupIndex;
+                    OdoGroupData group = groups[groupIndex];
+                    sClusterCount = int(min(group.clusterCount, uint(MAX_ODO_GROUP_CLUSTERS)));
+                }
+            }
+        }
+        barrier();
+
+        if (sCurrentGroupIndex < 0)
+            break;
+
+        if (sSkipGroup != 0)
+            continue;
+
+        OdoGroupData group = groups[sCurrentGroupIndex];
+        uint lane = gl_LocalInvocationIndex;
+        if (lane < uint(sClusterCount)) {
+            int i = int(lane);
+            uint clusterIndex = group.clusterStart + lane;
+            OdoClusterData cluster = clusters[clusterIndex];
+            vec3 worldCenter = (candidate.model * vec4(cluster.localSphere.xyz, 1.0)).xyz;
+            float worldRadius = cluster.localSphere.w * worldScale;
+
+            sVisible[i] = 0;
+            sExpandFlags[i] = 0;
+            sClusterChildGroup[i] = cluster.refinedGroupIndex;
+            sRefinedErrors[i] = 0.0;
+            sTargetErrors[i] = push.uTargetErrorPixels;
+            sHysteresisPixels[i] = push.uRefineHysteresisPixels;
+
+            if (FrustumCheck(worldCenter, worldRadius, sFrustumPlanes)) {
+                sVisible[i] = 1;
+                if (cluster.refinedGroupIndex >= 0) {
+                    float distance = max(length(worldCenter - push.uCameraPos.xyz), 1e-3);
+                    GetAdaptiveThresholds(worldRadius, distance, screenMax, sTargetErrors[i], sHysteresisPixels[i]);
+                    OdoGroupData refinedGroup = groups[cluster.refinedGroupIndex];
+                    float refinedErrorPx = ComputeProjectedError(refinedGroup.error, worldScale, distance, screenMax);
+                    sRefinedErrors[i] = refinedErrorPx;
+                    // Morph completes at target; only swap to the child group once error clears
+                    // target+h so parent tri counts stay stable in the (target, target+h] band.
+                    sExpandFlags[i] = refinedErrorPx > (sTargetErrors[i] + sHysteresisPixels[i]) ? 1 : 0;
+                }
+            }
+        }
+        barrier();
+
+        if (gl_LocalInvocationIndex == 0u) {
+            sGroupRefineFiner = 0;
+            sChildCount = 0;
+            for (int i = 0; i < sClusterCount; ++i) {
+                if (sVisible[i] != 0 && sExpandFlags[i] != 0)
+                    sGroupRefineFiner = 1;
+            }
+            // Crack-free frontier: refine the whole group together when any cluster needs finer detail.
+            if (sGroupRefineFiner != 0) {
+                for (int i = 0; i < sClusterCount; ++i) {
+                    if (sClusterChildGroup[i] >= 0)
+                        PushUniqueGroup(sChildGroups, sChildCount, sClusterChildGroup[i]);
+                }
+            }
+        }
+        barrier();
+
+        if (lane < uint(sClusterCount)) {
+            int i = int(lane);
+            if (sVisible[i] != 0) {
+                int refinedGroupIndex = sClusterChildGroup[i];
+                bool skipParentEmit = refinedGroupIndex >= 0 &&
+                    (sGroupRefineFiner != 0 ||
+                     ContainsGroup(sChildGroups, sChildCount, refinedGroupIndex) ||
+                     ContainsGroup(sExpandedGroups, sExpandedCount, refinedGroupIndex));
+                if (!skipParentEmit) {
+                    uint clusterIndex = group.clusterStart + lane;
+                    OdoClusterData cluster = clusters[clusterIndex];
+                    float morphStart = sTargetErrors[i] - sHysteresisPixels[i];
+                    float morphFactor = refinedGroupIndex >= 0 && sHysteresisPixels[i] > 1e-3
+                        ? clamp((sRefinedErrors[i] - morphStart) / sHysteresisPixels[i], 0.0, 1.0)
+                        : 0.0;
+                    EmitVisibleCluster(candidate, cluster, clusterIndex, morphFactor);
+                }
+            }
+        }
+        barrier();
+
+        if (gl_LocalInvocationIndex == 0u) {
+            if (sGroupRefineFiner == 0)
+                sChildCount = 0;
+            for (int i = 0; i < sChildCount; ++i) {
+                int childGroupIndex = sChildGroups[i];
+                if (!PushUniqueGroup(sExpandedGroups, sExpandedCount, childGroupIndex))
+                    continue;
+                if (sStackCount < MAX_ODO_TRAVERSAL_GROUPS)
+                    sGroupStack[sStackCount++] = childGroupIndex;
+            }
+        }
+        // No barrier here: the next iteration's group-pop (lane 0 only) runs sequentially after
+        // this lane-0 push, and the loop-top barrier() already syncs all other lanes before they
+        // read the results.
+    }
+}

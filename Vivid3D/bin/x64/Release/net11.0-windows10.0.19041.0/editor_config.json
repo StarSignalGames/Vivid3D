@@ -1,0 +1,27 @@
+{
+  "ProjectPath": "C:\\testVivid",
+  "ShowViewportGrid": true,
+  "ShowViewportLightIcons": true,
+  "ShowViewportCameraIcons": false,
+  "ShowViewportSoundIcons": false,
+  "ShowViewportEmptyNodeIcons": false,
+  "ShowViewportParticleFxIcons": false,
+  "ShowViewportFpsOverlay": true,
+  "EnableDisplayHdr": false,
+  "HdrOutputMode": "Hdr10",
+  "HdrPaperWhiteNits": 200,
+  "HdrMaxNits": 1000,
+  "HdrUiBrightness": 1,
+  "UiLanguage": "en",
+  "PlayDisplayMode": "Full",
+  "LastScenePaths": {
+    "C:\\GameProjects\\DestinyEmpire": "C:\\GameProjects\\DestinyEmpire\\scenes\\Overworld\\Start\\OverworldStart.scene",
+    "C:\\GameProjects\\SpyGame": "C:\\GameProjects\\SpyGame\\content\\map\\trainingarena\\TrainingArenaMERGED.scene",
+    "C:\\testVivid": "C:\\testVivid\\scenes\\TestScene.scene",
+    "C:\\GameProjects\\SimpleSoccer": "C:\\GameProjects\\SimpleSoccer\\scenes\\Pitch.scene"
+  },
+  "LastScenePath": "",
+  "SceneToolEdge": 0,
+  "SceneToolCollapsed": false,
+  "ToolBarDock": 0
+}

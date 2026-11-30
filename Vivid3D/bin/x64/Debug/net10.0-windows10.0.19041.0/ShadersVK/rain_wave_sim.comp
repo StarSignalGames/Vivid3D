@@ -1,0 +1,71 @@
+#version 460
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(set = 0, binding = 0, rg16f) uniform readonly image2D uPrev;
+layout(set = 0, binding = 1, rg16f) uniform writeonly image2D uNext;
+layout(set = 0, binding = 2, r16f) uniform readonly image2D uPuddle;
+
+layout(push_constant) uniform PC
+{
+    vec4 uDtIntensity; // x dt, y intensity, z time, w mapSize
+} pc;
+
+float Hash(vec2 p)
+{
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+void main()
+{
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    int dim = int(pc.uDtIntensity.w);
+    if (p.x >= dim || p.y >= dim)
+        return;
+
+    vec2 prev = imageLoad(uPrev, p).rg;
+    float h = prev.r;
+    float hp = prev.g;
+
+    // Recover from a previous blow-up (NaN / huge values) without a separate clear pass.
+    if (h != h || hp != hp || abs(h) > 1.0 || abs(hp) > 1.0)
+    {
+        imageStore(uNext, p, vec4(0.0));
+        return;
+    }
+
+    ivec2 puddleSize = imageSize(uPuddle);
+    ivec2 puddleP = ivec2((vec2(p) + 0.5) / float(dim) * vec2(puddleSize));
+    puddleP = clamp(puddleP, ivec2(0), puddleSize - 1);
+    float mask = imageLoad(uPuddle, puddleP).r;
+
+    ivec2 n0 = clamp(p + ivec2(1, 0), ivec2(0), ivec2(dim - 1));
+    ivec2 n1 = clamp(p + ivec2(-1, 0), ivec2(0), ivec2(dim - 1));
+    ivec2 n2 = clamp(p + ivec2(0, 1), ivec2(0), ivec2(dim - 1));
+    ivec2 n3 = clamp(p + ivec2(0, -1), ivec2(0), ivec2(dim - 1));
+    float lap = imageLoad(uPrev, n0).r + imageLoad(uPrev, n1).r
+              + imageLoad(uPrev, n2).r + imageLoad(uPrev, n3).r - 4.0 * h;
+
+    // 2D CFL needs c*dt <= ~0.707. The old 0.50/dt path sat on the edge and after
+    // ~10–20s of Scene View rain produced dark tile / white-disc ripples.
+    // Cap dt and Courant so long editor sessions stay stable.
+    float dt = clamp(pc.uDtIntensity.x, 0.0, 0.016);
+    float cfl = 0.40;
+    float speed = min(12.0, cfl / max(dt, 0.008));
+    float damp = 0.985;
+    float hn = (2.0 * h - hp + speed * speed * dt * dt * lap) * damp;
+
+    float intensity = clamp(pc.uDtIntensity.y, 0.0, 1.0);
+    float t = pc.uDtIntensity.z;
+    float drops = intensity * 18.0;
+    float rnd = Hash(vec2(p) * 0.37 + vec2(floor(t * drops)));
+    if (mask > 0.12 && rnd > 1.0 - (0.010 + intensity * 0.022))
+        hn -= 0.08 + Hash(vec2(p) + t) * 0.08;
+
+    hn *= mix(0.0, 1.0, mask);
+    hn = clamp(hn, -0.12, 0.12);
+    // If a cell is railing, kill it — hard clamp alone left flat dark/white tiles.
+    if (abs(hn) >= 0.119)
+        hn = 0.0;
+
+    imageStore(uNext, p, vec4(hn, clamp(h, -0.12, 0.12), 0.0, 0.0));
+}

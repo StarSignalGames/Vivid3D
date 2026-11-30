@@ -1,0 +1,46 @@
+#version 450
+
+// Soft-knee bright-pass. Keep enough energy for ghosts without flooding.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSrc;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D uDst;
+
+layout(push_constant) uniform Push {
+    ivec2 uDstSize;
+    vec2 uSrcTexel;
+    float uThreshold;
+    float uSoftKnee;
+} push;
+
+void main()
+{
+    ivec2 dstPx = ivec2(gl_GlobalInvocationID.xy);
+    if (dstPx.x >= push.uDstSize.x || dstPx.y >= push.uDstSize.y)
+        return;
+
+    vec2 uv = (vec2(dstPx) * 4.0 + 2.0) * push.uSrcTexel;
+    vec3 c = vec3(0.0);
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++)
+            c += texture(uSrc, uv + vec2(float(x) - 1.5, float(y) - 1.5) * push.uSrcTexel).rgb;
+    c *= (1.0 / 16.0);
+    c = max(c, vec3(0.0));
+    c = min(c, vec3(128.0));
+
+    float brightness = max(c.r, max(c.g, c.b));
+    float knee = max(push.uThreshold * push.uSoftKnee, 1e-4);
+    float soft = brightness - push.uThreshold + knee;
+    soft = clamp(soft, 0.0, 2.0 * knee);
+    soft = (soft * soft) / (4.0 * knee + 1e-4);
+    float contribution = max(soft, brightness - push.uThreshold) / max(brightness, 1e-4);
+
+    vec3 outc = c * contribution;
+    // Soft ceiling — keep sun usable as ghost source without infinite HDR blowup.
+    float peak = max(outc.r, max(outc.g, outc.b));
+    if (peak > 12.0)
+        outc *= 12.0 / peak;
+
+    imageStore(uDst, dstPx, vec4(outc, 1.0));
+}

@@ -1,0 +1,67 @@
+#version 460
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_scalar_block_layout : require
+
+layout(local_size_x = 256) in;
+
+layout(push_constant) uniform PushConstants {
+    uint vertexCount;
+    uint boneOffset;
+} push;
+
+struct Vertex {
+    vec3 pos;          // 12
+    uint normal;       // 4
+    vec2 uv;           // 8
+    uint tangent;      // 4
+    uint color;        // 4
+    uvec4 boneIndices; // 16
+    vec4 boneWeights;  // 16
+};
+
+layout(set = 0, binding = 0, scalar) buffer VerticesIn { Vertex v[]; } vIn;
+layout(set = 0, binding = 1, scalar) buffer VerticesOut { Vertex v[]; } vOut;
+layout(set = 0, binding = 2, scalar) buffer BoneBuffer { mat4 bones[]; } bBuf;
+
+uint packNormal(vec3 n) {
+    uint x = uint((n.x * 0.5 + 0.5) * 1023.0);
+    uint y = uint((n.y * 0.5 + 0.5) * 1023.0);
+    uint z = uint((n.z * 0.5 + 0.5) * 1023.0);
+    return x | (y << 10) | (z << 20);
+}
+
+vec3 unpackNormal(uint p) {
+    return vec3(float(p & 0x3FFu) / 1023.0 * 2.0 - 1.0, float((p >> 10u) & 0x3FFu) / 1023.0 * 2.0 - 1.0, float((p >> 20u) & 0x3FFu) / 1023.0 * 2.0 - 1.0);
+}
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= push.vertexCount) return;
+ 
+    Vertex v = vIn.v[idx];
+    
+    vec3 skinnedPos = v.pos;
+    vec3 skinnedNormal = unpackNormal(v.normal);
+    vec3 skinnedTangent = unpackNormal(v.tangent);
+
+    mat4 skinMat = mat4(0.0);
+    if (v.boneWeights.x > 0.0) skinMat += v.boneWeights.x * bBuf.bones[push.boneOffset + v.boneIndices.x];
+    if (v.boneWeights.y > 0.0) skinMat += v.boneWeights.y * bBuf.bones[push.boneOffset + v.boneIndices.y];
+    if (v.boneWeights.z > 0.0) skinMat += v.boneWeights.z * bBuf.bones[push.boneOffset + v.boneIndices.z];
+    if (v.boneWeights.w > 0.0) skinMat += v.boneWeights.w * bBuf.bones[push.boneOffset + v.boneIndices.w];
+
+    float skinWeight = v.boneWeights.x + v.boneWeights.y + v.boneWeights.z + v.boneWeights.w;
+    if (skinWeight > 0.0)
+    {
+        skinnedPos = (skinMat * vec4(v.pos, 1.0)).xyz;
+        skinnedNormal = normalize((skinMat * vec4(skinnedNormal, 0.0)).xyz);
+        skinnedTangent = normalize((skinMat * vec4(skinnedTangent, 0.0)).xyz);
+    }
+    
+    // Repack vertex data
+    v.pos = skinnedPos;
+    v.normal = packNormal(skinnedNormal);
+    v.tangent = packNormal(skinnedTangent);
+    
+    vOut.v[idx] = v;
+}

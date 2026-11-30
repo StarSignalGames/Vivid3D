@@ -1,0 +1,1215 @@
+ODO cook debug export: Terrain
+Generated: 2026-07-06 10:21:06
+Build status: built:tri=32768,flex=516,spatial=0,emit=516,mode=flex,groups=65,clusters=1055
+
+--- Build log ---
+Position weld: epsilon=0.00256 uniqueWeldedVertices=16641 (of 16641)
+Source mesh: vertices=16641 indices=98304 triangles=32768
+Base vertex locks: hardLocked=0 uvProtected=0 (of 16641)
+Base clusterize: tri=32768,flex=516,spatial=0,emit=516,mode=flex
+--- depth=0: 516 pending clusters -> 31 partition groups ---
+depth=0 group=0 OK srcClusters=12 inputTris=768 targetTris=384 resultTris=384 error=0.6036125 verts=435 locked=0 uvProtected=0
+depth=0 group=1 OK srcClusters=18 inputTris=1152 targetTris=576 resultTris=576 error=0.6036123 verts=632 locked=0 uvProtected=0
+depth=0 group=2 OK srcClusters=20 inputTris=1280 targetTris=640 resultTris=640 error=0.60362333 verts=694 locked=0 uvProtected=0
+depth=0 group=3 OK srcClusters=20 inputTris=1280 targetTris=640 resultTris=640 error=0.6036248 verts=701 locked=0 uvProtected=0
+depth=0 group=4 OK srcClusters=18 inputTris=1152 targetTris=576 resultTris=576 error=0.60361993 verts=637 locked=0 uvProtected=0
+depth=0 group=5 OK srcClusters=14 inputTris=896 targetTris=448 resultTris=448 error=0.6036247 verts=502 locked=0 uvProtected=0
+depth=0 group=6 OK srcClusters=13 inputTris=832 targetTris=416 resultTris=416 error=0.6036132 verts=464 locked=0 uvProtected=0
+depth=0 group=7 OK srcClusters=14 inputTris=896 targetTris=448 resultTris=448 error=0.6036105 verts=500 locked=0 uvProtected=0
+depth=0 group=8 OK srcClusters=21 inputTris=1311 targetTris=655 resultTris=655 error=0.60370934 verts=734 locked=0 uvProtected=0
+depth=0 group=9 OK srcClusters=20 inputTris=1280 targetTris=640 resultTris=640 error=0.60369015 verts=717 locked=0 uvProtected=0
+depth=0 group=10 OK srcClusters=21 inputTris=1344 targetTris=672 resultTris=672 error=0.7386108 verts=744 locked=0 uvProtected=0
+depth=0 group=11 OK srcClusters=20 inputTris=1280 targetTris=640 resultTris=640 error=0.6036197 verts=699 locked=0 uvProtected=0
+depth=0 group=12 OK srcClusters=17 inputTris=1048 targetTris=524 resultTris=524 error=0.7386218 verts=592 locked=0 uvProtected=0
+depth=0 group=13 OK srcClusters=14 inputTris=865 targetTris=432 resultTris=431 error=0.73833007 verts=486 locked=0 uvProtected=0
+depth=0 group=14 OK srcClusters=19 inputTris=1216 targetTris=608 resultTris=608 error=0.6036129 verts=677 locked=0 uvProtected=0
+depth=0 group=15 OK srcClusters=19 inputTris=1176 targetTris=588 resultTris=588 error=0.738311 verts=654 locked=0 uvProtected=0
+depth=0 group=16 OK srcClusters=12 inputTris=768 targetTris=384 resultTris=384 error=0.6036195 verts=431 locked=0 uvProtected=0
+depth=0 group=17 OK srcClusters=15 inputTris=928 targetTris=464 resultTris=464 error=0.60362417 verts=518 locked=0 uvProtected=0
+depth=0 group=18 OK srcClusters=14 inputTris=844 targetTris=422 resultTris=422 error=0.60361487 verts=472 locked=0 uvProtected=0
+depth=0 group=19 OK srcClusters=18 inputTris=1152 targetTris=576 resultTris=576 error=0.6036243 verts=638 locked=0 uvProtected=0
+depth=0 group=20 OK srcClusters=16 inputTris=1024 targetTris=512 resultTris=512 error=0.73895776 verts=573 locked=0 uvProtected=0
+depth=0 group=21 OK srcClusters=19 inputTris=1216 targetTris=608 resultTris=608 error=0.73925936 verts=676 locked=0 uvProtected=0
+depth=0 group=22 OK srcClusters=14 inputTris=896 targetTris=448 resultTris=448 error=0.7383108 verts=504 locked=0 uvProtected=0
+depth=0 group=23 OK srcClusters=10 inputTris=640 targetTris=320 resultTris=320 error=0.73862183 verts=364 locked=0 uvProtected=0
+depth=0 group=24 OK srcClusters=12 inputTris=768 targetTris=384 resultTris=384 error=0.60361826 verts=429 locked=0 uvProtected=0
+depth=0 group=25 OK srcClusters=18 inputTris=1152 targetTris=576 resultTris=576 error=0.603617 verts=642 locked=0 uvProtected=0
+depth=0 group=26 OK srcClusters=18 inputTris=1152 targetTris=576 resultTris=576 error=0.7389212 verts=633 locked=0 uvProtected=0
+depth=0 group=27 OK srcClusters=19 inputTris=1208 targetTris=604 resultTris=604 error=0.60393375 verts=679 locked=0 uvProtected=0
+depth=0 group=28 OK srcClusters=14 inputTris=896 targetTris=448 resultTris=448 error=0.73897916 verts=502 locked=0 uvProtected=0
+depth=0 group=29 OK srcClusters=17 inputTris=1088 targetTris=544 resultTris=544 error=0.7382973 verts=603 locked=0 uvProtected=0
+depth=0 group=30 OK srcClusters=20 inputTris=1260 targetTris=630 resultTris=630 error=0.6036397 verts=694 locked=0 uvProtected=0
+--- depth=1: 270 pending clusters -> 17 partition groups ---
+depth=1 group=0 OK srcClusters=18 inputTris=1111 targetTris=555 resultTris=555 error=0.9256445 verts=635 locked=0 uvProtected=0
+depth=1 group=1 OK srcClusters=17 inputTris=1062 targetTris=531 resultTris=530 error=0.95393056 verts=607 locked=0 uvProtected=0
+depth=1 group=2 OK srcClusters=16 inputTris=963 targetTris=481 resultTris=481 error=0.85949916 verts=536 locked=0 uvProtected=0
+depth=1 group=3 OK srcClusters=15 inputTris=936 targetTris=468 resultTris=468 error=0.9549602 verts=536 locked=0 uvProtected=0
+depth=1 group=4 OK srcClusters=14 inputTris=871 targetTris=435 resultTris=435 error=0.8537849 verts=492 locked=0 uvProtected=0
+depth=1 group=5 OK srcClusters=8 inputTris=512 targetTris=256 resultTris=256 error=0.9540557 verts=300 locked=0 uvProtected=0
+depth=1 group=6 OK srcClusters=15 inputTris=890 targetTris=445 resultTris=444 error=0.9537107 verts=519 locked=0 uvProtected=0
+depth=1 group=7 OK srcClusters=17 inputTris=1056 targetTris=528 resultTris=528 error=0.9238905 verts=599 locked=0 uvProtected=0
+depth=1 group=8 OK srcClusters=18 inputTris=1038 targetTris=519 resultTris=518 error=0.96227014 verts=595 locked=0 uvProtected=0
+depth=1 group=9 OK srcClusters=17 inputTris=1039 targetTris=519 resultTris=519 error=0.923933 verts=578 locked=0 uvProtected=0
+depth=1 group=10 OK srcClusters=19 inputTris=1093 targetTris=546 resultTris=545 error=0.9538736 verts=614 locked=0 uvProtected=0
+depth=1 group=11 OK srcClusters=18 inputTris=1010 targetTris=505 resultTris=504 error=0.93789184 verts=574 locked=0 uvProtected=0
+depth=1 group=12 OK srcClusters=15 inputTris=903 targetTris=451 resultTris=451 error=0.95394546 verts=542 locked=0 uvProtected=0
+depth=1 group=13 OK srcClusters=18 inputTris=1110 targetTris=555 resultTris=554 error=0.9537474 verts=628 locked=0 uvProtected=0
+depth=1 group=14 OK srcClusters=16 inputTris=1000 targetTris=500 resultTris=500 error=0.95297766 verts=563 locked=0 uvProtected=0
+depth=1 group=15 OK srcClusters=16 inputTris=966 targetTris=483 resultTris=482 error=0.9535502 verts=555 locked=0 uvProtected=0
+depth=1 group=16 OK srcClusters=13 inputTris=822 targetTris=411 resultTris=410 error=0.96399784 verts=469 locked=0 uvProtected=0
+--- depth=2: 139 pending clusters -> 8 partition groups ---
+depth=2 group=0 OK srcClusters=16 inputTris=972 targetTris=486 resultTris=486 error=1.3480628 verts=568 locked=0 uvProtected=0
+depth=2 group=1 OK srcClusters=15 inputTris=894 targetTris=447 resultTris=446 error=1.2794278 verts=513 locked=0 uvProtected=0
+depth=2 group=2 OK srcClusters=19 inputTris=1127 targetTris=563 resultTris=563 error=1.3356563 verts=647 locked=0 uvProtected=0
+depth=2 group=3 OK srcClusters=18 inputTris=1095 targetTris=547 resultTris=547 error=1.3326148 verts=648 locked=0 uvProtected=0
+depth=2 group=4 OK srcClusters=18 inputTris=1064 targetTris=532 resultTris=532 error=1.3160442 verts=616 locked=0 uvProtected=0
+depth=2 group=5 OK srcClusters=19 inputTris=1133 targetTris=566 resultTris=565 error=1.2501491 verts=621 locked=0 uvProtected=0
+depth=2 group=6 OK srcClusters=21 inputTris=1139 targetTris=569 resultTris=569 error=1.3502822 verts=686 locked=0 uvProtected=0
+depth=2 group=7 OK srcClusters=13 inputTris=756 targetTris=378 resultTris=378 error=1.3127064 verts=453 locked=0 uvProtected=0
+--- depth=3: 68 pending clusters -> 4 partition groups ---
+depth=3 group=0 OK srcClusters=16 inputTris=988 targetTris=494 resultTris=494 error=2.015287 verts=595 locked=0 uvProtected=0
+depth=3 group=1 OK srcClusters=20 inputTris=1178 targetTris=589 resultTris=588 error=2.027408 verts=705 locked=0 uvProtected=0
+depth=3 group=2 OK srcClusters=13 inputTris=744 targetTris=372 resultTris=372 error=2.2680721 verts=460 locked=0 uvProtected=0
+depth=3 group=3 OK srcClusters=19 inputTris=1176 targetTris=588 resultTris=588 error=2.0251255 verts=694 locked=0 uvProtected=0
+--- depth=4: 34 pending clusters -> 2 partition groups ---
+depth=4 group=0 OK srcClusters=20 inputTris=1199 targetTris=599 resultTris=599 error=3.63934 verts=787 locked=0 uvProtected=0
+depth=4 group=1 OK srcClusters=14 inputTris=843 targetTris=421 resultTris=421 error=3.6424627 verts=542 locked=0 uvProtected=0
+--- depth=5: 18 pending clusters -> 1 partition groups ---
+depth=5 group=0 OK srcClusters=18 inputTris=1020 targetTris=510 resultTris=512 error=44.829525 verts=767 locked=0 uvProtected=0
+--- depth=6: 9 pending clusters -> 1 partition groups ---
+depth=6 group=0 FAIL srcClusters=9 inputTris=512 targetTris=256 resultTris=512 reason=ratio_exceeded error=0 verts=513 locked=0 uvProtected=0 => passthrough_to_next_depth
+=== RESULT: maxDepth=7 groups=65 clusters=1055 rootGroups=1 rootTriangles=512 (coarsest triangle count ODO can ever draw) ===
+
+--- Groups ---
+[0] depth=0 clusterStart=0 clusterCount=12 error=0.603612
+[1] depth=0 clusterStart=12 clusterCount=18 error=0.603612
+[2] depth=0 clusterStart=30 clusterCount=20 error=0.603623
+[3] depth=0 clusterStart=50 clusterCount=20 error=0.603625
+[4] depth=0 clusterStart=70 clusterCount=18 error=0.603620
+[5] depth=0 clusterStart=88 clusterCount=14 error=0.603625
+[6] depth=0 clusterStart=102 clusterCount=13 error=0.603613
+[7] depth=0 clusterStart=115 clusterCount=14 error=0.603611
+[8] depth=0 clusterStart=129 clusterCount=21 error=0.603709
+[9] depth=0 clusterStart=150 clusterCount=20 error=0.603690
+[10] depth=0 clusterStart=170 clusterCount=21 error=0.738611
+[11] depth=0 clusterStart=191 clusterCount=20 error=0.603620
+[12] depth=0 clusterStart=211 clusterCount=17 error=0.738622
+[13] depth=0 clusterStart=228 clusterCount=14 error=0.738330
+[14] depth=0 clusterStart=242 clusterCount=19 error=0.603613
+[15] depth=0 clusterStart=261 clusterCount=19 error=0.738311
+[16] depth=0 clusterStart=280 clusterCount=12 error=0.603620
+[17] depth=0 clusterStart=292 clusterCount=15 error=0.603624
+[18] depth=0 clusterStart=307 clusterCount=14 error=0.603615
+[19] depth=0 clusterStart=321 clusterCount=18 error=0.603624
+[20] depth=0 clusterStart=339 clusterCount=16 error=0.738958
+[21] depth=0 clusterStart=355 clusterCount=19 error=0.739259
+[22] depth=0 clusterStart=374 clusterCount=14 error=0.738311
+[23] depth=0 clusterStart=388 clusterCount=10 error=0.738622
+[24] depth=0 clusterStart=398 clusterCount=12 error=0.603618
+[25] depth=0 clusterStart=410 clusterCount=18 error=0.603617
+[26] depth=0 clusterStart=428 clusterCount=18 error=0.738921
+[27] depth=0 clusterStart=446 clusterCount=19 error=0.603934
+[28] depth=0 clusterStart=465 clusterCount=14 error=0.738979
+[29] depth=0 clusterStart=479 clusterCount=17 error=0.738297
+[30] depth=0 clusterStart=496 clusterCount=20 error=0.603640
+[31] depth=1 clusterStart=516 clusterCount=18 error=0.925645
+[32] depth=1 clusterStart=534 clusterCount=17 error=0.953931
+[33] depth=1 clusterStart=551 clusterCount=16 error=0.859499
+[34] depth=1 clusterStart=567 clusterCount=15 error=0.954960
+[35] depth=1 clusterStart=582 clusterCount=14 error=0.853785
+[36] depth=1 clusterStart=596 clusterCount=8 error=0.954056
+[37] depth=1 clusterStart=604 clusterCount=15 error=0.953711
+[38] depth=1 clusterStart=619 clusterCount=17 error=0.923890
+[39] depth=1 clusterStart=636 clusterCount=18 error=0.962270
+[40] depth=1 clusterStart=654 clusterCount=17 error=0.923933
+[41] depth=1 clusterStart=671 clusterCount=19 error=0.953874
+[42] depth=1 clusterStart=690 clusterCount=18 error=0.937892
+[43] depth=1 clusterStart=708 clusterCount=15 error=0.953945
+[44] depth=1 clusterStart=723 clusterCount=18 error=0.953747
+[45] depth=1 clusterStart=741 clusterCount=16 error=0.952978
+[46] depth=1 clusterStart=757 clusterCount=16 error=0.953550
+[47] depth=1 clusterStart=773 clusterCount=13 error=0.963998
+[48] depth=2 clusterStart=786 clusterCount=16 error=1.348063
+[49] depth=2 clusterStart=802 clusterCount=15 error=1.279428
+[50] depth=2 clusterStart=817 clusterCount=19 error=1.335656
+[51] depth=2 clusterStart=836 clusterCount=18 error=1.332615
+[52] depth=2 clusterStart=854 clusterCount=18 error=1.316044
+[53] depth=2 clusterStart=872 clusterCount=19 error=1.250149
+[54] depth=2 clusterStart=891 clusterCount=21 error=1.350282
+[55] depth=2 clusterStart=912 clusterCount=13 error=1.312706
+[56] depth=3 clusterStart=925 clusterCount=16 error=2.015287
+[57] depth=3 clusterStart=941 clusterCount=20 error=2.027408
+[58] depth=3 clusterStart=961 clusterCount=13 error=2.268072
+[59] depth=3 clusterStart=974 clusterCount=19 error=2.025126
+[60] depth=4 clusterStart=993 clusterCount=20 error=3.639340
+[61] depth=4 clusterStart=1013 clusterCount=14 error=3.642463
+[62] depth=5 clusterStart=1027 clusterCount=18 error=44.829525
+[63] depth=6 clusterStart=1045 clusterCount=9 error=inf
+[64] depth=7 clusterStart=1054 clusterCount=1 error=inf [ROOT]
+
+--- Clusters ---
+[0] group=0 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6304
+[1] group=0 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.2963
+[2] group=0 refinedGroup=-1 triangles=64 vertexCount=47 radius=10.8160
+[3] group=0 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.8167
+[4] group=0 refinedGroup=-1 triangles=64 vertexCount=46 radius=7.6157
+[5] group=0 refinedGroup=-1 triangles=64 vertexCount=47 radius=11.3137
+[6] group=0 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[7] group=0 refinedGroup=-1 triangles=64 vertexCount=44 radius=10.0004
+[8] group=0 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2202
+[9] group=0 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.8167
+[10] group=0 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.6031
+[11] group=0 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6304
+[12] group=1 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.8167
+[13] group=1 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6014
+[14] group=1 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.6031
+[15] group=1 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.6304
+[16] group=1 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.6162
+[17] group=1 refinedGroup=-1 triangles=64 vertexCount=46 radius=11.4017
+[18] group=1 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.4345
+[19] group=1 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.0625
+[20] group=1 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.9000
+[21] group=1 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.0004
+[22] group=1 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9448
+[23] group=1 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.9996
+[24] group=1 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2194
+[25] group=1 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8990
+[26] group=1 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.2202
+[27] group=1 refinedGroup=-1 triangles=64 vertexCount=44 radius=7.8104
+[28] group=1 refinedGroup=-1 triangles=64 vertexCount=44 radius=7.8114
+[29] group=1 refinedGroup=-1 triangles=64 vertexCount=44 radius=10.6304
+[30] group=2 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2191
+[31] group=2 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6304
+[32] group=2 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.0619
+[33] group=2 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.8167
+[34] group=2 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6017
+[35] group=2 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.8171
+[36] group=2 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6304
+[37] group=2 refinedGroup=-1 triangles=64 vertexCount=45 radius=11.1808
+[38] group=2 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.9996
+[39] group=2 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.8167
+[40] group=2 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.8167
+[41] group=2 refinedGroup=-1 triangles=64 vertexCount=47 radius=12.2073
+[42] group=2 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.5437
+[43] group=2 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2192
+[44] group=2 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2185
+[45] group=2 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.0004
+[46] group=2 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.6304
+[47] group=2 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.7693
+[48] group=2 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8486
+[49] group=2 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.2958
+[50] group=3 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.8178
+[51] group=3 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.6031
+[52] group=3 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9443
+[53] group=3 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2194
+[54] group=3 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.2194
+[55] group=3 refinedGroup=-1 triangles=64 vertexCount=47 radius=8.9448
+[56] group=3 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2196
+[57] group=3 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.4338
+[58] group=3 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.2464
+[59] group=3 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6017
+[60] group=3 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.8999
+[61] group=3 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.9996
+[62] group=3 refinedGroup=-1 triangles=64 vertexCount=46 radius=11.6628
+[63] group=3 refinedGroup=-1 triangles=64 vertexCount=44 radius=7.6167
+[64] group=3 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.2192
+[65] group=3 refinedGroup=-1 triangles=64 vertexCount=49 radius=13.0004
+[66] group=3 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.8167
+[67] group=3 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6024
+[68] group=3 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9443
+[69] group=3 refinedGroup=-1 triangles=64 vertexCount=48 radius=9.8503
+[70] group=4 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.4853
+[71] group=4 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.8990
+[72] group=4 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.4853
+[73] group=4 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.2194
+[74] group=4 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.8160
+[75] group=4 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2194
+[76] group=4 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.9996
+[77] group=4 refinedGroup=-1 triangles=64 vertexCount=47 radius=9.4345
+[78] group=4 refinedGroup=-1 triangles=64 vertexCount=48 radius=10.8178
+[79] group=4 refinedGroup=-1 triangles=64 vertexCount=45 radius=11.4017
+[80] group=4 refinedGroup=-1 triangles=64 vertexCount=46 radius=11.4027
+[81] group=4 refinedGroup=-1 triangles=64 vertexCount=46 radius=11.4009
+[82] group=4 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.8990
+[83] group=4 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.4345
+[84] group=4 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.0632
+[85] group=4 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.2192
+[86] group=4 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[87] group=4 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.4858
+[88] group=5 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[89] group=5 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.8167
+[90] group=5 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.0625
+[91] group=5 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[92] group=5 refinedGroup=-1 triangles=64 vertexCount=46 radius=11.4019
+[93] group=5 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.2202
+[94] group=5 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[95] group=5 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.6014
+[96] group=5 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[97] group=5 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.0632
+[98] group=5 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.0622
+[99] group=5 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.9443
+[100] group=5 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.6162
+[101] group=5 refinedGroup=-1 triangles=64 vertexCount=47 radius=9.4345
+[102] group=6 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[103] group=6 refinedGroup=-1 triangles=64 vertexCount=44 radius=7.8114
+[104] group=6 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.8096
+[105] group=6 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[106] group=6 refinedGroup=-1 triangles=64 vertexCount=46 radius=7.6167
+[107] group=6 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.8087
+[108] group=6 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.2192
+[109] group=6 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0608
+[110] group=6 refinedGroup=-1 triangles=64 vertexCount=46 radius=11.4017
+[111] group=6 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.2192
+[112] group=6 refinedGroup=-1 triangles=64 vertexCount=46 radius=11.4017
+[113] group=6 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.2952
+[114] group=6 refinedGroup=-1 triangles=64 vertexCount=51 radius=16.1240
+[115] group=7 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[116] group=7 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0614
+[117] group=7 refinedGroup=-1 triangles=64 vertexCount=47 radius=8.6031
+[118] group=7 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[119] group=7 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9437
+[120] group=7 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.8480
+[121] group=7 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.0004
+[122] group=7 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.8167
+[123] group=7 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.8160
+[124] group=7 refinedGroup=-1 triangles=64 vertexCount=49 radius=10.7697
+[125] group=7 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.8178
+[126] group=7 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.0625
+[127] group=7 refinedGroup=-1 triangles=64 vertexCount=45 radius=11.1796
+[128] group=7 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.8486
+[129] group=8 refinedGroup=-1 triangles=64 vertexCount=44 radius=7.8114
+[130] group=8 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.2467
+[131] group=8 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[132] group=8 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6304
+[133] group=8 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.2467
+[134] group=8 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6304
+[135] group=8 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.2952
+[136] group=8 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9443
+[137] group=8 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.2194
+[138] group=8 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2202
+[139] group=8 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.0004
+[140] group=8 refinedGroup=-1 triangles=31 vertexCount=24 radius=6.7089
+[141] group=8 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.6162
+[142] group=8 refinedGroup=-1 triangles=64 vertexCount=46 radius=11.6628
+[143] group=8 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0622
+[144] group=8 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6304
+[145] group=8 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.8167
+[146] group=8 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.2192
+[147] group=8 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[148] group=8 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.5437
+[149] group=8 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.4345
+[150] group=9 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.5446
+[151] group=9 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.6157
+[152] group=9 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.5446
+[153] group=9 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6021
+[154] group=9 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9443
+[155] group=9 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9443
+[156] group=9 refinedGroup=-1 triangles=64 vertexCount=47 radius=9.4345
+[157] group=9 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2192
+[158] group=9 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.0614
+[159] group=9 refinedGroup=-1 triangles=64 vertexCount=47 radius=10.4410
+[160] group=9 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8486
+[161] group=9 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.5437
+[162] group=9 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[163] group=9 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.5441
+[164] group=9 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[165] group=9 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9443
+[166] group=9 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.9448
+[167] group=9 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.4331
+[168] group=9 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.8167
+[169] group=9 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.6021
+[170] group=10 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.2194
+[171] group=10 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9443
+[172] group=10 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8990
+[173] group=10 refinedGroup=-1 triangles=64 vertexCount=47 radius=10.4402
+[174] group=10 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[175] group=10 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.5441
+[176] group=10 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[177] group=10 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[178] group=10 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[179] group=10 refinedGroup=-1 triangles=64 vertexCount=47 radius=8.5446
+[180] group=10 refinedGroup=-1 triangles=64 vertexCount=46 radius=12.0414
+[181] group=10 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[182] group=10 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.5437
+[183] group=10 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.4338
+[184] group=10 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[185] group=10 refinedGroup=-1 triangles=64 vertexCount=44 radius=10.6304
+[186] group=10 refinedGroup=-1 triangles=64 vertexCount=45 radius=11.3137
+[187] group=10 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.4835
+[188] group=10 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[189] group=10 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.0004
+[190] group=10 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6295
+[191] group=11 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.6167
+[192] group=11 refinedGroup=-1 triangles=64 vertexCount=47 radius=9.4862
+[193] group=11 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6021
+[194] group=11 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0622
+[195] group=11 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8990
+[196] group=11 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.9996
+[197] group=11 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.2194
+[198] group=11 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.0624
+[199] group=11 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9443
+[200] group=11 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8999
+[201] group=11 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6021
+[202] group=11 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8990
+[203] group=11 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.4345
+[204] group=11 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.4345
+[205] group=11 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8990
+[206] group=11 refinedGroup=-1 triangles=64 vertexCount=47 radius=9.8999
+[207] group=11 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2194
+[208] group=11 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6024
+[209] group=11 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6304
+[210] group=11 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9443
+[211] group=12 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0621
+[212] group=12 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[213] group=12 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.2952
+[214] group=12 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.8104
+[215] group=12 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[216] group=12 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.9996
+[217] group=12 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.0004
+[218] group=12 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.0004
+[219] group=12 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.8492
+[220] group=12 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.4866
+[221] group=12 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.4338
+[222] group=12 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.9996
+[223] group=12 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.6295
+[224] group=12 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.4338
+[225] group=12 refinedGroup=-1 triangles=24 vertexCount=19 radius=5.6559
+[226] group=12 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.6162
+[227] group=12 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.6024
+[228] group=13 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6024
+[229] group=13 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.5446
+[230] group=13 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.0614
+[231] group=13 refinedGroup=-1 triangles=64 vertexCount=47 radius=9.8999
+[232] group=13 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2202
+[233] group=13 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.9437
+[234] group=13 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.6162
+[235] group=13 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[236] group=13 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.8104
+[237] group=13 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.8114
+[238] group=13 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[239] group=13 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.4345
+[240] group=13 refinedGroup=-1 triangles=33 vertexCount=26 radius=7.2116
+[241] group=13 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9443
+[242] group=14 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.9000
+[243] group=14 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8999
+[244] group=14 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8999
+[245] group=14 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8999
+[246] group=14 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.2192
+[247] group=14 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8480
+[248] group=14 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.8160
+[249] group=14 refinedGroup=-1 triangles=64 vertexCount=44 radius=7.2123
+[250] group=14 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.9988
+[251] group=14 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.2192
+[252] group=14 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8999
+[253] group=14 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6024
+[254] group=14 refinedGroup=-1 triangles=64 vertexCount=44 radius=10.2963
+[255] group=14 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.2202
+[256] group=14 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8990
+[257] group=14 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.5446
+[258] group=14 refinedGroup=-1 triangles=64 vertexCount=44 radius=10.0004
+[259] group=14 refinedGroup=-1 triangles=64 vertexCount=45 radius=11.3137
+[260] group=14 refinedGroup=-1 triangles=64 vertexCount=44 radius=10.8160
+[261] group=15 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.4331
+[262] group=15 refinedGroup=-1 triangles=64 vertexCount=47 radius=9.4345
+[263] group=15 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.4331
+[264] group=15 refinedGroup=-1 triangles=64 vertexCount=44 radius=10.6304
+[265] group=15 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9443
+[266] group=15 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[267] group=15 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8999
+[268] group=15 refinedGroup=-1 triangles=64 vertexCount=47 radius=9.4345
+[269] group=15 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.9996
+[270] group=15 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[271] group=15 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[272] group=15 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.0625
+[273] group=15 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6024
+[274] group=15 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[275] group=15 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2202
+[276] group=15 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.6031
+[277] group=15 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.4345
+[278] group=15 refinedGroup=-1 triangles=64 vertexCount=49 radius=13.4539
+[279] group=15 refinedGroup=-1 triangles=24 vertexCount=19 radius=5.6559
+[280] group=16 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.4398
+[281] group=16 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.4870
+[282] group=16 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6304
+[283] group=16 refinedGroup=-1 triangles=64 vertexCount=44 radius=7.8087
+[284] group=16 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.0619
+[285] group=16 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[286] group=16 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6295
+[287] group=16 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8999
+[288] group=16 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.0550
+[289] group=16 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8492
+[290] group=16 refinedGroup=-1 triangles=64 vertexCount=47 radius=9.2203
+[291] group=16 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.2464
+[292] group=17 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.5446
+[293] group=17 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.6157
+[294] group=17 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6304
+[295] group=17 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.2461
+[296] group=17 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.2464
+[297] group=17 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[298] group=17 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6304
+[299] group=17 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6304
+[300] group=17 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.2461
+[301] group=17 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[302] group=17 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6304
+[303] group=17 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.2464
+[304] group=17 refinedGroup=-1 triangles=64 vertexCount=45 radius=11.4027
+[305] group=17 refinedGroup=-1 triangles=64 vertexCount=47 radius=10.7697
+[306] group=17 refinedGroup=-1 triangles=32 vertexCount=25 radius=6.4029
+[307] group=18 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.0550
+[308] group=18 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[309] group=18 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[310] group=18 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0621
+[311] group=18 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6014
+[312] group=18 refinedGroup=-1 triangles=64 vertexCount=49 radius=10.8167
+[313] group=18 refinedGroup=-1 triangles=27 vertexCount=22 radius=7.8114
+[314] group=18 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[315] group=18 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.0625
+[316] group=18 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.8999
+[317] group=18 refinedGroup=-1 triangles=64 vertexCount=50 radius=13.6024
+[318] group=18 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.8160
+[319] group=18 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.2184
+[320] group=18 refinedGroup=-1 triangles=49 vertexCount=36 radius=8.9443
+[321] group=19 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.4338
+[322] group=19 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6017
+[323] group=19 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.6024
+[324] group=19 refinedGroup=-1 triangles=64 vertexCount=44 radius=7.8114
+[325] group=19 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.9996
+[326] group=19 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.6031
+[327] group=19 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.6304
+[328] group=19 refinedGroup=-1 triangles=64 vertexCount=48 radius=10.6304
+[329] group=19 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[330] group=19 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.5446
+[331] group=19 refinedGroup=-1 triangles=64 vertexCount=47 radius=9.4870
+[332] group=19 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.5441
+[333] group=19 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2202
+[334] group=19 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.6017
+[335] group=19 refinedGroup=-1 triangles=64 vertexCount=50 radius=13.6012
+[336] group=19 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2202
+[337] group=19 refinedGroup=-1 triangles=64 vertexCount=47 radius=8.5441
+[338] group=19 refinedGroup=-1 triangles=64 vertexCount=49 radius=26.6841
+[339] group=20 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[340] group=20 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9437
+[341] group=20 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.0004
+[342] group=20 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.6031
+[343] group=20 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.8999
+[344] group=20 refinedGroup=-1 triangles=64 vertexCount=47 radius=8.9448
+[345] group=20 refinedGroup=-1 triangles=64 vertexCount=45 radius=11.3137
+[346] group=20 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.8999
+[347] group=20 refinedGroup=-1 triangles=64 vertexCount=49 radius=10.7693
+[348] group=20 refinedGroup=-1 triangles=64 vertexCount=44 radius=10.6295
+[349] group=20 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6295
+[350] group=20 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.8114
+[351] group=20 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.8104
+[352] group=20 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0608
+[353] group=20 refinedGroup=-1 triangles=64 vertexCount=47 radius=11.6617
+[354] group=20 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0614
+[355] group=21 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[356] group=21 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.6167
+[357] group=21 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[358] group=21 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[359] group=21 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0614
+[360] group=21 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.8114
+[361] group=21 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.2194
+[362] group=21 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.2952
+[363] group=21 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.9443
+[364] group=21 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[365] group=21 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.0004
+[366] group=21 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9448
+[367] group=21 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.2952
+[368] group=21 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.0614
+[369] group=21 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.8167
+[370] group=21 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.6017
+[371] group=21 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6024
+[372] group=21 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.5437
+[373] group=21 refinedGroup=-1 triangles=64 vertexCount=48 radius=10.8167
+[374] group=22 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0619
+[375] group=22 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0619
+[376] group=22 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[377] group=22 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.4853
+[378] group=22 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.8087
+[379] group=22 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.8178
+[380] group=22 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.8990
+[381] group=22 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[382] group=22 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.9996
+[383] group=22 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[384] group=22 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0614
+[385] group=22 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.0632
+[386] group=22 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.5446
+[387] group=22 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.0004
+[388] group=23 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[389] group=23 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0614
+[390] group=23 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8990
+[391] group=23 refinedGroup=-1 triangles=64 vertexCount=44 radius=7.8104
+[392] group=23 refinedGroup=-1 triangles=64 vertexCount=48 radius=11.6617
+[393] group=23 refinedGroup=-1 triangles=64 vertexCount=47 radius=11.1796
+[394] group=23 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.4853
+[395] group=23 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[396] group=23 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.0625
+[397] group=23 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2202
+[398] group=24 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.6167
+[399] group=24 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6006
+[400] group=24 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[401] group=24 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.6024
+[402] group=24 refinedGroup=-1 triangles=64 vertexCount=46 radius=12.0423
+[403] group=24 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.9996
+[404] group=24 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.0004
+[405] group=24 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[406] group=24 refinedGroup=-1 triangles=64 vertexCount=45 radius=11.1808
+[407] group=24 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.8167
+[408] group=24 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6024
+[409] group=24 refinedGroup=-1 triangles=64 vertexCount=50 radius=13.6012
+[410] group=25 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6024
+[411] group=25 refinedGroup=-1 triangles=64 vertexCount=47 radius=11.1796
+[412] group=25 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2202
+[413] group=25 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[414] group=25 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9443
+[415] group=25 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9448
+[416] group=25 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.0004
+[417] group=25 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.2192
+[418] group=25 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8486
+[419] group=25 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9437
+[420] group=25 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.5437
+[421] group=25 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.6304
+[422] group=25 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6006
+[423] group=25 refinedGroup=-1 triangles=64 vertexCount=47 radius=9.4345
+[424] group=25 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.6031
+[425] group=25 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.2176
+[426] group=25 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.8999
+[427] group=25 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.4338
+[428] group=26 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[429] group=26 refinedGroup=-1 triangles=64 vertexCount=47 radius=9.2196
+[430] group=26 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[431] group=26 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2202
+[432] group=26 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.6167
+[433] group=26 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.6167
+[434] group=26 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[435] group=26 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.2192
+[436] group=26 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.8990
+[437] group=26 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6295
+[438] group=26 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.6304
+[439] group=26 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.0625
+[440] group=26 refinedGroup=-1 triangles=64 vertexCount=44 radius=7.8104
+[441] group=26 refinedGroup=-1 triangles=64 vertexCount=47 radius=9.4345
+[442] group=26 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.2192
+[443] group=26 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.8990
+[444] group=26 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.6295
+[445] group=26 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.2202
+[446] group=27 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[447] group=27 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0621
+[448] group=27 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[449] group=27 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.6167
+[450] group=27 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[451] group=27 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0619
+[452] group=27 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[453] group=27 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.6167
+[454] group=27 refinedGroup=-1 triangles=64 vertexCount=48 radius=10.4406
+[455] group=27 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[456] group=27 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[457] group=27 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.6157
+[458] group=27 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.8999
+[459] group=27 refinedGroup=-1 triangles=64 vertexCount=50 radius=11.4027
+[460] group=27 refinedGroup=-1 triangles=64 vertexCount=47 radius=10.8167
+[461] group=27 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8999
+[462] group=27 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.8999
+[463] group=27 refinedGroup=-1 triangles=64 vertexCount=51 radius=60.8773
+[464] group=27 refinedGroup=-1 triangles=56 vertexCount=41 radius=8.0614
+[465] group=28 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[466] group=28 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.8492
+[467] group=28 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6295
+[468] group=28 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2184
+[469] group=28 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2192
+[470] group=28 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.0614
+[471] group=28 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.9996
+[472] group=28 refinedGroup=-1 triangles=64 vertexCount=46 radius=11.4027
+[473] group=28 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.6304
+[474] group=28 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.8097
+[475] group=28 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[476] group=28 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[477] group=28 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.0625
+[478] group=28 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.8167
+[479] group=29 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0621
+[480] group=29 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0632
+[481] group=29 refinedGroup=-1 triangles=64 vertexCount=45 radius=7.8114
+[482] group=29 refinedGroup=-1 triangles=64 vertexCount=46 radius=8.9437
+[483] group=29 refinedGroup=-1 triangles=64 vertexCount=47 radius=8.5437
+[484] group=29 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.2202
+[485] group=29 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6017
+[486] group=29 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.6304
+[487] group=29 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.8999
+[488] group=29 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[489] group=29 refinedGroup=-1 triangles=64 vertexCount=47 radius=10.7693
+[490] group=29 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.4345
+[491] group=29 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.5437
+[492] group=29 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.8171
+[493] group=29 refinedGroup=-1 triangles=64 vertexCount=44 radius=9.4345
+[494] group=29 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.9443
+[495] group=29 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.4345
+[496] group=30 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2202
+[497] group=30 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2192
+[498] group=30 refinedGroup=-1 triangles=64 vertexCount=46 radius=9.2188
+[499] group=30 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0625
+[500] group=30 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.0621
+[501] group=30 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.6031
+[502] group=30 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2192
+[503] group=30 refinedGroup=-1 triangles=64 vertexCount=50 radius=10.8167
+[504] group=30 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.0004
+[505] group=30 refinedGroup=-1 triangles=64 vertexCount=48 radius=9.9988
+[506] group=30 refinedGroup=-1 triangles=64 vertexCount=47 radius=9.8999
+[507] group=30 refinedGroup=-1 triangles=64 vertexCount=47 radius=9.4338
+[508] group=30 refinedGroup=-1 triangles=64 vertexCount=45 radius=9.2202
+[509] group=30 refinedGroup=-1 triangles=64 vertexCount=44 radius=8.9448
+[510] group=30 refinedGroup=-1 triangles=64 vertexCount=45 radius=11.4017
+[511] group=30 refinedGroup=-1 triangles=64 vertexCount=45 radius=8.9437
+[512] group=30 refinedGroup=-1 triangles=64 vertexCount=46 radius=10.6304
+[513] group=30 refinedGroup=-1 triangles=64 vertexCount=47 radius=9.4345
+[514] group=30 refinedGroup=-1 triangles=64 vertexCount=45 radius=10.0004
+[515] group=30 refinedGroup=-1 triangles=44 vertexCount=32 radius=7.2116
+[516] group=31 refinedGroup=0 triangles=64 vertexCount=44 radius=13.6017
+[517] group=31 refinedGroup=0 triangles=64 vertexCount=51 radius=16.6212
+[518] group=31 refinedGroup=0 triangles=64 vertexCount=49 radius=17.3577
+[519] group=31 refinedGroup=1 triangles=64 vertexCount=47 radius=14.9998
+[520] group=31 refinedGroup=1 triangles=64 vertexCount=44 radius=14.2117
+[521] group=31 refinedGroup=1 triangles=64 vertexCount=45 radius=12.7478
+[522] group=31 refinedGroup=1 triangles=64 vertexCount=47 radius=15.6201
+[523] group=31 refinedGroup=2 triangles=64 vertexCount=48 radius=17.0668
+[524] group=31 refinedGroup=2 triangles=64 vertexCount=48 radius=18.1176
+[525] group=31 refinedGroup=4 triangles=64 vertexCount=45 radius=12.3795
+[526] group=31 refinedGroup=4 triangles=64 vertexCount=57 radius=18.9021
+[527] group=31 refinedGroup=4 triangles=64 vertexCount=47 radius=15.2066
+[528] group=31 refinedGroup=5 triangles=64 vertexCount=48 radius=13.1253
+[529] group=31 refinedGroup=5 triangles=57 vertexCount=45 radius=14.3175
+[530] group=31 refinedGroup=5 triangles=30 vertexCount=26 radius=12.2073
+[531] group=31 refinedGroup=14 triangles=64 vertexCount=46 radius=14.8667
+[532] group=31 refinedGroup=14 triangles=64 vertexCount=44 radius=11.4113
+[533] group=31 refinedGroup=14 triangles=64 vertexCount=49 radius=13.6012
+[534] group=32 refinedGroup=0 triangles=64 vertexCount=48 radius=15.5568
+[535] group=32 refinedGroup=0 triangles=64 vertexCount=51 radius=18.4404
+[536] group=32 refinedGroup=0 triangles=64 vertexCount=47 radius=15.6201
+[537] group=32 refinedGroup=1 triangles=64 vertexCount=49 radius=12.9720
+[538] group=32 refinedGroup=1 triangles=38 vertexCount=31 radius=8.5445
+[539] group=32 refinedGroup=2 triangles=64 vertexCount=47 radius=15.0006
+[540] group=32 refinedGroup=2 triangles=64 vertexCount=46 radius=14.7057
+[541] group=32 refinedGroup=2 triangles=64 vertexCount=45 radius=13.9019
+[542] group=32 refinedGroup=2 triangles=64 vertexCount=45 radius=13.6480
+[543] group=32 refinedGroup=2 triangles=64 vertexCount=45 radius=14.5766
+[544] group=32 refinedGroup=2 triangles=64 vertexCount=48 radius=13.9275
+[545] group=32 refinedGroup=2 triangles=64 vertexCount=47 radius=17.0071
+[546] group=32 refinedGroup=2 triangles=64 vertexCount=52 radius=33.3018
+[547] group=32 refinedGroup=3 triangles=64 vertexCount=46 radius=12.9023
+[548] group=32 refinedGroup=3 triangles=64 vertexCount=49 radius=11.9281
+[549] group=32 refinedGroup=3 triangles=64 vertexCount=46 radius=13.3136
+[550] group=32 refinedGroup=4 triangles=64 vertexCount=46 radius=12.2062
+[551] group=33 refinedGroup=1 triangles=64 vertexCount=47 radius=14.9998
+[552] group=33 refinedGroup=1 triangles=64 vertexCount=44 radius=11.4001
+[553] group=33 refinedGroup=1 triangles=64 vertexCount=48 radius=14.2321
+[554] group=33 refinedGroup=1 triangles=26 vertexCount=22 radius=9.1783
+[555] group=33 refinedGroup=5 triangles=64 vertexCount=49 radius=15.0079
+[556] group=33 refinedGroup=5 triangles=64 vertexCount=45 radius=11.6071
+[557] group=33 refinedGroup=5 triangles=64 vertexCount=49 radius=13.4172
+[558] group=33 refinedGroup=5 triangles=64 vertexCount=48 radius=12.5299
+[559] group=33 refinedGroup=5 triangles=41 vertexCount=34 radius=14.7053
+[560] group=33 refinedGroup=8 triangles=64 vertexCount=47 radius=15.2641
+[561] group=33 refinedGroup=8 triangles=64 vertexCount=48 radius=13.7929
+[562] group=33 refinedGroup=8 triangles=64 vertexCount=51 radius=16.1008
+[563] group=33 refinedGroup=8 triangles=64 vertexCount=50 radius=15.5316
+[564] group=33 refinedGroup=11 triangles=64 vertexCount=45 radius=14.1430
+[565] group=33 refinedGroup=11 triangles=64 vertexCount=47 radius=14.3003
+[566] group=33 refinedGroup=14 triangles=64 vertexCount=49 radius=13.8937
+[567] group=34 refinedGroup=6 triangles=64 vertexCount=45 radius=14.6034
+[568] group=34 refinedGroup=6 triangles=64 vertexCount=47 radius=16.1004
+[569] group=34 refinedGroup=6 triangles=64 vertexCount=47 radius=14.7647
+[570] group=34 refinedGroup=7 triangles=64 vertexCount=48 radius=13.7920
+[571] group=34 refinedGroup=7 triangles=64 vertexCount=46 radius=13.6007
+[572] group=34 refinedGroup=7 triangles=64 vertexCount=50 radius=16.2790
+[573] group=34 refinedGroup=7 triangles=64 vertexCount=48 radius=12.0204
+[574] group=34 refinedGroup=7 triangles=64 vertexCount=47 radius=15.7018
+[575] group=34 refinedGroup=7 triangles=64 vertexCount=49 radius=16.1259
+[576] group=34 refinedGroup=7 triangles=64 vertexCount=51 radius=14.2135
+[577] group=34 refinedGroup=19 triangles=64 vertexCount=48 radius=13.9023
+[578] group=34 refinedGroup=19 triangles=64 vertexCount=48 radius=11.9261
+[579] group=34 refinedGroup=19 triangles=64 vertexCount=45 radius=12.3815
+[580] group=34 refinedGroup=19 triangles=40 vertexCount=34 radius=12.9999
+[581] group=34 refinedGroup=27 triangles=64 vertexCount=49 radius=13.8926
+[582] group=35 refinedGroup=3 triangles=64 vertexCount=48 radius=14.5003
+[583] group=35 refinedGroup=4 triangles=64 vertexCount=43 radius=11.7155
+[584] group=35 refinedGroup=4 triangles=64 vertexCount=49 radius=13.2853
+[585] group=35 refinedGroup=4 triangles=64 vertexCount=51 radius=21.6389
+[586] group=35 refinedGroup=4 triangles=64 vertexCount=48 radius=13.4547
+[587] group=35 refinedGroup=4 triangles=64 vertexCount=50 radius=17.8049
+[588] group=35 refinedGroup=9 triangles=64 vertexCount=46 radius=14.4215
+[589] group=35 refinedGroup=9 triangles=64 vertexCount=52 radius=17.3340
+[590] group=35 refinedGroup=9 triangles=64 vertexCount=49 radius=16.7023
+[591] group=35 refinedGroup=10 triangles=64 vertexCount=45 radius=12.7777
+[592] group=35 refinedGroup=10 triangles=64 vertexCount=44 radius=12.4189
+[593] group=35 refinedGroup=10 triangles=64 vertexCount=49 radius=14.2126
+[594] group=35 refinedGroup=10 triangles=64 vertexCount=48 radius=12.3499
+[595] group=35 refinedGroup=10 triangles=39 vertexCount=32 radius=13.0378
+[596] group=36 refinedGroup=3 triangles=64 vertexCount=49 radius=15.6201
+[597] group=36 refinedGroup=3 triangles=64 vertexCount=45 radius=13.8291
+[598] group=36 refinedGroup=3 triangles=64 vertexCount=55 radius=19.7225
+[599] group=36 refinedGroup=3 triangles=64 vertexCount=45 radius=11.4020
+[600] group=36 refinedGroup=3 triangles=64 vertexCount=44 radius=11.4689
+[601] group=36 refinedGroup=3 triangles=64 vertexCount=47 radius=14.9159
+[602] group=36 refinedGroup=10 triangles=64 vertexCount=46 radius=15.2641
+[603] group=36 refinedGroup=10 triangles=64 vertexCount=49 radius=14.8486
+[604] group=37 refinedGroup=6 triangles=64 vertexCount=47 radius=14.7057
+[605] group=37 refinedGroup=6 triangles=64 vertexCount=46 radius=11.7681
+[606] group=37 refinedGroup=6 triangles=56 vertexCount=42 radius=12.2055
+[607] group=37 refinedGroup=6 triangles=40 vertexCount=35 radius=13.4164
+[608] group=37 refinedGroup=9 triangles=64 vertexCount=56 radius=60.8998
+[609] group=37 refinedGroup=10 triangles=64 vertexCount=48 radius=15.5312
+[610] group=37 refinedGroup=10 triangles=57 vertexCount=44 radius=14.5355
+[611] group=37 refinedGroup=10 triangles=64 vertexCount=50 radius=13.4161
+[612] group=37 refinedGroup=10 triangles=64 vertexCount=48 radius=16.2628
+[613] group=37 refinedGroup=12 triangles=64 vertexCount=45 radius=12.8075
+[614] group=37 refinedGroup=12 triangles=64 vertexCount=53 radius=14.5346
+[615] group=37 refinedGroup=12 triangles=64 vertexCount=48 radius=13.7291
+[616] group=37 refinedGroup=12 triangles=64 vertexCount=51 radius=18.9729
+[617] group=37 refinedGroup=12 triangles=33 vertexCount=28 radius=8.6001
+[618] group=37 refinedGroup=13 triangles=64 vertexCount=50 radius=14.8667
+[619] group=38 refinedGroup=9 triangles=64 vertexCount=48 radius=15.9451
+[620] group=38 refinedGroup=9 triangles=64 vertexCount=47 radius=14.4216
+[621] group=38 refinedGroup=9 triangles=64 vertexCount=50 radius=17.5005
+[622] group=38 refinedGroup=9 triangles=64 vertexCount=48 radius=15.2078
+[623] group=38 refinedGroup=9 triangles=64 vertexCount=48 radius=14.1421
+[624] group=38 refinedGroup=9 triangles=64 vertexCount=51 radius=16.2251
+[625] group=38 refinedGroup=11 triangles=64 vertexCount=52 radius=15.6932
+[626] group=38 refinedGroup=11 triangles=64 vertexCount=44 radius=13.0004
+[627] group=38 refinedGroup=14 triangles=64 vertexCount=49 radius=15.5325
+[628] group=38 refinedGroup=14 triangles=64 vertexCount=51 radius=13.7563
+[629] group=38 refinedGroup=14 triangles=64 vertexCount=46 radius=11.8855
+[630] group=38 refinedGroup=14 triangles=64 vertexCount=51 radius=32.8817
+[631] group=38 refinedGroup=14 triangles=64 vertexCount=50 radius=15.2074
+[632] group=38 refinedGroup=14 triangles=32 vertexCount=27 radius=9.9996
+[633] group=38 refinedGroup=15 triangles=64 vertexCount=45 radius=11.1808
+[634] group=38 refinedGroup=15 triangles=64 vertexCount=47 radius=13.9009
+[635] group=38 refinedGroup=20 triangles=64 vertexCount=47 radius=14.5003
+[636] group=39 refinedGroup=16 triangles=64 vertexCount=45 radius=13.7300
+[637] group=39 refinedGroup=16 triangles=64 vertexCount=49 radius=16.1246
+[638] group=39 refinedGroup=16 triangles=64 vertexCount=47 radius=13.2166
+[639] group=39 refinedGroup=16 triangles=26 vertexCount=25 radius=12.0423
+[640] group=39 refinedGroup=20 triangles=64 vertexCount=50 radius=13.4167
+[641] group=39 refinedGroup=20 triangles=64 vertexCount=48 radius=13.0384
+[642] group=39 refinedGroup=20 triangles=64 vertexCount=47 radius=13.6565
+[643] group=39 refinedGroup=20 triangles=64 vertexCount=51 radius=15.0422
+[644] group=39 refinedGroup=20 triangles=64 vertexCount=47 radius=13.9287
+[645] group=39 refinedGroup=20 triangles=64 vertexCount=49 radius=14.5347
+[646] group=39 refinedGroup=20 triangles=29 vertexCount=25 radius=8.0625
+[647] group=39 refinedGroup=21 triangles=64 vertexCount=49 radius=14.7641
+[648] group=39 refinedGroup=21 triangles=64 vertexCount=46 radius=12.5299
+[649] group=39 refinedGroup=21 triangles=64 vertexCount=46 radius=13.4622
+[650] group=39 refinedGroup=21 triangles=64 vertexCount=46 radius=13.4547
+[651] group=39 refinedGroup=21 triangles=64 vertexCount=54 radius=20.4273
+[652] group=39 refinedGroup=24 triangles=64 vertexCount=50 radius=14.1421
+[653] group=39 refinedGroup=24 triangles=23 vertexCount=21 radius=7.8268
+[654] group=40 refinedGroup=8 triangles=64 vertexCount=46 radius=14.3002
+[655] group=40 refinedGroup=8 triangles=64 vertexCount=52 radius=18.6680
+[656] group=40 refinedGroup=8 triangles=64 vertexCount=46 radius=14.8659
+[657] group=40 refinedGroup=8 triangles=64 vertexCount=49 radius=14.4222
+[658] group=40 refinedGroup=8 triangles=64 vertexCount=46 radius=14.0358
+[659] group=40 refinedGroup=8 triangles=64 vertexCount=55 radius=15.8108
+[660] group=40 refinedGroup=8 triangles=15 vertexCount=14 radius=6.7271
+[661] group=40 refinedGroup=11 triangles=64 vertexCount=50 radius=13.9020
+[662] group=40 refinedGroup=11 triangles=64 vertexCount=44 radius=11.7166
+[663] group=40 refinedGroup=11 triangles=64 vertexCount=46 radius=15.0005
+[664] group=40 refinedGroup=11 triangles=64 vertexCount=46 radius=13.7923
+[665] group=40 refinedGroup=11 triangles=64 vertexCount=46 radius=14.2975
+[666] group=40 refinedGroup=11 triangles=64 vertexCount=52 radius=20.8381
+[667] group=40 refinedGroup=16 triangles=64 vertexCount=47 radius=12.7771
+[668] group=40 refinedGroup=17 triangles=64 vertexCount=48 radius=14.1421
+[669] group=40 refinedGroup=17 triangles=64 vertexCount=46 radius=11.9239
+[670] group=40 refinedGroup=17 triangles=64 vertexCount=51 radius=13.7933
+[671] group=41 refinedGroup=16 triangles=64 vertexCount=46 radius=12.2090
+[672] group=41 refinedGroup=16 triangles=38 vertexCount=29 radius=10.0003
+[673] group=41 refinedGroup=17 triangles=64 vertexCount=51 radius=18.8222
+[674] group=41 refinedGroup=17 triangles=64 vertexCount=47 radius=11.6728
+[675] group=41 refinedGroup=17 triangles=64 vertexCount=47 radius=14.9998
+[676] group=41 refinedGroup=17 triangles=64 vertexCount=48 radius=12.2993
+[677] group=41 refinedGroup=17 triangles=16 vertexCount=17 radius=9.1916
+[678] group=41 refinedGroup=18 triangles=64 vertexCount=47 radius=14.8491
+[679] group=41 refinedGroup=18 triangles=64 vertexCount=44 radius=11.1005
+[680] group=41 refinedGroup=18 triangles=64 vertexCount=57 radius=18.0277
+[681] group=41 refinedGroup=18 triangles=64 vertexCount=45 radius=13.1243
+[682] group=41 refinedGroup=18 triangles=64 vertexCount=46 radius=14.9154
+[683] group=41 refinedGroup=18 triangles=64 vertexCount=52 radius=15.5245
+[684] group=41 refinedGroup=18 triangles=38 vertexCount=36 radius=26.4005
+[685] group=41 refinedGroup=24 triangles=64 vertexCount=47 radius=15.9142
+[686] group=41 refinedGroup=24 triangles=64 vertexCount=46 radius=11.5109
+[687] group=41 refinedGroup=24 triangles=64 vertexCount=51 radius=15.4359
+[688] group=41 refinedGroup=24 triangles=64 vertexCount=48 radius=14.5355
+[689] group=41 refinedGroup=24 triangles=41 vertexCount=31 radius=10.2594
+[690] group=42 refinedGroup=12 triangles=64 vertexCount=49 radius=13.9291
+[691] group=42 refinedGroup=12 triangles=64 vertexCount=45 radius=12.7771
+[692] group=42 refinedGroup=12 triangles=64 vertexCount=52 radius=14.7647
+[693] group=42 refinedGroup=12 triangles=43 vertexCount=35 radius=14.2117
+[694] group=42 refinedGroup=13 triangles=47 vertexCount=38 radius=13.6012
+[695] group=42 refinedGroup=19 triangles=64 vertexCount=46 radius=14.1412
+[696] group=42 refinedGroup=19 triangles=64 vertexCount=46 radius=13.5087
+[697] group=42 refinedGroup=19 triangles=64 vertexCount=57 radius=19.4747
+[698] group=42 refinedGroup=19 triangles=24 vertexCount=20 radius=8.7239
+[699] group=42 refinedGroup=19 triangles=64 vertexCount=47 radius=13.4627
+[700] group=42 refinedGroup=19 triangles=64 vertexCount=50 radius=17.7544
+[701] group=42 refinedGroup=22 triangles=64 vertexCount=49 radius=13.2110
+[702] group=42 refinedGroup=22 triangles=64 vertexCount=43 radius=10.7339
+[703] group=42 refinedGroup=22 triangles=64 vertexCount=46 radius=13.6015
+[704] group=42 refinedGroup=22 triangles=27 vertexCount=22 radius=9.2194
+[705] group=42 refinedGroup=22 triangles=64 vertexCount=51 radius=14.7647
+[706] group=42 refinedGroup=22 triangles=37 vertexCount=36 radius=17.6916
+[707] group=42 refinedGroup=23 triangles=64 vertexCount=47 radius=14.0888
+[708] group=43 refinedGroup=15 triangles=64 vertexCount=49 radius=11.7990
+[709] group=43 refinedGroup=15 triangles=64 vertexCount=45 radius=12.2574
+[710] group=43 refinedGroup=15 triangles=64 vertexCount=48 radius=13.9016
+[711] group=43 refinedGroup=15 triangles=64 vertexCount=51 radius=16.0077
+[712] group=43 refinedGroup=15 triangles=64 vertexCount=51 radius=17.0293
+[713] group=43 refinedGroup=15 triangles=36 vertexCount=33 radius=19.4747
+[714] group=43 refinedGroup=20 triangles=35 vertexCount=29 radius=9.5534
+[715] group=43 refinedGroup=22 triangles=64 vertexCount=47 radius=14.6025
+[716] group=43 refinedGroup=23 triangles=64 vertexCount=47 radius=13.5077
+[717] group=43 refinedGroup=23 triangles=64 vertexCount=46 radius=12.3796
+[718] group=43 refinedGroup=23 triangles=64 vertexCount=54 radius=17.6775
+[719] group=43 refinedGroup=23 triangles=64 vertexCount=50 radius=14.8649
+[720] group=43 refinedGroup=26 triangles=64 vertexCount=52 radius=17.3289
+[721] group=43 refinedGroup=27 triangles=64 vertexCount=50 radius=67.7198
+[722] group=43 refinedGroup=27 triangles=64 vertexCount=49 radius=13.7290
+[723] group=44 refinedGroup=21 triangles=64 vertexCount=50 radius=14.8673
+[724] group=44 refinedGroup=21 triangles=64 vertexCount=50 radius=13.2099
+[725] group=44 refinedGroup=21 triangles=64 vertexCount=49 radius=12.5288
+[726] group=44 refinedGroup=21 triangles=64 vertexCount=48 radius=13.8640
+[727] group=44 refinedGroup=21 triangles=32 vertexCount=27 radius=9.0143
+[728] group=44 refinedGroup=25 triangles=64 vertexCount=48 radius=15.6209
+[729] group=44 refinedGroup=25 triangles=64 vertexCount=49 radius=13.6017
+[730] group=44 refinedGroup=25 triangles=64 vertexCount=46 radius=14.2996
+[731] group=44 refinedGroup=25 triangles=64 vertexCount=45 radius=12.0925
+[732] group=44 refinedGroup=25 triangles=64 vertexCount=50 radius=14.7658
+[733] group=44 refinedGroup=25 triangles=64 vertexCount=50 radius=17.8685
+[734] group=44 refinedGroup=25 triangles=64 vertexCount=46 radius=13.8290
+[735] group=44 refinedGroup=25 triangles=64 vertexCount=47 radius=15.2386
+[736] group=44 refinedGroup=29 triangles=64 vertexCount=48 radius=12.5003
+[737] group=44 refinedGroup=29 triangles=64 vertexCount=45 radius=13.8286
+[738] group=44 refinedGroup=29 triangles=64 vertexCount=49 radius=13.4617
+[739] group=44 refinedGroup=29 triangles=64 vertexCount=48 radius=13.7941
+[740] group=44 refinedGroup=29 triangles=54 vertexCount=43 radius=14.1421
+[741] group=45 refinedGroup=13 triangles=64 vertexCount=46 radius=12.2632
+[742] group=45 refinedGroup=13 triangles=64 vertexCount=46 radius=13.7440
+[743] group=45 refinedGroup=13 triangles=64 vertexCount=52 radius=14.3190
+[744] group=45 refinedGroup=13 triangles=64 vertexCount=46 radius=14.2285
+[745] group=45 refinedGroup=13 triangles=64 vertexCount=52 radius=16.7996
+[746] group=45 refinedGroup=15 triangles=64 vertexCount=48 radius=13.4161
+[747] group=45 refinedGroup=15 triangles=40 vertexCount=32 radius=11.0682
+[748] group=45 refinedGroup=22 triangles=64 vertexCount=51 radius=18.0335
+[749] group=45 refinedGroup=26 triangles=64 vertexCount=48 radius=13.8937
+[750] group=45 refinedGroup=26 triangles=64 vertexCount=48 radius=15.5733
+[751] group=45 refinedGroup=26 triangles=64 vertexCount=44 radius=12.8071
+[752] group=45 refinedGroup=26 triangles=64 vertexCount=48 radius=13.4625
+[753] group=45 refinedGroup=26 triangles=64 vertexCount=47 radius=14.2117
+[754] group=45 refinedGroup=26 triangles=64 vertexCount=46 radius=11.4563
+[755] group=45 refinedGroup=26 triangles=64 vertexCount=46 radius=14.9172
+[756] group=45 refinedGroup=27 triangles=64 vertexCount=46 radius=14.8659
+[757] group=46 refinedGroup=26 triangles=64 vertexCount=49 radius=15.6935
+[758] group=46 refinedGroup=27 triangles=64 vertexCount=44 radius=12.0785
+[759] group=46 refinedGroup=27 triangles=64 vertexCount=48 radius=13.8011
+[760] group=46 refinedGroup=27 triangles=56 vertexCount=44 radius=13.4547
+[761] group=46 refinedGroup=27 triangles=64 vertexCount=47 radius=15.2390
+[762] group=46 refinedGroup=27 triangles=64 vertexCount=51 radius=18.0277
+[763] group=46 refinedGroup=27 triangles=36 vertexCount=30 radius=8.5013
+[764] group=46 refinedGroup=28 triangles=64 vertexCount=50 radius=15.0006
+[765] group=46 refinedGroup=28 triangles=64 vertexCount=51 radius=13.7563
+[766] group=46 refinedGroup=28 triangles=64 vertexCount=47 radius=15.2060
+[767] group=46 refinedGroup=29 triangles=64 vertexCount=49 radius=18.3103
+[768] group=46 refinedGroup=29 triangles=64 vertexCount=44 radius=11.3370
+[769] group=46 refinedGroup=29 triangles=64 vertexCount=49 radius=15.5322
+[770] group=46 refinedGroup=29 triangles=42 vertexCount=34 radius=9.8247
+[771] group=46 refinedGroup=30 triangles=64 vertexCount=48 radius=14.1421
+[772] group=46 refinedGroup=30 triangles=64 vertexCount=52 radius=18.6005
+[773] group=47 refinedGroup=25 triangles=64 vertexCount=48 radius=13.9019
+[774] group=47 refinedGroup=28 triangles=64 vertexCount=44 radius=12.0832
+[775] group=47 refinedGroup=28 triangles=64 vertexCount=47 radius=14.5354
+[776] group=47 refinedGroup=28 triangles=64 vertexCount=47 radius=13.4625
+[777] group=47 refinedGroup=28 triangles=64 vertexCount=55 radius=17.4639
+[778] group=47 refinedGroup=30 triangles=64 vertexCount=48 radius=14.1607
+[779] group=47 refinedGroup=30 triangles=64 vertexCount=45 radius=11.7156
+[780] group=47 refinedGroup=30 triangles=64 vertexCount=50 radius=12.4182
+[781] group=47 refinedGroup=30 triangles=64 vertexCount=49 radius=14.9174
+[782] group=47 refinedGroup=30 triangles=64 vertexCount=46 radius=13.1242
+[783] group=47 refinedGroup=30 triangles=64 vertexCount=49 radius=16.3785
+[784] group=47 refinedGroup=30 triangles=64 vertexCount=47 radius=15.1155
+[785] group=47 refinedGroup=30 triangles=54 vertexCount=40 radius=11.1031
+[786] group=48 refinedGroup=31 triangles=64 vertexCount=49 radius=20.9601
+[787] group=48 refinedGroup=31 triangles=64 vertexCount=53 radius=20.6161
+[788] group=48 refinedGroup=31 triangles=64 vertexCount=47 radius=21.5695
+[789] group=48 refinedGroup=31 triangles=32 vertexCount=28 radius=14.6986
+[790] group=48 refinedGroup=31 triangles=64 vertexCount=49 radius=20.2625
+[791] group=48 refinedGroup=31 triangles=64 vertexCount=47 radius=17.2694
+[792] group=48 refinedGroup=31 triangles=64 vertexCount=51 radius=22.5524
+[793] group=48 refinedGroup=32 triangles=64 vertexCount=51 radius=21.1665
+[794] group=48 refinedGroup=32 triangles=64 vertexCount=48 radius=20.9726
+[795] group=48 refinedGroup=32 triangles=64 vertexCount=50 radius=19.4455
+[796] group=48 refinedGroup=32 triangles=64 vertexCount=46 radius=20.2054
+[797] group=48 refinedGroup=32 triangles=64 vertexCount=49 radius=19.7517
+[798] group=48 refinedGroup=32 triangles=44 vertexCount=36 radius=15.8109
+[799] group=48 refinedGroup=33 triangles=64 vertexCount=47 radius=19.4951
+[800] group=48 refinedGroup=33 triangles=64 vertexCount=45 radius=17.8447
+[801] group=48 refinedGroup=33 triangles=64 vertexCount=52 radius=23.9200
+[802] group=49 refinedGroup=31 triangles=64 vertexCount=44 radius=17.6619
+[803] group=49 refinedGroup=31 triangles=64 vertexCount=52 radius=24.4196
+[804] group=49 refinedGroup=31 triangles=11 vertexCount=12 radius=8.9315
+[805] group=49 refinedGroup=35 triangles=64 vertexCount=45 radius=18.3295
+[806] group=49 refinedGroup=35 triangles=64 vertexCount=52 radius=21.6177
+[807] group=49 refinedGroup=35 triangles=64 vertexCount=46 radius=17.6762
+[808] group=49 refinedGroup=35 triangles=64 vertexCount=54 radius=22.2774
+[809] group=49 refinedGroup=35 triangles=51 vertexCount=37 radius=16.8323
+[810] group=49 refinedGroup=37 triangles=64 vertexCount=47 radius=19.4486
+[811] group=49 refinedGroup=37 triangles=64 vertexCount=51 radius=20.6523
+[812] group=49 refinedGroup=38 triangles=64 vertexCount=48 radius=20.9644
+[813] group=49 refinedGroup=38 triangles=64 vertexCount=48 radius=19.5979
+[814] group=49 refinedGroup=42 triangles=64 vertexCount=45 radius=18.9637
+[815] group=49 refinedGroup=45 triangles=64 vertexCount=47 radius=17.4904
+[816] group=49 refinedGroup=45 triangles=64 vertexCount=52 radius=20.7114
+[817] group=50 refinedGroup=34 triangles=64 vertexCount=50 radius=20.1129
+[818] group=50 refinedGroup=34 triangles=64 vertexCount=51 radius=22.3542
+[819] group=50 refinedGroup=34 triangles=64 vertexCount=47 radius=19.5262
+[820] group=50 refinedGroup=34 triangles=64 vertexCount=48 radius=20.8428
+[821] group=50 refinedGroup=34 triangles=64 vertexCount=53 radius=31.5758
+[822] group=50 refinedGroup=34 triangles=64 vertexCount=51 radius=23.1105
+[823] group=50 refinedGroup=34 triangles=64 vertexCount=46 radius=17.1337
+[824] group=50 refinedGroup=34 triangles=20 vertexCount=19 radius=9.9813
+[825] group=50 refinedGroup=37 triangles=64 vertexCount=50 radius=21.4620
+[826] group=50 refinedGroup=37 triangles=64 vertexCount=44 radius=19.3319
+[827] group=50 refinedGroup=37 triangles=27 vertexCount=28 radius=10.2805
+[828] group=50 refinedGroup=42 triangles=64 vertexCount=49 radius=19.4605
+[829] group=50 refinedGroup=42 triangles=64 vertexCount=49 radius=22.1421
+[830] group=50 refinedGroup=42 triangles=64 vertexCount=43 radius=16.4421
+[831] group=50 refinedGroup=42 triangles=64 vertexCount=52 radius=23.5065
+[832] group=50 refinedGroup=42 triangles=64 vertexCount=44 radius=16.7702
+[833] group=50 refinedGroup=42 triangles=64 vertexCount=54 radius=24.0239
+[834] group=50 refinedGroup=42 triangles=56 vertexCount=44 radius=16.6484
+[835] group=50 refinedGroup=43 triangles=64 vertexCount=51 radius=61.8156
+[836] group=51 refinedGroup=32 triangles=64 vertexCount=49 radius=21.0465
+[837] group=51 refinedGroup=32 triangles=56 vertexCount=45 radius=24.9673
+[838] group=51 refinedGroup=32 triangles=46 vertexCount=37 radius=14.9586
+[839] group=51 refinedGroup=33 triangles=64 vertexCount=49 radius=19.7018
+[840] group=51 refinedGroup=33 triangles=64 vertexCount=46 radius=19.0894
+[841] group=51 refinedGroup=33 triangles=64 vertexCount=48 radius=16.9486
+[842] group=51 refinedGroup=33 triangles=64 vertexCount=45 radius=16.7545
+[843] group=51 refinedGroup=33 triangles=33 vertexCount=33 radius=26.1629
+[844] group=51 refinedGroup=35 triangles=64 vertexCount=48 radius=18.5266
+[845] group=51 refinedGroup=35 triangles=64 vertexCount=51 radius=16.9992
+[846] group=51 refinedGroup=36 triangles=64 vertexCount=51 radius=18.4785
+[847] group=51 refinedGroup=36 triangles=64 vertexCount=49 radius=18.6960
+[848] group=51 refinedGroup=36 triangles=64 vertexCount=48 radius=17.9697
+[849] group=51 refinedGroup=36 triangles=64 vertexCount=53 radius=23.2549
+[850] group=51 refinedGroup=37 triangles=64 vertexCount=48 radius=19.2944
+[851] group=51 refinedGroup=37 triangles=64 vertexCount=48 radius=21.6628
+[852] group=51 refinedGroup=38 triangles=64 vertexCount=50 radius=21.6336
+[853] group=51 refinedGroup=40 triangles=64 vertexCount=49 radius=18.2003
+[854] group=52 refinedGroup=37 triangles=33 vertexCount=33 radius=58.5152
+[855] group=52 refinedGroup=38 triangles=64 vertexCount=48 radius=17.9338
+[856] group=52 refinedGroup=38 triangles=64 vertexCount=50 radius=20.5080
+[857] group=52 refinedGroup=39 triangles=64 vertexCount=49 radius=20.2484
+[858] group=52 refinedGroup=40 triangles=64 vertexCount=45 radius=18.2134
+[859] group=52 refinedGroup=40 triangles=64 vertexCount=47 radius=19.4821
+[860] group=52 refinedGroup=40 triangles=64 vertexCount=45 radius=19.2909
+[861] group=52 refinedGroup=40 triangles=64 vertexCount=44 radius=15.6952
+[862] group=52 refinedGroup=40 triangles=64 vertexCount=51 radius=23.8518
+[863] group=52 refinedGroup=40 triangles=64 vertexCount=56 radius=29.2679
+[864] group=52 refinedGroup=40 triangles=29 vertexCount=27 radius=14.9174
+[865] group=52 refinedGroup=40 triangles=42 vertexCount=35 radius=20.3416
+[866] group=52 refinedGroup=41 triangles=64 vertexCount=47 radius=18.1714
+[867] group=52 refinedGroup=41 triangles=64 vertexCount=50 radius=21.1036
+[868] group=52 refinedGroup=41 triangles=64 vertexCount=48 radius=18.2599
+[869] group=52 refinedGroup=41 triangles=64 vertexCount=46 radius=21.1643
+[870] group=52 refinedGroup=41 triangles=64 vertexCount=46 radius=18.0354
+[871] group=52 refinedGroup=41 triangles=64 vertexCount=46 radius=17.7535
+[872] group=53 refinedGroup=38 triangles=64 vertexCount=51 radius=23.7633
+[873] group=53 refinedGroup=38 triangles=64 vertexCount=46 radius=17.7047
+[874] group=53 refinedGroup=38 triangles=64 vertexCount=55 radius=26.6756
+[875] group=53 refinedGroup=38 triangles=16 vertexCount=14 radius=8.8443
+[876] group=53 refinedGroup=39 triangles=64 vertexCount=44 radius=17.5752
+[877] group=53 refinedGroup=39 triangles=64 vertexCount=53 radius=23.2450
+[878] group=53 refinedGroup=39 triangles=64 vertexCount=52 radius=26.1117
+[879] group=53 refinedGroup=43 triangles=64 vertexCount=48 radius=17.2679
+[880] group=53 refinedGroup=43 triangles=64 vertexCount=50 radius=20.3603
+[881] group=53 refinedGroup=43 triangles=64 vertexCount=57 radius=28.1484
+[882] group=53 refinedGroup=43 triangles=29 vertexCount=25 radius=12.1031
+[883] group=53 refinedGroup=44 triangles=64 vertexCount=51 radius=19.4547
+[884] group=53 refinedGroup=44 triangles=64 vertexCount=50 radius=21.1654
+[885] group=53 refinedGroup=44 triangles=64 vertexCount=45 radius=18.8109
+[886] group=53 refinedGroup=45 triangles=64 vertexCount=48 radius=17.8212
+[887] group=53 refinedGroup=45 triangles=64 vertexCount=46 radius=19.4068
+[888] group=53 refinedGroup=45 triangles=64 vertexCount=51 radius=22.7224
+[889] group=53 refinedGroup=46 triangles=64 vertexCount=45 radius=16.2587
+[890] group=53 refinedGroup=46 triangles=64 vertexCount=51 radius=21.4042
+[891] group=54 refinedGroup=39 triangles=64 vertexCount=55 radius=23.6474
+[892] group=54 refinedGroup=39 triangles=64 vertexCount=46 radius=17.1493
+[893] group=54 refinedGroup=39 triangles=64 vertexCount=47 radius=19.1354
+[894] group=54 refinedGroup=39 triangles=64 vertexCount=53 radius=20.1485
+[895] group=54 refinedGroup=39 triangles=6 vertexCount=8 radius=4.0314
+[896] group=54 refinedGroup=41 triangles=64 vertexCount=51 radius=19.5262
+[897] group=54 refinedGroup=41 triangles=64 vertexCount=50 radius=20.6266
+[898] group=54 refinedGroup=41 triangles=33 vertexCount=27 radius=13.6415
+[899] group=54 refinedGroup=43 triangles=64 vertexCount=53 radius=20.9155
+[900] group=54 refinedGroup=43 triangles=64 vertexCount=53 radius=21.2419
+[901] group=54 refinedGroup=43 triangles=38 vertexCount=33 radius=15.2030
+[902] group=54 refinedGroup=44 triangles=42 vertexCount=42 radius=44.1464
+[903] group=54 refinedGroup=45 triangles=64 vertexCount=46 radius=20.1417
+[904] group=54 refinedGroup=45 triangles=64 vertexCount=47 radius=16.6752
+[905] group=54 refinedGroup=45 triangles=52 vertexCount=45 radius=27.8291
+[906] group=54 refinedGroup=46 triangles=64 vertexCount=44 radius=16.7889
+[907] group=54 refinedGroup=46 triangles=64 vertexCount=50 radius=22.5724
+[908] group=54 refinedGroup=46 triangles=64 vertexCount=47 radius=20.9027
+[909] group=54 refinedGroup=46 triangles=64 vertexCount=57 radius=29.6211
+[910] group=54 refinedGroup=46 triangles=8 vertexCount=10 radius=7.1786
+[911] group=54 refinedGroup=47 triangles=64 vertexCount=49 radius=19.5145
+[912] group=55 refinedGroup=44 triangles=64 vertexCount=47 radius=20.1602
+[913] group=55 refinedGroup=44 triangles=64 vertexCount=56 radius=21.7093
+[914] group=55 refinedGroup=44 triangles=64 vertexCount=45 radius=19.2939
+[915] group=55 refinedGroup=44 triangles=64 vertexCount=53 radius=24.1658
+[916] group=55 refinedGroup=44 triangles=64 vertexCount=46 radius=18.4404
+[917] group=55 refinedGroup=46 triangles=64 vertexCount=53 radius=26.0759
+[918] group=55 refinedGroup=46 triangles=26 vertexCount=25 radius=12.9027
+[919] group=55 refinedGroup=47 triangles=64 vertexCount=50 radius=19.2163
+[920] group=55 refinedGroup=47 triangles=64 vertexCount=45 radius=18.0595
+[921] group=55 refinedGroup=47 triangles=64 vertexCount=51 radius=19.0535
+[922] group=55 refinedGroup=47 triangles=56 vertexCount=46 radius=17.3106
+[923] group=55 refinedGroup=47 triangles=64 vertexCount=50 radius=16.9322
+[924] group=55 refinedGroup=47 triangles=34 vertexCount=27 radius=12.7474
+[925] group=56 refinedGroup=48 triangles=64 vertexCount=55 radius=24.2079
+[926] group=56 refinedGroup=48 triangles=64 vertexCount=48 radius=24.3368
+[927] group=56 refinedGroup=48 triangles=64 vertexCount=52 radius=28.8323
+[928] group=56 refinedGroup=48 triangles=64 vertexCount=47 radius=26.6155
+[929] group=56 refinedGroup=48 triangles=64 vertexCount=47 radius=31.5074
+[930] group=56 refinedGroup=48 triangles=64 vertexCount=49 radius=27.4032
+[931] group=56 refinedGroup=48 triangles=33 vertexCount=30 radius=19.5390
+[932] group=56 refinedGroup=49 triangles=64 vertexCount=48 radius=26.4184
+[933] group=56 refinedGroup=49 triangles=64 vertexCount=55 radius=37.2138
+[934] group=56 refinedGroup=49 triangles=64 vertexCount=49 radius=25.2481
+[935] group=56 refinedGroup=51 triangles=64 vertexCount=50 radius=27.1244
+[936] group=56 refinedGroup=51 triangles=64 vertexCount=47 radius=28.2126
+[937] group=56 refinedGroup=51 triangles=64 vertexCount=61 radius=84.6187
+[938] group=56 refinedGroup=52 triangles=59 vertexCount=47 radius=28.5309
+[939] group=56 refinedGroup=53 triangles=64 vertexCount=45 radius=23.4826
+[940] group=56 refinedGroup=53 triangles=64 vertexCount=46 radius=21.3253
+[941] group=57 refinedGroup=49 triangles=64 vertexCount=47 radius=27.1794
+[942] group=57 refinedGroup=49 triangles=64 vertexCount=50 radius=27.2262
+[943] group=57 refinedGroup=49 triangles=64 vertexCount=49 radius=29.4163
+[944] group=57 refinedGroup=49 triangles=62 vertexCount=51 radius=28.7852
+[945] group=57 refinedGroup=50 triangles=64 vertexCount=49 radius=26.0155
+[946] group=57 refinedGroup=50 triangles=64 vertexCount=49 radius=31.9703
+[947] group=57 refinedGroup=50 triangles=64 vertexCount=46 radius=26.0193
+[948] group=57 refinedGroup=50 triangles=64 vertexCount=52 radius=28.7122
+[949] group=57 refinedGroup=50 triangles=64 vertexCount=49 radius=24.5175
+[950] group=57 refinedGroup=50 triangles=64 vertexCount=54 radius=35.8571
+[951] group=57 refinedGroup=50 triangles=64 vertexCount=52 radius=34.5345
+[952] group=57 refinedGroup=50 triangles=64 vertexCount=52 radius=28.9379
+[953] group=57 refinedGroup=50 triangles=51 vertexCount=47 radius=37.5940
+[954] group=57 refinedGroup=51 triangles=64 vertexCount=47 radius=25.7467
+[955] group=57 refinedGroup=51 triangles=64 vertexCount=47 radius=27.0218
+[956] group=57 refinedGroup=51 triangles=64 vertexCount=55 radius=31.5226
+[957] group=57 refinedGroup=52 triangles=25 vertexCount=28 radius=122.0169
+[958] group=57 refinedGroup=54 triangles=64 vertexCount=49 radius=27.6800
+[959] group=57 refinedGroup=54 triangles=64 vertexCount=55 radius=37.9183
+[960] group=57 refinedGroup=54 triangles=16 vertexCount=16 radius=12.9802
+[961] group=58 refinedGroup=48 triangles=64 vertexCount=52 radius=27.7473
+[962] group=58 refinedGroup=48 triangles=5 vertexCount=7 radius=5.7591
+[963] group=58 refinedGroup=51 triangles=64 vertexCount=53 radius=34.5284
+[964] group=58 refinedGroup=51 triangles=64 vertexCount=49 radius=32.8179
+[965] group=58 refinedGroup=51 triangles=35 vertexCount=33 radius=45.6505
+[966] group=58 refinedGroup=52 triangles=64 vertexCount=47 radius=28.4910
+[967] group=58 refinedGroup=52 triangles=64 vertexCount=50 radius=27.1555
+[968] group=58 refinedGroup=52 triangles=64 vertexCount=52 radius=29.4086
+[969] group=58 refinedGroup=52 triangles=64 vertexCount=49 radius=27.5058
+[970] group=58 refinedGroup=52 triangles=64 vertexCount=45 radius=26.5941
+[971] group=58 refinedGroup=52 triangles=64 vertexCount=48 radius=30.7314
+[972] group=58 refinedGroup=52 triangles=64 vertexCount=56 radius=34.3628
+[973] group=58 refinedGroup=54 triangles=64 vertexCount=51 radius=35.2237
+[974] group=59 refinedGroup=53 triangles=64 vertexCount=50 radius=32.9430
+[975] group=59 refinedGroup=53 triangles=64 vertexCount=45 radius=31.2227
+[976] group=59 refinedGroup=53 triangles=64 vertexCount=47 radius=23.8279
+[977] group=59 refinedGroup=53 triangles=64 vertexCount=46 radius=25.1375
+[978] group=59 refinedGroup=53 triangles=64 vertexCount=52 radius=38.9199
+[979] group=59 refinedGroup=53 triangles=64 vertexCount=46 radius=26.5198
+[980] group=59 refinedGroup=53 triangles=53 vertexCount=42 radius=27.5855
+[981] group=59 refinedGroup=54 triangles=64 vertexCount=51 radius=35.7057
+[982] group=59 refinedGroup=54 triangles=64 vertexCount=54 radius=30.2182
+[983] group=59 refinedGroup=54 triangles=41 vertexCount=41 radius=46.8235
+[984] group=59 refinedGroup=54 triangles=64 vertexCount=52 radius=23.9511
+[985] group=59 refinedGroup=54 triangles=64 vertexCount=49 radius=26.0911
+[986] group=59 refinedGroup=54 triangles=64 vertexCount=47 radius=27.1344
+[987] group=59 refinedGroup=55 triangles=64 vertexCount=51 radius=35.3328
+[988] group=59 refinedGroup=55 triangles=64 vertexCount=50 radius=29.7585
+[989] group=59 refinedGroup=55 triangles=64 vertexCount=50 radius=26.2773
+[990] group=59 refinedGroup=55 triangles=64 vertexCount=57 radius=33.7781
+[991] group=59 refinedGroup=55 triangles=64 vertexCount=52 radius=29.1217
+[992] group=59 refinedGroup=55 triangles=58 vertexCount=46 radius=21.4120
+[993] group=60 refinedGroup=56 triangles=64 vertexCount=59 radius=31.8902
+[994] group=60 refinedGroup=56 triangles=64 vertexCount=48 radius=41.5858
+[995] group=60 refinedGroup=56 triangles=64 vertexCount=55 radius=44.1048
+[996] group=60 refinedGroup=56 triangles=64 vertexCount=49 radius=49.0041
+[997] group=60 refinedGroup=56 triangles=64 vertexCount=50 radius=45.4937
+[998] group=60 refinedGroup=56 triangles=64 vertexCount=52 radius=43.9109
+[999] group=60 refinedGroup=56 triangles=46 vertexCount=42 radius=51.8606
+[1000] group=60 refinedGroup=57 triangles=64 vertexCount=50 radius=39.9125
+[1001] group=60 refinedGroup=57 triangles=64 vertexCount=55 radius=38.9907
+[1002] group=60 refinedGroup=57 triangles=13 vertexCount=15 radius=10.0047
+[1003] group=60 refinedGroup=58 triangles=64 vertexCount=61 radius=43.3154
+[1004] group=60 refinedGroup=58 triangles=64 vertexCount=54 radius=37.8296
+[1005] group=60 refinedGroup=58 triangles=64 vertexCount=50 radius=39.7184
+[1006] group=60 refinedGroup=58 triangles=64 vertexCount=51 radius=43.6054
+[1007] group=60 refinedGroup=58 triangles=64 vertexCount=52 radius=39.8226
+[1008] group=60 refinedGroup=58 triangles=52 vertexCount=48 radius=33.6758
+[1009] group=60 refinedGroup=59 triangles=64 vertexCount=49 radius=38.9110
+[1010] group=60 refinedGroup=59 triangles=64 vertexCount=44 radius=44.0088
+[1011] group=60 refinedGroup=59 triangles=64 vertexCount=53 radius=33.1247
+[1012] group=60 refinedGroup=59 triangles=64 vertexCount=61 radius=66.1901
+[1013] group=61 refinedGroup=56 triangles=64 vertexCount=49 radius=35.2232
+[1014] group=61 refinedGroup=57 triangles=64 vertexCount=47 radius=42.0689
+[1015] group=61 refinedGroup=57 triangles=64 vertexCount=52 radius=47.3074
+[1016] group=61 refinedGroup=57 triangles=64 vertexCount=56 radius=36.6787
+[1017] group=61 refinedGroup=57 triangles=64 vertexCount=49 radius=44.8609
+[1018] group=61 refinedGroup=57 triangles=64 vertexCount=48 radius=39.2957
+[1019] group=61 refinedGroup=57 triangles=64 vertexCount=55 radius=36.8144
+[1020] group=61 refinedGroup=57 triangles=63 vertexCount=51 radius=39.0921
+[1021] group=61 refinedGroup=59 triangles=64 vertexCount=47 radius=38.1151
+[1022] group=61 refinedGroup=59 triangles=64 vertexCount=56 radius=55.9823
+[1023] group=61 refinedGroup=59 triangles=64 vertexCount=51 radius=34.0075
+[1024] group=61 refinedGroup=59 triangles=64 vertexCount=58 radius=41.3664
+[1025] group=61 refinedGroup=59 triangles=64 vertexCount=50 radius=45.2540
+[1026] group=61 refinedGroup=59 triangles=12 vertexCount=13 radius=13.1904
+[1027] group=62 refinedGroup=60 triangles=64 vertexCount=62 radius=38.9233
+[1028] group=62 refinedGroup=60 triangles=64 vertexCount=55 radius=65.7815
+[1029] group=62 refinedGroup=60 triangles=64 vertexCount=59 radius=54.6203
+[1030] group=62 refinedGroup=60 triangles=64 vertexCount=48 radius=64.9427
+[1031] group=62 refinedGroup=60 triangles=64 vertexCount=52 radius=65.6365
+[1032] group=62 refinedGroup=60 triangles=64 vertexCount=61 radius=61.7629
+[1033] group=62 refinedGroup=60 triangles=49 vertexCount=47 radius=49.8115
+[1034] group=62 refinedGroup=60 triangles=46 vertexCount=46 radius=48.7787
+[1035] group=62 refinedGroup=60 triangles=64 vertexCount=57 radius=58.6636
+[1036] group=62 refinedGroup=60 triangles=34 vertexCount=35 radius=32.3234
+[1037] group=62 refinedGroup=60 triangles=22 vertexCount=25 radius=64.4145
+[1038] group=62 refinedGroup=61 triangles=64 vertexCount=53 radius=73.6983
+[1039] group=62 refinedGroup=61 triangles=64 vertexCount=61 radius=38.9638
+[1040] group=62 refinedGroup=61 triangles=64 vertexCount=59 radius=57.4974
+[1041] group=62 refinedGroup=61 triangles=64 vertexCount=54 radius=69.2736
+[1042] group=62 refinedGroup=61 triangles=64 vertexCount=58 radius=61.4299
+[1043] group=62 refinedGroup=61 triangles=46 vertexCount=40 radius=64.7313
+[1044] group=62 refinedGroup=61 triangles=55 vertexCount=50 radius=39.8770
+[1045] group=63 refinedGroup=62 triangles=62 vertexCount=64 radius=90.9527
+[1046] group=63 refinedGroup=62 triangles=62 vertexCount=64 radius=89.6616
+[1047] group=63 refinedGroup=62 triangles=62 vertexCount=64 radius=89.0002
+[1048] group=63 refinedGroup=62 triangles=61 vertexCount=64 radius=174.6914
+[1049] group=63 refinedGroup=62 triangles=62 vertexCount=64 radius=91.1603
+[1050] group=63 refinedGroup=62 triangles=61 vertexCount=64 radius=143.5582
+[1051] group=63 refinedGroup=62 triangles=62 vertexCount=64 radius=89.8612
+[1052] group=63 refinedGroup=62 triangles=62 vertexCount=64 radius=88.5541
+[1053] group=63 refinedGroup=62 triangles=18 vertexCount=20 radius=90.0713
+[1054] group=64 refinedGroup=63 triangles=512 vertexCount=513 radius=181.0193
+
+--- Per-depth totals ---
+depth=0: clusters=516 totalTriangles=32768
+depth=1: clusters=270 totalTriangles=16382
+depth=2: clusters=139 totalTriangles=8180
+depth=3: clusters=68 totalTriangles=4086
+depth=4: clusters=34 totalTriangles=2042
+depth=5: clusters=18 totalTriangles=1020
+depth=6: clusters=9 totalTriangles=512
+depth=7: clusters=1 totalTriangles=512

@@ -1,0 +1,50 @@
+#version 450
+
+// Adds RT-deferred particle overlay onto hybrid HDR, depth-tested against RT+raster scene.
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 0) uniform sampler2D particleOverlay;
+layout(binding = 1) uniform sampler2D particleOverlayLinearDepth;
+layout(binding = 2) uniform sampler2D rasterLinearDepth;
+layout(binding = 3) uniform sampler2D rayColor; // Alpha contains ray distance
+layout(binding = 4, rgba16f) uniform image2D hybridHdr;
+
+const float kDepthClear = 9999.0;
+
+float resolveSceneLinearDepth(float rDepth, float rayDepth)
+{
+    // Match hybrid_compose: never treat raster sky as replaced by a miss/bogus ray depth.
+    if (rDepth >= kDepthClear)
+        return rDepth;
+    if (rayDepth > 0.0 && rayDepth < kDepthClear && !isnan(rayDepth) && !isinf(rayDepth)
+        && rayDepth < rDepth + max(0.25, rDepth * 0.005))
+        return rayDepth;
+    return rDepth;
+}
+
+void main()
+{
+    ivec2 coords = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(hybridHdr);
+    if (coords.x >= size.x || coords.y >= size.y)
+        return;
+
+    vec4 scene = imageLoad(hybridHdr, coords);
+    vec4 fx = texelFetch(particleOverlay, coords, 0);
+    float particleDepth = texelFetch(particleOverlayLinearDepth, coords, 0).r;
+
+    if (particleDepth >= kDepthClear || dot(fx.rgb, fx.rgb) <= 1e-8)
+        return;
+
+    float rDepth = texelFetch(rasterLinearDepth, coords, 0).r;
+    float rayDepth = texelFetch(rayColor, coords, 0).a;
+    float sceneDepth = resolveSceneLinearDepth(rDepth, rayDepth);
+
+    // Particle is visible when closer than the scene, with slack so ground spray
+    // sitting a few centimetres off a floor is not rejected as coplanar.
+    if (sceneDepth < kDepthClear && particleDepth >= sceneDepth + 0.40)
+        return;
+
+    scene.rgb += fx.rgb;
+    imageStore(hybridHdr, coords, vec4(scene.rgb, 1.0));
+}

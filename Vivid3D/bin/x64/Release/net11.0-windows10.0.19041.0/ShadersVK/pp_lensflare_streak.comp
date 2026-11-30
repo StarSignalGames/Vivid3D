@@ -1,0 +1,69 @@
+#version 450
+
+// Oriented anamorphic streaks with radial chromatic aberration (HDRP streaks).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSrc;
+layout(set = 0, binding = 1, rgba16f) uniform image2D uDst; // RMW when additive
+
+layout(push_constant) uniform Push {
+    ivec2 uDstSize;
+    int uSamples;
+    int uAdditive;
+    float uSpacing;
+    float uOrientationRad;
+    float uChromaticAberration;
+    float uStreakThreshold; // local contrast gate 0-1
+    float uColorR;
+    float uColorG;
+    float uColorB;
+    float uIntensity;
+} push;
+
+void main()
+{
+    ivec2 dstPx = ivec2(gl_GlobalInvocationID.xy);
+    if (dstPx.x >= push.uDstSize.x || dstPx.y >= push.uDstSize.y)
+        return;
+
+    vec2 uv = (vec2(dstPx) + 0.5) / vec2(push.uDstSize);
+    int samples = clamp(push.uSamples, 1, 64);
+    vec2 dir = vec2(cos(push.uOrientationRad), sin(push.uOrientationRad));
+    vec2 perp = vec2(-dir.y, dir.x);
+
+    // Localize streaks to bright cores (HDRP streak threshold).
+    float core = max(texture(uSrc, uv).r, max(texture(uSrc, uv).g, texture(uSrc, uv).b));
+    float gate = smoothstep(push.uStreakThreshold, push.uStreakThreshold + 0.15, core);
+
+    vec3 result = vec3(0.0);
+    for (int i = -samples; i <= samples; i++)
+    {
+        float fi = float(i);
+        float weight = 1.0 - abs(fi) / float(samples);
+        weight = pow(weight, 2.2);
+
+        vec2 offset = dir * (fi * push.uSpacing);
+        vec2 suv = uv + offset;
+        if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0)
+            continue;
+
+        float amount = push.uChromaticAberration * abs(fi) / float(samples);
+        float r = texture(uSrc, suv + perp * amount).r;
+        float g = texture(uSrc, suv).g;
+        float b = texture(uSrc, suv - perp * amount).b;
+        result += vec3(r, g, b) * weight;
+    }
+
+    result *= vec3(push.uColorR, push.uColorG, push.uColorB) * push.uIntensity * gate;
+
+    if (push.uAdditive != 0)
+    {
+        vec3 existing = imageLoad(uDst, dstPx).rgb;
+        imageStore(uDst, dstPx, vec4(existing + result, 1.0));
+    }
+    else
+    {
+        imageStore(uDst, dstPx, vec4(result, 1.0));
+    }
+}

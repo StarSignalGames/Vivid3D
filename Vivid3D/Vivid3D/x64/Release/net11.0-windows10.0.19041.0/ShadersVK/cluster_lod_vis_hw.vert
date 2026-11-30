@@ -1,0 +1,57 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+// Indexed draw of a Flux cut. gl_VertexIndex is the mesh vertex, so the vertex
+// cache still works. The mesh shader remains the path for a large instance grid.
+
+layout(buffer_reference, scalar) readonly buffer VertexBuffer {
+    vec3 pos;
+    uint packedNormal;
+    vec2 uv;
+    uint packedTangent;
+    uint packedColor;
+    ivec4 boneIndices;
+    vec4 boneWeights;
+};
+
+struct InstanceData {
+    mat4 model;
+    mat4 normalMatrix;
+    mat4 prevModel;
+    uint meshIndex;
+    uint materialIndex;
+    uint64_t vertexAddress;
+    uint64_t prevVertexAddress;
+    uint64_t flags;
+};
+
+layout(std430, set = 2, binding = 0) readonly buffer Instances { InstanceData instances[]; };
+
+layout(push_constant) uniform Constants {
+    mat4 uViewProj;
+    mat4 uView;
+    mat4 uPrevViewProj;
+    vec4 uClipPlane;
+} push;
+
+layout(location = 0) flat out uint vInstanceID;
+layout(location = 1) out vec2 vUV;
+layout(location = 8) out float vPlaneClip;
+
+void main() {
+    uint instIndex = uint(gl_InstanceIndex);
+    InstanceData inst = instances[instIndex];
+    VertexBuffer vbuf = VertexBuffer(inst.vertexAddress);
+    vec3 pos = vbuf[uint(gl_VertexIndex)].pos;
+    vec4 worldPos = inst.model * vec4(pos, 1.0);
+    gl_Position = push.uViewProj * worldPos;
+
+    vInstanceID = instIndex | 0x40000000u;
+    vUV = vbuf[uint(gl_VertexIndex)].uv;
+    vPlaneClip = dot(push.uClipPlane.xyz, push.uClipPlane.xyz) > 1e-8
+        ? dot(worldPos, push.uClipPlane)
+        : 1.0;
+}

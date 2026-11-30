@@ -1,0 +1,72 @@
+#version 430 core
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+struct PointLight {
+    vec4 Position; // View Space! w = range
+    vec4 Color;    // w = intensity
+    int  ShadowMapIdx;
+};
+
+struct Cluster {
+    vec4 Min;
+    vec4 Max;
+};
+
+struct ClusterLightList {
+    uint count;
+    uint offset;
+};
+
+layout(std430, binding = 0) buffer LightBuffer { PointLight lights[]; };
+layout(std430, binding = 1) buffer ClusterAABB { Cluster clusters[]; };
+layout(std430, binding = 2) buffer LightIndexList { uint indices[]; };
+layout(std430, binding = 3) buffer ClusterLightListBuffer { ClusterLightList item[]; };
+layout(std430, binding = 4) buffer GlobalCounter { uint globalIndex; };
+
+uniform int uLightCount;
+uniform ivec3 uGridSize;
+
+bool sphereAABBIntersection(vec3 center, float radius, vec3 minB, vec3 maxB) {
+    float squaredDistance = 0.0;
+    for (int i = 0; i < 3; i++) {
+        float v = center[i];
+        if (v < minB[i]) squaredDistance += pow(minB[i] - v, 2);
+        if (v > maxB[i]) squaredDistance += pow(v - maxB[i], 2);
+    }
+    return squaredDistance <= (radius * radius);
+}
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID.xyz);
+    if (id.x >= uGridSize.x || id.y >= uGridSize.y || id.z >= uGridSize.z) return;
+
+    uint clusterIdx = uint(id.x + id.y * uGridSize.x + id.z * uGridSize.x * uGridSize.y);
+    
+    vec3 clusterMin = clusters[clusterIdx].Min.xyz;
+    vec3 clusterMax = clusters[clusterIdx].Max.xyz;
+
+    // Count phase
+    uint localCount = 0;
+    for (int i = 0; i < uLightCount; i++) {
+        if (sphereAABBIntersection(lights[i].Position.xyz, lights[i].Position.w, clusterMin, clusterMax)) {
+            localCount++;
+        }
+    }
+
+    // Reserve phase
+    uint offset = atomicAdd(globalIndex, localCount);
+    item[clusterIdx].offset = offset;
+    item[clusterIdx].count = 0; // Will be incremented during write phase
+
+    // Write phase
+    uint maxAssignments = uint(uGridSize.x * uGridSize.y * uGridSize.z * 256);
+    for (int i = 0; i < uLightCount; i++) {
+        if (sphereAABBIntersection(lights[i].Position.xyz, lights[i].Position.w, clusterMin, clusterMax)) {
+            uint slot = atomicAdd(item[clusterIdx].count, 1);
+            if (offset + slot < maxAssignments) {
+                indices[offset + slot] = uint(i);
+            }
+        }
+    }
+}

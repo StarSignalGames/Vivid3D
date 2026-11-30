@@ -1,0 +1,298 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// =============================================================================
+// GPU BVH frustum cull. One thread walks every leaf node and appends one list.
+// A wave of seeds plus an atomic compact dropped a different subset each view:
+// which meshes flickered depended on the camera, not on size or distance.
+// Hi-Z is not applied. Frustum, cone, and subpixel tests still run.
+// =============================================================================
+
+#include "bvh_cull_params.glsl"
+
+struct GpuBvhNode {
+    float minX, minY, minZ;
+    uint  left;
+    float maxX, maxY, maxZ;
+    uint  rightOrLeaf;
+};
+
+struct GpuBvhLeaf {
+    uint indexCount;
+    uint firstIndex;
+    int  vertexOffset;
+    uint sourceInstance;
+};
+
+struct GpuBvhNormalCone {
+    float ax, ay, az;
+    float cosAngle;
+};
+
+struct DrawCommand {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int  vertexOffset;
+    uint firstInstance;
+};
+
+struct CulledInstance {
+    mat4 model;
+    uint instanceID;
+    uint materialKey;
+    uint pad1;
+    uint pad2;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer BvhNodes { GpuBvhNode nodes[]; };
+layout(std430, set = 0, binding = 1) readonly buffer BvhLeaves { GpuBvhLeaf leaves[]; };
+layout(std430, set = 0, binding = 2) buffer Commands { DrawCommand cmds[]; };
+layout(std430, set = 0, binding = 3) buffer CullCounter { uint drawCount; };
+layout(std430, set = 0, binding = 4) readonly buffer SrcInstances { CulledInstance src[]; };
+layout(std430, set = 0, binding = 5) writeonly buffer DstInstances { CulledInstance dst[]; };
+layout(std430, set = 0, binding = 6) readonly buffer WaveSeeds { uint seeds[]; };
+layout(std430, set = 0, binding = 7) readonly buffer NormalCones { GpuBvhNormalCone cones[]; };
+layout(std430, set = 0, binding = 8) readonly buffer CullParamsBuf { BvhCullParams cullParams; };
+layout(set = 0, binding = 9) uniform sampler2D uHiZPyramid;
+layout(std430, set = 0, binding = 10) buffer VisHistory { uint visHistory[]; };
+
+layout(push_constant) uniform Push {
+    vec4 planes[6];
+    uint maxCommands;
+    uint nodeCount;
+    uint leafCount;
+    uint srcCount;
+    uint seedCount;
+    float camX;
+    float camY;
+    float camZ;
+} pc;
+
+float ApproxScreenDiameterPx(vec3 bmin, vec3 bmax)
+{
+    vec3 c = 0.5 * (bmin + bmax);
+    float r = 0.5 * length(bmax - bmin);
+    vec3 cam = vec3(pc.camX, pc.camY, pc.camZ);
+    float dist = max(length(c - cam), 1e-3);
+    float focal = cullParams.focalPx > 1.0 ? cullParams.focalPx : 1000.0;
+    return (r / dist) * focal;
+}
+
+// Prev-frame Hi-Z. The pyramid is a closest-depth mip chain. A sample only proves
+// that something in that footprint is near — it does not prove the footprint is
+// covered. Cull only when a dense grid of small texels is entirely closer than
+// the AABB. Anything we cannot prove stays visible.
+bool IsAabbOccludedHzb(vec3 wmin, vec3 wmax)
+{
+    bool allInFront = true;
+    vec2 minUV = vec2(1.0);
+    vec2 maxUV = vec2(0.0);
+    float minLinearDepth = 100000.0;
+
+    for (int i = 0; i < 8; i++)
+    {
+        vec3 corner = vec3(
+            (i & 1) == 0 ? wmin.x : wmax.x,
+            (i & 2) == 0 ? wmin.y : wmax.y,
+            (i & 4) == 0 ? wmin.z : wmax.z);
+        vec4 clip = cullParams.prevViewProj * vec4(corner, 1.0);
+        if (clip.w <= 0.1)
+        {
+            allInFront = false;
+            break;
+        }
+        vec3 ndc = clip.xyz / clip.w;
+        vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+        minUV = min(minUV, uv);
+        maxUV = max(maxUV, uv);
+        minLinearDepth = min(minLinearDepth, clip.w);
+    }
+
+    if (!allInFront)
+        return false;
+
+    // Partially off-screen after prev-frame project — clamping shrinks the rect and
+    // can make a near occluder look like it covers the whole AABB.
+    if (minUV.x < 0.0 || minUV.y < 0.0 || maxUV.x > 1.0 || maxUV.y > 1.0)
+        return false;
+
+    minUV = clamp(minUV, vec2(0.0), vec2(1.0));
+    maxUV = clamp(maxUV, vec2(0.0), vec2(1.0));
+
+    vec2 size = (maxUV - minUV) * cullParams.screenSize;
+    float maxDim = max(size.x, size.y);
+    if (maxDim <= 1.0)
+        return false;
+    // Larger leaves skip Hi-Z. A dense sample of a safe texel does not fit the
+    // fetch window, and one coarse texel is the min depth of a whole neighborhood.
+    if (maxDim > 96.0)
+        return false;
+
+    // Texel must be <= 1/4 of the prop so the center samples land on the prop,
+    // not on a roof edge that shares a prop-sized footprint.
+    float mip = clamp(floor(log2(max(maxDim * 0.25, 1.0))), 0.0, cullParams.maxMip);
+    float texelPx = exp2(mip);
+    if (texelPx > maxDim * 0.25)
+        return false;
+
+    ivec2 mipSize = textureSize(uHiZPyramid, int(mip));
+    ivec2 p00 = ivec2(clamp(floor(minUV * vec2(mipSize)), vec2(0.0), vec2(mipSize - 1)));
+    ivec2 p11 = ivec2(clamp(floor(maxUV * vec2(mipSize)), vec2(0.0), vec2(mipSize - 1)));
+    int spanX = p11.x - p00.x;
+    int spanY = p11.y - p00.y;
+    // 8x8 is the dense window. A wider rect at this texel size is left visible.
+    if (spanX > 7 || spanY > 7 || spanX < 0 || spanY < 0)
+        return false;
+
+    float conservativeOccluder = 0.0;
+    bool covered = true;
+    for (int y = 0; y < 8; ++y)
+    {
+        if (p00.y + y > p11.y)
+            break;
+        for (int x = 0; x < 8; ++x)
+        {
+            if (p00.x + x > p11.x)
+                break;
+            float d = texelFetch(uHiZPyramid, ivec2(p00.x + x, p00.y + y), int(mip)).r;
+            // Sky / cleared sentinel. The rect is not fully covered.
+            if (d >= 9999.0)
+            {
+                covered = false;
+                break;
+            }
+            conservativeOccluder = max(conservativeOccluder, d);
+        }
+        if (!covered)
+            break;
+    }
+    if (!covered || conservativeOccluder <= 0.0)
+        return false;
+
+    // 5cm plus 1% of distance absorbs jitter. A nearer roof only hides the prop
+    // when it fills every sample; the texel cap above is what keeps that honest.
+    float bias = cullParams.occlBias > 0.0 ? cullParams.occlBias : 0.05;
+    bias = max(bias, minLinearDepth * 0.01);
+    return minLinearDepth > conservativeOccluder + bias;
+}
+
+layout(local_size_x = 1) in;
+
+const uint LEAF_MARKER = 0xFFFFFFFFu;
+
+bool AabbOutsideFrustum(float minX, float minY, float minZ, float maxX, float maxY, float maxZ)
+{
+    vec4 p; float px, py, pz;
+    p = pc.planes[0];
+    px = p.x > 0.0 ? maxX : minX; py = p.y > 0.0 ? maxY : minY; pz = p.z > 0.0 ? maxZ : minZ;
+    if (p.x * px + p.y * py + p.z * pz + p.w < 0.0) return true;
+    p = pc.planes[1];
+    px = p.x > 0.0 ? maxX : minX; py = p.y > 0.0 ? maxY : minY; pz = p.z > 0.0 ? maxZ : minZ;
+    if (p.x * px + p.y * py + p.z * pz + p.w < 0.0) return true;
+    p = pc.planes[2];
+    px = p.x > 0.0 ? maxX : minX; py = p.y > 0.0 ? maxY : minY; pz = p.z > 0.0 ? maxZ : minZ;
+    if (p.x * px + p.y * py + p.z * pz + p.w < 0.0) return true;
+    p = pc.planes[3];
+    px = p.x > 0.0 ? maxX : minX; py = p.y > 0.0 ? maxY : minY; pz = p.z > 0.0 ? maxZ : minZ;
+    if (p.x * px + p.y * py + p.z * pz + p.w < 0.0) return true;
+    p = pc.planes[4];
+    px = p.x > 0.0 ? maxX : minX; py = p.y > 0.0 ? maxY : minY; pz = p.z > 0.0 ? maxZ : minZ;
+    if (p.x * px + p.y * py + p.z * pz + p.w < 0.0) return true;
+    p = pc.planes[5];
+    px = p.x > 0.0 ? maxX : minX; py = p.y > 0.0 ? maxY : minY; pz = p.z > 0.0 ? maxZ : minZ;
+    if (p.x * px + p.y * py + p.z * pz + p.w < 0.0) return true;
+    return false;
+}
+
+bool ConeBackfaceCulled(uint nodeIdx, vec3 center)
+{
+    if (nodeIdx >= pc.nodeCount)
+        return false;
+    GpuBvhNormalCone c = cones[nodeIdx];
+    if (c.cosAngle <= 0.0)
+        return false;
+
+    vec3 axis = vec3(c.ax, c.ay, c.az);
+    float al = length(axis);
+    if (al < 1e-6)
+        return false;
+    axis /= al;
+
+    vec3 cam = vec3(pc.camX, pc.camY, pc.camZ);
+    vec3 toCam = cam - center;
+    float tl = length(toCam);
+    if (tl < 1e-4)
+        return false;
+    toCam /= tl;
+
+    float sinAngle = sqrt(max(0.0, 1.0 - c.cosAngle * c.cosAngle));
+    return dot(axis, toCam) < -sinAngle;
+}
+
+void WriteDrawSlot(uint slot, uint leafIndex)
+{
+    if (slot >= pc.maxCommands || leafIndex >= pc.leafCount)
+        return;
+    GpuBvhLeaf leaf = leaves[leafIndex];
+    if (leaf.sourceInstance >= pc.srcCount)
+        return;
+
+    uint rawIndexCount = leaf.indexCount;
+    bool clusterLod = (rawIndexCount & 0x80000000u) != 0u;
+    uint indexCount = rawIndexCount & 0x7FFFFFFFu;
+    // Keep the real index count. The high bit marks a Flux mesh. The low bits are
+    // the instance, so claim can drop only the meshes whose cut is actually smaller.
+    int vertexOffset = leaf.vertexOffset;
+    if (clusterLod && (cullParams.flags & 4u) != 0u)
+        vertexOffset = int(0x80000000u | leaf.sourceInstance);
+
+    cmds[slot].indexCount    = indexCount;
+    cmds[slot].instanceCount = 1u;
+    cmds[slot].firstIndex    = leaf.firstIndex;
+    cmds[slot].vertexOffset  = vertexOffset;
+    cmds[slot].firstInstance = slot;
+    dst[slot] = src[leaf.sourceInstance];
+}
+
+void main()
+{
+    if (gl_GlobalInvocationID.x != 0u)
+        return;
+
+    if (pc.maxCommands == 0u || pc.nodeCount == 0u)
+    {
+        drawCount = 0u;
+        return;
+    }
+
+    // Node order, not atomics. Every leaf is tested exactly once.
+    uint emitted = 0u;
+    for (uint nodeIdx = 0u; nodeIdx < pc.nodeCount && emitted < pc.maxCommands; ++nodeIdx)
+    {
+        GpuBvhNode node = nodes[nodeIdx];
+        if (node.left != LEAF_MARKER)
+            continue;
+        if (AabbOutsideFrustum(node.minX, node.minY, node.minZ, node.maxX, node.maxY, node.maxZ))
+            continue;
+
+        vec3 bmin = vec3(node.minX, node.minY, node.minZ);
+        vec3 bmax = vec3(node.maxX, node.maxY, node.maxZ);
+        if (ConeBackfaceCulled(nodeIdx, 0.5 * (bmin + bmax)))
+            continue;
+        if ((cullParams.flags & 1u) != 0u && ApproxScreenDiameterPx(bmin, bmax) < 0.5)
+            continue;
+
+        uint leafTableIdx = node.rightOrLeaf;
+        if (leafTableIdx >= pc.leafCount)
+            continue;
+        GpuBvhLeaf leaf = leaves[leafTableIdx];
+        if (leaf.sourceInstance >= pc.srcCount)
+            continue;
+
+        visHistory[leaf.sourceInstance] = 1u;
+        WriteDrawSlot(emitted, leafTableIdx);
+        emitted++;
+    }
+    drawCount = emitted;
+}

@@ -1,0 +1,81 @@
+#version 460
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, r8ui) uniform writeonly uimage2D uVRSImage;
+layout(set = 0, binding = 1) uniform sampler2D uVelocityTex;
+layout(set = 0, binding = 2) uniform sampler2D uNormalTex;
+layout(set = 0, binding = 3) uniform sampler2D uDepthTex;
+layout(set = 0, binding = 4) uniform sampler2D uAlbedoTex;
+
+shared float s_velocities[64];
+shared vec3 s_normals[64];
+shared float s_depths[64];
+shared float s_luma[64];
+
+void main() {
+    ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = textureSize(uVelocityTex, 0);
+
+    float velocityMag = 0.0;
+    vec3 normal = vec3(0.0, 0.0, 1.0);
+    float depth = 10000.0;
+    float luma = 0.0;
+
+    if (pix.x < size.x && pix.y < size.y) {
+        // Load velocity (stored in R, G channels)
+        vec4 velData = texelFetch(uVelocityTex, pix, 0);
+        velocityMag = length(velData.xy);
+
+        // Load normal (stored in RGB as 0..1)
+        vec4 normData = texelFetch(uNormalTex, pix, 0);
+        normal = normalize(normData.xyz * 2.0 - 1.0);
+
+        // Load depth (linear depth)
+        depth = texelFetch(uDepthTex, pix, 0).r;
+
+        // Load albedo / luma
+        vec4 albedoData = texelFetch(uAlbedoTex, pix, 0);
+        luma = dot(albedoData.rgb, vec3(0.2126, 0.7152, 0.0722));
+    }
+
+    uint localIdx = gl_LocalInvocationIndex;
+    s_velocities[localIdx] = velocityMag;
+    s_normals[localIdx] = normal;
+    s_depths[localIdx] = depth;
+    s_luma[localIdx] = luma;
+
+    barrier();
+    memoryBarrierShared();
+
+    if (localIdx == 0) {
+        float maxVelocity = 0.0;
+        vec3 sumNormal = vec3(0.0);
+        float minDepth = 10000.0;
+        float maxLuma = 0.0;
+
+        for (int i = 0; i < 64; i++) {
+            maxVelocity = max(maxVelocity, s_velocities[i]);
+            sumNormal += s_normals[i];
+            minDepth = min(minDepth, s_depths[i]);
+            maxLuma = max(maxLuma, s_luma[i]);
+        }
+
+        float normalAlignment = length(sumNormal) / 64.0;
+
+        // 0 = 1x1 shading rate (highest quality)
+        // 5 = 2x2 shading rate (lowest quality/highest performance)
+        uint rate = 0;
+
+        // Apply VRS in dark, fast-moving, or flat/distant areas:
+        if (maxLuma < 0.05) {
+            rate = 5; // Dark area
+        } else if (maxVelocity > 0.01) {
+            rate = 5; // Fast motion
+        } else if (normalAlignment > 0.98 && minDepth > 10.0) {
+            rate = 5; // Flat surface far away
+        }
+
+        ivec2 vrsPos = ivec2(gl_WorkGroupID.xy);
+        imageStore(uVRSImage, vrsPos, uvec4(rate, 0, 0, 0));
+    }
+}

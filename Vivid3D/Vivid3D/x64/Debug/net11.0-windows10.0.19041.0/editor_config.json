@@ -1,0 +1,25 @@
+{
+  "ProjectPath": "C:\\GameProjects\\DestinyEmpire",
+  "ShowViewportGrid": false,
+  "ShowViewportLightIcons": true,
+  "ShowViewportCameraIcons": true,
+  "ShowViewportSoundIcons": true,
+  "ShowViewportEmptyNodeIcons": true,
+  "ShowViewportParticleFxIcons": true,
+  "ShowViewportFpsOverlay": true,
+  "EnableDisplayHdr": false,
+  "HdrOutputMode": "Auto",
+  "HdrPaperWhiteNits": 200,
+  "HdrMaxNits": 1000,
+  "HdrUiBrightness": 1,
+  "UiLanguage": "en",
+  "PlayDisplayMode": "Full",
+  "LastScenePaths": {
+    "C:\\GameProjects\\NegativePlus": "C:\\GameProjects\\NegativePlus\\Scenes\\Benchmark\\Bench4.scene",
+    "C:\\GameProjects\\DestinyEmpire": "C:\\GameProjects\\DestinyEmpire\\content\\Mesh\\overworld\\worlds\\desertworld1\\sites\\badlands\\badlands.base.scene"
+  },
+  "LastScenePath": "",
+  "SceneToolEdge": 0,
+  "SceneToolCollapsed": false,
+  "ToolBarDock": 0
+}

@@ -1,0 +1,56 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+#include "atmosphere_common.glsl"
+
+layout(set = 0, binding = 0) uniform sampler2D uTransmittance;
+layout(set = 0, binding = 1) uniform sampler2D uMultiScatter;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2DArray oEnvCube;
+
+layout(push_constant) uniform CubePush {
+    vec3 sunDir;
+    float sunIntensity;
+    vec3 moonDir;
+    float moonIntensity;
+    vec3 moonTint;
+    float moonPhase;
+    float nightFactor;
+    float starSeed;
+    float pad0;
+    float pad1;
+} push;
+
+vec3 cubeDir(vec2 uv, int face) {
+    vec2 tex = uv * 2.0 - 1.0;
+    if (face == 0) return normalize(vec3( 1.0, -tex.y, -tex.x));
+    if (face == 1) return normalize(vec3(-1.0, -tex.y,  tex.x));
+    if (face == 2) return normalize(vec3( tex.x,  1.0,  tex.y));
+    if (face == 3) return normalize(vec3( tex.x, -1.0, -tex.y));
+    if (face == 4) return normalize(vec3( tex.x, -tex.y,  1.0));
+    return normalize(vec3(-tex.x, -tex.y, -1.0));
+}
+
+void main() {
+    ivec3 coords = ivec3(gl_GlobalInvocationID.xyz);
+    ivec2 size = imageSize(oEnvCube).xy;
+    if (coords.x >= size.x || coords.y >= size.y || coords.z >= 6) return;
+
+    vec2 uv = (vec2(coords.xy) + 0.5) / vec2(size);
+    vec3 viewDir = cubeDir(uv, coords.z);
+
+    vec3 sky = atmSkyLuminance(uTransmittance, uMultiScatter, viewDir, normalize(push.sunDir), 24);
+    sky += atmSunDisc(viewDir, normalize(push.sunDir), push.sunIntensity);
+    sky += atmMoonDisc(viewDir, normalize(push.moonDir), push.moonPhase, push.moonIntensity, push.moonTint);
+    // pad0 >= 0.5 → IBL-safe bake: no stars (they smear in GGX prefilter at night).
+    if (push.pad0 < 0.5)
+        sky += atmProceduralStars(viewDir, push.nightFactor, push.starSeed);
+
+    if (any(isnan(sky)) || any(isinf(sky))) sky = vec3(0.0);
+    // Studio HDRs are authored bright for IBL; Bruneton luminance needs exposure to match.
+    sky *= 16.0;
+    // Clamp fireflies so night moon/sun discs don't smear across prefilter mips.
+    if (push.pad0 >= 0.5)
+        sky = min(sky, vec3(80.0));
+    imageStore(oEnvCube, coords, vec4(sky, 1.0));
+}

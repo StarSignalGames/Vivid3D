@@ -1,0 +1,93 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Integrate unshadowed inject (smooth cone). Pixel-rate soft shadows are applied
+// in deferred_light_clustered.frag via inject×shadow march — froxel umbras stay blocky.
+// Depth clamp still stops accumulation behind opaque surfaces.
+#include "volumetric_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 2, binding = 0, rgba16f) uniform image3D uIntegratedVolume;
+layout(set = 2, binding = 1) uniform sampler2D uDepthMap;
+layout(set = 2, binding = 2) uniform sampler3D uInjectVolume;
+
+layout(push_constant) uniform Constants {
+    mat4 uInverseProjection;
+    mat4 uView;
+    mat4 uInverseView;
+    vec3 uCamPos;
+    float uNear;
+    float uFar;              // volumetric: scattering scale
+    int uLightCount;
+    vec2 uResolution;
+    vec2 uJitter;
+    layout(offset = 232) float uVolNear;
+    layout(offset = 236) float uVolFar;
+    layout(offset = 240) ivec3 uGridSize;
+    layout(offset = 252) int uFroxelGridZ;
+} push;
+
+vec4 sampleInjectSegment(vec2 uv, float linearStart, float linearEnd, float linearMid) {
+    float t0 = linearDepthToFroxelT(linearStart, push.uVolNear, push.uVolFar);
+    float t1 = linearDepthToFroxelT(linearEnd, push.uVolNear, push.uVolFar);
+    float tm = linearDepthToFroxelT(linearMid, push.uVolNear, push.uVolFar);
+    vec4 i0 = texture(uInjectVolume, vec3(uv, t0));
+    vec4 i1 = texture(uInjectVolume, vec3(uv, t1));
+    vec4 im = texture(uInjectVolume, vec3(uv, tm));
+    return (i0 + i1 + im) / 3.0;
+}
+
+void main() {
+    ivec3 volSize = imageSize(uIntegratedVolume);
+    ivec2 grid = volSize.xy;
+    ivec2 froxelCoord = ivec2(gl_GlobalInvocationID.xy);
+    if (froxelCoord.x >= grid.x || froxelCoord.y >= grid.y) return;
+
+    vec2 uv = (vec2(froxelCoord.xy) + vec2(0.5)) / vec2(grid);
+
+    float rawDepth = textureLod(uDepthMap, uv, 0.0).r;
+    float sceneZ = push.uVolFar;
+    if (rawDepth < 0.999999) {
+        vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+        vec4 depthView = push.uInverseProjection * vec4(ndc, rawDepth, 1.0);
+        sceneZ = max(-depthView.z / max(depthView.w, 1e-6), push.uVolNear + 0.01);
+    }
+
+    float logNear = log(push.uVolNear);
+    float logFar  = log(push.uVolFar);
+    float lastZ = push.uVolNear;
+
+    vec3 accumLight = vec3(0.0);
+    float accumTransmittance = 1.0;
+    float scatterScale = max(push.uFar, 0.05);
+
+    int sliceCount = min(push.uFroxelGridZ, volSize.z);
+    for (int z = 0; z < sliceCount; z++) {
+        float nextZ = exp(logNear + (float(z + 1) / float(sliceCount)) * (logFar - logNear));
+        float visibleEnd = min(nextZ, sceneZ);
+        float visibleDs = max(0.0, visibleEnd - lastZ);
+
+        vec3 voxelScattering = vec3(0.0);
+        float sampleExtinction = 0.0;
+
+        if (visibleDs > 0.0) {
+            float midLinearZ = lastZ + visibleDs * 0.5;
+            vec4 inject = sampleInjectSegment(uv, lastZ, visibleEnd, midLinearZ);
+
+            float sigmaT = inject.a * visibleDs;
+            float sliceT = exp(-sigmaT);
+
+            // Inject.rgb is unshadowed + temporally smoothed (shadows at composite).
+            vec3 S = inject.rgb * scatterScale;
+            voxelScattering = S * (1.0 - sliceT) / max(inject.a, 1e-4);
+            sampleExtinction = sigmaT;
+        }
+
+        accumLight += voxelScattering * accumTransmittance;
+        accumTransmittance *= exp(-sampleExtinction);
+
+        imageStore(uIntegratedVolume, ivec3(froxelCoord, z), vec4(accumLight, accumTransmittance));
+        lastZ = nextZ;
+    }
+}

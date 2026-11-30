@@ -1,0 +1,52 @@
+{
+  "Overrides": {
+    "Virtual3D.World.GameLight3D.Range": {
+      "Min": 0,
+      "Max": 500
+    },
+    "FanInteraction.FanSpeed": {
+      "Min": 0,
+      "Max": 222
+    },
+    "Virtual3D.World.GameAction.FontSize": {
+      "Min": 0,
+      "Max": 255
+    },
+    "Virtual3D.World.GameLight3D.OuterAngle": {
+      "Min": 0,
+      "Max": 111
+    },
+    "Virtual3D.World.CinematicMotionBlur.Strength": {
+      "Min": 0,
+      "Max": 101
+    },
+    "VirtualEditor.Modifiers.BevelModifier.Segments": {
+      "Min": 1,
+      "Max": 15
+    },
+    "Virtual3D.World.GameLight3D.Intensity": {
+      "Min": 0,
+      "Max": 801
+    },
+    "Virtual3D.World.LensFlarePostProcess.Threshold": {
+      "Min": 0,
+      "Max": 22
+    },
+    "Virtual3D.UI.IBlurBG.BlurFactor": {
+      "Min": 0,
+      "Max": 2
+    },
+    "Virtual3D.World.GraphNode.Mass": {
+      "Min": 0,
+      "Max": 2002
+    },
+    "VirtualEditor.UI.MeshletsSettingsSheet.TriangleThreshold": {
+      "Min": 0,
+      "Max": 22222
+    },
+    "[RL GameNode] SpinCubeNode.SpinSpeed": {
+      "Min": 0,
+      "Max": 106
+    }
+  }
+}

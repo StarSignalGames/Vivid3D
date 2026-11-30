@@ -1,0 +1,36 @@
+#version 450
+
+// KinoStreak upsample — HDRP-corrected offsets (upstream Kino samples all
+// three taps at the same UV, which is a bug). Math:
+//   blurred = 0.25*L + 0.5*C + 0.25*R  with dx = lowTexel * 1.5
+//   out = lerp(high, blurred, stretch)
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uLow;
+layout(set = 0, binding = 1) uniform sampler2D uHigh;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D uDst;
+
+layout(push_constant) uniform Push {
+    ivec2 uDstSize;
+    float uLowTexelX;
+    float uStretch;
+} push;
+
+void main()
+{
+    ivec2 dstPx = ivec2(gl_GlobalInvocationID.xy);
+    if (dstPx.x >= push.uDstSize.x || dstPx.y >= push.uDstSize.y)
+        return;
+
+    vec2 uv = (vec2(dstPx) + 0.5) / vec2(push.uDstSize);
+
+    float dx = push.uLowTexelX * 1.5;
+    vec3 c0 = texture(uLow, vec2(uv.x - dx, uv.y)).rgb;
+    vec3 c1 = texture(uLow, vec2(uv.x,      uv.y)).rgb;
+    vec3 c2 = texture(uLow, vec2(uv.x + dx, uv.y)).rgb;
+    vec3 blurred = c0 * 0.25 + c1 * 0.5 + c2 * 0.25;
+
+    vec3 high = texture(uHigh, uv).rgb;
+    imageStore(uDst, dstPx, vec4(mix(high, blurred, clamp(push.uStretch, 0.0, 1.0)), 1.0));
+}

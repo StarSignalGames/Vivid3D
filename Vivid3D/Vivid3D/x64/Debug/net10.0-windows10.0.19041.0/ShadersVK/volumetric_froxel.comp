@@ -1,0 +1,147 @@
+﻿#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct PointLight {
+    vec3 Position;
+    float Intensity;
+    vec3 Color;
+    float Range;
+    int ShadowMapIdx;
+    int IsVolumetric;
+    int Pad1, Pad2;
+};
+
+layout(set = 0, binding = 0) uniform samplerCube uShadowMaps[16];
+
+layout(std430, set = 1, binding = 0) readonly buffer LightBuffer { PointLight lights[]; };
+
+layout(set = 2, binding = 0, rgba16f) uniform image3D uFroxelVolume;
+layout(set = 2, binding = 1) uniform sampler2D uDepthMap;
+
+layout(push_constant) uniform Constants {
+    mat4 uInverseProjection; // 0
+    mat4 uView;              // 64
+    mat4 uInverseView;       // 128
+    vec3 uCamPos;            // 192
+    float uNear;             // 204
+    float uFar;              // 208
+    int uLightCount;         // 212
+    vec2 uResolution;        // 216
+    vec2 uJitter;            // 224
+    ivec2 uFroxelGridXY;     // 232
+    ivec3 uGridSize;         // 240
+    int uFroxelGridZ;        // 252
+} push;
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+
+float HenyeyGreenstein(float cosTheta, float g) {
+    float g2 = g * g;
+    float denom = 1.0 + g2 - 2.0 * g * cosTheta;
+    return (1.0 - g2) / (4.0 * 3.14159265359 * pow(max(denom, 0.0001), 1.5));
+}
+
+const float ISOTROPIC_PHASE = 0.0795774715; // 1 / (4 * PI)
+
+// Directional lobe for shafts when looking toward / through the light
+float VolumetricPhaseDirected(float cosTheta) {
+    float forward  = HenyeyGreenstein(cosTheta, 0.35);
+    float backward = HenyeyGreenstein(cosTheta, -0.25);
+    return min(mix(forward, backward, 0.5), 2.0);
+}
+
+// Combine directional shafts with a view-independent medium term for side-on visibility
+float VolumetricPhaseCombined(float cosTheta) {
+    const float mediumWeight     = 0.62;
+    const float directionalWeight = 0.38;
+
+    float medium      = ISOTROPIC_PHASE * 2.2;
+    float directional = VolumetricPhaseDirected(cosTheta);
+
+    return medium * mediumWeight + directional * directionalWeight;
+}
+
+float ShadowCalculation(vec3 worldPos, PointLight light) {
+    if (light.ShadowMapIdx < 0 || light.ShadowMapIdx >= 16) return 1.0;
+
+    vec3 fragToLight = worldPos - light.Position;
+    float lightFar = max(light.Range, 0.11);
+    float currentDepth = length(fragToLight) / lightFar;
+    vec3 dir = normalize(fragToLight);
+    float closestDepth = texture(uShadowMaps[light.ShadowMapIdx], dir).r;
+    float bias = 0.005;
+    return (currentDepth - bias > closestDepth) ? 0.0 : 1.0;
+}
+
+void main() {
+    ivec2 froxelCoord = ivec2(gl_GlobalInvocationID.xy);
+    if (froxelCoord.x >= 160 || froxelCoord.y >= 90) return;
+
+    vec2 uv = (vec2(froxelCoord.xy) + vec2(0.5)) / vec2(push.uFroxelGridXY);
+    vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+
+    vec4 clipRay = vec4(ndc.x, ndc.y, 0.5, 1.0);
+    vec4 viewRay = push.uInverseProjection * clipRay;
+    vec3 rayDirView = normalize(viewRay.xyz / viewRay.w);
+
+    float rawDepth = texture(uDepthMap, uv).r;
+    vec4 depthClip = vec4(ndc.x, ndc.y, rawDepth, 1.0);
+    vec4 depthView = push.uInverseProjection * depthClip;
+    float sceneLinearDepth = max(-depthView.z / depthView.w, push.uNear + 0.01);
+
+    float volNear = 0.5;
+    float volFar = 145.0;
+    float logNear = log(volNear);
+    float logFar = log(volFar);
+    float lastZ = volNear;
+
+    const float scatteringCoeff = 0.017;
+    const float extinctionCoeff = 0.0045;
+
+    vec3 accumLight = vec3(0.0);
+    float accumTransmittance = 1.0;
+    float noise = hash(vec2(froxelCoord.xy) + push.uJitter);
+
+    for (int z = 0; z < push.uFroxelGridZ; z++) {
+        float nextZ_base = exp(logNear + (float(z + 1) / float(push.uFroxelGridZ)) * (logFar - logNear));
+        float stepSize = nextZ_base - lastZ;
+        float currentZ = lastZ + (stepSize * noise);
+
+        vec3 vViewPos = rayDirView * (currentZ / abs(rayDirView.z));
+        vec3 vWorldPos = (push.uInverseView * vec4(vViewPos, 1.0)).xyz;
+        vec3 V = normalize(push.uCamPos - vWorldPos);
+
+        vec3 voxelScattering = vec3(0.0);
+        float sampleExtinction = 0.0;
+
+        if (currentZ <= sceneLinearDepth) {
+            for (int i = 0; i < push.uLightCount; i++) {
+                PointLight light = lights[i];
+                if (light.IsVolumetric == 0) continue;
+
+                vec3 lightVec = light.Position - vWorldPos;
+                float dist = max(length(lightVec), 0.5);
+
+                if (dist < light.Range) {
+                    vec3 L = lightVec / dist;
+                    float x = dist / light.Range;
+                    float attenuation = clamp(1.0 - x * x, 0.0, 1.0);
+                    attenuation *= attenuation;
+
+                    float shadow = ShadowCalculation(vWorldPos, light);
+                    float cosTheta = dot(normalize(-L), V);
+                    float phase = VolumetricPhaseCombined(cosTheta);
+                    voxelScattering += light.Color * light.Intensity * attenuation * shadow * phase * scatteringCoeff;
+                }
+            }
+            sampleExtinction = extinctionCoeff * stepSize;
+        }
+
+        float lightStep = min(stepSize, 2.0);
+        accumLight += voxelScattering * accumTransmittance * lightStep;
+        accumTransmittance *= exp(-sampleExtinction);
+        imageStore(uFroxelVolume, ivec3(froxelCoord, z), vec4(accumLight, accumTransmittance));
+        lastZ = nextZ_base;
+    }
+}

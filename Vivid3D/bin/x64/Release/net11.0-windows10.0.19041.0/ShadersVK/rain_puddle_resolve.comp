@@ -1,0 +1,51 @@
+#version 460
+layout(local_size_x = 16, local_size_y = 16) in;
+
+// Full-res composite: half-res wet RGB+A over scene, keeping particle FX from the
+// pre-particle reflect grab (same idea as CompositeWetKeepFx in rain_puddle.comp).
+
+layout(set = 0, binding = 0) uniform sampler2D uColor;
+layout(set = 0, binding = 1) uniform sampler2D uWetHalf;
+layout(set = 0, binding = 2) uniform sampler2D uReflect;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D uOut;
+
+layout(push_constant) uniform PC
+{
+    vec2 uScreenSize;
+    vec2 _pad;
+} pc;
+
+void main()
+{
+    ivec2 sp = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uOut);
+    if (sp.x >= size.x || sp.y >= size.y)
+        return;
+
+    vec2 uv = (vec2(sp) + 0.5) / pc.uScreenSize;
+    vec3 scene = textureLod(uColor, uv, 0.0).rgb;
+    vec4 wet = textureLod(uWetHalf, uv, 0.0);
+    float amt = clamp(wet.a, 0.0, 1.0);
+    if (amt < 0.004)
+    {
+        imageStore(uOut, sp, vec4(scene, 1.0));
+        return;
+    }
+
+    vec3 grab = clamp(textureLod(uReflect, uv, 0.0).rgb, vec3(0.0), vec3(16.0));
+    vec3 fx = max(scene - grab, vec3(0.0));
+    // Only a blank grab (failed copy) doubles the wet pixel. A dark road is
+    // still a real grab and must keep its rain highlights.
+    float sceneL = dot(scene, vec3(0.2126, 0.7152, 0.0722));
+    float grabL = dot(grab, vec3(0.2126, 0.7152, 0.0722));
+    if (grabL < 0.003 && sceneL > 0.04)
+        fx = vec3(0.0);
+    // Wet is a darken of the road. A mirror of the concrete or the sky is brighter
+    // than the geo and reads as the puddle disappearing.
+    float wetL = dot(wet.rgb, vec3(0.2126, 0.7152, 0.0722));
+    float lim = sceneL * 0.72 + 0.03;
+    if (amt > 0.004 && wetL > lim)
+        wet.rgb *= lim / max(wetL, 1e-3);
+    vec3 outC = mix(scene, wet.rgb, amt) + fx * amt;
+    imageStore(uOut, sp, vec4(outC, 1.0));
+}

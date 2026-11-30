@@ -1,0 +1,75 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Temporal froxel inject — Godot / Frostbite style (NOT surface TAA):
+//   mix(current, history, historyWeight) with NO variance clip.
+// Variance clipping destroys Halton accumulation (each frame's sample differs
+// enough that history is yanked to current → violent flicker while RMB held).
+#include "volumetric_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler3D uCurrentInject;
+layout(set = 0, binding = 1) uniform sampler3D uHistoryInject;
+layout(set = 0, binding = 2, rgba16f) uniform image3D uOutputInject;
+layout(set = 0, binding = 3) uniform sampler2D uBlueNoise;
+
+layout(std140, set = 0, binding = 4) uniform TemporalParams {
+    mat4 uPrevView;
+    mat4 uPrevProj;
+    mat4 uCurrInvProj;
+    mat4 uCurrInvView;
+    vec4 uVolNearFarBlendHasHist; // x=near y=far z=CURRENT weight w=hasHistory
+    vec4 uResolutionFrame;        // xy=res z=frame w=motion
+} params;
+
+vec3 froxelCoordToWorldCenter(ivec3 coord, ivec3 grid) {
+    vec2 uv = (vec2(coord.xy) + vec2(0.5)) / vec2(grid.xy);
+    float zNear, zFar;
+    froxelSliceLinearDepths(coord.z, grid.z, params.uVolNearFarBlendHasHist.x, params.uVolNearFarBlendHasHist.y, zNear, zFar);
+    float linearZ = mix(zNear, zFar, 0.5);
+    return froxelViewToWorld(params.uCurrInvProj, params.uCurrInvView, uv, linearZ);
+}
+
+bool worldToPrevFroxel(vec3 worldPos, out vec3 histUVW) {
+    vec4 prevClip = params.uPrevProj * params.uPrevView * vec4(worldPos, 1.0);
+    if (prevClip.w <= 1e-4) return false;
+    vec3 ndc = prevClip.xyz / prevClip.w;
+    vec2 uv = vec2(ndc.x * 0.5 + 0.5, 1.0 - (ndc.y * 0.5 + 0.5));
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return false;
+
+    vec4 prevViewPos = params.uPrevView * vec4(worldPos, 1.0);
+    float prevLinearZ = abs(prevViewPos.z);
+    float t = linearDepthToFroxelT(prevLinearZ, params.uVolNearFarBlendHasHist.x, params.uVolNearFarBlendHasHist.y);
+    histUVW = vec3(uv, t);
+    return true;
+}
+
+void main() {
+    ivec3 coord = ivec3(gl_GlobalInvocationID.xyz);
+    ivec3 grid = textureSize(uCurrentInject, 0);
+    if (any(greaterThanEqual(coord, grid))) return;
+
+    vec4 current = texelFetch(uCurrentInject, coord, 0);
+    // uVolNearFarBlendHasHist.z is CURRENT-frame weight (Frostbite ~0.05–0.07).
+    // Godot stores the inverse (history weight); we convert here.
+    float currentW = clamp(params.uVolNearFarBlendHasHist.z, 0.04, 1.0);
+    float hasHist = params.uVolNearFarBlendHasHist.w;
+    float motion = clamp(params.uResolutionFrame.w, 0.0, 1.0);
+    // Under camera motion raise current weight; never go full-current on mild orbit.
+    currentW = mix(currentW, 0.35, smoothstep(0.0, 0.5, motion));
+
+    vec4 result = current;
+    if (hasHist > 0.5) {
+        vec3 worldPos = froxelCoordToWorldCenter(coord, grid);
+        vec3 histUVW;
+        if (worldToPrevFroxel(worldPos, histUVW)) {
+            vec4 history = textureLod(uHistoryInject, histUVW, 0.0);
+            // Godot: mix(current, history, temporal_blend) with temporal_blend = history weight.
+            float historyW = 1.0 - currentW;
+            result = mix(current, history, historyW);
+        }
+    }
+
+    imageStore(uOutputInject, coord, result);
+}

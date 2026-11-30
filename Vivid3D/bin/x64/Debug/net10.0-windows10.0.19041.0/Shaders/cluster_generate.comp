@@ -1,0 +1,66 @@
+#version 430 core
+
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+
+struct Cluster {
+    vec4 Min;
+    vec4 Max;
+};
+
+layout(std430, binding = 1) buffer ClusterAABB {
+    Cluster clusters[];
+};
+
+uniform mat4 uInverseProjection;
+uniform vec2 uResolution;
+uniform float uNear;
+uniform float uFar;
+uniform ivec3 uGridSize;
+
+vec4 screenToView(vec4 screen) {
+    vec2 texCoord = screen.xy / uResolution;
+    vec4 clip = vec4(texCoord * 2.0 - 1.0, screen.z, 1.0);
+    vec4 view = uInverseProjection * clip;
+    return view / view.w;
+}
+
+vec3 lineIntersectionToZPlane(vec3 A, vec3 B, float zDistance) {
+    vec3 normal = vec3(0.0, 0.0, 1.0);
+    vec3 ab = B - A;
+    float t = (zDistance - dot(normal, A)) / dot(normal, ab);
+    return A + t * ab;
+}
+
+void main() {
+    uint clusterIdx = gl_WorkGroupID.x + 
+                      gl_WorkGroupID.y * uGridSize.x + 
+                      gl_WorkGroupID.z * uGridSize.x * uGridSize.y;
+
+    float tileSizeX = uResolution.x / float(uGridSize.x);
+    float tileSizeY = uResolution.y / float(uGridSize.y);
+
+    // 4 corner rays
+    vec3 rays[4];
+    rays[0] = screenToView(vec4(vec2(gl_WorkGroupID.xy) * vec2(tileSizeX, tileSizeY), -1.0, 1.0)).xyz;
+    rays[1] = screenToView(vec4(vec2(gl_WorkGroupID.x + 1u, gl_WorkGroupID.y) * vec2(tileSizeX, tileSizeY), -1.0, 1.0)).xyz;
+    rays[2] = screenToView(vec4(vec2(gl_WorkGroupID.x, gl_WorkGroupID.y + 1u) * vec2(tileSizeX, tileSizeY), -1.0, 1.0)).xyz;
+    rays[3] = screenToView(vec4(vec2(gl_WorkGroupID.xy + 1u) * vec2(tileSizeX, tileSizeY), -1.0, 1.0)).xyz;
+
+    float zNear = uNear;
+    float zFar = uFar;
+    float sliceNear = -zNear * pow(zFar / zNear, float(gl_WorkGroupID.z) / float(uGridSize.z));
+    float sliceFar  = -zNear * pow(zFar / zNear, float(gl_WorkGroupID.z + 1u) / float(uGridSize.z));
+
+    vec3 minBounds = vec3(1e30);
+    vec3 maxBounds = vec3(-1e30);
+
+    for (int i = 0; i < 4; i++) {
+        vec3 pNear = lineIntersectionToZPlane(vec3(0.0), rays[i], sliceNear);
+        vec3 pFar  = lineIntersectionToZPlane(vec3(0.0), rays[i], sliceFar);
+        minBounds = min(minBounds, min(pNear, pFar));
+        maxBounds = max(maxBounds, max(pNear, pFar));
+    }
+
+    clusters[clusterIdx].Min = vec4(minBounds, 0.0);
+    clusters[clusterIdx].Max = vec4(maxBounds, 0.0);
+}

@@ -1,0 +1,145 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 0) uniform sampler2D uMainColorMap;
+layout(binding = 1) uniform sampler2D uDepthMap;
+layout(binding = 2) uniform sampler2D uNormalMap;      // RGB: view-space Normal (*0.5+0.5), A: Metallic
+layout(binding = 3) uniform sampler2D uAlbedoRoughMap; // RGB: Albedo, A: Roughness
+layout(binding = 4) uniform sampler2D uDepthPyramid;   // (unused for now — was Hi-Z)
+layout(binding = 5, rgba16f) uniform writeonly image2D uSsrOutput;
+
+layout(push_constant) uniform Constants {
+    layout(offset = 0) mat4 uProjection;
+    layout(offset = 64) mat4 uInvProjection;
+    layout(offset = 128) mat4 uView;
+    layout(offset = 192) float uIntensity;
+    layout(offset = 196) int   uMaxSteps;
+    layout(offset = 200) float uStepSize;
+    layout(offset = 204) float uThickness;
+} push;
+
+// Reconstruct view-space position from UV and [0,1] hardware depth.
+// Matches vis_resolve.frag: flip Y after uv->snc so projection math is consistent.
+vec3 GetViewPos(vec2 uv, float depth) {
+    vec2 snc = uv * 2.0 - 1.0;
+    snc.y = -snc.y;
+    vec4 clip  = vec4(snc, depth, 1.0);
+    vec4 vpos  = push.uInvProjection * clip;
+    return vpos.xyz / vpos.w;
+}
+
+// Project a view-space point back to screen UV.
+vec2 ViewToUV(vec3 vp) {
+    vec4 clip = push.uProjection * vec4(vp, 1.0);
+    // clip.xy / clip.w is Y-up NDC; flip Y back to screen UV (Y-down)
+    return (vec2(clip.x, -clip.y) / clip.w) * 0.5 + 0.5;
+}
+
+float FresnelSchlick(float cosTheta, float F0) {
+    return F0 + (1.0 - F0) * pow(max(1.0 - cosTheta, 0.0), 5.0);
+}
+
+vec2 BinarySearch(vec3 rayDir, inout vec3 currentPos, out float hitAlpha) {
+    for (int i = 0; i < 8; i++) {
+        vec2 uv = ViewToUV(currentPos);
+        
+        float sampledDepth = texture(uDepthMap, uv).r;
+        vec3 sampledViewPos = GetViewPos(uv, sampledDepth);
+        float depthDiff = currentPos.z - sampledViewPos.z;
+
+        if (depthDiff < 0.0) {
+            currentPos -= rayDir;
+        }
+        rayDir *= 0.5;
+        currentPos += rayDir;
+    }
+
+    vec2 uv = ViewToUV(currentPos);
+    float sampledDepth = texture(uDepthMap, uv).r;
+    vec3 sampledViewPos = GetViewPos(uv, sampledDepth);
+    float depthDiff = currentPos.z - sampledViewPos.z;
+    hitAlpha = (depthDiff < 0.0 && depthDiff > -push.uThickness) ? 1.0 : 0.0;
+
+    return uv;
+}
+
+const int MAX_MIP_LEVEL = 5;
+
+void main() {
+    ivec2 coords = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size   = imageSize(uSsrOutput);
+    if (coords.x >= size.x || coords.y >= size.y) return;
+
+    vec2 uv = (vec2(coords) + 0.5) / vec2(size);
+
+    float roughness  = texture(uAlbedoRoughMap, uv).a;
+    // Normal alpha: metallic, or -1.0 for skeletal (no IBL) → clamp to [0,1]
+    float metallic   = clamp(texture(uNormalMap, uv).a, 0.0, 1.0);
+
+    // Only compute SSR for surfaces that have some metalness or low roughness
+    if (metallic < 0.01 && roughness > 0.95) {
+        imageStore(uSsrOutput, coords, vec4(0.0));
+        return;
+    }
+
+    float depth = texture(uDepthMap, uv).r;
+    // Skip sky / cleared pixels
+    if (depth >= 0.9999) {
+        imageStore(uSsrOutput, coords, vec4(0.0));
+        return;
+    }
+
+    vec3 viewPos = GetViewPos(uv, depth);
+
+    // Normal is stored as view-space, encoded N*0.5+0.5 — decode only, NO uView multiply
+    vec3 viewNormal = normalize(texture(uNormalMap, uv).rgb * 2.0 - 1.0);
+
+    vec3 viewDir    = normalize(viewPos);
+    vec3 reflectDir = normalize(reflect(viewDir, viewNormal));
+
+    vec3  currentPos       = viewPos;
+    float stepSize         = push.uStepSize;
+    int   currentMip       = 0;
+    vec3  reflectionColor  = vec3(0.0);
+    float hitAlpha         = 0.0;
+
+    for (int i = 0; i < push.uMaxSteps; i++) {
+        currentPos += reflectDir * (stepSize * (1.0 + float(currentMip)));
+
+        vec2 uvS = ViewToUV(currentPos);
+
+        if (uvS.x < 0.0 || uvS.x > 1.0 || uvS.y < 0.0 || uvS.y > 1.0) break;
+
+        // Sample Hi-Z depth
+        float minDepth = textureLod(uDepthPyramid, uvS, float(currentMip)).r;
+        vec3 minViewPos = GetViewPos(uvS, minDepth);
+        float depthDiff = currentPos.z - minViewPos.z;
+
+        if (depthDiff < 0.0) {
+            if (currentMip == 0) {
+                float refineAlpha = 0.0;
+                vec2 refinedUV = BinarySearch(reflectDir * stepSize, currentPos, refineAlpha);
+                if (refineAlpha > 0.0) {
+                    float lod = roughness * 8.0;
+                    reflectionColor = clamp(textureLod(uMainColorMap, refinedUV, lod).rgb, vec3(0.0), vec3(10.0));
+
+                    vec2  dCoords    = smoothstep(0.2, 0.6, abs(vec2(0.5) - refinedUV));
+                    float screenFade = clamp(1.0 - (dCoords.x + dCoords.y), 0.0, 1.0);
+                    float distFade   = 1.0 - clamp(length(currentPos - viewPos) / 20.0, 0.0, 1.0);
+                    float fresnel    = FresnelSchlick(dot(-viewDir, viewNormal), 0.04);
+                    float scattering = mix(1.0, 0.4, roughness);
+
+                    hitAlpha = screenFade * distFade * max(metallic, fresnel) * scattering;
+                }
+                break;
+            } else {
+                currentPos -= reflectDir * (stepSize * (1.0 + float(currentMip)));
+                currentMip--;
+            }
+        } else {
+            if (currentMip < MAX_MIP_LEVEL) currentMip++;
+        }
+    }
+
+    imageStore(uSsrOutput, coords, vec4(reflectionColor * hitAlpha * push.uIntensity, hitAlpha));
+}

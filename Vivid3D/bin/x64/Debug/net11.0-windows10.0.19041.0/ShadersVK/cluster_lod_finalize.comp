@@ -1,0 +1,265 @@
+#version 450
+
+// mode 0: one thread decides which meshes keep a coarser cut.
+// mode 1: compact those clusters into the second half of the visible list.
+// mode 2: one thread turns that count into mesh-task draws.
+layout(local_size_x = 256) in;
+
+layout(push_constant) uniform ModePush { uint mode; } pc;
+
+struct MeshTaskIndirect {
+    uint groupCountX;
+    uint groupCountY;
+    uint groupCountZ;
+};
+
+layout(std430, set = 0, binding = 6) readonly buffer Params {
+    vec4 planes[6];
+    vec4 camera;
+    float focalPx;
+    float pixelTarget;
+    uint flux;
+    uint jobCount;
+    uint maxVisible;
+    uint pad;
+    float screenW;
+    float screenH;
+    uint originalTris;
+    uint maxInstance;
+    uint removedTris;
+} params;
+
+struct IndirectBlock {
+    MeshTaskIndirect cmds[32];
+    uint visibleTris;
+    uint visiblePad;
+};
+
+layout(std430, set = 0, binding = 7) buffer Indirect {
+    IndirectBlock block;
+};
+
+struct IndexedDraw {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+
+struct HwIndirect {
+    uint vertexCount;
+    uint instanceCount;
+    uint firstVertex;
+    uint firstInstance;
+    uint dispatchX;
+    uint dispatchY;
+    uint dispatchZ;
+    uint clusterCount;
+    uint expandCursor;
+    uint drawCount;
+    uint fluxWins;
+    uint jobCount;
+    uint jobTris[256];
+    uint jobBase[256];
+    uint jobCursor[256];
+    IndexedDraw draws[256];
+};
+
+layout(std430, set = 0, binding = 9) buffer Hw {
+    HwIndirect hw;
+};
+
+struct ClusterJob {
+    uint instanceIndex;
+    uint clusterBegin;
+    uint leafCount;
+    uint totalCount;
+    uint originalTris;
+    uint selectedTris;
+    uint leafTris;
+    uint pad;
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer Jobs { ClusterJob jobs[]; };
+
+struct LodStamp {
+    uint hash;
+    uint seen;
+    vec4 bmin;
+    vec4 bmax;
+    uint win;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+};
+
+layout(std430, set = 0, binding = 12) buffer Stamps { LodStamp stamps[]; };
+
+layout(std430, set = 0, binding = 5) buffer Visible { uvec2 visible[]; };
+
+const uint HwMaxTris = 2000000u;
+
+void ZeroHw() {
+    hw.vertexCount = 0u;
+    hw.instanceCount = 0u;
+    hw.firstVertex = 0u;
+    hw.firstInstance = 0u;
+    hw.dispatchX = 0u;
+    hw.dispatchY = 0u;
+    hw.dispatchZ = 0u;
+    hw.clusterCount = 0u;
+    hw.expandCursor = 0u;
+    hw.drawCount = 0u;
+    for (uint d = 0u; d < 256u; d++)
+        hw.draws[d].indexCount = 0u;
+}
+
+void ZeroMesh() {
+    for (uint d = 0u; d < 32u; d++) {
+        block.cmds[d].groupCountX = 0u;
+        block.cmds[d].groupCountY = 0u;
+        block.cmds[d].groupCountZ = 0u;
+    }
+}
+
+void WriteChunks(uint n) {
+    const uint chunk = 65535u;
+    const uint maxDraws = 32u;
+    uint draws = n == 0u ? 0u : (n + chunk - 1u) / chunk;
+    for (uint d = 0u; d < maxDraws; d++) {
+        if (d < draws) {
+            uint base = d * chunk;
+            uint remain = n - base;
+            block.cmds[d].groupCountX = min(remain, chunk);
+            block.cmds[d].groupCountY = 1u;
+            block.cmds[d].groupCountZ = 1u;
+        } else {
+            block.cmds[d].groupCountX = 0u;
+            block.cmds[d].groupCountY = 0u;
+            block.cmds[d].groupCountZ = 0u;
+        }
+    }
+}
+
+void UseHardware(uint n) {
+    ZeroMesh();
+    hw.vertexCount = 0u;
+    hw.instanceCount = 0u;
+    hw.firstVertex = 0u;
+    hw.firstInstance = 0u;
+    hw.dispatchX = (n + 127u) / 128u;
+    hw.dispatchY = 1u;
+    hw.dispatchZ = 1u;
+    hw.clusterCount = n;
+    hw.expandCursor = 0u;
+    hw.drawCount = params.jobCount;
+    hw.jobCount = params.jobCount;
+    hw.fluxWins = 1u;
+    for (uint j = 0u; j < 256u; j++) {
+        hw.jobTris[j] = 0u;
+        hw.jobBase[j] = 0u;
+        hw.jobCursor[j] = 0u;
+        hw.draws[j].indexCount = 0u;
+        hw.draws[j].instanceCount = 0u;
+    }
+}
+
+void Decide() {
+    uint emitted = min(block.cmds[0].groupCountX, params.maxVisible);
+    uint raw = block.visibleTris;
+    uint savings = params.removedTris;
+    uint jobWins = 0u;
+    uint liveJobs = 0u;
+    uint jobsN = params.jobCount;
+    for (uint j = 0u; j < jobsN; j++) {
+        ClusterJob job = jobs[j];
+        uint inst = job.instanceIndex;
+        // Outside the view: nothing is drawn, so the whole mesh leaves the total.
+        if (job.pad == 1u) {
+            savings += job.originalTris;
+            if (inst < params.maxInstance)
+                stamps[inst].win = 0u;
+            continue;
+        }
+        uint sel = job.selectedTris;
+        uint leaves = job.leafTris;
+        // Full leaf detail stays on the indexed mesh. A coarser cut is drawn.
+        bool win = sel > 0u && leaves > 0u && sel < leaves;
+        liveJobs++;
+        if (inst < params.maxInstance)
+            stamps[inst].win = win ? 1u : 0u;
+        if (!win)
+            continue;
+        jobWins++;
+        if (sel < job.originalTris)
+            savings += job.originalTris - sel;
+    }
+
+    uint scene = params.originalTris;
+    block.visibleTris = savings < scene ? scene - savings : 0u;
+    block.visiblePad = 0u;
+    bool allWin = liveJobs > 0u && jobWins == liveJobs;
+    bool useHw = allWin && params.pad != 0u && emitted > 0u && raw <= HwMaxTris
+        && jobsN > 0u && jobsN <= 256u;
+
+    if (jobWins == 0u) {
+        ZeroHw();
+        ZeroMesh();
+        hw.fluxWins = 0u;
+        return;
+    }
+    if (useHw) {
+        UseHardware(emitted);
+        return;
+    }
+    if (allWin) {
+        ZeroHw();
+        hw.fluxWins = 1u;
+        hw.clusterCount = emitted;
+        block.visiblePad = 0u;
+        WriteChunks(emitted);
+        return;
+    }
+
+    ZeroHw();
+    hw.fluxWins = 2u;
+    hw.clusterCount = emitted;
+    ZeroMesh();
+}
+
+void Compact() {
+    if (hw.fluxWins != 2u)
+        return;
+    uint n = hw.clusterCount;
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= n || i >= params.maxVisible)
+        return;
+    uvec2 vis = visible[i];
+    if (vis.x >= params.maxInstance || stamps[vis.x].win == 0u)
+        return;
+    uint dst = atomicAdd(block.cmds[0].groupCountX, 1u);
+    if (dst < params.maxVisible)
+        visible[params.maxVisible + dst] = vis;
+}
+
+void Split() {
+    if (hw.fluxWins != 2u)
+        return;
+    uint n = min(block.cmds[0].groupCountX, params.maxVisible);
+    block.visiblePad = params.maxVisible;
+    WriteChunks(n);
+}
+
+void main() {
+    if (pc.mode == 1u) {
+        Compact();
+        return;
+    }
+    if (gl_GlobalInvocationID.x != 0u)
+        return;
+    if (pc.mode == 2u)
+        Split();
+    else
+        Decide();
+}

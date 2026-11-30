@@ -1,0 +1,80 @@
+#version 450
+
+// Jimenez / Unity soft-knee bright-pass + Karis anti-firefly.
+// Sky pixels (linear depth clear / far) are excluded so the sky dome
+// does not flood the bloom pyramid.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSrc;
+layout(set = 0, binding = 1) uniform sampler2D uDepth;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D uDst;
+
+layout(push_constant) uniform Push {
+    ivec2 uDstSize;
+    vec2 uSrcTexel;
+    float uThreshold;
+    float uSoftKnee;
+    float uSkyDepthMax;
+    float uPad0;
+} push;
+
+float Luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+vec3 SoftKnee(vec3 c)
+{
+    float br = Luma(c);
+    float thr = max(push.uThreshold, 1e-4);
+    float knee = max(thr * clamp(push.uSoftKnee, 0.0, 1.0), 1e-4);
+
+    float soft = br - thr + knee;
+    soft = clamp(soft, 0.0, 2.0 * knee);
+    soft = (soft * soft) / (4.0 * knee + 1e-4);
+    float contrib = max(br - thr, soft) / max(br, 1e-4);
+    return c * contrib;
+}
+
+bool IsSky(vec2 uv)
+{
+    float d = texture(uDepth, uv).r;
+    return d >= push.uSkyDepthMax || d <= 1e-5;
+}
+
+void main()
+{
+    ivec2 dstPx = ivec2(gl_GlobalInvocationID.xy);
+    if (dstPx.x >= push.uDstSize.x || dstPx.y >= push.uDstSize.y)
+        return;
+
+    vec2 uv = (vec2(dstPx) * 2.0 + 1.0) * push.uSrcTexel;
+    vec2 o = push.uSrcTexel * 0.5;
+
+    // If the 2x2 block is mostly sky, emit black (prevents sky sheet bloom).
+    int skyCount = 0;
+    if (IsSky(uv + vec2(-o.x, -o.y))) skyCount++;
+    if (IsSky(uv + vec2( o.x, -o.y))) skyCount++;
+    if (IsSky(uv + vec2(-o.x,  o.y))) skyCount++;
+    if (IsSky(uv + vec2( o.x,  o.y))) skyCount++;
+    if (skyCount >= 3)
+    {
+        imageStore(uDst, dstPx, vec4(0.0));
+        return;
+    }
+
+    vec3 a = SoftKnee(IsSky(uv + vec2(-o.x, -o.y)) ? vec3(0.0) : texture(uSrc, uv + vec2(-o.x, -o.y)).rgb);
+    vec3 b = SoftKnee(IsSky(uv + vec2( o.x, -o.y)) ? vec3(0.0) : texture(uSrc, uv + vec2( o.x, -o.y)).rgb);
+    vec3 c = SoftKnee(IsSky(uv + vec2(-o.x,  o.y)) ? vec3(0.0) : texture(uSrc, uv + vec2(-o.x,  o.y)).rgb);
+    vec3 d = SoftKnee(IsSky(uv + vec2( o.x,  o.y)) ? vec3(0.0) : texture(uSrc, uv + vec2( o.x,  o.y)).rgb);
+
+    float wa = 1.0 / (1.0 + Luma(a));
+    float wb = 1.0 / (1.0 + Luma(b));
+    float wc = 1.0 / (1.0 + Luma(c));
+    float wd = 1.0 / (1.0 + Luma(d));
+    vec3 outRgb = (a * wa + b * wb + c * wc + d * wd) / max(wa + wb + wc + wd, 1e-4);
+    // Overlapped depth garbage used to poison Karis weights into Inf → white mip tiles.
+    if (any(isnan(outRgb)) || any(isinf(outRgb)))
+        outRgb = vec3(0.0);
+    outRgb = min(outRgb, vec3(64.0));
+
+    imageStore(uDst, dstPx, vec4(outRgb, 1.0));
+}

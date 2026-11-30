@@ -1,0 +1,864 @@
+#version 460
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+struct ParticleFull
+{
+    vec4 Position;
+    vec4 Velocity;
+    vec4 Color;
+    float Age;
+    float MaxAge;
+    float Size;
+    uint TypeFlags;
+    uint ParentIndex;
+    uint SegmentIndex;
+    uint EmitterId;
+    uint TextureIndex;
+    vec4 Extra;
+};
+
+layout(std430, set = 0, binding = 0) buffer ParticlesRW
+{
+    ParticleFull Particles[];
+} gParticles;
+
+layout(std430, set = 0, binding = 10) readonly buffer AliveAllPrev
+{
+    uint Indices[];
+} gAlivePrev;
+
+// Unified alive list used for next-frame simulation.
+layout(std430, set = 0, binding = 5) buffer AliveAllCurr
+{
+    uint Indices[];
+} gAliveAll;
+
+layout(std430, set = 0, binding = 6) buffer AliveCurrRibbon
+{
+    uint Indices[];
+} gAliveRibbon;
+
+layout(std430, set = 0, binding = 7) buffer AliveCurrLightning
+{
+    uint Indices[];
+} gAliveLightning;
+
+layout(std430, set = 0, binding = 13) buffer AliveCurrForceField
+{
+    uint Indices[];
+} gAliveForceField;
+
+layout(std430, set = 0, binding = 14) buffer AliveCurrAfterburner
+{
+    uint Indices[];
+} gAliveAfterburner;
+
+// Quads render list (not ping-ponged).
+layout(std430, set = 0, binding = 11) buffer AliveQuadsRender
+{
+    uint Indices[];
+} gAliveQuads;
+
+layout(std430, set = 0, binding = 9) buffer DeadIndices
+{
+    uint Indices[];
+} gDead;
+
+layout(std430, set = 0, binding = 4) buffer CounterBlock
+{
+    uint AliveQuadCount;
+    uint AliveRibbonCount;
+    uint AliveLightningCount;
+    uint AliveTotalCount;
+    uint PrevAliveQuadCount;
+    uint AllocCursor;
+    int  DeadCount;
+    uint AliveForceFieldCount;
+    uint AliveAfterburnerCount;
+} gCnt;
+
+struct SpawnRequest
+{
+    vec4 PositionSpawnRate;
+    vec4 Rotation;
+    ivec4 IdTypeMaxSpawn;
+    ivec4 SeedPad;
+    vec4  SizeLifeAccDt;
+    vec4 Params0;
+    vec4 Params1;
+    vec4 Params2;
+    mat4 WorldTransform;
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer SpawnRequests
+{
+    SpawnRequest Requests[];
+} gReq;
+
+layout(std430, set = 0, binding = 12) buffer RibbonHistory
+{
+    // Flat array: particleIndex * RibbonMaxNodes + node
+    vec4 Nodes[];
+} gRibbonHistory;
+
+layout(std140, set = 0, binding = 8) uniform SimParams
+{
+    float uDeltaTime;
+    float uTime;
+    uint  uFrameIndex;
+    uint  uRandomSeed;
+    vec4  uGravityDrag; // xyz gravity, w drag
+    vec4  uCameraPosition;
+    vec4  uCameraRight;
+    vec4  uCameraUp;
+    mat4  uViewProj;
+    uint  uActiveEmitterCount;
+    uint  uTotalParticleCapacity;
+    uint  uParticleTextureIndex;
+    float uFrameDelta;
+    vec4  uWindIntensity;
+    vec4  uRainBoxCenter;
+    vec4  uRainBoxHalfExtents;
+    vec4  uRainMapOrigin;
+} uSim;
+
+layout(set = 0, binding = 16) uniform sampler2D uRainHeight;
+
+const uint RIBBON_MAX_NODES = 100u;
+// Must match ParticleTopologyConstants.RibbonHistorySlots.
+const uint RIBBON_HISTORY_SLOTS = 8192u;
+
+vec3 quatRotate(vec4 q, vec3 v)
+{
+    vec3 t = 2.0 * cross(q.xyz, v);
+    return v + q.w * t + cross(q.xyz, t);
+}
+
+bool RainColumnIsRoof(vec2 xz, float camY, vec2 mapOrigin, float mapSize)
+{
+    vec2 uv = (xz - mapOrigin) / mapSize + 0.5;
+    uv.x = 1.0 - uv.x;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)
+        return false;
+    float y = textureLod(uRainHeight, uv, 0.0).r;
+    return y > -500.0 && y < 4000.0 && camY < y - 0.22;
+}
+
+// When the camera is under a roof, slide the wrap box to the nearest lip so
+// streaks sit in the opening. Flatten look to XZ (looking up at the gap still
+// finds the edge). Do not shove the field past the lip into the far fog.
+vec2 RainShelteredWrapShift(vec2 wrapHxz)
+{
+    if (uSim.uRainBoxCenter.w < 0.5 || uSim.uRainMapOrigin.z < 0.5)
+        return vec2(0.0);
+    vec2 mapOrigin = uSim.uRainMapOrigin.xy;
+    float mapSize = max(1.0, uSim.uRainBoxHalfExtents.w);
+    vec2 camXz = uSim.uCameraPosition.xz;
+    float camY = uSim.uCameraPosition.y;
+    if (!RainColumnIsRoof(camXz, camY, mapOrigin, mapSize))
+        return vec2(0.0);
+
+    vec3 fwd3 = cross(uSim.uCameraRight.xyz, uSim.uCameraUp.xyz);
+    vec2 fwd = fwd3.xz;
+    vec2 right = uSim.uCameraRight.xz;
+    float f2 = dot(fwd, fwd);
+    float r2 = dot(right, right);
+    if (f2 > 1e-4)
+        fwd *= inversesqrt(f2);
+    else
+        fwd = vec2(0.0);
+    if (r2 > 1e-4)
+        right *= inversesqrt(r2);
+    else
+        right = vec2(1.0, 0.0);
+
+    float bestT = 1e9;
+    vec2 bestDir = vec2(0.0);
+    for (int d = 0; d < 4; d++)
+    {
+        vec2 dir = (d == 0) ? fwd : ((d == 1) ? -fwd : ((d == 2) ? right : -right));
+        if (dot(dir, dir) < 0.5)
+            continue;
+        for (int i = 1; i <= 14; i++)
+        {
+            float t = 3.0 * float(i);
+            if (!RainColumnIsRoof(camXz + dir * t, camY, mapOrigin, mapSize))
+            {
+                if (t < bestT)
+                {
+                    bestT = t;
+                    bestDir = dir;
+                }
+                break;
+            }
+        }
+    }
+    if (bestT > 100.0)
+        return vec2(0.0);
+    float radius = max(wrapHxz.x, wrapHxz.y);
+    float shift = max(0.0, bestT - radius * 0.20);
+    return bestDir * shift;
+}
+
+void main()
+{
+    uint tid = gl_GlobalInvocationID.x;
+    if (tid >= gCnt.PrevAliveQuadCount)
+        return;
+
+    uint idx = gAlivePrev.Indices[tid];
+    ParticleFull p = gParticles.Particles[idx];
+    bool alive = (p.TypeFlags & (1u << 3)) != 0u;
+    if (!alive)
+    {
+        return;
+    }
+
+    float dt = uSim.uDeltaTime;
+    bool isAfterburner = (p.TypeFlags & (1u << 6)) != 0u;
+    bool isRibbon = (p.TypeFlags & (1u << 1)) != 0u;
+    bool isTipRibbon = isRibbon && p.Extra.x > 1.5;
+    bool isRain = (p.TypeFlags & (1u << 11)) != 0u;
+    bool rainAgeRecycle = false;
+
+    // Afterburner: snap to live emitter transform/params while a matching spawn request exists.
+    // Continuous nozzles keep the emitter active with spawnCount=0 after the first spawn.
+    if (isAfterburner)
+    {
+        uint eid = p.EmitterId & 0xFFFFu;
+        bool found = false;
+        for (uint e = 0u; e < uSim.uActiveEmitterCount; e++)
+        {
+            SpawnRequest r = gReq.Requests[e];
+            if ((uint(r.IdTypeMaxSpawn.x) & 0xFFFFu) != eid)
+                continue;
+            if ((uint(r.IdTypeMaxSpawn.y) & (1u << 6)) == 0u)
+                continue;
+
+            vec3 nozzle = r.WorldTransform[3].xyz;
+            vec3 exhaust = mat3(r.WorldTransform) * vec3(0.0, 0.0, -1.0);
+            float eLen = length(exhaust);
+            if (eLen < 1e-6)
+                exhaust = vec3(0.0, 0.0, -1.0);
+            else
+                exhaust *= inversesqrt(eLen);
+
+            float startR = max(0.01, r.SizeLifeAccDt.x);
+            float lengthM = max(0.0, r.PositionSpawnRate.w);
+
+            float endR = max(0.01, r.Params2.x);
+            float flicker = max(0.0, float(r.SeedPad.y) * 0.001);
+            float softDepth = max(0.0, float(r.SeedPad.z) * 0.001);
+            uint stylePacked = uint(max(0, r.SeedPad.w)) & 0x00FFFFFFu;
+            uint softMilli = uint(clamp(softDepth * 1000.0, 0.0, 65535.0));
+            uint flickMilli = uint(clamp(flicker * 1000.0, 0.0, 65535.0));
+            uint dCount = uint(clamp(r.Params2.y, 0.0, 255.0));
+            uint dSpace = uint(clamp(r.Params2.z * 1000.0, 0.0, 65535.0));
+            float glowA = clamp(r.Params1.w, 0.0, 1.0);
+
+            p.Position = vec4(nozzle, startR);
+            p.Velocity = vec4(exhaust, 0.0);
+            p.Color = r.Params0;
+            p.Size = endR;
+            p.MaxAge = max(0.05, r.SizeLifeAccDt.y);
+            p.Extra = vec4(r.Params1.xyz, lengthM);
+            p.ParentIndex = softMilli | (flickMilli << 16);
+            p.SegmentIndex = stylePacked | ((dCount & 0xFFu) << 24);
+            p.EmitterId = eid | (dSpace << 16);
+            p.TextureIndex = packHalf2x16(vec2(glowA, max(0.0, r.Params2.w)));
+            p.Age = 0.0;
+            found = true;
+            break;
+        }
+
+        if (!found)
+        {
+            // Do not snap Age to MaxAge on a single missed request — that strobes the
+            // cone on/off. Age out after ~0.2s of wall time with no live request.
+            float missDt = max(uSim.uFrameDelta, uSim.uDeltaTime);
+            p.Age += max(missDt, 0.0);
+            if (p.Age > 0.2)
+                p.Age = p.MaxAge;
+        }
+    }
+    else if (isTipRibbon)
+    {
+        // Tip-driven ribbon: snap head to the live tip-driven ribbon request position.
+        // Works for afterburner tip companions (CPU packs plume tip) and standalone
+        // wing-tip trails (CPU packs emitter Position). Fade when the request stops.
+        uint eid = p.EmitterId & 0xFFFFu;
+        bool found = false;
+        for (uint e = 0u; e < uSim.uActiveEmitterCount; e++)
+        {
+            SpawnRequest r = gReq.Requests[e];
+            if ((uint(r.IdTypeMaxSpawn.x) & 0xFFFFu) != eid)
+                continue;
+            if ((uint(r.IdTypeMaxSpawn.y) & (1u << 1)) == 0u)
+                continue;
+            if (r.Params2.z < 1.5 && r.Rotation.w < 1.5)
+                continue;
+
+            vec3 prevTip = p.Position.xyz;
+            p.Position.xyz = r.PositionSpawnRate.xyz;
+            vec3 move = p.Position.xyz - prevTip;
+            float moveLen2 = dot(move, move);
+            float prevLen = max(0.0, p.Velocity.w);
+            vec3 travel = (moveLen2 > 1e-10)
+                ? move * inversesqrt(moveLen2)
+                : vec3(0.0, 0.0, -1.0);
+
+            p.Size = max(0.0025, r.SizeLifeAccDt.x);
+            p.Position.w = max(0.01, r.Params1.w);
+            p.Color = r.Params0;
+            p.MaxAge = max(0.08, r.SizeLifeAccDt.y);
+
+            // SizeLifeAccDt.z = MaxTrailLength (meters). Always a hard cap — never
+            // speed×time, which ran trails through the camera at full throttle.
+            float authoredMax = r.SizeLifeAccDt.z > 1e-4
+                ? r.SizeLifeAccDt.z
+                : 1.0;
+            float frameDt = max(uSim.uFrameDelta, 0.0);
+            float targetLen = 0.0;
+            if (frameDt > 1.5e-5 && moveLen2 < 400.0)
+            {
+                float instSpeed = clamp(sqrt(moveLen2) / frameDt, 0.0, 200.0);
+                if (instSpeed > 0.2)
+                {
+                    float t = clamp(instSpeed / 90.0, 0.0, 1.0);
+                    targetLen = authoredMax * mix(0.32, 1.0, t);
+                }
+            }
+            float follow = 1.0 - exp(-8.0 * frameDt);
+            p.Velocity = vec4(travel, min(authoredMax, mix(prevLen, targetLen, follow)));
+            vec3 endRgb = clamp(r.Params1.xyz, vec3(0.0), vec3(1.0));
+            p.ParentIndex =
+                (uint(endRgb.r * 255.0) << 16) |
+                (uint(endRgb.g * 255.0) << 8)  |
+                 uint(endRgb.b * 255.0);
+            p.Extra = vec4(2.0, endRgb);
+
+            // Hold age while the tip request is live so history keeps building.
+            p.Age = min(p.Age, p.MaxAge * 0.15);
+            found = true;
+            break;
+        }
+
+        if (!found)
+            p.Age += dt;
+    }
+    else
+        p.Age += dt;
+
+    if (p.Age >= p.MaxAge)
+    {
+        // Rain is a looping volume: age-out must recycle, not free the slot.
+        // Drops over voids never hit the height map and used to die after ~10s,
+        // which is why the storm looked heavy at first then thinned out.
+        if (isRain)
+        {
+            p.Age = 0.0;
+            rainAgeRecycle = true;
+        }
+        else
+        {
+            p.TypeFlags &= ~(1u << 3);
+            p.TypeFlags |= (1u << 4); // Dead
+            gParticles.Particles[idx] = p;
+
+            int deadSlot = atomicAdd(gCnt.DeadCount, 1);
+            if (deadSlot >= 0 && uint(deadSlot) < uSim.uTotalParticleCapacity)
+                gDead.Indices[deadSlot] = idx;
+            return;
+        }
+    }
+
+    // Immortal rain from a denser session can fill the pool; shed until the visual budget.
+    if (isRain && gCnt.PrevAliveQuadCount > 42000u)
+    {
+        float kill = fract(sin(float(idx) * 78.233 + float(uSim.uFrameIndex) * 0.31) * 43758.5453);
+        if (kill < 0.15)
+        {
+            p.TypeFlags &= ~(1u << 3);
+            p.TypeFlags |= (1u << 4);
+            gParticles.Particles[idx] = p;
+            int deadSlot = atomicAdd(gCnt.DeadCount, 1);
+            if (deadSlot >= 0 && uint(deadSlot) < uSim.uTotalParticleCapacity)
+                gDead.Indices[deadSlot] = idx;
+            return;
+        }
+    }
+
+    // ---- Rain fast path: skip ribbon/lightning/splash branches + most height samples ----
+    if (isRain)
+    {
+        vec3 vel = p.Velocity.xyz;
+        float gravityScale = max(0.0, p.Extra.x);
+        vel += uSim.uGravityDrag.xyz * (gravityScale * dt);
+        vec3 wind = uSim.uWindIntensity.xyz;
+        float j0 = fract(sin(float(idx) * 12.9898) * 43758.5453);
+        float j1 = fract(sin(float(idx) * 78.233) * 43758.5453);
+        wind.xz += (vec2(j0, j1) - 0.5) * 1.25;
+        vel.xz = mix(vel.xz, wind.xz, 1.0 - exp(-2.4 * dt));
+        p.Velocity.xyz = vel;
+        p.Position.xyz += vel * dt;
+
+        float layer = p.Extra.y;
+        bool nearLayer = layer > 0.5 && layer < 1.5;
+        bool farLayer = layer > 1.5;
+        vec3 wrapH = nearLayer ? vec3(14.0, 16.0, 14.0)
+            : (farLayer ? vec3(84.0, 52.0, 84.0) : vec3(44.0, 36.0, 44.0));
+        vec3 wrapC = nearLayer
+            ? vec3(uSim.uCameraPosition.x, uSim.uCameraPosition.y + 1.6, uSim.uCameraPosition.z)
+            : (farLayer
+                ? vec3(uSim.uCameraPosition.x, uSim.uCameraPosition.y + 8.0, uSim.uCameraPosition.z)
+                : vec3(uSim.uCameraPosition.x, uSim.uCameraPosition.y + 5.0, uSim.uCameraPosition.z));
+        wrapC.xz += RainShelteredWrapShift(wrapH.xz);
+        vec3 rel = p.Position.xyz - wrapC;
+        rel.x -= (2.0 * wrapH.x) * floor((rel.x + wrapH.x) / (2.0 * wrapH.x));
+        rel.z -= (2.0 * wrapH.z) * floor((rel.z + wrapH.z) / (2.0 * wrapH.z));
+        p.Position.x = wrapC.x + rel.x;
+        p.Position.z = wrapC.z + rel.z;
+
+        float floorBand = wrapC.y - wrapH.y * 0.38;
+        bool nearFloor = p.Position.y < floorBand;
+        bool aboveLid = p.Position.y > wrapC.y + wrapH.y;
+        bool hasHeight = uSim.uRainBoxCenter.w > 0.5;
+        bool indoor = uSim.uRainMapOrigin.z > 0.5;
+        vec2 mapOrigin = uSim.uRainMapOrigin.xy;
+        float mapSize = max(1.0, uSim.uRainBoxHalfExtents.w);
+
+        // Indoor roofs (bridges, overpasses): must sample the column even mid-air.
+        // Near-floor-only fetches let drops fall through a deck above the camera.
+        bool wantHeight = hasHeight && (indoor || nearFloor || rainAgeRecycle || aboveLid);
+        bool hitGround = false;
+        bool underRoof = false;
+        float groundY = wrapC.y - wrapH.y;
+        bool validH = false;
+        if (wantHeight)
+        {
+            vec2 uv = (p.Position.xz - mapOrigin) / mapSize + 0.5;
+            uv.x = 1.0 - uv.x;
+            if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0)
+            {
+                vec4 hn = textureLod(uRainHeight, uv, 0.0);
+                groundY = hn.r;
+                validH = groundY > -500.0 && groundY < 4000.0;
+                float ny = hn.b * 2.0 - 1.0;
+                // Camera under this column's roof: hide the whole column (not after
+                // the drop has already poked through). Streaks are ~0.5 m long.
+                if (validH && indoor && uSim.uCameraPosition.y < groundY - 0.22)
+                    underRoof = true;
+                else if (validH && indoor && p.Position.y < groundY + 0.85
+                    && uSim.uCameraPosition.y < groundY - 0.08)
+                    underRoof = true;
+                if (validH && ny > 0.55 && p.Position.y < groundY - 0.15)
+                    hitGround = true;
+            }
+        }
+
+        if (p.Position.y < wrapC.y - wrapH.y || hitGround || rainAgeRecycle)
+        {
+            float hsh = fract(sin(float(idx) * 12.9898 + float(uSim.uFrameIndex) * 0.13) * 43758.5453);
+            float top = wrapC.y + wrapH.y * 0.95;
+            float bot = wrapC.y - wrapH.y * 0.38;
+            // Do not lift back onto the deck while the camera is under it — that
+            // made a one/two-frame flash as the drop fell through again.
+            if (validH && !underRoof)
+                bot = max(bot, groundY + 1.2);
+            if (validH && indoor && !underRoof && bot >= top - 0.5)
+            {
+                p.Position.y = wrapC.y + mix(-wrapH.y * 0.15, wrapH.y * 0.75, hsh);
+                p.Velocity.y = -max(0.5, uSim.uWindIntensity.y);
+                p.Velocity.xz = uSim.uWindIntensity.xz;
+                p.Age = 0.0;
+                underRoof = true;
+            }
+            else
+            {
+                bot = min(bot, top - 2.0);
+                p.Position.y = mix(bot, top, hsh);
+                if (validH && !underRoof)
+                    p.Position.y = max(p.Position.y, groundY + 1.2);
+                float fall = -max(0.5, uSim.uWindIntensity.y);
+                p.Velocity.y = fall;
+                p.Velocity.xz = uSim.uWindIntensity.xz;
+                p.Age = 0.0;
+            }
+        }
+        else if (aboveLid)
+        {
+            float hsh = fract(sin(float(idx) * 91.7) * 43758.5453);
+            float top = wrapC.y + wrapH.y * 0.95;
+            float bot = wrapC.y - wrapH.y * 0.20;
+            p.Position.y = mix(bot, top, hsh);
+            p.Velocity.y = min(p.Velocity.y, -max(0.5, uSim.uWindIntensity.y));
+        }
+
+        // Re-test after Y wrap so a lid recycle into the undercroft is hidden this frame.
+        if (validH && indoor && uSim.uCameraPosition.y < groundY - 0.22)
+            underRoof = true;
+        else if (validH && indoor && p.Position.y < groundY + 0.85
+            && uSim.uCameraPosition.y < groundY - 0.08)
+            underRoof = true;
+
+        if (underRoof)
+        {
+            gParticles.Particles[idx] = p;
+            uint cap = uSim.uTotalParticleCapacity;
+            uint allSlot = atomicAdd(gCnt.AliveTotalCount, 1u);
+            if (allSlot < cap)
+                gAliveAll.Indices[allSlot] = idx;
+            return;
+        }
+
+        gParticles.Particles[idx] = p;
+        uint cap = uSim.uTotalParticleCapacity;
+        uint outSlot = atomicAdd(gCnt.AliveQuadCount, 1u);
+        if (outSlot < cap)
+            gAliveQuads.Indices[outSlot] = idx;
+        uint allSlot = atomicAdd(gCnt.AliveTotalCount, 1u);
+        if (allSlot < cap)
+            gAliveAll.Indices[allSlot] = idx;
+        return;
+    }
+
+    // Lightning / ForceField / Afterburner: geometry reconstructed in vertex shader.
+    // Ribbons: directed streak — use per-particle trail drag (Velocity.w), lighter gravity.
+    if ((p.TypeFlags & (1u << 2)) != 0u || (p.TypeFlags & (1u << 5)) != 0u || isAfterburner)
+    {
+        // lightning / force field / afterburner: no ballistic motion
+    }
+    else if (isRibbon)
+    {
+        if (!isTipRibbon)
+        {
+            vec3 vel = p.Velocity.xyz;
+            float trailDrag = max(0.0, p.Velocity.w);
+            float gravityScale = (p.Extra.x > 0.5) ? max(0.0, p.Extra.w) : 1.0;
+            vel += uSim.uGravityDrag.xyz * (0.25 * gravityScale * dt);
+            vel *= exp(-trailDrag * dt);
+            p.Velocity.xyz = vel;
+            p.Position.xyz += vel * dt;
+        }
+
+        // Trail history = committed spine samples (tip-driven and ballistic share this path).
+        // Node.w stores sim time (uTime), not particle Age — tip-driven ribbons hold Age while
+        // the tip request is live, which previously froze history aging when the tip was still.
+        float nodeSpacing = max(0.01, p.Position.w);
+        uint stiff = p.SegmentIndex & 0xFFFFu;
+        uint cursor = (p.SegmentIndex >> 16) & 0xFFu;
+        uint filled = (p.SegmentIndex >> 24) & 0xFFu;
+        uint histBase = (idx % RIBBON_HISTORY_SLOTS) * RIBBON_MAX_NODES;
+        uint curSlot = cursor % RIBBON_MAX_NODES;
+        vec4 lastCommit = gRibbonHistory.Nodes[histBase + curSlot];
+        float dist = length(p.Position.xyz - lastCommit.xyz);
+        float now = uSim.uTime;
+        float sinceCommit = max(0.0, now - lastCommit.w);
+
+        float minTimeStep = 0.033; // ~30 Hz floor — records slow rotation, not only thrust
+        float maxPath = isTipRibbon
+            ? max(nodeSpacing * 2.0, p.Velocity.w)
+            : (nodeSpacing * float(RIBBON_MAX_NODES - 1u));
+        float commitSpacing = isTipRibbon
+            ? max(nodeSpacing, maxPath / float(RIBBON_MAX_NODES - 1u))
+            : nodeSpacing;
+        bool dueByDist = dist >= commitSpacing;
+        // Commit along the real world path. Stationary tips (no motion) do not
+        // stack duplicates; rotating-in-place still moves the wing/nozzle tips.
+        bool dueByTime = dist > 1e-3 && sinceCommit >= minTimeStep;
+
+        if (filled == 0u)
+        {
+            cursor = (cursor + 1u) % RIBBON_MAX_NODES;
+            filled = 1u;
+            gRibbonHistory.Nodes[histBase + cursor] = vec4(p.Position.xyz, now);
+        }
+        else if (dueByDist || dueByTime)
+        {
+            // Fast translation jumps many meters per frame. One sample would leave a
+            // rigid straight stub along the current heading. Fill points along the
+            // world-space segment so yaw/pitch while thrusting keeps a real curve.
+            if (isTipRibbon && dist > commitSpacing * 1.25)
+            {
+                vec3 from = lastCommit.xyz;
+                uint steps = uint(clamp(floor(dist / commitSpacing), 1.0, float(RIBBON_MAX_NODES - 1u)));
+                float t0 = lastCommit.w;
+                for (uint s = 1u; s <= steps; s++)
+                {
+                    float u = float(s) / float(steps);
+                    vec3 pt = mix(from, p.Position.xyz, u);
+                    float sampleT = mix(t0, now, u);
+                    cursor = (cursor + 1u) % RIBBON_MAX_NODES;
+                    filled = min(RIBBON_MAX_NODES, filled + 1u);
+                    gRibbonHistory.Nodes[histBase + cursor] = vec4(pt, sampleT);
+                }
+            }
+            else
+            {
+                cursor = (cursor + 1u) % RIBBON_MAX_NODES;
+                filled = min(RIBBON_MAX_NODES, filled + 1u);
+                gRibbonHistory.Nodes[histBase + cursor] = vec4(p.Position.xyz, now);
+            }
+        }
+
+        // True path history: keep samples for RibbonLifetime, up to 100.
+        // Do not cull by Euclidean distance from the tip — that erases curves
+        // (yaw/pitch in place) and leaves a short straight stub.
+        float histLife = max(0.08, p.MaxAge);
+        while (filled > 0u)
+        {
+            uint oldestOffset = filled - 1u;
+            uint oldSlot = (cursor + RIBBON_MAX_NODES - oldestOffset) % RIBBON_MAX_NODES;
+            float sampleT = gRibbonHistory.Nodes[histBase + oldSlot].w;
+            if ((now - sampleT) <= histLife)
+                break;
+            filled -= 1u;
+        }
+
+        // Cap along the recorded path (not a sphere around the tip) so idle
+        // thrust cannot stretch into a 12 m line. Curves stay; unused slots stay empty.
+        if (isTipRibbon && filled > 1u)
+        {
+            float maxPathTrim = max(nodeSpacing * 2.0, p.Velocity.w);
+            vec3 prevPt = p.Position.xyz;
+            float acc = 0.0;
+            uint keepCount = 0u;
+            for (uint i = 0u; i < filled; i++)
+            {
+                uint slot = (cursor + RIBBON_MAX_NODES - i) % RIBBON_MAX_NODES;
+                vec3 pt = gRibbonHistory.Nodes[histBase + slot].xyz;
+                acc += length(pt - prevPt);
+                if (acc > maxPathTrim)
+                    break;
+                prevPt = pt;
+                keepCount = i + 1u;
+            }
+            filled = max(keepCount, 1u);
+        }
+        p.SegmentIndex = stiff | ((cursor & 0xFFu) << 16) | ((filled & 0xFFu) << 24);
+    }
+    else
+    {
+        // Billboard quads: Extra.x = gravity scale, Extra.w = end size (size over life in vert).
+        vec3 vel = p.Velocity.xyz;
+        float gravityScale = max(0.0, p.Extra.x);
+        vel += uSim.uGravityDrag.xyz * (gravityScale * dt);
+
+        bool isSplash = (p.TypeFlags & (1u << 12)) != 0u;
+        bool isMist = (p.TypeFlags & (1u << 14)) != 0u;
+        if (!isRain)
+            vel *= exp(-uSim.uGravityDrag.w * dt);
+        vec3 boxC = uSim.uRainBoxCenter.xyz;
+        vec3 boxH = max(uSim.uRainBoxHalfExtents.xyz, vec3(0.5));
+        bool hasHeight = uSim.uRainBoxCenter.w > 0.5;
+        vec2 mapOrigin = uSim.uRainMapOrigin.xy;
+        float mapSize = max(1.0, uSim.uRainBoxHalfExtents.w);
+
+        if (isRain)
+        {
+            vec3 wind = uSim.uWindIntensity.xyz;
+            float j0 = fract(sin(float(idx) * 12.9898) * 43758.5453);
+            float j1 = fract(sin(float(idx) * 78.233) * 43758.5453);
+            // Unique slant per drop (wind + turbulence). Constant bias, not a vortex.
+            wind.xz += (vec2(j0, j1) - 0.5) * 1.25;
+            vel.xz = mix(vel.xz, wind.xz, 1.0 - exp(-2.4 * dt));
+        }
+
+        p.Velocity.xyz = vel;
+        if (!isMist)
+            p.Position.xyz += vel * dt;
+
+        if (isRain)
+        {
+            // Follow-camera wrap: close / mid / far world boxes (Extra.y = 1 / 0 / 2).
+            float layer = p.Extra.y;
+            bool nearLayer = layer > 0.5 && layer < 1.5;
+            bool farLayer = layer > 1.5;
+            vec3 wrapH = nearLayer ? vec3(14.0, 16.0, 14.0)
+                : (farLayer ? vec3(84.0, 52.0, 84.0) : vec3(44.0, 36.0, 44.0));
+            vec3 wrapC = nearLayer
+                ? vec3(uSim.uCameraPosition.x, uSim.uCameraPosition.y + 1.6, uSim.uCameraPosition.z)
+                : (farLayer
+                    ? vec3(uSim.uCameraPosition.x, uSim.uCameraPosition.y + 8.0, uSim.uCameraPosition.z)
+                    : vec3(uSim.uCameraPosition.x, uSim.uCameraPosition.y + 5.0, uSim.uCameraPosition.z));
+            wrapC.xz += RainShelteredWrapShift(wrapH.xz);
+            vec3 rel = p.Position.xyz - wrapC;
+            rel.x -= (2.0 * wrapH.x) * floor((rel.x + wrapH.x) / (2.0 * wrapH.x));
+            rel.z -= (2.0 * wrapH.z) * floor((rel.z + wrapH.z) / (2.0 * wrapH.z));
+            p.Position.x = wrapC.x + rel.x;
+            p.Position.z = wrapC.z + rel.z;
+
+            bool hitGround = false;
+            float groundY = wrapC.y - wrapH.y;
+            bool validH = false;
+            if (hasHeight)
+            {
+                vec2 uv = (p.Position.xz - mapOrigin) / mapSize + 0.5;
+                // LookAt(down, up=+Z) mirrors world X in clip X. Undo so roofs sit on the mesh.
+                uv.x = 1.0 - uv.x;
+                if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0)
+                {
+                    vec4 hn = textureLod(uRainHeight, uv, 0.0);
+                    groundY = hn.r;
+                    // fp16 cannot store 1e10; empty texels are stored as -1999.
+                    validH = groundY > -500.0 && groundY < 4000.0;
+                    float ny = hn.b * 2.0 - 1.0;
+                    // GPU Rainfall: stored Y is the highest surface in this XZ column.
+                    // Ignore steep/noisy hits (foliage cards) so drops still reach the floor.
+                    if (validH && ny > 0.55 && p.Position.y < groundY - 0.15)
+                        hitGround = true;
+                }
+            }
+            if (p.Position.y < wrapC.y - wrapH.y || hitGround || rainAgeRecycle)
+            {
+                float hsh = fract(sin(float(idx) * 12.9898 + float(uSim.uFrameIndex) * 0.13) * 43758.5453);
+                float top = wrapC.y + wrapH.y * 0.95;
+                float bot = wrapC.y - wrapH.y * 0.38;
+                if (validH)
+                    bot = max(bot, groundY + 1.8);
+                bot = min(bot, top - 2.0);
+                p.Position.y = mix(bot, top, hsh);
+                if (validH)
+                    p.Position.y = max(p.Position.y, groundY + 1.8);
+                float fall = -max(0.5, uSim.uWindIntensity.y);
+                p.Velocity.y = fall;
+                p.Velocity.xz = uSim.uWindIntensity.xz;
+                p.Age = 0.0;
+            }
+            else if (p.Position.y > wrapC.y + wrapH.y)
+            {
+                float hsh = fract(sin(float(idx) * 91.7) * 43758.5453);
+                float top = wrapC.y + wrapH.y * 0.95;
+                float bot = wrapC.y - wrapH.y * 0.20;
+                p.Position.y = mix(bot, top, hsh);
+                p.Velocity.y = min(p.Velocity.y, -max(0.5, uSim.uWindIntensity.y));
+            }
+        }
+        else if (isMist)
+        {
+            float fallbackY = uSim.uCameraPosition.y - 1.45;
+            float lifeT = clamp(p.Age / max(p.MaxAge, 0.01), 0.0, 1.0);
+            float puff = smoothstep(0.0, 0.16, lifeT) * (1.0 - smoothstep(0.55, 1.0, lifeT));
+            float hover = mix(0.08, 0.42, puff);
+            bool snapped = false;
+            if (hasHeight)
+            {
+                vec2 uv = (p.Position.xz - mapOrigin) / mapSize + 0.5;
+                uv.x = 1.0 - uv.x;
+                vec4 hn = textureLod(uRainHeight, clamp(uv, vec2(0.001), vec2(0.999)), 0.0);
+                float ny = hn.b * 2.0 - 1.0;
+                float groundY = hn.r;
+                bool valid = groundY > -500.0 && groundY < 4000.0 && ny > 0.18;
+                if (valid)
+                {
+                    p.Position.y = groundY + hover;
+                    snapped = true;
+                }
+            }
+            if (!snapped)
+                p.Position.y = fallbackY + hover;
+            vec3 wind = uSim.uWindIntensity.xyz;
+            p.Position.xz += wind.xz * 0.16 * dt;
+            p.Velocity = vec4(wind.x * 0.16, 0.0, wind.z * 0.16, p.Velocity.w);
+        }
+        else if (isSplash)
+        {
+            // MGS2 tanker: snap once to an impact cell, then ballistic burst. Do not pin Y every frame.
+            float intensity = clamp(uSim.uWindIntensity.w, 0.0, 1.0);
+            float fallbackY = uSim.uCameraPosition.y - 1.35;
+            float groundY = fallbackY;
+            bool valid = false;
+            float ny = 1.0;
+            vec3 nrm = vec3(0.0, 1.0, 0.0);
+            if (hasHeight)
+            {
+                vec2 huv = (p.Position.xz - mapOrigin) / mapSize + 0.5;
+                huv.x = 1.0 - huv.x;
+                vec4 hn = textureLod(uRainHeight, clamp(huv, vec2(0.001), vec2(0.999)), 0.0);
+                ny = hn.b * 2.0 - 1.0;
+                groundY = hn.r;
+                valid = groundY > -500.0 && groundY < 4000.0 && ny > 0.18;
+                if (valid)
+                    nrm = normalize(vec3(hn.g * 2.0 - 1.0, ny, hn.a * 2.0 - 1.0));
+            }
+
+            if (dot(p.Velocity.xyz, p.Velocity.xyz) < 0.20)
+            {
+                const float kCell = 0.30;
+                vec2 cell = floor(p.Position.xz / kCell);
+                float occupy = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+                if (occupy > mix(0.38, 0.72, intensity))
+                {
+                    p.Age = p.MaxAge;
+                }
+                else
+                {
+                    vec2 j0 = vec2(
+                        fract(sin(dot(cell, vec2(269.5, 183.3))) * 43758.5453),
+                        fract(sin(dot(cell, vec2(419.2, 371.9))) * 43758.5453));
+                    vec2 j1 = vec2(
+                        fract(sin(float(idx) * 12.9898) * 43758.5453),
+                        fract(sin(float(idx) * 78.233) * 43758.5453));
+                    p.Position.xz = (cell + 0.5) * kCell + (j0 - 0.5) * 0.10 + (j1 - 0.5) * 0.07;
+                    if (valid)
+                        p.Position.y = groundY + 0.02;
+                    else
+                        p.Position.y = fallbackY + 0.02;
+                    float az = j1.x * 6.2831853;
+                    float z = mix(-0.42, 0.98, pow(j1.y, 0.55));
+                    float xy = sqrt(max(0.0, 1.0 - z * z));
+                    float spd = mix(1.8, 4.2, fract(sin(float(idx) * 91.7) * 43758.5453));
+                    vec3 burst = vec3(xy * cos(az), z, xy * sin(az)) * spd;
+                    p.Velocity.xyz = burst + nrm * 0.35;
+                }
+            }
+            else if (valid && p.Position.y < groundY - 0.03)
+            {
+                p.Age = p.MaxAge;
+            }
+        }
+    }
+
+    gParticles.Particles[idx] = p;
+
+    uint cap = uSim.uTotalParticleCapacity;
+
+    // Route to the correct alive list for rendering.
+    if ((p.TypeFlags & (1u << 6)) != 0u)
+    {
+        uint outSlot = atomicAdd(gCnt.AliveAfterburnerCount, 1u);
+        if (outSlot < cap)
+            gAliveAfterburner.Indices[outSlot] = idx;
+    }
+    else if ((p.TypeFlags & (1u << 5)) != 0u)
+    {
+        uint outSlot = atomicAdd(gCnt.AliveForceFieldCount, 1u);
+        if (outSlot < cap)
+            gAliveForceField.Indices[outSlot] = idx;
+    }
+    else if ((p.TypeFlags & (1u << 2)) != 0u)
+    {
+        uint outSlot = atomicAdd(gCnt.AliveLightningCount, 1u);
+        if (outSlot < cap)
+            gAliveLightning.Indices[outSlot] = idx;
+    }
+    else if ((p.TypeFlags & (1u << 1)) != 0u)
+    {
+        uint outSlot = atomicAdd(gCnt.AliveRibbonCount, 1u);
+        if (outSlot < cap)
+            gAliveRibbon.Indices[outSlot] = idx;
+    }
+    else
+    {
+        uint outSlot = atomicAdd(gCnt.AliveQuadCount, 1u);
+        if (outSlot < cap)
+            gAliveQuads.Indices[outSlot] = idx;
+    }
+
+    // Always append to unified alive list for next-frame simulation.
+    uint allSlot = atomicAdd(gCnt.AliveTotalCount, 1u);
+    if (allSlot < cap)
+        gAliveAll.Indices[allSlot] = idx;
+}
+
